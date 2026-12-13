@@ -8,7 +8,10 @@ import { brotliCompressSync, gzipSync, constants } from "node:zlib";
 
 // Compressed size is what a phone actually downloads. Raise this only on
 // purpose, in a commit that says what the bytes bought.
-const BUDGET_GZIP_BYTES = 200 * 1024;
+//
+// Baseline (December 2026, whole crypto + provisioning + modem core):
+// 130.4 kB raw, 48.0 kB gzip, 40.8 kB brotli.
+const BUDGET_GZIP_BYTES = 64 * 1024;
 
 const path = process.argv[2];
 if (!path) {
