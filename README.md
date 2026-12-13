@@ -2,7 +2,7 @@
 
 Home Secure: an opinionated, locally secured IoT framework.
 
-Memory-safe Rust on ESP32 devices, hybrid post-quantum end-to-end encryption
+Memory-safe Rust on ESP32 devices, post-quantum end-to-end encryption
 from the browser to the device, WebAssembly applications that hot-reload on
 the device, and no cloud service: the only central piece is a static web page.
 
@@ -23,13 +23,13 @@ cargo run -p hs-sim --example provision
 
 ```text
 1. Device QR code (130 characters after the #):
-   https://app.example/#AeguU2oMP48jEsYthKN-IHJn3BsyLo...
+   https://app.example/#AU7wE4j4qd6sgHL727NfXv6U8ho8mX...
 
 2. Browser seals the Wi-Fi credentials: 176 bytes, 4.9 s of sound.
    Room: three echoes within 30 ms, noise 6 dB below the signal.
 
 3. Device heard it and decrypted:
-   network "Attic Network", hostname greenhouse-1.local, owner Fingerprint(4d721cd83e0c..)
+   network "Attic Network", hostname greenhouse-1.local, owner Fingerprint(61842c22aecb..)
 
 4. Device answered in 1.5 s of sound; browser decrypted: Joined { ipv4: [192, 168, 4, 27], port: 4433 }
 ```
@@ -40,7 +40,7 @@ The two bursts are written to `target/hs-sim/request.wav` and `reply.wav`.
 
 | Path | Purpose |
 |---|---|
-| [`crates/hs-crypto`](crates/hs-crypto) | Hybrid post-quantum identity (X-Wing), X25519, HKDF, ChaCha20-Poly1305 |
+| [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: multi-tone FSK with Reed-Solomon |
 | [`crates/hs-sim`](crates/hs-sim) | Acoustic channel model, end-to-end simulations, demos |

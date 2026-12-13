@@ -1,7 +1,7 @@
 //! X25519 Diffie-Hellman (RFC 7748).
 //!
-//! Used on its own only where a post-quantum KEM ciphertext (1120 bytes for
-//! X-Wing) cannot fit: the audio provisioning channel. There it is always
+//! Used only where a post-quantum KEM ciphertext (1088 bytes for
+//! ML-KEM-768) cannot fit: the audio provisioning channel. There it is always
 //! combined with a pre-shared secret so that the result stays confidential
 //! against a quantum adversary who does not hold that secret. Everywhere else
 //! use [`crate::identity`].

@@ -1,30 +1,33 @@
-//! Long-term hybrid post-quantum identities.
+//! Long-term post-quantum identities.
 //!
-//! Every device and every user has one identity: an [X-Wing] key pair, which
-//! combines ML-KEM-768 (FIPS 203) with X25519 so that it stays secure if
-//! either one holds. Identities are KEM keys, not signature keys: a party
-//! proves who it is by *decapsulating* (the KEMTLS / PQ-Noise approach), which
-//! avoids multi-kilobyte post-quantum signatures on a microcontroller.
+//! Every device and every user has one identity: an ML-KEM-768 key pair
+//! (FIPS 203). Identities are KEM keys, not signature keys: a party proves
+//! who it is by *decapsulating* (the KEMTLS approach), which avoids
+//! multi-kilobyte post-quantum signatures on a microcontroller.
 //!
-//! Public keys are 1216 bytes, too large for a QR code sticker or an audio
+//! The identity is ML-KEM alone, not a hybrid with an elliptic curve. The
+//! sessions it authenticates always run inside a transport whose own key
+//! exchange is already a classical/post-quantum hybrid, and the curve
+//! arithmetic was most of a hybrid handshake's cost on the device. See
+//! decision 1 in `docs/architecture.md` for what that trade gives up.
+//!
+//! Public keys are 1184 bytes, too large for a QR code sticker or an audio
 //! burst, so they are referred to by a 32-byte [`Fingerprint`] and fetched in
 //! full over the network, then checked against it.
-//!
-//! [X-Wing]: https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/
 
-use x_wing::kem::{Decapsulator, KeyExport, TryDecapsulate};
-use x_wing::{DecapsulationKeyRejectNonContrib, EncapsulationKey};
+use ml_kem::kem::{Decapsulate, KeyExport};
+use ml_kem::ml_kem_768::{Ciphertext, DecapsulationKey, EncapsulationKey};
 use zeroize::Zeroizing;
 
 use crate::kdf::{SymmetricKey, sha256};
 use crate::{Entropy, Error};
 
 /// Length of an encoded identity public key.
-pub const PUBLIC_LEN: usize = x_wing::ENCAPSULATION_KEY_SIZE;
+pub const PUBLIC_LEN: usize = 1184;
 /// Length of a KEM ciphertext addressed to an identity.
-pub const CIPHERTEXT_LEN: usize = x_wing::CIPHERTEXT_SIZE;
-/// Length of the seed an identity is generated from.
-pub const SEED_LEN: usize = x_wing::DECAPSULATION_KEY_SIZE;
+pub const CIPHERTEXT_LEN: usize = 1088;
+/// Length of the seed an identity is generated from (FIPS 203 `d || z`).
+pub const SEED_LEN: usize = 64;
 
 const FINGERPRINT_LABEL: &[u8] = b"home-safe/identity/v1";
 
@@ -43,20 +46,20 @@ impl core::fmt::Debug for Fingerprint {
 }
 
 /// The secret half of an identity. Wiped when dropped.
-pub struct IdentitySecret(DecapsulationKeyRejectNonContrib);
+pub struct IdentitySecret(DecapsulationKey);
 
 impl IdentitySecret {
-    /// Deterministically derives an identity from a 32-byte secret seed.
+    /// Deterministically derives an identity from a 64-byte secret seed.
     ///
     /// The seed *is* the identity: store it, not the expanded key.
     pub fn from_seed(seed: [u8; SEED_LEN]) -> Self {
-        Self(DecapsulationKeyRejectNonContrib::from(seed))
+        let seed = Zeroizing::new(seed);
+        Self(DecapsulationKey::from_seed((*seed).into()))
     }
 
     /// Generates a fresh identity.
     pub fn generate(entropy: &mut impl Entropy) -> Self {
-        let seed = Zeroizing::new(entropy.array::<SEED_LEN>());
-        Self::from_seed(*seed)
+        Self::from_seed(entropy.array())
     }
 
     /// The matching public identity.
@@ -66,14 +69,12 @@ impl IdentitySecret {
 
     /// Recovers the shared key from a ciphertext addressed to this identity.
     ///
-    /// ML-KEM decapsulation never fails outright: a forged ciphertext yields
-    /// an unrelated key (implicit rejection), so the caller's next AEAD or
-    /// key-confirmation step is what detects it. The one explicit failure is
-    /// a low-order X25519 share.
-    pub fn decapsulate(&self, ciphertext: &[u8; CIPHERTEXT_LEN]) -> Result<SymmetricKey, Error> {
-        let ct = x_wing::Ciphertext::from(*ciphertext);
-        let ss = self.0.try_decapsulate(&ct).map_err(|_| Error::Rejected)?;
-        Ok(SymmetricKey::from_bytes(ss.into()))
+    /// ML-KEM decapsulation never fails: a forged or damaged ciphertext
+    /// yields an unrelated key (implicit rejection), so the caller's next
+    /// AEAD or key-confirmation step is what detects it.
+    pub fn decapsulate(&self, ciphertext: &[u8; CIPHERTEXT_LEN]) -> SymmetricKey {
+        let shared = self.0.decapsulate(&Ciphertext::from(*ciphertext));
+        SymmetricKey::from_bytes(shared.into())
     }
 }
 
@@ -90,7 +91,7 @@ pub struct IdentityPublic(EncapsulationKey);
 impl IdentityPublic {
     /// Parses and validates an encoded public key.
     pub fn from_bytes(bytes: &[u8; PUBLIC_LEN]) -> Result<Self, Error> {
-        EncapsulationKey::try_from(&bytes[..])
+        EncapsulationKey::new(&(*bytes).into())
             .map(Self)
             .map_err(|_| Error::Rejected)
     }
@@ -111,7 +112,7 @@ impl IdentityPublic {
         Self::from_bytes(bytes)
     }
 
-    /// The canonical encoding: ML-KEM-768 key (1184 bytes) then X25519 key.
+    /// The canonical FIPS 203 encoding.
     pub fn to_bytes(&self) -> [u8; PUBLIC_LEN] {
         self.0.to_bytes().into()
     }
@@ -124,10 +125,9 @@ impl IdentityPublic {
     /// Creates a shared key that only the holder of this identity can
     /// recover, plus the ciphertext to send them.
     pub fn encapsulate(&self, entropy: &mut impl Entropy) -> ([u8; CIPHERTEXT_LEN], SymmetricKey) {
-        let randomness =
-            Zeroizing::new(entropy.array::<{ x_wing::ENCAPSULATION_RANDOMNESS_SIZE }>());
-        let (ct, ss) = self.0.encapsulate_deterministic(&(*randomness).into());
-        (ct.into(), SymmetricKey::from_bytes(ss.into()))
+        let randomness = Zeroizing::new(entropy.array::<32>());
+        let (ct, shared) = self.0.encapsulate_deterministic(&(*randomness).into());
+        (ct.into(), SymmetricKey::from_bytes(shared.into()))
     }
 }
 
@@ -151,46 +151,54 @@ mod tests {
 
     #[test]
     fn encapsulate_round_trip() {
-        let sk = IdentitySecret::from_seed([1u8; 32]);
+        let sk = IdentitySecret::from_seed([1u8; 64]);
         let pk = sk.public();
         let (ct, k_tx) = pk.encapsulate(&mut counter_entropy(5));
-        let k_rx = sk.decapsulate(&ct).unwrap();
+        let k_rx = sk.decapsulate(&ct);
         assert_eq!(k_tx.expose(), k_rx.expose());
     }
 
     #[test]
     fn tampered_ciphertext_yields_unrelated_key() {
-        let sk = IdentitySecret::from_seed([1u8; 32]);
+        let sk = IdentitySecret::from_seed([1u8; 64]);
         let (mut ct, k_tx) = sk.public().encapsulate(&mut counter_entropy(5));
         ct[10] ^= 1;
-        let k_rx = sk.decapsulate(&ct).unwrap();
-        assert_ne!(k_tx.expose(), k_rx.expose());
+        assert_ne!(k_tx.expose(), sk.decapsulate(&ct).expose());
     }
 
     #[test]
     fn wrong_recipient_yields_unrelated_key() {
-        let a = IdentitySecret::from_seed([1u8; 32]);
-        let b = IdentitySecret::from_seed([2u8; 32]);
+        let a = IdentitySecret::from_seed([1u8; 64]);
+        let b = IdentitySecret::from_seed([2u8; 64]);
         let (ct, k_tx) = a.public().encapsulate(&mut counter_entropy(5));
-        assert_ne!(k_tx.expose(), b.decapsulate(&ct).unwrap().expose());
+        assert_ne!(k_tx.expose(), b.decapsulate(&ct).expose());
     }
 
     #[test]
     fn seed_is_deterministic_and_encoding_round_trips() {
-        let a = IdentitySecret::from_seed([3u8; 32]).public();
-        let b = IdentitySecret::from_seed([3u8; 32]).public();
+        let a = IdentitySecret::from_seed([3u8; 64]).public();
+        let b = IdentitySecret::from_seed([3u8; 64]).public();
         assert_eq!(a, b);
         let bytes = a.to_bytes();
         assert_eq!(IdentityPublic::from_bytes(&bytes).unwrap(), a);
         assert_eq!(a.fingerprint(), b.fingerprint());
-        let other = IdentitySecret::from_seed([4u8; 32]).public();
+        let other = IdentitySecret::from_seed([4u8; 64]).public();
         assert_ne!(a.fingerprint(), other.fingerprint());
     }
 
     #[test]
+    fn rejects_malformed_public_keys() {
+        // Coefficients must be reduced modulo q; all-ones bytes are not.
+        assert_eq!(
+            IdentityPublic::from_bytes(&[0xff; PUBLIC_LEN]).unwrap_err(),
+            Error::Rejected
+        );
+    }
+
+    #[test]
     fn pinning_rejects_substituted_key() {
-        let real = IdentitySecret::from_seed([3u8; 32]).public();
-        let attacker = IdentitySecret::from_seed([4u8; 32]).public();
+        let real = IdentitySecret::from_seed([3u8; 64]).public();
+        let attacker = IdentitySecret::from_seed([4u8; 64]).public();
         let pinned = real.fingerprint();
         assert!(IdentityPublic::from_bytes_pinned(&real.to_bytes(), &pinned).is_ok());
         assert_eq!(
@@ -199,11 +207,11 @@ mod tests {
         );
     }
 
-    /// First official X-Wing test vector (draft-connolly-cfrg-xwing-kem,
-    /// `spec/test-vectors.json`): makes sure this wrapper is wired to the
-    /// standard construction and encoding, not a variant of it.
+    /// The ML-KEM-768 example key pair from the IETF's ML-KEM certificate
+    /// specification: the seed 00 01 .. 3f and the public key it expands to.
+    /// Makes sure this wrapper produces standard FIPS 203 keys.
     #[test]
-    fn xwing_draft_vector_1() {
+    fn fips203_example_key() {
         fn unhex<const N: usize>(s: &str) -> [u8; N] {
             let mut out = [0u8; N];
             for (i, b) in out.iter_mut().enumerate() {
@@ -211,31 +219,19 @@ mod tests {
             }
             out
         }
-        let seed: [u8; 32] =
-            unhex("7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26");
-        let eseed: [u8; 64] = unhex(
-            "3cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e235b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2",
-        );
-        let ss: [u8; 32] =
-            unhex("d2df0522128f09dd8e2c92b1e905c793d8f57a54c3da25861f10bf4ca613e384");
-        let sk = IdentitySecret::from_seed(seed);
-        let pk = sk.public();
+        let mut seed = [0u8; SEED_LEN];
+        for (i, b) in seed.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        let pk = IdentitySecret::from_seed(seed).public().to_bytes();
+        assert_eq!(pk[..16], unhex::<16>("298aa10d423c8dda069d02bc59e6cdf0"));
         assert_eq!(
-            pk.to_bytes()[..16],
-            unhex::<16>("e2236b35a8c24b39b10aa1323a96a919")
+            pk[PUBLIC_LEN - 16..],
+            unhex::<16>("1ea893c3e2cb32da8bc342fa4dea0578")
         );
-        let mut pos = 0;
-        let mut fixed = move |dest: &mut [u8]| {
-            dest.copy_from_slice(&eseed[pos..pos + dest.len()]);
-            pos += dest.len();
-        };
         assert_eq!(
-            pk.to_bytes()[PUBLIC_LEN - 16..],
-            unhex::<16>("23593d4ba32d9abac8cd049040ef6534")
+            sha256(&[&pk]),
+            unhex::<32>("0b7934c83125c788995e2ba6bd761e33046b3e40571be53e023309a29f398cc9")
         );
-        let (ct, k) = pk.encapsulate(&mut fixed);
-        assert_eq!(ct[..16], unhex::<16>("b83aa828d4d62b9a83ceffe1d3d3bb1e"));
-        assert_eq!(k.expose(), &ss);
-        assert_eq!(sk.decapsulate(&ct).unwrap().expose(), &ss);
     }
 }

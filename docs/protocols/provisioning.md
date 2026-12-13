@@ -30,7 +30,7 @@ browser                                              device
    | <======== sound, ~1.5 s ============ seal(status)  |
    | open(status)                                       |
    |                                                    |
-   | ---- connect over the network, X-Wing session ---> |
+   | ---- connect over the network, ML-KEM session ---> |
 ```
 
 ## Pairing code
@@ -48,13 +48,13 @@ https://<bootstrap app>/#<130 characters>
 | 0 | 1 | version = 1 |
 | 1 | 32 | device provisioning key (X25519 public key) |
 | 33 | 32 | pairing secret |
-| 65 | 32 | identity fingerprint: SHA-256("home-safe/identity/v1" ‖ X-Wing public key) |
+| 65 | 32 | identity fingerprint: SHA-256("home-safe/identity/v1" ‖ ML-KEM-768 public key) |
 
 All three values are derived on the device from its root secret:
 
 ```text
 prk             = HKDF-Extract(salt = "home-safe/device-root/v1", ikm = root)
-identity seed   = HKDF-Expand(prk, "identity seed", 32)
+identity seed   = HKDF-Expand(prk, "identity seed", 64)
 provisioning sk = HKDF-Expand(prk, "provisioning dh", 32)
 pairing secret  = HKDF-Expand(prk, "pairing secret", 32)
 ```

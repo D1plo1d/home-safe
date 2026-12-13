@@ -8,8 +8,8 @@
 //! It deliberately exposes a small, opinionated surface instead of raw
 //! primitives:
 //!
-//! * [`identity`] — long-term hybrid post-quantum identities (X-Wing:
-//!   ML-KEM-768 + X25519) and their fingerprints.
+//! * [`identity`] — long-term post-quantum identities (ML-KEM-768) and
+//!   their fingerprints.
 //! * [`dh`] — X25519 with mandatory contributory-behaviour checks, for the
 //!   bandwidth-starved audio channel.
 //! * [`kdf`] — HKDF-SHA-256 with domain-separated labels.

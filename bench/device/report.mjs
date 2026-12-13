@@ -53,7 +53,7 @@ function derive(m) {
   const d = new Map(m);
   // Proposed inner session, device side: open one ciphertext to the device
   // identity, make one for the client's ephemeral key and one for its identity.
-  d.set("session_handshake_device", m.get("xwing_decapsulate") + 2 * m.get("xwing_encapsulate"));
+  d.set("session_handshake_device", m.get("mlkem768_decapsulate") + 2 * m.get("mlkem768_encapsulate"));
   d.set("quic_receive_per_kb", m.get("quic_server_receive_32k") / 32);
   d.set("quic_send_per_kb", m.get("quic_server_send_32k") / 32);
   // One kilobyte arriving from the browser: QUIC, then our inner decryption.
@@ -75,16 +75,16 @@ const rows = [
   ["Generating the reply audio", "modem_transmit_reply", "info_reply_audio_ms"],
   ["**Connecting**"],
   ["QUIC + TLS 1.3 handshake, device side", "quic_handshake_server"],
-  ["Inner X-Wing handshake, device side (planned)", "session_handshake_device"],
+  ["Inner ML-KEM handshake, device side (planned)", "session_handshake_device"],
   ["**Steady state, per kilobyte**"],
   ["Inbound: QUIC only", "quic_receive_per_kb"],
   ["Inbound: QUIC + inner decryption", "inbound_per_kb_both_layers"],
   ["Outbound: QUIC only", "quic_send_per_kb"],
   ["Outbound: QUIC + inner encryption", "outbound_per_kb_both_layers"],
   ["**Primitives**"],
-  ["X-Wing key generation", "xwing_keygen"],
-  ["X-Wing encapsulate", "xwing_encapsulate"],
-  ["X-Wing decapsulate", "xwing_decapsulate"],
+  ["ML-KEM-768 key generation", "mlkem768_keygen"],
+  ["ML-KEM-768 encapsulate", "mlkem768_encapsulate"],
+  ["ML-KEM-768 decapsulate", "mlkem768_decapsulate"],
   ["X25519 public key", "x25519_public"],
   ["X25519 shared secret", "x25519_shared"],
   ["ChaCha20-Poly1305, 1 kB", "chacha20poly1305_seal_1k"],

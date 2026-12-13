@@ -25,38 +25,40 @@ sized for one WebTransport session.
 | Operation | Instructions | ESP32-C6 est. | ESP32-C5 est. |
 |---|---:|---:|---:|
 | **First boot** | | | |
-| Derive identity and pairing code | 7.2 M | 67 ms | 45 ms |
+| Derive identity and pairing code | 4.5 M | 43 ms | 28 ms |
 | **Provisioning over sound** | | | |
 | Listening, per 500 ms of audio | 4.8 M | 45 ms (9% of real time) | 30 ms (6% of real time) |
 | Receiving the request | 154.6 M | 1.4 s (30% of real time) | 966 ms (20% of real time) |
 | Decrypting the request | 2.6 M | 25 ms | 17 ms |
-| Encrypting the reply | 16 k | 150 µs | 100 µs |
+| Encrypting the reply | 16 k | 153 µs | 102 µs |
 | Generating the reply audio | 2.8 M | 26 ms (2% of real time) | 17 ms (1% of real time) |
 | **Connecting** | | | |
 | QUIC + TLS 1.3 handshake, device side | 18.0 M | 168 ms | 112 ms |
-| Inner X-Wing handshake, device side (planned) | 22.8 M | 214 ms | 143 ms |
+| Inner ML-KEM handshake, device side (planned) | 5.3 M | 50 ms | 33 ms |
 | **Steady state, per kilobyte** | | | |
 | Inbound: QUIC only | 102 k | 954 µs | 636 µs |
 | Inbound: QUIC + inner decryption | 164 k | 1.5 ms | 1.0 ms |
 | Outbound: QUIC only | 105 k | 986 µs | 657 µs |
 | Outbound: QUIC + inner encryption | 167 k | 1.6 ms | 1.0 ms |
 | **Primitives** | | | |
-| X-Wing key generation | 4.4 M | 42 ms | 28 ms |
-| X-Wing encapsulate | 6.8 M | 64 ms | 43 ms |
-| X-Wing decapsulate | 9.1 M | 86 ms | 57 ms |
+| ML-KEM-768 key generation | 1.8 M | 17 ms | 11 ms |
+| ML-KEM-768 encapsulate | 1.6 M | 15 ms | 10 ms |
+| ML-KEM-768 decapsulate | 2.1 M | 20 ms | 13 ms |
 | X25519 public key | 2.6 M | 24 ms | 16 ms |
 | X25519 shared secret | 2.6 M | 24 ms | 16 ms |
 | ChaCha20-Poly1305, 1 kB | 62 k | 580 µs | 386 µs |
 | SHA-256, 1 kB | 66 k | 618 µs | 412 µs |
 
 Building for size (`opt-level = "z"`) instead of speed costs 1.57x on the
-QUIC handshake, 1.36x on the inner handshake, 2.51x on bulk data, and
+QUIC handshake, 1.89x on the inner handshake, 2.51x on bulk data, and
 nothing on the modem.
 
 ## What this says
 
-1. **Connecting is fast enough.** About 0.4 s of device CPU per new
-   connection on a C6 and 0.25 s on a C5, for both handshakes together.
+1. **Connecting is fast enough.** About 0.22 s of device CPU per new
+   connection on a C6 and 0.15 s on a C5, for both handshakes together. The
+   inner handshake was 214 ms on a C6 as an X-Wing hybrid and is 50 ms with
+   ML-KEM alone; the QUIC and TLS handshake is now the larger part.
 2. **Double encryption is affordable.** About 164 000 instructions per
    kilobyte through QUIC and the inner layer: roughly 650 kB/s on a C6 and
    1 MB/s on a C5. The inner layer is about 40% of that.

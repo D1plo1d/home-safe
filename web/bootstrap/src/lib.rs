@@ -69,19 +69,16 @@ fn over_sound(frame: &[u8]) -> Option<Vec<u8>> {
 
 /// Runs a complete provisioning exchange in memory and checks every step.
 ///
-/// Covers the hybrid post-quantum identity (X-Wing key generation,
+/// Covers the post-quantum identity (ML-KEM-768 key generation,
 /// encapsulation, decapsulation), the sealed request and reply, and the
 /// audio modem in both directions. Returns `true` only if all of it agrees.
 pub fn self_test() -> bool {
     let mut entropy = FixedStream(0x686f_6d65_2d73_6166);
 
-    // Hybrid post-quantum identity.
+    // Post-quantum identity.
     let owner = IdentitySecret::generate(&mut entropy);
     let (ciphertext, sent_key) = owner.public().encapsulate(&mut entropy);
-    let Ok(received_key) = owner.decapsulate(&ciphertext) else {
-        return false;
-    };
-    if sent_key.expose() != received_key.expose() {
+    if sent_key.expose() != owner.decapsulate(&ciphertext).expose() {
         return false;
     }
 

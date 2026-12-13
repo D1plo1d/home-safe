@@ -19,7 +19,7 @@ hs-modem = { path = "crates/hs-modem" }
 hs-sim = { path = "crates/hs-sim" }
 
 # Cryptography: pure Rust, no_std, no C toolchain needed for esp32 or wasm32.
-x-wing = { version = "0.1.1", default-features = false, features = ["zeroize", "hazmat"] }
+ml-kem = { version = "0.3.8", default-features = false, features = ["zeroize", "hazmat"] }
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
 chacha20poly1305 = { version = "0.11", default-features = false }
 hkdf = { version = "0.13", default-features = false }

@@ -11,7 +11,7 @@ by the person who holds them.
 
 - Devices are ESP32-class microcontrollers running memory-safe Rust.
 - Everything between a user's browser and a device is end-to-end encrypted
-  with hybrid post-quantum cryptography.
+  with post-quantum cryptography.
 - There is no cloud service. The only central artifact is a static web page.
 - Device applications are WebAssembly modules that can be replaced without
   downtime, from more than one update channel.
@@ -55,7 +55,7 @@ Consequences that shape the design:
  |                                      |        |                           |
  |  WebTransport (self-signed, pinned   | mDNS / |  WebTransport endpoint    |
  |  by certificate hash)   <----------->| LAN /  |                           |
- |    +- E2E session (X-Wing) <-------->| tail-  |  E2E session              |
+ |    +- E2E session (ML-KEM) <-------->| tail-  |  E2E session              |
  |         +- device-served app         | scale  |    +- app host (wasm,     |
  |                                      |        |       hot-swappable)      |
  |  vault: WebAuthn PRF -> key          |        |  replicated store (CRDT)  |
@@ -69,7 +69,7 @@ Consequences that shape the design:
 
 | Path | What | State |
 |---|---|---|
-| `crates/hs-crypto` | Identity (X-Wing), X25519, HKDF, ChaCha20-Poly1305, entropy trait | Built |
+| `crates/hs-crypto` | Identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305, entropy trait | Built |
 | `crates/hs-provision` | Pairing code, sealed Wi-Fi request and status reply | Built |
 | `crates/hs-modem` | Data-over-sound modem | Built, simulated only |
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
@@ -84,33 +84,50 @@ protocol are the same code.
 
 ## Decisions
 
-### 1. Identities are KEM keys, named by fingerprint — Decided
+### 1. Identities are ML-KEM keys, named by fingerprint — Decided
 
-Every device and user has one long-term identity: an
-[X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) key
-pair (ML-KEM-768 + X25519). A party proves its identity by decapsulating, as
-in KEMTLS, instead of signing. This avoids post-quantum signatures, which are
-several kilobytes and expensive on a microcontroller.
+Every device and user has one long-term identity: an ML-KEM-768 key pair
+(FIPS 203). A party proves its identity by decapsulating, as in KEMTLS,
+instead of signing. This avoids post-quantum signatures, which are several
+kilobytes and expensive on a microcontroller.
 
-An X-Wing public key is 1216 bytes, so it is referred to by a 32-byte SHA-256
-fingerprint and fetched in full over the network, then checked.
+An ML-KEM-768 public key is 1184 bytes, so it is referred to by a 32-byte
+SHA-256 fingerprint and fetched in full over the network, then checked.
 
-The implementation is RustCrypto's `x-wing`, wrapped in `hs-crypto` and
-checked against the draft's official test vector. Neither `x-wing` nor
-`ml-kem` has had an independent audit. That is a known gap to close before
-anything ships.
+**ML-KEM alone, not a hybrid.** The first version used X-Wing (ML-KEM-768
+plus X25519). It was dropped for the inner session because that session
+always runs inside a transport whose key exchange is already a hybrid
+(X25519MLKEM768), and because the curve arithmetic was most of the cost:
+by instruction count, about 214 ms of device CPU per connection on an
+ESP32-C6 for the hybrid against 50 ms for ML-KEM alone
+([device-timings.md](device-timings.md)).
+
+What that gives up, if ML-KEM itself were ever broken:
+
+- *Confidentiality* is still covered against a passive attacker by the
+  outer layer's X25519.
+- *Device authenticity* is still covered by the outer certificate, provided
+  the split-key design in decision 6 holds, so that no user can impersonate
+  the outer layer.
+- *User authenticity is not covered.* The outer layer never authenticates
+  the user, so the device's check that it is talking to its owner would
+  rest on ML-KEM alone.
+
+The implementation is RustCrypto's `ml-kem`, wrapped in `hs-crypto` and
+checked against the standard's example key. It has not had an independent
+audit. That is a known gap to close before anything ships.
 
 ### 2. Audio provisioning uses X25519 plus a pairing secret — Decided, please review
 
 The brief says the QR code carries the device public key and the audio channel
-is encrypted to it. A post-quantum ciphertext to that key is 1120 bytes. At
+is encrypted to it. A post-quantum ciphertext to that key is 1088 bytes. At
 the modem's current rate that is about 28 extra seconds of sound, and the
-1216-byte key would need a dense QR code.
+1184-byte key would need a dense QR code.
 
-So the audio leg is hybrid in a different way:
+So the audio leg gets its post-quantum protection a different way:
 
 - The QR code carries an X25519 key, a 256-bit **pairing secret**, and the
-  fingerprint of the device's X-Wing identity: 97 bytes.
+  fingerprint of the device's ML-KEM identity: 97 bytes.
 - The request is encrypted under `HKDF(X25519 shared secret || pairing secret)`.
 
 An attacker who has not seen the QR code learns nothing even with a quantum
@@ -119,9 +136,10 @@ the QR code still has to break X25519. The cost is that the QR code is now a
 secret, not just a public key. Full details and the threat model are in
 [protocols/provisioning.md](protocols/provisioning.md).
 
-All traffic after provisioning uses X-Wing. If the modem turns out fast enough
-on real hardware, the audio leg can move to X-Wing too without changing
-anything else.
+All traffic after provisioning uses ML-KEM. If the modem turns out fast
+enough on real hardware, the audio leg can move to ML-KEM too without
+changing anything else. Until then, this leg is the one place where secrecy
+against someone who has seen the QR code rests on an elliptic curve.
 
 ### 3. Rust everywhere, size first — Decided
 
@@ -132,7 +150,7 @@ budget in `web/bootstrap/tests/wasm_self_test.mjs`. The module has zero
 imports today; each browser API it needs later is one hand-written import.
 
 The first measurement, with the whole crypto, provisioning and modem core
-linked in: 134 kB raw, 51 kB gzip, 44 kB brotli. The budget is 64 kB gzip.
+linked in: 131 kB raw, 50 kB gzip, 42 kB brotli. The budget is 64 kB gzip.
 
 The release profile for the whole workspace is `opt-level = "z"`, fat LTO,
 one codegen unit, `panic = "abort"`.
@@ -148,7 +166,7 @@ store, in encrypted flash.
 A mutually authenticated, forward-secret handshake using only KEMs:
 
 ```text
-client -> device : client ephemeral X-Wing key, ciphertext to device identity
+client -> device : client ephemeral ML-KEM key, ciphertext to device identity
 device -> client : ciphertext to client ephemeral, ciphertext to client identity
 both             : keys = HKDF(all three shared secrets, transcript hash)
 both             : key confirmation
@@ -264,7 +282,7 @@ Browsers require the pinned WebTransport certificate to be ECDSA P-256 (it is
 the only algorithm every browser must accept for hash-pinned certificates,
 and RSA is forbidden). That signature is the one classical-only primitive in
 the system, and nothing rests on it: the certificate is pinned by hash, and
-the device is authenticated by the X-Wing session inside. Someone who can
+the device is authenticated by the ML-KEM session inside. Someone who can
 forge P-256 signatures can impersonate the TLS layer and then fails the inner
 handshake.
 
@@ -274,8 +292,8 @@ handshake.
   for pinned certificates, the device switches; if they withdraw P-256
   before offering a replacement, the transport stops working, so this is an
   availability risk to watch, not a confidentiality one.
-- The inner session is hybrid by design: it holds if either ML-KEM-768 or
-  X25519 holds.
+- The inner session is ML-KEM alone (decision 1). Together with the outer
+  key exchange, traffic stays confidential if either ML-KEM or X25519 holds.
 - The audio provisioning leg is the exception worth knowing about. It uses
   X25519 plus the pairing secret (decision 2). If elliptic curves fall, that
   leg is protected by the pairing secret alone.
@@ -361,7 +379,7 @@ Estimated device timings for every operation are in
    only. Real speakers, microphones, AGC and noise suppression will need
    tuning, and browsers must be told to disable voice processing on the
    microphone.
-4. **Unaudited post-quantum crates** (decision 1).
+4. **An unaudited post-quantum crate** (decision 1).
 5. **Cloud storage without a backend.** Google Drive and iCloud both need an
    app registration to be used from a static page. That is a central
    dependency, though not a server.

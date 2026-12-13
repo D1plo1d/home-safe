@@ -1,7 +1,7 @@
 //! Device-side secrets, all derived from one root.
 
 use hs_crypto::dh::DhSecret;
-use hs_crypto::identity::IdentitySecret;
+use hs_crypto::identity::{IdentitySecret, SEED_LEN};
 use hs_crypto::kdf::Prk;
 use zeroize::Zeroizing;
 
@@ -16,7 +16,7 @@ const ROOT_LABEL: &[u8] = b"home-safe/device-root/v1";
 /// stored (in encrypted flash). Derivation is one-way, so leaking one derived
 /// secret does not reveal the others.
 pub struct DeviceSecrets {
-    identity_seed: Zeroizing<[u8; 32]>,
+    identity_seed: Zeroizing<[u8; SEED_LEN]>,
     pub(crate) provision_dh: DhSecret,
     pub(crate) code: PairingCode,
 }
@@ -26,7 +26,9 @@ impl DeviceSecrets {
     pub fn from_root(root: &[u8; 32]) -> Self {
         let prk = Prk::extract(ROOT_LABEL, &[root]);
         let derive = |label: &[u8]| Zeroizing::new(*prk.key(label).expose());
-        let identity_seed = derive(b"identity seed");
+        let mut identity_seed = Zeroizing::new([0u8; SEED_LEN]);
+        prk.expand(b"identity seed", &mut identity_seed[..])
+            .expect("64 bytes is a valid HKDF output length");
         let provision_dh = DhSecret::from_bytes(*derive(b"provisioning dh"));
         // Computed once here: fingerprinting the identity runs ML-KEM key
         // generation, which is too slow to repeat for every audio frame.
@@ -44,7 +46,7 @@ impl DeviceSecrets {
         }
     }
 
-    /// The device's long-term hybrid post-quantum identity.
+    /// The device's long-term post-quantum identity.
     ///
     /// Expanding the identity runs ML-KEM key generation; keep the result
     /// around instead of calling this per connection.
@@ -78,7 +80,7 @@ mod tests {
 
         // The derived secrets must all differ from each other and the root.
         let code = a.pairing_code();
-        assert_ne!(*a.identity_seed, code.pairing_secret);
+        assert_ne!(a.identity_seed[..32], code.pairing_secret);
         assert_ne!(code.pairing_secret, [1u8; 32]);
         assert_ne!(code.provision_key.0, code.pairing_secret);
         assert_eq!(code.identity, a.identity().public().fingerprint());
