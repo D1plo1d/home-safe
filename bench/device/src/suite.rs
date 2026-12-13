@@ -1,0 +1,360 @@
+//! The measurements. Platform-independent, so the same code can be run on a
+//! host for a smoke test and on the emulated device for real numbers.
+
+use alloc::vec;
+use alloc::vec::Vec;
+use core::hint::black_box;
+
+use embedded_quic as quic;
+use hs_crypto::dh::DhSecret;
+use hs_crypto::identity::{Fingerprint, IdentitySecret};
+use hs_crypto::kdf::{SymmetricKey, sha256};
+use hs_crypto::{Entropy, aead};
+use hs_modem::{Demodulator, Modulator};
+use hs_provision::{
+    DeviceSecrets, Hostname, MAX_REQUEST_FRAME_LEN, ProvisionRequest, ProvisionStatus, Ssid,
+    WifiSecret, seal_request,
+};
+
+/// What the suite needs from the machine it runs on.
+pub trait Platform {
+    /// Instructions retired so far.
+    fn instructions(&mut self) -> u64;
+    /// Reports one result.
+    fn report(&mut self, name: &str, instructions: u64);
+}
+
+/// The device's audio sample rate.
+const AUDIO_RATE: u32 = 16_000;
+/// Audio arrives from the microphone driver in blocks of this many samples.
+const AUDIO_BLOCK: usize = 320;
+
+/// Deterministic bytes. These keys protect nothing.
+struct Stream(u64);
+
+impl Stream {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+}
+
+impl Entropy for Stream {
+    fn fill(&mut self, dest: &mut [u8]) {
+        for b in dest {
+            *b = self.next() as u8;
+        }
+    }
+}
+
+fn measure<T>(p: &mut impl Platform, name: &str, f: impl FnOnce() -> T) -> T {
+    let start = p.instructions();
+    let out = black_box(f());
+    let spent = p.instructions() - start;
+    p.report(name, spent);
+    out
+}
+
+/// Runs every measurement, reporting each through `p`.
+pub fn run(p: &mut impl Platform) {
+    let mut rng = Stream(0x686f_6d65);
+    primitives(p, &mut rng);
+    let (device, frame) = provisioning(p, &mut rng);
+    modem(p, &mut rng, &device, &frame);
+    quic_layer(p, &mut rng);
+}
+
+fn primitives(p: &mut impl Platform, rng: &mut Stream) {
+    let mut block = [0u8; 1024];
+    rng.fill(&mut block);
+    measure(p, "sha256_1k", || sha256(&[&block]));
+
+    let key = SymmetricKey::from_bytes(rng.array());
+    let tag = measure(p, "chacha20poly1305_seal_1k", || {
+        aead::seal(&key, 1, b"", &mut block)
+    });
+    measure(p, "chacha20poly1305_open_1k", || {
+        aead::open(&key, 1, b"", &mut block, &tag)
+    })
+    .expect("authentic");
+
+    let a = DhSecret::generate(rng);
+    let b = DhSecret::generate(rng);
+    let b_public = b.public();
+    measure(p, "x25519_public", || a.public());
+    measure(p, "x25519_shared", || a.diffie_hellman(&b_public)).expect("contributory");
+
+    let seed = rng.array();
+    let identity = measure(p, "xwing_keygen", || IdentitySecret::from_seed(seed));
+    let public = identity.public();
+    measure(p, "xwing_fingerprint", || public.fingerprint());
+    let (ciphertext, sent) = measure(p, "xwing_encapsulate", || public.encapsulate(rng));
+    let received = measure(p, "xwing_decapsulate", || identity.decapsulate(&ciphertext))
+        .expect("valid ciphertext");
+    assert!(sent.expose() == received.expose());
+}
+
+fn provisioning(p: &mut impl Platform, rng: &mut Stream) -> (DeviceSecrets, Vec<u8>) {
+    let root = rng.array();
+    let device = measure(p, "device_boot_derive_secrets", || {
+        DeviceSecrets::from_root(&root)
+    });
+
+    let request = ProvisionRequest {
+        unix_time: 1_797_000_000,
+        owner: Fingerprint(rng.array()),
+        ssid: Ssid::new(b"Attic Network").expect("valid"),
+        wifi_secret: WifiSecret::new(b"correct horse battery staple").expect("valid"),
+        hostname: Hostname::new("greenhouse-1").expect("valid"),
+    };
+    let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
+    let (len, mut opener) =
+        seal_request(device.pairing_code(), &request, rng, &mut frame).expect("sealed");
+    let frame = frame[..len].to_vec();
+
+    let (opened, mut sealer) =
+        measure(p, "provision_open_request", || device.open_request(&frame)).expect("opens");
+    assert!(opened == request);
+
+    let status = ProvisionStatus::Joined {
+        ipv4: [192, 0, 2, 1],
+        port: 4433,
+    };
+    let reply = measure(p, "provision_seal_reply", || sealer.seal(&status, rng)).expect("sealed");
+    assert!(opener.open(&reply) == Ok(status));
+    (device, frame)
+}
+
+/// Uniform noise at roughly the level of a quiet room on a 16-bit microphone.
+fn room_noise(rng: &mut Stream, samples: usize) -> Vec<i16> {
+    (0..samples)
+        .map(|_| ((rng.next() >> 48) as i16) / 128)
+        .collect()
+}
+
+/// Feeds audio the way a microphone driver delivers it: 16-bit blocks.
+fn feed(demod: &mut Demodulator, audio: &[i16]) -> Option<Vec<u8>> {
+    let mut received = None;
+    for block in audio.chunks(AUDIO_BLOCK) {
+        demod.push_i16(block);
+        while let Some(result) = demod.poll() {
+            received = result.ok();
+        }
+    }
+    received
+}
+
+fn modem(p: &mut impl Platform, rng: &mut Stream, device: &DeviceSecrets, frame: &[u8]) {
+    // Listening to a room with nothing in it: what the device does for as
+    // long as it sits in provisioning mode.
+    let noise = room_noise(rng, AUDIO_RATE as usize / 2);
+    let mut demod = Demodulator::new(AUDIO_RATE).expect("supported rate");
+    // Warm up so buffers are allocated and the search is in steady state.
+    feed(&mut demod, &noise);
+    measure(p, "modem_listen_idle_500ms", || feed(&mut demod, &noise));
+
+    // Receiving the provisioning request.
+    let mut audio = room_noise(rng, AUDIO_RATE as usize / 10);
+    let frame_start = audio.len();
+    let mut tx = Modulator::new(AUDIO_RATE, frame)
+        .expect("fits")
+        .with_amplitude(0.5);
+    while let Some(sample) = tx.next_i16() {
+        audio.push(sample);
+    }
+    let frame_samples = audio.len() - frame_start;
+    audio.extend(room_noise(rng, AUDIO_RATE as usize / 10));
+    p.report(
+        "info_request_audio_ms",
+        frame_samples as u64 * 1000 / AUDIO_RATE as u64,
+    );
+
+    let mut demod = Demodulator::new(AUDIO_RATE).expect("supported rate");
+    let heard =
+        measure(p, "modem_receive_request", || feed(&mut demod, &audio)).expect("frame received");
+    assert!(heard == frame);
+    assert!(device.open_request(&heard).is_ok());
+
+    // Sending the reply, as 16-bit samples for the amplifier.
+    let reply = [0x5au8; hs_provision::REPLY_FRAME_LEN];
+    let samples = measure(p, "modem_transmit_reply", || {
+        let mut tx = Modulator::new(AUDIO_RATE, &reply).expect("fits");
+        let mut sink = 0i32;
+        let mut count = 0u64;
+        while let Some(sample) = tx.next_i16() {
+            sink = sink.wrapping_add(i32::from(sample));
+            count += 1;
+        }
+        black_box(sink);
+        count
+    });
+    p.report("info_reply_audio_ms", samples * 1000 / AUDIO_RATE as u64);
+}
+
+/// Stream slots, per-stream buffer, sent-packet slots and datagram queue
+/// sized for one WebTransport session.
+type Conn<'a> = quic::Connection<'a, 12, 2048, 48, 2400>;
+
+/// Moves datagrams between the two ends until neither has anything to send,
+/// then fires whichever timer is due next (delayed acknowledgements, pacing,
+/// loss probes). Returns the instructions spent inside the server, and
+/// whether anything happened at all.
+fn pump(
+    p: &mut impl Platform,
+    client: &mut Conn<'_>,
+    server: &mut Conn<'_>,
+    now: &mut u64,
+) -> (u64, bool) {
+    let mut server_cost = 0;
+    let mut any = false;
+    let mut buf = [0u8; 1500];
+    loop {
+        let mut progressed = false;
+        *now += 200;
+        let t = quic::Instant::from_micros(*now);
+        while let Some(n) = client.poll_transmit(t, &mut buf) {
+            progressed = true;
+            let start = p.instructions();
+            server.handle_datagram(t, &mut buf[..n]);
+            server_cost += p.instructions() - start;
+        }
+        loop {
+            let start = p.instructions();
+            let sent = server.poll_transmit(t, &mut buf);
+            server_cost += p.instructions() - start;
+            let Some(n) = sent else { break };
+            progressed = true;
+            client.handle_datagram(t, &mut buf[..n]);
+        }
+        any |= progressed;
+        if progressed {
+            continue;
+        }
+
+        // Quiet: jump to the earliest timer, if one is set.
+        let deadlines = [client.poll_timeout(), server.poll_timeout()];
+        let Some(next) = deadlines.iter().flatten().map(|d| d.as_micros()).min() else {
+            return (server_cost, any);
+        };
+        if next > *now + 2_000_000 {
+            // Only idle timeouts remain.
+            return (server_cost, any);
+        }
+        *now = (*now).max(next);
+        let t = quic::Instant::from_micros(*now);
+        if client.poll_timeout().is_some_and(|d| d <= t) {
+            client.handle_timeout(t);
+        }
+        if server.poll_timeout().is_some_and(|d| d <= t) {
+            let start = p.instructions();
+            server.handle_timeout(t);
+            server_cost += p.instructions() - start;
+        }
+        any = true;
+    }
+}
+
+fn quic_layer(p: &mut impl Platform, rng: &mut Stream) {
+    static ALPN: [&[u8]; 1] = [b"h3"];
+    let identity = loop {
+        if let Some(id) = quic::Identity::from_p256_secret(&rng.array()) {
+            break id;
+        }
+    };
+    let pinned = [identity.spki_sha256()];
+    let mut server_cfg = quic::Config::new(&ALPN);
+    server_cfg.identity = Some(&identity);
+    let mut client_cfg = quic::Config::new(&ALPN);
+    client_cfg.peer_auth = quic::PeerAuth::Pinned(&pinned);
+
+    let mut client = alloc::boxed::Box::new(Conn::new());
+    let mut server = alloc::boxed::Box::new(Conn::new());
+    let mut now = 1_000u64;
+    let mut fill = |b: &mut [u8]| rng.fill(b);
+
+    client
+        .connect(&client_cfg, quic::Instant::from_micros(now), &mut fill)
+        .expect("client starts");
+    let mut buf = [0u8; 1500];
+    let n = client
+        .poll_transmit(quic::Instant::from_micros(now), &mut buf)
+        .expect("client Initial");
+
+    // The whole handshake as the device experiences it: everything the
+    // server computes from the first packet until both sides are connected.
+    let start = p.instructions();
+    server
+        .accept(
+            &server_cfg,
+            quic::Instant::from_micros(now),
+            &mut buf[..n],
+            None,
+            &mut fill,
+        )
+        .expect("server accepts");
+    let mut handshake = p.instructions() - start;
+    handshake += pump(p, &mut client, &mut server, &mut now).0;
+
+    let mut connected = false;
+    while let Some(event) = client.poll_event() {
+        connected |= matches!(event, quic::Event::Connected);
+    }
+    assert!(connected, "handshake did not complete");
+    while server.poll_event().is_some() {}
+    p.report("quic_handshake_server", handshake);
+
+    // Bulk transfer in each direction: what QUIC's own encryption and
+    // bookkeeping cost per kilobyte, on top of our inner encryption.
+    const TOTAL: usize = 32 * 1024;
+    let payload = vec![0xa5u8; 1024];
+    let id = client.open_bidi().expect("stream");
+    let (mut sent, mut received, mut echoed) = (0usize, 0usize, 0usize);
+    let mut upload_cost = 0u64;
+    let mut scratch = [0u8; 2048];
+    while received < TOTAL {
+        if sent < TOTAL {
+            let chunk = payload.len().min(TOTAL - sent);
+            sent += client
+                .stream_write(id, &payload[..chunk], false)
+                .unwrap_or(0);
+        }
+        upload_cost += pump(p, &mut client, &mut server, &mut now).0;
+        let start = p.instructions();
+        while server.poll_event().is_some() {}
+        while let Ok((n, _)) = server.stream_read(id, &mut scratch) {
+            if n == 0 {
+                break;
+            }
+            received += n;
+        }
+        upload_cost += p.instructions() - start;
+        while client.poll_event().is_some() {}
+    }
+    p.report("quic_server_receive_32k", upload_cost);
+
+    let mut download_cost = 0u64;
+    let mut written = 0usize;
+    while echoed < TOTAL {
+        let start = p.instructions();
+        if written < TOTAL {
+            let chunk = payload.len().min(TOTAL - written);
+            written += server
+                .stream_write(id, &payload[..chunk], false)
+                .unwrap_or(0);
+        }
+        download_cost += p.instructions() - start;
+        download_cost += pump(p, &mut client, &mut server, &mut now).0;
+        while client.poll_event().is_some() {}
+        while let Ok((n, _)) = client.stream_read(id, &mut scratch) {
+            if n == 0 {
+                break;
+            }
+            echoed += n;
+        }
+        while server.poll_event().is_some() {}
+    }
+    p.report("quic_server_send_32k", download_cost);
+}

@@ -1,0 +1,41 @@
+[package]
+name = "hs-device-bench"
+description = "Counts the instructions each Home Secure operation costs on a 32-bit RISC-V core, under QEMU."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+# Standalone: not a member of the repository workspace.
+[workspace]
+
+[dependencies]
+hs-crypto = { path = "../../crates/hs-crypto" }
+hs-provision = { path = "../../crates/hs-provision" }
+hs-modem = { path = "../../crates/hs-modem" }
+# The TLS/QUIC layer planned for WebTransport, with the algorithms a browser
+# negotiates: X25519MLKEM768 key exchange and an ECDSA P-256 signature.
+embedded-quic = { version = "0.5.0", default-features = false, features = [
+    "x25519mlkem768",
+    "ecdsa-p256",
+    "chacha20-poly1305",
+] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+riscv-rt = { version = "0.18", features = ["single-hart"] }
+riscv = { version = "0.16", features = ["critical-section-single-hart"] }
+embedded-alloc = "0.7"
+
+# Speed-optimised, as a firmware build would compile its hot paths.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# The repository's size-first profile, to see what small code costs in time.
+[profile.size]
+inherits = "release"
+opt-level = "z"

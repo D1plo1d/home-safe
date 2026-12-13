@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  test:
+    name: Test and lint
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo test --workspace --locked
+      - run: cargo doc --workspace --no-deps --locked
+
+  embedded:
+    name: Bare-metal build (no_std)
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target riscv32imac-unknown-none-elf --target riscv32imc-unknown-none-elf
+          rustup default stable
+      # RV32IMAC is the ESP32-C6 and ESP32-C5; RV32IMC is the ESP32-C3, which
+      # has no atomic instructions.
+      - name: Build shared crates for RISC-V
+        run: |
+          for target in riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf; do
+            cargo build --release --locked --target "$target" \
+              -p hs-crypto -p hs-provision -p hs-modem
+          done
+
+  wasm:
+    name: Browser build, self-test and size budget
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+      - name: Build bootstrap for wasm32
+        run: cargo build --release --locked --target wasm32-unknown-unknown -p hs-bootstrap
+      - name: Self-test and size budget
+        run: >
+          node web/bootstrap/tests/wasm_self_test.mjs
+          target/wasm32-unknown-unknown/release/hs_bootstrap.wasm
+          | tee -a "$GITHUB_STEP_SUMMARY"
+
+  device-timing:
+    name: Device timing estimate (QEMU instruction counts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target riscv32imac-unknown-none-elf
+          rustup default stable
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -qq
+          # Newer Ubuntu releases ship the RISC-V emulators in their own package.
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-riscv \
+            || sudo apt-get install -y -qq --no-install-recommends qemu-system-misc
+          qemu-system-riscv32 --version
+      - name: Count instructions per operation
+        working-directory: bench/device
+        run: |
+          ./run.sh riscv32imac-unknown-none-elf release | tee speed.csv
+          ./run.sh riscv32imac-unknown-none-elf size | tee size.csv
+      - name: Estimate ESP32 timings
+        working-directory: bench/device
+        run: node report.mjs speed.csv size.csv | tee -a "$GITHUB_STEP_SUMMARY"

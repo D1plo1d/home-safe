@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "web/*"]
+# A bare-metal binary with its own target, profile and lockfile.
+exclude = ["bench/device"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+repository = "https://github.com/D1plo1d/home-safe"
+publish = false
+
+[workspace.dependencies]
+hs-crypto = { path = "crates/hs-crypto" }
+hs-provision = { path = "crates/hs-provision" }
+hs-modem = { path = "crates/hs-modem" }
+hs-sim = { path = "crates/hs-sim" }
+
+# Cryptography: pure Rust, no_std, no C toolchain needed for esp32 or wasm32.
+x-wing = { version = "0.1.1", default-features = false, features = ["zeroize", "hazmat"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+chacha20poly1305 = { version = "0.11", default-features = false }
+hkdf = { version = "0.13", default-features = false }
+sha2 = { version = "0.11", default-features = false }
+zeroize = { version = "1.8", default-features = false, features = ["derive"] }
+subtle = { version = "2.6", default-features = false }
+
+# Signal processing / coding.
+libm = "0.2"
+reed-solomon = "0.2.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Size-first release profile: the same crates ship in the browser bootstrap
+# (wasm32) and on flash-constrained devices.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Crypto and DSP are too slow to test unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev]
+opt-level = 1

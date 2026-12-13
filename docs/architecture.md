@@ -1,0 +1,392 @@
+# Home Secure architecture
+
+Status: working draft, December 2026. Sections marked **Decided** describe
+code that exists. Sections marked **Proposed** are the plan and are meant to
+be argued with.
+
+## What this is
+
+An opinionated framework for IoT devices that are secured locally and owned
+by the person who holds them.
+
+- Devices are ESP32-class microcontrollers running memory-safe Rust.
+- Everything between a user's browser and a device is end-to-end encrypted
+  with hybrid post-quantum cryptography.
+- There is no cloud service. The only central artifact is a static web page.
+- Device applications are WebAssembly modules that can be replaced without
+  downtime, from more than one update channel.
+- Devices form clusters that replicate data and survive members dropping off.
+
+## Trust boundary
+
+**Trusted:** the IoT device, the user's browser, and the code of the static
+single-page app.
+
+**Not trusted:** the Wi-Fi network and everything on it, the router, mDNS
+answers, Tailscale relays, the TLS layer underneath WebTransport, the cloud
+drive that stores connection info, the air in the room during audio
+provisioning, and the web server's *logs* (the pairing code travels in the URL
+fragment, which browsers do not send).
+
+Consequences that shape the design:
+
+1. Security never rests on the transport. TLS certificates exist to satisfy
+   the browser; the end-to-end session runs inside and is what authenticates
+   the device.
+2. Anything stored outside the browser or the device is encrypted before it
+   leaves.
+3. The static app is the one piece that could betray every user at once, so
+   it is kept small enough to audit, built reproducibly, and its job is to
+   hand over to an app served by the user's own device as early as possible.
+
+## System overview
+
+```text
+                 static host (untrusted transport, trusted code)
+                        |
+                        | bootstrap app: Rust -> wasm, cached after first load
+                        v
+ +--------------------------------------+        +---------------------------+
+ | Browser                              |        | Device (ESP32)            |
+ |                                      |  QR    |                           |
+ |  camera  <---------------------------+--------+  pairing code             |
+ |  speaker ====== sealed request =====>|  sound |  microphone               |
+ |  mic     <===== sealed status =======|        |  speaker                  |
+ |                                      |        |                           |
+ |  WebTransport (self-signed, pinned   | mDNS / |  WebTransport endpoint    |
+ |  by certificate hash)   <----------->| LAN /  |                           |
+ |    +- E2E session (X-Wing) <-------->| tail-  |  E2E session              |
+ |         +- device-served app         | scale  |    +- app host (wasm,     |
+ |                                      |        |       hot-swappable)      |
+ |  vault: WebAuthn PRF -> key          |        |  replicated store (CRDT)  |
+ +------------------+-------------------+        +-------------+-------------+
+                    |                                          |
+        encrypted connection info                     other devices in the
+        in the user's own cloud drive                 cluster (same E2E layer)
+```
+
+## Repository layout
+
+| Path | What | State |
+|---|---|---|
+| `crates/hs-crypto` | Identity (X-Wing), X25519, HKDF, ChaCha20-Poly1305, entropy trait | Built |
+| `crates/hs-provision` | Pairing code, sealed Wi-Fi request and status reply | Built |
+| `crates/hs-modem` | Data-over-sound modem | Built, simulated only |
+| `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
+| `web/bootstrap` | Browser bootstrap, Rust to wasm | Core only: self-test and size budget |
+| `crates/hs-session` | End-to-end session handshake and record layer | Next |
+| `crates/hs-store`, `hs-cluster` | CRDT store, replication, leader election | Planned |
+| `firmware/` | ESP32 firmware and wasm app host | Planned, after hardware spikes |
+
+The first three crates are `no_std`, contain no `unsafe`, and are compiled
+unchanged for the device, the browser and host tests. Both ends of every
+protocol are the same code.
+
+## Decisions
+
+### 1. Identities are KEM keys, named by fingerprint — Decided
+
+Every device and user has one long-term identity: an
+[X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) key
+pair (ML-KEM-768 + X25519). A party proves its identity by decapsulating, as
+in KEMTLS, instead of signing. This avoids post-quantum signatures, which are
+several kilobytes and expensive on a microcontroller.
+
+An X-Wing public key is 1216 bytes, so it is referred to by a 32-byte SHA-256
+fingerprint and fetched in full over the network, then checked.
+
+The implementation is RustCrypto's `x-wing`, wrapped in `hs-crypto` and
+checked against the draft's official test vector. Neither `x-wing` nor
+`ml-kem` has had an independent audit. That is a known gap to close before
+anything ships.
+
+### 2. Audio provisioning uses X25519 plus a pairing secret — Decided, please review
+
+The brief says the QR code carries the device public key and the audio channel
+is encrypted to it. A post-quantum ciphertext to that key is 1120 bytes. At
+the modem's current rate that is about 28 extra seconds of sound, and the
+1216-byte key would need a dense QR code.
+
+So the audio leg is hybrid in a different way:
+
+- The QR code carries an X25519 key, a 256-bit **pairing secret**, and the
+  fingerprint of the device's X-Wing identity: 97 bytes.
+- The request is encrypted under `HKDF(X25519 shared secret || pairing secret)`.
+
+An attacker who has not seen the QR code learns nothing even with a quantum
+computer, because the pairing secret is symmetric. An attacker who *has* seen
+the QR code still has to break X25519. The cost is that the QR code is now a
+secret, not just a public key. Full details and the threat model are in
+[protocols/provisioning.md](protocols/provisioning.md).
+
+All traffic after provisioning uses X-Wing. If the modem turns out fast enough
+on real hardware, the audio leg can move to X-Wing too without changing
+anything else.
+
+### 3. Rust everywhere, size first — Decided
+
+The bootstrap app is Rust compiled to WebAssembly, with no framework, no
+`std` and no generated bindings. CI builds it, runs a full provisioning
+exchange inside the module under Node, and fails if the gzip size exceeds the
+budget in `web/bootstrap/tests/wasm_self_test.mjs`. The module has zero
+imports today; each browser API it needs later is one hand-written import.
+
+The first measurement, with the whole crypto, provisioning and modem core
+linked in: 134 kB raw, 51 kB gzip, 44 kB brotli. The budget is 64 kB gzip.
+
+The release profile for the whole workspace is `opt-level = "z"`, fat LTO,
+one codegen unit, `panic = "abort"`.
+
+### 4. One root secret per device — Decided
+
+A device generates 32 random bytes on first boot and derives everything else
+(identity seed, provisioning key, pairing secret) with HKDF. One thing to
+store, in encrypted flash.
+
+### 5. End-to-end session — Proposed
+
+A mutually authenticated, forward-secret handshake using only KEMs:
+
+```text
+client -> device : client ephemeral X-Wing key, ciphertext to device identity
+device -> client : ciphertext to client ephemeral, ciphertext to client identity
+both             : keys = HKDF(all three shared secrets, transcript hash)
+both             : key confirmation
+```
+
+The device identity is authenticated against the fingerprint from the QR
+code. The client identity is authenticated against the owner fingerprint
+enrolled during provisioning. The handshake is transport-agnostic so the same
+code secures browser-to-device and device-to-device links.
+
+### 6. Certificates any paired browser can compute, that only the device can use — Proposed
+
+WebTransport lets a page connect to a server whose certificate no authority
+vouches for, if the page supplies the certificate's hash, but only for
+[short-lived ECDSA certificates](https://www.w3.org/TR/webtransport/#custom-certificate-requirements)
+(valid for at most two weeks, no RSA). A device that rotates certificates that
+often has to get every new hash to every browser somehow.
+
+Proposal: make the certificate for each period something a paired browser
+can rebuild byte for byte, offline, however long it has been away, without
+being able to use it.
+
+- **The key inside the certificate** stays private to the device. The device
+  holds a master P-256 key `k` with public key `K = k·G`. For period `i` both
+  sides compute a public tweak `t = H(K, i)`. The device uses `k + t`; the
+  browser computes the matching public key `K + t·G`. This is the additive
+  derivation used by Bitcoin wallets and Tor onion services.
+- **The key that signs the certificate** is derived from the pairing secret
+  and signs deterministically (RFC 6979), so every paired browser produces
+  the identical signature and therefore the identical certificate.
+
+The browser passes the hashes for the previous, current and next period. No
+user can impersonate the device's outer layer to another user, because the
+TLS handshake needs the private key inside the certificate. `K` (33 bytes)
+has to reach the browser in the pairing code or the audio reply.
+
+This depends on browsers accepting a pinned certificate that is not
+self-signed. Pinning replaces chain validation, so they should, but it has to
+be tested. If they do not, the fallback is a self-signed certificate derived
+wholly from the pairing secret, which works but lets any paired user
+impersonate the outer layer (never the inner one).
+
+The device needs the correct time, which is why the provisioning request
+carries a timestamp. TLS is not a trust layer here (consequence 1 of the
+trust boundary); this only keeps the outer layer from being weaker than it
+has to be.
+
+### 7. Data model — Proposed
+
+Conflict-free replicated data types by default, so writes never wait for a
+quorum. Leader election (Raft-style, with membership defined by the cluster)
+only for state that cannot be expressed as a CRDT. Read replicas are a
+per-collection policy. Cross-device queries fan out over the same E2E
+sessions and merge.
+
+### 8. Vault and connection info — Proposed
+
+User data at rest is encrypted with a key derived from the WebAuthn PRF
+extension. The minimum needed to reconnect to a device (name, pairing code,
+last known address) is about 150 bytes per device, stored encrypted in the
+user's own Google Drive or iCloud.
+
+### 9. WebTransport is the browser transport — Decided
+
+Browser-to-device traffic runs over WebTransport and nothing else. WebRTC
+data channels were considered as a fallback and rejected: the standard is
+old, message sizes are tightly limited, and streams suffer head-of-line
+blocking. The work is to make WebTransport fit on the device, not to route
+around it.
+
+**Candidate stack.** [`embedded-quic`](https://github.com/microtun/embedded-quic)
+(0.5.0) is a `no_std`, sans-io QUIC client and server with no allocator and
+no `unsafe`. It supports the hybrid post-quantum key exchange browsers offer
+by default (X25519MLKEM768), ECDSA P-256 signatures, streams and datagrams,
+and is interop-tested against Quinn. All of a connection's memory is fixed at
+compile time by four parameters. Measured on a 64-bit host with
+`size_of::<Connection<S, B, P, D>>()`:
+
+| Stream slots `S` | Buffer per stream `B` | Datagram queue `D` | Connection size |
+|---|---|---|---|
+| 8 | 1024 | 2400 | 48.5 kB |
+| 12 | 1024 | 2400 | 58.9 kB |
+| 12 | 2048 | 2400 | 82.9 kB |
+| 12 | 4096 | 2400 | 130.9 kB |
+| 16 | 2048 | 2400 | 101.2 kB |
+
+A WebTransport session uses 5 to 7 slots before the application opens any
+stream (HTTP/3 control and QPACK streams in both directions, plus the CONNECT
+stream), so 12 slots with 2 kB buffers, about 83 kB, is a realistic starting
+point: about a sixth of an ESP32-C6's 512 kB. These are
+sizes of the QUIC connection only; the HTTP/3 layer, TLS handshake stack use
+and the network stack come on top and are not measured yet.
+
+**What is missing.**
+
+1. *X.509 on the wire.* `embedded-quic` authenticates with raw public keys
+   (RFC 7250) and refuses clients that do not offer them. Browsers only
+   accept X.509. The server has to send a certificate as opaque bytes and
+   sign with its key; it never has to parse one. This needs a patch upstream
+   or a fork.
+2. *HTTP/3 and WebTransport.* A small sans-io layer of our own: SETTINGS,
+   QPACK without the dynamic table, one extended CONNECT, then stream and
+   datagram framing.
+3. *Proof against a real browser,* then on hardware.
+
+`embedded-quic` is new and unaudited. If it does not hold up, the fallback is
+Quinn's `quinn-proto` on ESP-IDF with `std` and a heap, which is mature but
+has no fixed memory bound.
+
+### 10. Classical signatures only where a browser forces them — Decided
+
+Browsers require the pinned WebTransport certificate to be ECDSA P-256 (it is
+the only algorithm every browser must accept for hash-pinned certificates,
+and RSA is forbidden). That signature is the one classical-only primitive in
+the system, and nothing rests on it: the certificate is pinned by hash, and
+the device is authenticated by the X-Wing session inside. Someone who can
+forge P-256 signatures can impersonate the TLS layer and then fails the inner
+handshake.
+
+- TLS key exchange with browsers uses X25519MLKEM768, so the outer layer's
+  confidentiality is post-quantum too.
+- The certificate algorithm must stay swappable. If browsers accept ML-DSA
+  for pinned certificates, the device switches; if they withdraw P-256
+  before offering a replacement, the transport stops working, so this is an
+  availability risk to watch, not a confidentiality one.
+- The inner session is hybrid by design: it holds if either ML-KEM-768 or
+  X25519 holds.
+- The audio provisioning leg is the exception worth knowing about. It uses
+  X25519 plus the pairing secret (decision 2). If elliptic curves fall, that
+  leg is protected by the pairing secret alone.
+
+### 11. RISC-V ESP32s first — Decided
+
+The first hardware targets are Espressif's RISC-V chips, not the Xtensa
+ESP32-S3 the early drafts assumed.
+
+| Chip | Core | Clock | RAM | External PSRAM | Wi-Fi |
+|---|---|---|---|---|---|
+| ESP32-C3 | RV32IMC | 160 MHz | 400 kB | no | 2.4 GHz |
+| ESP32-C6 | RV32IMAC | 160 MHz | 512 kB | no | 2.4 GHz, Wi-Fi 6 |
+| ESP32-C5 | RV32IMAC | 240 MHz | 384 kB | yes, up to 16 MB | 2.4 and 5 GHz, Wi-Fi 6 |
+
+Sources: [Espressif product pages](https://www.espressif.com/en/products/socs/esp32-c5),
+[chip comparison](https://randomnerdtutorials.com/?p=228322),
+[Zephyr's ESP32-C5 notes](https://docs.zephyrproject.org/latest/boards/espressif/common/soc-esp32c5-features.html).
+
+What follows from this:
+
+- **Standard Rust.** These are upstream Rust targets, so no vendor compiler
+  fork is needed, and the bare-metal `no_std` path matches the QUIC stack
+  chosen in decision 9. CI builds the shared crates for both instruction
+  sets.
+- **No FPU, one core.** The audio modem was rewritten in integer arithmetic
+  for this reason. Everything shares a single core.
+- **Exact instruction counts.** The timing benchmark runs the chips' real
+  instruction set under QEMU; see [device-timings.md](device-timings.md).
+- **RAM is the constraint.** One WebTransport connection is about 83 kB of
+  QUIC state, 16% of a C6's memory, before the Wi-Fi stack, the wasm
+  runtime and the applications. The C6 has no way to add memory; the C5
+  does.
+
+## Platform constraints checked in December 2026
+
+These are facts about browsers that the design depends on. They move; recheck
+before relying on them.
+
+- **WebTransport** is in all major engines; MDN lists the constructor as
+  newly Baseline since March 2026. On Apple platforms it needs iOS/macOS 26.4
+  or later. Source:
+  [MDN](https://developer.mozilla.org/en-US/docs/Web/API/WebTransport/WebTransport),
+  [compat notes](https://echo.semantic-ui.com/compat).
+- **`serverCertificateHashes`** (what makes self-signed device certificates
+  usable) works in Chromium since version 100, and in Firefox after a series
+  of fixes. Source:
+  [caniuse](https://caniuse.com/mdn-api_webtransport_webtransport_options_servercertificatehashes_parameter),
+  [Bugzilla 1934402](https://bugzilla.mozilla.org/show_bug.cgi?id=1934402).
+  **Safari support for this option is not confirmed** and has to be tested on
+  a real iPhone before the transport design is final.
+- **Chrome Local Network Access.** Since Chrome 142, pages need a user
+  permission to reach local addresses, and Chrome is extending that to
+  WebTransport. Expect a one-time prompt. Source:
+  [Chrome blog](https://developer.chrome.com/blog/local-network-access),
+  [guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access).
+- **Post-quantum TLS in browsers.** Chrome, Firefox, Safari and Edge offer
+  X25519MLKEM768 key exchange by default. No browser negotiates ML-DSA server
+  certificates by default yet. After the NSA's 2 December 2026 advisory to
+  accelerate the post-quantum transition, Chrome and Edge announced they will
+  stop trusting certificate *authorities* with P-256 keys on 15 March 2027;
+  leaf keys and certificates that chain to no root, like ours, are not
+  covered, but Google has said it may restrict more. Source:
+  [Chrome Root Program notice](https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o),
+  [browser comparison](https://www.postquantumsecurity.org/publications/browsers_pqc.html).
+- **WebAuthn PRF** works with Google Password Manager on Android and with
+  Apple Passwords; third-party password managers and some hardware-key paths
+  are uneven. A fallback is needed. Source:
+  [Corbado support matrix](https://www.corbado.com/blog/passkeys-prf-webauthn).
+
+Estimated device timings for every operation are in
+[device-timings.md](device-timings.md).
+
+## Risks, in the order they could sink the design
+
+1. **WebTransport on an ESP32.** WebTransport means HTTP/3 over QUIC with
+   TLS 1.3, on a microcontroller. Memory no longer looks like the obstacle
+   (decision 9), but no one has shown a browser completing a WebTransport
+   session against an ESP32, and the candidate QUIC stack needs X.509
+   support added first.
+2. **Safari and certificate hashes** (above).
+3. **The modem on real hardware.** It is validated against a simulated room
+   only. Real speakers, microphones, AGC and noise suppression will need
+   tuning, and browsers must be told to disable voice processing on the
+   microphone.
+4. **Unaudited post-quantum crates** (decision 1).
+5. **Cloud storage without a backend.** Google Drive and iCloud both need an
+   app registration to be used from a static page. That is a central
+   dependency, though not a server.
+
+## Roadmap
+
+| Milestone | Scope |
+|---|---|
+| **M0** (this change) | Crypto core, pairing code, sealed provisioning, audio modem, simulation, wasm self-test |
+| **M1** | `hs-session` handshake and record layer; deterministic certificates |
+| **M2** | WebTransport: X.509 in the QUIC stack, our HTTP/3 and WebTransport layer, a real browser session on the host, then on an ESP32. Also: modem on real audio, wasm runtime with hot swap |
+| **M3** | Bootstrap app: QR scan, audio, passkey vault, connect, fetch and cache the device app |
+| **M4** | Firmware: provisioning mode, Wi-Fi, mDNS, enrolment, update channels, app host |
+| **M5** | Clusters: round-robin connect, replication, CRDT store, queries, leader election |
+| **M6** | Connection info in the user's cloud drive |
+
+## Open questions
+
+1. **Hardware.** RISC-V first (decision 11), but which chip leads: the C6
+   (more RAM on chip, no expansion) or the C5 (faster, PSRAM, dual band)?
+   Does the device have both a microphone and a speaker, and how is the QR
+   code presented?
+2. **Pairing secret in the QR code** (decision 2): acceptable?
+3. **iPhone support**: required at launch?
+4. **Resale.** The pairing secret is static. Should factory reset rotate it,
+   which needs a display or a reprinted code?
+5. **More than one user.** Who may enrol a second user, and how?
+6. **Cloud drive registration** (risk 5): acceptable?
