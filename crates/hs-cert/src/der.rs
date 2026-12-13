@@ -55,16 +55,25 @@ impl<const N: usize> Writer<N> {
         (self.buf, self.len)
     }
 
+    #[inline(never)]
     fn raw(&mut self, bytes: &[u8]) {
         self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
         self.len += bytes.len();
     }
 
     /// Writes a value whose contents are produced by `body`.
+    #[inline(always)]
     fn nested(&mut self, tag: u8, body: impl FnOnce(&mut Self)) {
         self.raw(&[tag, 0]);
         let start = self.len;
         body(self);
+        self.close(start);
+    }
+
+    /// Fixes up the length of the value whose contents began at `start`.
+    /// Kept out of line so there is one copy, not one per value.
+    #[inline(never)]
+    fn close(&mut self, start: usize) {
         let n = self.len - start;
         // The length was written as one byte. Longer forms need the
         // contents moved along.
@@ -82,6 +91,7 @@ impl<const N: usize> Writer<N> {
         }
     }
 
+    #[inline(never)]
     fn value(&mut self, tag: u8, contents: &[u8]) {
         self.nested(tag, |w| w.raw(contents));
     }
