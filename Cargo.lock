@@ -189,9 +189,9 @@ version = "0.0.0"
 dependencies = [
  "chacha20poly1305",
  "hkdf",
+ "ml-kem",
  "sha2",
  "subtle",
- "x-wing",
  "x25519-dalek",
  "zeroize",
 ]
@@ -458,20 +458,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link",
-]
-
-[[package]]
-name = "x-wing"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01576e56599d01d75c5efcd5b30fa5de29e776f5a225e43fbf8c92c7302d4c8b"
-dependencies = [
- "kem",
- "ml-kem",
- "sha3",
- "shake",
- "x25519-dalek",
- "zeroize",
 ]
 
 [[package]]

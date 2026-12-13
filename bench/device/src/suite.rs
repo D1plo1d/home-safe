@@ -88,12 +88,13 @@ fn primitives(p: &mut impl Platform, rng: &mut Stream) {
     measure(p, "x25519_shared", || a.diffie_hellman(&b_public)).expect("contributory");
 
     let seed = rng.array();
-    let identity = measure(p, "xwing_keygen", || IdentitySecret::from_seed(seed));
+    let identity = measure(p, "mlkem768_keygen", || IdentitySecret::from_seed(seed));
     let public = identity.public();
-    measure(p, "xwing_fingerprint", || public.fingerprint());
-    let (ciphertext, sent) = measure(p, "xwing_encapsulate", || public.encapsulate(rng));
-    let received = measure(p, "xwing_decapsulate", || identity.decapsulate(&ciphertext))
-        .expect("valid ciphertext");
+    measure(p, "identity_fingerprint", || public.fingerprint());
+    let (ciphertext, sent) = measure(p, "mlkem768_encapsulate", || public.encapsulate(rng));
+    let received = measure(p, "mlkem768_decapsulate", || {
+        identity.decapsulate(&ciphertext)
+    });
     assert!(sent.expose() == received.expose());
 }
 

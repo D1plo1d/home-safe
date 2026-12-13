@@ -35,7 +35,7 @@ pub struct PairingCode {
     /// 256-bit secret mixed into every provisioning key. This is what keeps
     /// the audio exchange confidential against a quantum adversary.
     pub pairing_secret: [u8; 32],
-    /// Commitment to the device's long-term hybrid post-quantum identity.
+    /// Commitment to the device's long-term post-quantum identity.
     #[zeroize(skip)]
     pub identity: Fingerprint,
 }
