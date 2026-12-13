@@ -97,9 +97,10 @@ SHA-256 fingerprint and fetched in full over the network, then checked.
 **ML-KEM alone, not a hybrid.** The first version used X-Wing (ML-KEM-768
 plus X25519). It was dropped for the inner session because that session
 always runs inside a transport whose key exchange is already a hybrid
-(X25519MLKEM768), and because the curve arithmetic was most of the cost: an
-estimated 214 ms of device CPU per connection on an ESP32-C6 for the hybrid
-against about 50 ms for ML-KEM alone.
+(X25519MLKEM768), and because the curve arithmetic was most of the cost:
+by instruction count, about 214 ms of device CPU per connection on an
+ESP32-C6 for the hybrid against 50 ms for ML-KEM alone
+([device-timings.md](device-timings.md)).
 
 What that gives up, if ML-KEM itself were ever broken:
 
@@ -149,7 +150,7 @@ budget in `web/bootstrap/tests/wasm_self_test.mjs`. The module has zero
 imports today; each browser API it needs later is one hand-written import.
 
 The first measurement, with the whole crypto, provisioning and modem core
-linked in: 134 kB raw, 51 kB gzip, 44 kB brotli. The budget is 64 kB gzip.
+linked in: 131 kB raw, 50 kB gzip, 42 kB brotli. The budget is 64 kB gzip.
 
 The release profile for the whole workspace is `opt-level = "z"`, fat LTO,
 one codegen unit, `panic = "abort"`.

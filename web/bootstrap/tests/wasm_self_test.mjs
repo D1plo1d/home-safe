@@ -10,7 +10,7 @@ import { brotliCompressSync, gzipSync, constants } from "node:zlib";
 // purpose, in a commit that says what the bytes bought.
 //
 // Baseline (December 2026, whole crypto + provisioning + modem core):
-// 134.2 kB raw, 50.9 kB gzip, 43.6 kB brotli.
+// 130.7 kB raw, 49.8 kB gzip, 42.4 kB brotli.
 const BUDGET_GZIP_BYTES = 64 * 1024;
 
 const path = process.argv[2];
