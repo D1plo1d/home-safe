@@ -62,6 +62,7 @@ fn measure<T>(p: &mut impl Platform, name: &str, f: impl FnOnce() -> T) -> T {
 pub fn run(p: &mut impl Platform) {
     let mut rng = Stream(0x686f_6d65);
     primitives(p, &mut rng);
+    session(p, &mut rng);
     let (device, frame) = provisioning(p, &mut rng);
     modem(p, &mut rng, &device, &frame);
     quic_layer(p, &mut rng);
@@ -96,6 +97,43 @@ fn primitives(p: &mut impl Platform, rng: &mut Stream) {
         identity.decapsulate(&ciphertext)
     });
     assert!(sent.expose() == received.expose());
+}
+
+/// The end-to-end session handshake, as the device experiences it.
+fn session(p: &mut impl Platform, rng: &mut Stream) {
+    use hs_session::{CLIENT_HELLO_LEN, DEVICE_REPLY_LEN, client_start, device_accept};
+
+    let device = IdentitySecret::generate(rng);
+    let user = IdentitySecret::generate(rng);
+    let device_public = device.public();
+    let device_fingerprint = device_public.fingerprint();
+    let user_fingerprint = user.public().fingerprint();
+
+    let mut hello = alloc::boxed::Box::new([0u8; CLIENT_HELLO_LEN]);
+    let pending = client_start(&device_public, &user, rng, &mut hello);
+    let mut reply = [0u8; DEVICE_REPLY_LEN];
+    let answered = measure(p, "session_device_accept", || {
+        device_accept(
+            &device,
+            &device_fingerprint,
+            |who| *who == user_fingerprint,
+            &hello,
+            rng,
+            &mut reply,
+        )
+    })
+    .expect("hello accepted");
+    let (client, finish) = pending.finish(&user, &reply).expect("reply authentic");
+    let (on_device, _) =
+        measure(p, "session_device_finish", || answered.finish(&finish)).expect("confirmed");
+
+    let mut record = [0x5au8; 1024];
+    let tag = client.stream(0).0.seal(&mut record);
+    let (_, mut opener) = on_device.stream(0);
+    measure(p, "session_open_record_1k", || {
+        opener.open(&mut record, &tag)
+    })
+    .expect("authentic");
 }
 
 fn provisioning(p: &mut impl Platform, rng: &mut Stream) -> (DeviceSecrets, Vec<u8>) {

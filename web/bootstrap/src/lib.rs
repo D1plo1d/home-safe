@@ -8,7 +8,7 @@
 //! tracked in CI.
 //!
 //! Right now this crate proves the foundation: the exact crates the device
-//! runs (`hs-crypto`, `hs-provision`, `hs-modem`) compile to a small
+//! runs (`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session`) compile to a small
 //! WebAssembly module with **no imports**, and a complete provisioning
 //! exchange runs correctly inside it ([`self_test`]). The user-facing app
 //! (camera, audio, passkeys, transport) is built on top of this next.
@@ -70,8 +70,9 @@ fn over_sound(frame: &[u8]) -> Option<Vec<u8>> {
 /// Runs a complete provisioning exchange in memory and checks every step.
 ///
 /// Covers the post-quantum identity (ML-KEM-768 key generation,
-/// encapsulation, decapsulation), the sealed request and reply, and the
-/// audio modem in both directions. Returns `true` only if all of it agrees.
+/// encapsulation, decapsulation), the sealed request and reply, the audio
+/// modem in both directions, and the end-to-end session handshake. Returns
+/// `true` only if all of it agrees.
 pub fn self_test() -> bool {
     let mut entropy = FixedStream(0x686f_6d65_2d73_6166);
 
@@ -127,7 +128,38 @@ pub fn self_test() -> bool {
     let Some(heard) = over_sound(&reply) else {
         return false;
     };
-    opener.open(&heard) == Ok(status)
+    if opener.open(&heard) != Ok(status) {
+        return false;
+    }
+
+    // End-to-end session with the device, and one record each way.
+    let device_identity = device.identity();
+    let owner_fingerprint = owner.public().fingerprint();
+    let mut hello = alloc::boxed::Box::new([0u8; hs_session::CLIENT_HELLO_LEN]);
+    let pending =
+        hs_session::client_start(&device_identity.public(), &owner, &mut entropy, &mut hello);
+    let mut reply = [0u8; hs_session::DEVICE_REPLY_LEN];
+    let Ok(answered) = hs_session::device_accept(
+        &device_identity,
+        &device.pairing_code().identity,
+        |who| *who == owner_fingerprint,
+        &hello,
+        &mut entropy,
+        &mut reply,
+    ) else {
+        return false;
+    };
+    let Ok((browser_side, finish)) = pending.finish(&owner, &reply) else {
+        return false;
+    };
+    let Ok((device_side, who)) = answered.finish(&finish) else {
+        return false;
+    };
+    let mut record = *b"lights on";
+    let tag = browser_side.stream(0).0.seal(&mut record);
+    who == owner_fingerprint
+        && device_side.stream(0).1.open(&mut record, &tag).is_ok()
+        && &record == b"lights on"
 }
 
 #[cfg(target_arch = "wasm32")]

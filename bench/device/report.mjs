@@ -51,9 +51,9 @@ const fmtCount = (n) =>
 // Derived quantities, per instruction set.
 function derive(m) {
   const d = new Map(m);
-  // Proposed inner session, device side: open one ciphertext to the device
-  // identity, make one for the client's ephemeral key and one for its identity.
-  d.set("session_handshake_device", m.get("mlkem768_decapsulate") + 2 * m.get("mlkem768_encapsulate"));
+  // Inner session, device side: answering the hello, then checking the
+  // client's confirmation.
+  d.set("session_handshake_device", m.get("session_device_accept") + m.get("session_device_finish"));
   d.set("quic_receive_per_kb", m.get("quic_server_receive_32k") / 32);
   d.set("quic_send_per_kb", m.get("quic_server_send_32k") / 32);
   // One kilobyte arriving from the browser: QUIC, then our inner decryption.
@@ -75,7 +75,7 @@ const rows = [
   ["Generating the reply audio", "modem_transmit_reply", "info_reply_audio_ms"],
   ["**Connecting**"],
   ["QUIC + TLS 1.3 handshake, device side", "quic_handshake_server"],
-  ["Inner ML-KEM handshake, device side (planned)", "session_handshake_device"],
+  ["Inner ML-KEM handshake, device side", "session_handshake_device"],
   ["**Steady state, per kilobyte**"],
   ["Inbound: QUIC only", "quic_receive_per_kb"],
   ["Inbound: QUIC + inner decryption", "inbound_per_kb_both_layers"],

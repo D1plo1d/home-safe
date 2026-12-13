@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 hs-crypto.workspace = true
 hs-provision.workspace = true
 hs-modem.workspace = true
+hs-session.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The allocator std itself uses on wasm32-unknown-unknown.
