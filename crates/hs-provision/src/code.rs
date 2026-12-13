@@ -1,5 +1,6 @@
 //! The pairing code carried by the device's QR code.
 
+use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
 use hs_crypto::dh::DhPublic;
 use hs_crypto::identity::Fingerprint;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -7,18 +8,17 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::Error;
 
 /// Length of the binary pairing code.
-pub const PAIRING_CODE_LEN: usize = 1 + 32 + 32 + 32;
+pub const PAIRING_CODE_LEN: usize = 1 + 32 + 32 + 32 + TRANSPORT_PUBLIC_LEN;
 /// Length of the pairing code as URL-safe text (unpadded base64url).
-pub const PAIRING_TEXT_LEN: usize = PAIRING_CODE_LEN.div_ceil(3) * 4 - 2;
+pub const PAIRING_TEXT_LEN: usize = (PAIRING_CODE_LEN * 4).div_ceil(3);
 
 const VERSION: u8 = 1;
 
-// The text length formula above assumes one trailing byte.
-const _: () = assert!(PAIRING_CODE_LEN % 3 == 1 && PAIRING_TEXT_LEN == 130);
+const _: () = assert!(PAIRING_CODE_LEN == 161 && PAIRING_TEXT_LEN == 215);
 
 /// Everything a browser needs to provision a device and later recognise it.
 ///
-/// It is small enough (97 bytes) for a low-density QR code. The intended QR
+/// It is small enough (161 bytes) for a low-density QR code. The intended QR
 /// content is a URL to the static bootstrap app with the code in the
 /// *fragment* (`https://<app>/#<text>`), so a phone camera opens the app
 /// directly and the code is never sent to the web server.
@@ -38,6 +38,10 @@ pub struct PairingCode {
     /// Commitment to the device's long-term post-quantum identity.
     #[zeroize(skip)]
     pub identity: Fingerprint,
+    /// The device's transport key, from which the browser works out the
+    /// device's current WebTransport certificate.
+    #[zeroize(skip)]
+    pub transport: TransportPublic,
 }
 
 impl core::fmt::Debug for PairingCode {
@@ -56,6 +60,7 @@ impl PairingCode {
         out[1..33].copy_from_slice(&self.provision_key.0);
         out[33..65].copy_from_slice(&self.pairing_secret);
         out[65..97].copy_from_slice(&self.identity.0);
+        out[97..].copy_from_slice(&self.transport.0);
         out
     }
 
@@ -70,6 +75,7 @@ impl PairingCode {
             provision_key: DhPublic(field(0)),
             pairing_secret: field(1),
             identity: Fingerprint(field(2)),
+            transport: TransportPublic(bytes[97..].try_into().unwrap()),
         })
     }
 
@@ -177,6 +183,7 @@ mod tests {
             provision_key: DhPublic(k),
             pairing_secret: s,
             identity: Fingerprint(f),
+            transport: TransportPublic(core::array::from_fn(|i| (i as u8).wrapping_mul(91))),
         }
     }
 
@@ -190,7 +197,7 @@ mod tests {
     fn text_round_trip_and_alphabet() {
         let code = sample();
         let text = code.to_text();
-        assert_eq!(text.as_str().len(), 130);
+        assert_eq!(text.as_str().len(), 215);
         assert!(
             text.as_str()
                 .bytes()
@@ -221,14 +228,14 @@ mod tests {
         bytes[0] = 2;
         assert_eq!(PairingCode::from_bytes(&bytes), Err(Error::InvalidCode));
         assert_eq!(
-            PairingCode::from_bytes(&bytes[..96]),
+            PairingCode::from_bytes(&bytes[..160]),
             Err(Error::InvalidCode)
         );
 
         let text = code.to_text();
         let s = text.as_str();
-        assert_eq!(PairingCode::from_text(&s[..129]), Err(Error::InvalidCode));
-        let mut bad = [0u8; 130];
+        assert_eq!(PairingCode::from_text(&s[..214]), Err(Error::InvalidCode));
+        let mut bad = [0u8; 215];
         bad.copy_from_slice(s.as_bytes());
         bad[5] = b'+';
         assert_eq!(
@@ -237,9 +244,9 @@ mod tests {
         );
         // Non-canonical trailing bits must be rejected.
         bad.copy_from_slice(s.as_bytes());
-        let last = bad[129];
-        bad[129] = ALPHABET[(sextet(last).unwrap() | 1) as usize];
-        assert_ne!(bad[129], last);
+        let last = bad[214];
+        bad[214] = ALPHABET[(sextet(last).unwrap() | 1) as usize];
+        assert_ne!(bad[214], last);
         assert_eq!(
             PairingCode::from_text(core::str::from_utf8(&bad).unwrap()),
             Err(Error::InvalidCode)

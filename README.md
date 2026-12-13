@@ -23,7 +23,7 @@ cargo run -p hs-sim --example provision
 ```
 
 ```text
-1. Device QR code (130 characters after the #):
+1. Device QR code (215 characters after the #):
    https://app.example/#AU7wE4j4qd6sgHL727NfXv6U8ho8mX...
 
 2. Browser seals the Wi-Fi credentials: 176 bytes, 4.9 s of sound.
@@ -44,6 +44,7 @@ The two bursts are written to `target/hs-sim/request.wav` and `reply.wav`.
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: multi-tone FSK with Reed-Solomon |
+| [`crates/hs-cert`](crates/hs-cert) | Weekly WebTransport certificates a paired browser can compute but not use ([spec](docs/protocols/certificates.md)) |
 | [`crates/hs-session`](crates/hs-session) | End-to-end session: ML-KEM handshake and record protection ([spec](docs/protocols/session.md)) |
 | [`crates/hs-webtransport`](crates/hs-webtransport) | HTTP/3 and WebTransport codecs for the device-side server |
 | [`crates/hs-sim`](crates/hs-sim) | Acoustic channel model, end-to-end simulations, demos |
@@ -51,8 +52,8 @@ The two bursts are written to `target/hs-sim/request.wav` and `reply.wav`.
 | [`tools/wt-host`](tools/wt-host) | WebTransport echo server on our own stack, for browser tests |
 | [`web/bootstrap`](web/bootstrap) | Browser bootstrap core, Rust to WebAssembly |
 
-`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session` and `hs-webtransport`
-are `no_std` and forbid `unsafe`.
+`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session`, `hs-cert` and
+`hs-webtransport` are `no_std` and forbid `unsafe`.
 The same code is compiled for the device, the browser and the tests.
 
 ## Development

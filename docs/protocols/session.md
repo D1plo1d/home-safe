@@ -107,7 +107,7 @@ is not specified yet.
 - **ML-KEM is the only assumption.** There is no classical fallback in this
   layer (architecture decision 1).
 - **A hello can be replayed** to make the device do the work of answering
-  (about 50 ms on an ESP32-C6). It yields nothing, but it is a cost; the
+  (about 63 ms on an ESP32-C6). It yields nothing, but it is a cost; the
   transport's own handshake comes first and is the place to rate-limit.
 - **The device learns which enrolled user is calling before that user is
   proven.** It must not act on the claim until the finish verifies.

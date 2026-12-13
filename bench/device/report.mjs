@@ -67,6 +67,9 @@ const Z = size ? derive(size) : null;
 const rows = [
   ["**First boot**"],
   ["Derive identity and pairing code", "device_boot_derive_secrets"],
+  ["Of which the transport key (skipped once saved)", "transport_key_derive"],
+  ["**Once a week**"],
+  ["New transport certificate", "cert_build"],
   ["**Provisioning over sound**"],
   ["Listening, per 500 ms of audio", "modem_listen_idle_500ms", 500],
   ["Receiving the request", "modem_receive_request", "info_request_audio_ms"],

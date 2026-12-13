@@ -1,0 +1,27 @@
+[package]
+name = "hs-cert"
+description = "Home Secure transport certificates: short-lived certificates a paired browser can rebuild but only the device can use."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# The device's half: deriving the transport key pair. Browsers do not need
+# it, and leaving it out keeps elliptic-curve code out of the bootstrap app.
+device = ["dep:p256", "dep:zeroize"]
+
+[dependencies]
+hs-crypto.workspace = true
+p256 = { version = "0.14", default-features = false, features = ["arithmetic"], optional = true }
+zeroize = { workspace = true, optional = true }
+
+[dev-dependencies]
+hs-cert = { path = ".", features = ["device"] }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "alloc"] }
+x509-parser = "0.18"
+
+[lints]
+workspace = true

@@ -63,6 +63,7 @@ pub fn run(p: &mut impl Platform) {
     let mut rng = Stream(0x686f_6d65);
     primitives(p, &mut rng);
     session(p, &mut rng);
+    certificates(p, &mut rng);
     let (device, frame) = provisioning(p, &mut rng);
     modem(p, &mut rng, &device, &frame);
     quic_layer(p, &mut rng);
@@ -97,6 +98,18 @@ fn primitives(p: &mut impl Platform, rng: &mut Stream) {
         identity.decapsulate(&ciphertext)
     });
     assert!(sent.expose() == received.expose());
+}
+
+/// The transport key and the weekly certificate.
+fn certificates(p: &mut impl Platform, rng: &mut Stream) {
+    let seed: [u8; 32] = rng.array();
+    let transport = measure(p, "transport_key_derive", || {
+        hs_cert::TransportSecret::from_seed(&seed)
+    });
+    let certificate = measure(p, "cert_build", || {
+        hs_cert::certificate(&transport.public(), hs_cert::Period(2924))
+    });
+    core::hint::black_box(certificate.hash());
 }
 
 /// The end-to-end session handshake, as the device experiences it.

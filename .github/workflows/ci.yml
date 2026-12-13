@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+# Naming the shell makes GitHub run steps with `pipefail`, so a command that
+# fails in front of `| tee` fails the step. Without it the size budget, the
+# wasm self-test and the Chrome session could fail without failing CI.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -72,7 +79,7 @@ jobs:
         run: |
           for target in riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
-              -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session
+              -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert
           done
 
   wasm:

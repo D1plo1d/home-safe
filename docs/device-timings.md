@@ -25,20 +25,23 @@ sized for one WebTransport session.
 | Operation | Instructions | ESP32-C6 est. | ESP32-C5 est. |
 |---|---:|---:|---:|
 | **First boot** | | | |
-| Derive identity and pairing code | 4.5 M | 43 ms | 28 ms |
+| Derive identity and pairing code | 12.0 M | 112 ms | 75 ms |
+| Of which the transport key (skipped once saved) | 7.4 M | 70 ms | 46 ms |
+| **Once a week** | | | |
+| New transport certificate | 47 k | 443 µs | 295 µs |
 | **Provisioning over sound** | | | |
 | Listening, per 500 ms of audio | 4.8 M | 45 ms (9% of real time) | 30 ms (6% of real time) |
 | Receiving the request | 154.6 M | 1.4 s (30% of real time) | 966 ms (20% of real time) |
 | Decrypting the request | 2.6 M | 25 ms | 17 ms |
-| Encrypting the reply | 16 k | 153 µs | 102 µs |
+| Encrypting the reply | 16 k | 154 µs | 103 µs |
 | Generating the reply audio | 2.8 M | 26 ms (2% of real time) | 17 ms (1% of real time) |
 | **Connecting** | | | |
 | QUIC + TLS 1.3 handshake, device side | 18.0 M | 168 ms | 112 ms |
-| Inner ML-KEM handshake, device side (planned) | 5.3 M | 50 ms | 33 ms |
+| Inner ML-KEM handshake, device side | 6.7 M | 63 ms | 42 ms |
 | **Steady state, per kilobyte** | | | |
-| Inbound: QUIC only | 102 k | 954 µs | 636 µs |
+| Inbound: QUIC only | 103 k | 961 µs | 641 µs |
 | Inbound: QUIC + inner decryption | 164 k | 1.5 ms | 1.0 ms |
-| Outbound: QUIC only | 105 k | 986 µs | 657 µs |
+| Outbound: QUIC only | 105 k | 989 µs | 659 µs |
 | Outbound: QUIC + inner encryption | 167 k | 1.6 ms | 1.0 ms |
 | **Primitives** | | | |
 | ML-KEM-768 key generation | 1.8 M | 17 ms | 11 ms |
@@ -50,15 +53,16 @@ sized for one WebTransport session.
 | SHA-256, 1 kB | 66 k | 618 µs | 412 µs |
 
 Building for size (`opt-level = "z"`) instead of speed costs 1.57x on the
-QUIC handshake, 1.89x on the inner handshake, 2.51x on bulk data, and
+QUIC handshake, 1.90x on the inner handshake, 2.51x on bulk data, and
 nothing on the modem.
 
 ## What this says
 
-1. **Connecting is fast enough.** About 0.22 s of device CPU per new
+1. **Connecting is fast enough.** About 0.23 s of device CPU per new
    connection on a C6 and 0.15 s on a C5, for both handshakes together. The
-   inner handshake was 214 ms on a C6 as an X-Wing hybrid and is 50 ms with
-   ML-KEM alone; the QUIC and TLS handshake is now the larger part.
+   inner handshake was estimated at 214 ms on a C6 as an X-Wing hybrid; the
+   ML-KEM handshake that was built measures 63 ms. The QUIC and TLS
+   handshake is the larger part.
 2. **Double encryption is affordable.** About 164 000 instructions per
    kilobyte through QUIC and the inner layer: roughly 650 kB/s on a C6 and
    1 MB/s on a C5. The inner layer is about 40% of that.
@@ -74,5 +78,8 @@ nothing on the modem.
    five seconds a provisioning request lasts.
 5. **Compile the cryptography for speed.** The size-first profile more than
    doubles the cost of bulk encryption.
-6. **These chips have one core.** Every percentage above comes out of the
+6. **Save the transport public key at first boot.** Deriving it is one
+   P-256 multiplication, 70 ms on a C6 and most of what start-up costs.
+   The weekly certificate itself is a few hashes.
+7. **These chips have one core.** Every percentage above comes out of the
    same core that runs Wi-Fi, the QUIC stack and the device's application.

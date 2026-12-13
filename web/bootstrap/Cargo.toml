@@ -12,6 +12,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+hs-cert.workspace = true
 hs-crypto.workspace = true
 hs-provision.workspace = true
 hs-modem.workspace = true

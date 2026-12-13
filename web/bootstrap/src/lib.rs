@@ -8,7 +8,7 @@
 //! tracked in CI.
 //!
 //! Right now this crate proves the foundation: the exact crates the device
-//! runs (`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session`) compile to a small
+//! runs (`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session`, `hs-cert`) compile to a small
 //! WebAssembly module with **no imports**, and a complete provisioning
 //! exchange runs correctly inside it ([`self_test`]). The user-facing app
 //! (camera, audio, passkeys, transport) is built on top of this next.
@@ -71,7 +71,8 @@ fn over_sound(frame: &[u8]) -> Option<Vec<u8>> {
 ///
 /// Covers the post-quantum identity (ML-KEM-768 key generation,
 /// encapsulation, decapsulation), the sealed request and reply, the audio
-/// modem in both directions, and the end-to-end session handshake. Returns
+/// modem in both directions, the derived transport certificate, and the
+/// end-to-end session handshake. Returns
 /// `true` only if all of it agrees.
 pub fn self_test() -> bool {
     let mut entropy = FixedStream(0x686f_6d65_2d73_6166);
@@ -84,7 +85,11 @@ pub fn self_test() -> bool {
     }
 
     // Device, pairing code, request.
-    let device = DeviceSecrets::from_root(&entropy.array());
+    // The browser never needs the device's half of the transport key, so
+    // this build has no elliptic-curve code to derive one with. Any 64 bytes
+    // stand in for it here.
+    let transport = hs_cert::TransportPublic(entropy.array());
+    let device = DeviceSecrets::from_root_with_transport(&entropy.array(), transport);
     let (Ok(ssid), Ok(wifi_secret), Ok(hostname)) = (
         Ssid::new(b"self-test"),
         WifiSecret::new(b"not a real password"),
@@ -129,6 +134,15 @@ pub fn self_test() -> bool {
         return false;
     };
     if opener.open(&heard) != Ok(status) {
+        return false;
+    }
+
+    // The hashes to pin for the device's WebTransport certificate, worked
+    // out from the pairing code alone.
+    let now = 1_765_584_000;
+    let pinned = hs_cert::certificate_hashes(&device.pairing_code().transport, now);
+    let presented = hs_cert::certificate(&transport, hs_cert::Period::at(now));
+    if pinned[1] != presented.hash() || pinned[0] == pinned[2] {
         return false;
     }
 
