@@ -433,6 +433,7 @@ dependencies = [
  "hs-crypto",
  "hs-modem",
  "hs-provision",
+ "hs-session",
  "riscv",
  "riscv-rt",
 ]
@@ -451,6 +452,13 @@ version = "0.0.0"
 dependencies = [
  "hs-crypto",
  "zeroize",
+]
+
+[[package]]
+name = "hs-session"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
 ]
 
 [[package]]

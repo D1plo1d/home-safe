@@ -44,14 +44,15 @@ The two bursts are written to `target/hs-sim/request.wav` and `reply.wav`.
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: multi-tone FSK with Reed-Solomon |
+| [`crates/hs-session`](crates/hs-session) | End-to-end session: ML-KEM handshake and record protection ([spec](docs/protocols/session.md)) |
 | [`crates/hs-webtransport`](crates/hs-webtransport) | HTTP/3 and WebTransport codecs for the device-side server |
 | [`crates/hs-sim`](crates/hs-sim) | Acoustic channel model, end-to-end simulations, demos |
 | [`vendor/embedded-quic`](vendor) | The QUIC stack, patched to present X.509 certificates |
 | [`tools/wt-host`](tools/wt-host) | WebTransport echo server on our own stack, for browser tests |
 | [`web/bootstrap`](web/bootstrap) | Browser bootstrap core, Rust to WebAssembly |
 
-`hs-crypto`, `hs-provision`, `hs-modem` and `hs-webtransport` are `no_std`
-and forbid `unsafe`.
+`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session` and `hs-webtransport`
+are `no_std` and forbid `unsafe`.
 The same code is compiled for the device, the browser and the tests.
 
 ## Development

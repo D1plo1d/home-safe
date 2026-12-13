@@ -181,6 +181,7 @@ dependencies = [
  "hs-crypto",
  "hs-modem",
  "hs-provision",
+ "hs-session",
 ]
 
 [[package]]
@@ -210,6 +211,13 @@ version = "0.0.0"
 dependencies = [
  "hs-crypto",
  "zeroize",
+]
+
+[[package]]
+name = "hs-session"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
 ]
 
 [[package]]

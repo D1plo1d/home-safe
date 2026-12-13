@@ -16,6 +16,7 @@ publish = false
 hs-crypto = { path = "crates/hs-crypto" }
 hs-provision = { path = "crates/hs-provision" }
 hs-modem = { path = "crates/hs-modem" }
+hs-session = { path = "crates/hs-session" }
 hs-sim = { path = "crates/hs-sim" }
 
 # Cryptography: pure Rust, no_std, no C toolchain needed for esp32 or wasm32.

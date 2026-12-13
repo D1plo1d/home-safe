@@ -78,7 +78,7 @@ Consequences that shape the design:
 | `vendor/embedded-quic` | The QUIC stack, with X.509 server certificates added | Vendored |
 | `tools/wt-host`, `tools/wt-probe` | Host server on our stack, and browser probes | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
-| `crates/hs-session` | End-to-end session handshake and record layer | Next |
+| `crates/hs-session` | End-to-end session: ML-KEM handshake and record protection | Built, not wired in |
 | `crates/hs-store`, `hs-cluster` | CRDT store, replication, leader election | Planned |
 | `firmware/` | ESP32 firmware and wasm app host | Planned, after hardware spikes |
 
@@ -165,21 +165,28 @@ A device generates 32 random bytes on first boot and derives everything else
 (identity seed, provisioning key, pairing secret) with HKDF. One thing to
 store, in encrypted flash.
 
-### 5. End-to-end session — Proposed
+### 5. End-to-end session — Built, not yet reviewed
 
-A mutually authenticated, forward-secret handshake using only KEMs:
+A mutually authenticated, forward-secret handshake using only KEMs,
+implemented in `crates/hs-session` and specified in
+[protocols/session.md](protocols/session.md):
 
 ```text
-client -> device : client ephemeral ML-KEM key, ciphertext to device identity
-device -> client : ciphertext to client ephemeral, ciphertext to client identity
-both             : keys = HKDF(all three shared secrets, transcript hash)
-both             : key confirmation
+client -> device : one-time ML-KEM key, ciphertext to the device identity,
+                   the client's identity encrypted to the device
+device -> client : ciphertext to the one-time key, ciphertext to the client
+                   identity, confirmation
+client -> device : confirmation
 ```
 
 The device identity is authenticated against the fingerprint from the QR
-code. The client identity is authenticated against the owner fingerprint
-enrolled during provisioning. The handshake is transport-agnostic so the same
-code secures browser-to-device and device-to-device links.
+code. The client identity is authenticated against the fingerprints the
+device has enrolled, the first of which arrives during provisioning. Every
+stream and the datagram flow then get their own keys. The handshake is
+transport-agnostic, so the same code can secure device-to-device links.
+
+It is not wired into the transport yet, and the design has had no outside
+review.
 
 ### 6. Certificates any paired browser can compute, that only the device can use — Proposed
 
@@ -427,7 +434,7 @@ Estimated device timings for every operation are in
 | Milestone | Scope |
 |---|---|
 | **M0** (this change) | Crypto core, pairing code, sealed provisioning, audio modem, simulation, wasm self-test |
-| **M1** | `hs-session` handshake and record layer; deterministic certificates |
+| **M1** | `hs-session` handshake and record layer (built); deterministic certificates (next) |
 | **M2** | WebTransport: X.509 in the QUIC stack, our HTTP/3 and WebTransport layer, a real browser session on the host, then on an ESP32. Also: modem on real audio, wasm runtime with hot swap |
 | **M3** | Bootstrap app: QR scan, audio, passkey vault, connect, fetch and cache the device app |
 | **M4** | Firmware: provisioning mode, Wi-Fi, mDNS, enrolment, update channels, app host |

@@ -1,0 +1,15 @@
+[package]
+name = "hs-session"
+description = "Home Secure end-to-end session: a mutually authenticated ML-KEM handshake and record protection, run inside the transport."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-crypto.workspace = true
+
+[lints]
+workspace = true
