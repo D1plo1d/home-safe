@@ -72,7 +72,7 @@ jobs:
         run: |
           for target in riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
-              -p hs-crypto -p hs-provision -p hs-modem
+              -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport
           done
 
   wasm:
@@ -141,3 +141,40 @@ jobs:
       - name: Estimate ESP32 timings
         working-directory: bench/device
         run: node report.mjs speed.csv size.csv | tee -a "$GITHUB_STEP_SUMMARY"
+
+  browser:
+    name: Chrome WebTransport session against our stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Build the host server
+        working-directory: tools/wt-host
+        run: cargo build --release --locked
+      - name: Install Playwright
+        working-directory: tools/wt-probe
+        run: npm install --no-save playwright-core
+      # A real Chrome opens a WebTransport session to the vendored QUIC stack
+      # plus hs-webtransport, with the certificate hash pinned, and echoes a
+      # stream and a datagram.
+      - name: Connect with Chrome
+        working-directory: tools/wt-probe
+        run: |
+          google-chrome --version
+          node chrome_probe.mjs ../wt-host/target/release/wt-host | tee -a "$GITHUB_STEP_SUMMARY"

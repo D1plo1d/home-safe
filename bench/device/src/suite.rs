@@ -196,8 +196,8 @@ fn modem(p: &mut impl Platform, rng: &mut Stream, device: &DeviceSecrets, frame:
 }
 
 /// Stream slots, per-stream buffer, sent-packet slots and datagram queue
-/// sized for one WebTransport session.
-type Conn<'a> = quic::Connection<'a, 12, 2048, 48, 2400>;
+/// sized for one WebTransport session, as in `tools/wt-host`.
+type Conn<'a> = quic::Connection<'a, 16, 2048, 64, 4096>;
 
 /// Moves datagrams between the two ends until neither has anything to send,
 /// then fires whichever timer is due next (delayed acknowledgements, pacing,

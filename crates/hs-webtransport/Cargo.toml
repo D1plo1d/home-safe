@@ -1,0 +1,12 @@
+[package]
+name = "hs-webtransport"
+description = "Home Secure HTTP/3 and WebTransport wire codecs for a device-side server: no_std, no allocation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

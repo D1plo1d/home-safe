@@ -317,8 +317,6 @@ checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
 [[package]]
 name = "embedded-quic"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb87b8ce6d21708a4ab5b1eceff8b7274ded9737741cd9a0522539fb77eedaf7"
 dependencies = [
  "aes",
  "aes-gcm",

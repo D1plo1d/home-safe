@@ -22,9 +22,10 @@ function loadPlaywright() {
 const { chromium } = loadPlaywright();
 
 // 1. Start the echo servers and read where they listen.
-const server = spawn(new URL("./target/release/wt-probe", import.meta.url).pathname, {
-  stdio: ["ignore", "pipe", "inherit"],
-});
+// The server to probe: this tool's certificate variants by default, or any
+// binary that prints the same one-line JSON manifest (such as tools/wt-host).
+const binary = process.argv[2] || new URL("./target/release/wt-probe", import.meta.url).pathname;
+const server = spawn(binary, { stdio: ["ignore", "pipe", "inherit"] });
 const cases = await new Promise((resolve, reject) => {
   createInterface({ input: server.stdout }).once("line", (line) => resolve(JSON.parse(line)));
   server.once("exit", (code) => reject(new Error(`server exited early (${code})`)));
@@ -38,7 +39,9 @@ await new Promise((r) => page_server.once("listening", r));
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
-  args: ["--no-sandbox"],
+  // Set NETLOG=/path/to/file.json to capture Chrome's network log, which
+  // records the exact reason a QUIC connection was refused or closed.
+  args: ["--no-sandbox", ...(process.env.NETLOG ? [`--log-net-log=${process.env.NETLOG}`] : [])],
 });
 const page = await browser.newPage();
 await page.goto(`http://localhost:${page_server.address().port}/`);
@@ -82,6 +85,7 @@ async function probe({ port, sha256 }) {
 console.log(`Chrome ${browser.version()}\n`);
 console.log("| Certificate | Accepted | Detail |");
 console.log("|---|---|---|");
+// The first case is the one that must work.
 let baseline = false;
 for (const c of cases) {
   if (c.unavailable) {
@@ -89,7 +93,7 @@ for (const c of cases) {
     continue;
   }
   const result = await page.evaluate(probe, c);
-  if (c.name === "p256-self-signed") baseline = result.ok;
+  if (c === cases[0]) baseline = result.ok;
   console.log(`| ${c.about} | ${result.ok ? "yes" : "no"} | ${result.detail} |`);
 }
 
