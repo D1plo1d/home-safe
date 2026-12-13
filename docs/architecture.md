@@ -203,11 +203,31 @@ user can impersonate the device's outer layer to another user, because the
 TLS handshake needs the private key inside the certificate. `K` (33 bytes)
 has to reach the browser in the pairing code or the audio reply.
 
-This depends on browsers accepting a pinned certificate that is not
-self-signed. Pinning replaces chain validation, so they should, but it has to
-be tested. If they do not, the fallback is a self-signed certificate derived
-wholly from the pairing secret, which works but lets any paired user
-impersonate the outer layer (never the inner one).
+**Tested against Chrome 158** with `tools/wt-probe` (13 December 2026). Each
+row is a real WebTransport session with the certificate's hash pinned,
+echoing a stream and a datagram:
+
+| Certificate | Accepted |
+|---|---|
+| ECDSA P-256, self-signed, 10 days | yes |
+| ECDSA P-256 key, signed by a different P-256 key | yes |
+| ECDSA P-256 key, signed by an Ed25519 key | yes |
+| ECDSA P-256 key, signed by an ML-DSA-44 key | yes |
+| ECDSA P-256, self-signed, 20 days | no |
+| ECDSA P-384, self-signed, 10 days | yes |
+| Ed25519, self-signed, 10 days | no |
+| ML-DSA-44, self-signed, 10 days | no |
+
+So in Chrome the certificate does not have to be self-signed and whoever
+signs it is not examined, which is what this design needs. The two-week
+limit is enforced. The key *inside* the certificate has to be ECDSA, P-256
+or P-384. The ML-DSA failure does not show which side refused: Chrome may
+not offer that signature algorithm, or the test server may not have been
+able to sign with it. Firefox and Safari are not tested yet.
+
+If another browser insists on self-signed certificates, the fallback there
+is a certificate derived wholly from the pairing secret, which works but
+lets any paired user impersonate the outer layer (never the inner one).
 
 The device needs the correct time, which is why the provisioning request
 carries a timestamp. TLS is not a trust layer here (consequence 1 of the
@@ -288,10 +308,12 @@ handshake.
 
 - TLS key exchange with browsers uses X25519MLKEM768, so the outer layer's
   confidentiality is post-quantum too.
-- The certificate algorithm must stay swappable. If browsers accept ML-DSA
-  for pinned certificates, the device switches; if they withdraw P-256
-  before offering a replacement, the transport stops working, so this is an
-  availability risk to watch, not a confidentiality one.
+- The certificate algorithm must stay swappable. Chrome 158 accepts P-256
+  and P-384 keys in pinned certificates and did not complete a handshake
+  with an ML-DSA one (decision 6). If browsers start accepting ML-DSA, the
+  device switches; if they withdraw the curves before offering a
+  replacement, the transport stops working, so this is an availability risk
+  to watch, not a confidentiality one.
 - The inner session is ML-KEM alone (decision 1). Together with the outer
   key exchange, traffic stays confidential if either ML-KEM or X25519 holds.
 - The audio provisioning leg is the exception worth knowing about. It uses

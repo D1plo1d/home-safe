@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "web/*"]
-# A bare-metal binary with its own target, profile and lockfile.
-exclude = ["bench/device"]
+# Standalone packages with their own targets, profiles and lockfiles.
+exclude = ["bench/device", "tools/wt-probe"]
 
 [workspace.package]
 version = "0.0.0"
