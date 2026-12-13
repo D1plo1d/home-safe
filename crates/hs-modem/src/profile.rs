@@ -1,8 +1,6 @@
 //! The on-air signal profile. Both ends must agree on every value here;
 //! changing any of them is a protocol break.
 
-use core::f32::consts::PI;
-
 /// Number of tones sounded simultaneously (one per sub-band).
 pub(crate) const SUB_BANDS: usize = 4;
 /// Tones per sub-band: each sub-band carries `log2(16) = 4` bits per symbol.
@@ -42,11 +40,6 @@ pub(crate) fn tone_hz(band: usize, value: u8) -> f32 {
 /// Samples per symbol period (may be fractional).
 pub(crate) fn period_samples(sample_rate: f32) -> f32 {
     (INTEGRATION_S + GUARD_S) * sample_rate
-}
-
-/// Angular frequency of a tone in radians per sample.
-pub(crate) fn tone_omega(band: usize, value: u8, sample_rate: f32) -> f32 {
-    2.0 * PI * tone_hz(band, value) / sample_rate
 }
 
 #[cfg(test)]

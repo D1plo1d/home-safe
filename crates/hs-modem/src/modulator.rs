@@ -1,47 +1,54 @@
 //! Bytes to audio.
 
 use alloc::vec::Vec;
-use core::f32::consts::PI;
 
+use crate::dsp::{cos_q15, phase_step, sin_q15};
 use crate::profile::{MIN_SAMPLE_RATE, RAMP_S, SUB_BANDS, Symbol, period_samples, tone_hz};
 use crate::{Error, frame};
 
-/// One sine oscillator. Phase is kept in cycles and wrapped every sample so
-/// precision does not degrade over a long frame.
+/// Fractional bits in sample positions.
+const POS_BITS: u32 = 16;
+
+/// The oscillators of one symbol: one tone per sub-band.
 #[derive(Clone, Copy, Default)]
-struct Oscillator {
-    phase: f32,
-    step: f32,
+struct Voices {
+    phase: [u32; SUB_BANDS],
+    step: [u32; SUB_BANDS],
 }
 
-impl Oscillator {
-    fn next(&mut self) -> f32 {
-        let s = libm::sinf(2.0 * PI * self.phase);
-        self.phase += self.step;
-        if self.phase >= 1.0 {
-            self.phase -= 1.0;
+impl Voices {
+    /// Sum of the tones, each at full scale (so within `±SUB_BANDS * 32767`).
+    #[inline]
+    fn next(&mut self) -> i32 {
+        let mut sum = 0;
+        for (phase, step) in self.phase.iter_mut().zip(self.step) {
+            sum += sin_q15(*phase);
+            *phase = phase.wrapping_add(step);
         }
-        s
+        sum
     }
 }
 
-type Voices = [Oscillator; SUB_BANDS];
-
 /// Streams the audio for one frame, one sample at a time.
 ///
-/// Samples are in `-amplitude..=amplitude` (default 0.8) at the sample rate
-/// given to [`Modulator::new`]. The iterator ends after the last symbol has
-/// faded out; the caller is responsible for any surrounding silence.
+/// As an [`Iterator`] it yields `f32` samples in `-amplitude..=amplitude`
+/// (default 0.8) for Web Audio. [`next_i16`](Self::next_i16) yields the same
+/// signal as 16-bit samples without touching floating point, for a device's
+/// DAC or I2S amplifier. The stream ends after the last symbol has faded out;
+/// the caller is responsible for any surrounding silence.
 pub struct Modulator {
     symbols: Vec<Symbol>,
     sample_rate: f32,
-    period: f32,
-    ramp: f32,
-    amplitude: f32,
+    /// Samples per symbol, Q16.
+    period: u32,
+    /// Samples of cross-fade, Q16.
+    ramp: u32,
+    /// Peak amplitude, Q15.
+    amplitude: i32,
     /// Index of the symbol currently sounding.
     index: usize,
-    /// Position within the current symbol, in samples.
-    pos: f32,
+    /// Position within the current symbol, Q16 samples.
+    pos: u32,
     current: Voices,
     /// The previous symbol, still fading out during the ramp.
     previous: Option<Voices>,
@@ -55,14 +62,15 @@ impl Modulator {
         }
         let symbols = frame::encode(payload)?;
         let sample_rate = sample_rate as f32;
+        let q16 = |samples: f32| (samples * (1u32 << POS_BITS) as f32 + 0.5) as u32;
         let mut this = Self {
             symbols,
             sample_rate,
-            period: period_samples(sample_rate),
-            ramp: RAMP_S * sample_rate,
-            amplitude: 0.8,
+            period: q16(period_samples(sample_rate)),
+            ramp: q16(RAMP_S * sample_rate),
+            amplitude: (0.8 * 32768.0) as i32,
             index: 0,
-            pos: 0.0,
+            pos: 0,
             current: Voices::default(),
             previous: None,
         };
@@ -72,13 +80,14 @@ impl Modulator {
 
     /// Sets the peak amplitude (clamped to `0.0..=1.0`).
     pub fn with_amplitude(mut self, amplitude: f32) -> Self {
-        self.amplitude = amplitude.clamp(0.0, 1.0);
+        self.amplitude = (amplitude.clamp(0.0, 1.0) * 32767.0) as i32;
         self
     }
 
     /// Total number of samples this modulator produces.
     pub fn total_samples(&self) -> usize {
-        libm::ceilf(self.symbols.len() as f32 * self.period + self.ramp) as usize
+        let total = self.symbols.len() as u64 * u64::from(self.period) + u64::from(self.ramp);
+        total.div_ceil(1 << POS_BITS) as usize
     }
 
     /// Duration of the frame in seconds.
@@ -89,50 +98,57 @@ impl Modulator {
     fn voices(&self, index: usize) -> Voices {
         let mut v = Voices::default();
         if let Some(symbol) = self.symbols.get(index) {
-            for (band, osc) in v.iter_mut().enumerate() {
-                osc.step = tone_hz(band, symbol[band]) / self.sample_rate;
+            for (band, step) in v.step.iter_mut().enumerate() {
+                *step = phase_step(tone_hz(band, symbol[band]), self.sample_rate);
             }
         }
         v
     }
-}
 
-fn mix(voices: &mut Voices) -> f32 {
-    voices.iter_mut().map(Oscillator::next).sum()
-}
-
-impl Iterator for Modulator {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<f32> {
+    /// The next sample as a signed 16-bit value, or `None` when the frame is
+    /// over. Integer arithmetic only.
+    pub fn next_i16(&mut self) -> Option<i16> {
         let ending = self.index >= self.symbols.len();
         if ending && (self.previous.is_none() || self.pos >= self.ramp) {
             return None;
         }
 
-        // Raised-cosine cross-fade from the previous symbol into this one.
+        // Raised-cosine cross-fade from the previous symbol into this one:
+        // weight = (1 - cos(pi * pos / ramp)) / 2, in Q15.
         let fade_in = if self.pos < self.ramp {
-            0.5 - 0.5 * libm::cosf(PI * self.pos / self.ramp)
+            let half_turn = ((u64::from(self.pos) << 31) / u64::from(self.ramp)) as u32;
+            (32767 - cos_q15(half_turn)) / 2
         } else {
             self.previous = None;
-            1.0
+            32767
         };
-        let mut sample = 0.0;
+        // Each voice sum is scaled to one tone's range first, so the
+        // products below stay inside 32 bits.
+        let mut mix = 0i32;
         if !ending {
-            sample += fade_in * mix(&mut self.current);
+            mix += (self.current.next() / SUB_BANDS as i32 * fade_in) >> 15;
         }
         if let Some(previous) = &mut self.previous {
-            sample += (1.0 - fade_in) * mix(previous);
+            mix += (previous.next() / SUB_BANDS as i32 * (32767 - fade_in)) >> 15;
         }
 
-        self.pos += 1.0;
+        self.pos += 1 << POS_BITS;
         if !ending && self.pos >= self.period {
             self.pos -= self.period;
             self.index += 1;
             self.previous = Some(self.current);
             self.current = self.voices(self.index);
         }
-        Some(sample * self.amplitude / SUB_BANDS as f32)
+        // `mix` is within ±32767; scale to ±amplitude.
+        Some(((mix * self.amplitude) >> 15) as i16)
+    }
+}
+
+impl Iterator for Modulator {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        self.next_i16().map(|s| f32::from(s) / 32768.0)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -162,6 +178,16 @@ mod tests {
             assert!(samples[0].abs() < 1e-3);
             assert!(samples[samples.len() - 1].abs() < 0.02);
         }
+    }
+
+    #[test]
+    fn integer_and_float_outputs_are_the_same_signal() {
+        let mut ints = Modulator::new(16_000, b"same").unwrap();
+        let floats = Modulator::new(16_000, b"same").unwrap();
+        for f in floats {
+            assert_eq!(f, f32::from(ints.next_i16().unwrap()) / 32768.0);
+        }
+        assert_eq!(ints.next_i16(), None);
     }
 
     #[test]

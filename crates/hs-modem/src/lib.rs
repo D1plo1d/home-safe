@@ -16,6 +16,9 @@
 //! * **Reed-Solomon** over GF(256) with roughly 25% parity, plus a CRC-16.
 //! * **Sample-rate agnostic.** Everything is defined in hertz and seconds;
 //!   a 48 kHz browser and a 16 kHz microcontroller interoperate.
+//! * **Integer arithmetic.** The audio path works on 16-bit samples with
+//!   table oscillators, so it needs no FPU. Float entry points exist for Web
+//!   Audio and convert at the edge.
 //!
 //! The modem provides no secrecy or authenticity. Anyone in the room hears
 //! it. Frames are expected to be sealed already (see `hs-provision`).
@@ -43,6 +46,7 @@
 extern crate alloc;
 
 mod demodulator;
+mod dsp;
 mod frame;
 mod modulator;
 mod profile;

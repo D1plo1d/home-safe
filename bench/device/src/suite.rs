@@ -129,16 +129,17 @@ fn provisioning(p: &mut impl Platform, rng: &mut Stream) -> (DeviceSecrets, Vec<
 }
 
 /// Uniform noise at roughly the level of a quiet room on a 16-bit microphone.
-fn room_noise(rng: &mut Stream, samples: usize) -> Vec<f32> {
+fn room_noise(rng: &mut Stream, samples: usize) -> Vec<i16> {
     (0..samples)
-        .map(|_| ((rng.next() >> 40) as f32 / (1u64 << 24) as f32 - 0.5) * 0.02)
+        .map(|_| ((rng.next() >> 48) as i16) / 128)
         .collect()
 }
 
-fn feed(demod: &mut Demodulator, audio: &[f32]) -> Option<Vec<u8>> {
+/// Feeds audio the way a microphone driver delivers it: 16-bit blocks.
+fn feed(demod: &mut Demodulator, audio: &[i16]) -> Option<Vec<u8>> {
     let mut received = None;
     for block in audio.chunks(AUDIO_BLOCK) {
-        demod.push(block);
+        demod.push_i16(block);
         while let Some(result) = demod.poll() {
             received = result.ok();
         }
@@ -158,11 +159,12 @@ fn modem(p: &mut impl Platform, rng: &mut Stream, device: &DeviceSecrets, frame:
     // Receiving the provisioning request.
     let mut audio = room_noise(rng, AUDIO_RATE as usize / 10);
     let frame_start = audio.len();
-    audio.extend(
-        Modulator::new(AUDIO_RATE, frame)
-            .expect("fits")
-            .with_amplitude(0.5),
-    );
+    let mut tx = Modulator::new(AUDIO_RATE, frame)
+        .expect("fits")
+        .with_amplitude(0.5);
+    while let Some(sample) = tx.next_i16() {
+        audio.push(sample);
+    }
     let frame_samples = audio.len() - frame_start;
     audio.extend(room_noise(rng, AUDIO_RATE as usize / 10));
     p.report(
@@ -176,13 +178,14 @@ fn modem(p: &mut impl Platform, rng: &mut Stream, device: &DeviceSecrets, frame:
     assert!(heard == frame);
     assert!(device.open_request(&heard).is_ok());
 
-    // Sending the reply.
+    // Sending the reply, as 16-bit samples for the amplifier.
     let reply = [0x5au8; hs_provision::REPLY_FRAME_LEN];
     let samples = measure(p, "modem_transmit_reply", || {
-        let mut sink = 0.0f32;
+        let mut tx = Modulator::new(AUDIO_RATE, &reply).expect("fits");
+        let mut sink = 0i32;
         let mut count = 0u64;
-        for sample in Modulator::new(AUDIO_RATE, &reply).expect("fits") {
-            sink += sample;
+        while let Some(sample) = tx.next_i16() {
+            sink = sink.wrapping_add(i32::from(sample));
             count += 1;
         }
         black_box(sink);
