@@ -99,3 +99,41 @@ jobs:
           node web/bootstrap/tests/wasm_self_test.mjs
           target/wasm32-unknown-unknown/release/hs_bootstrap.wasm
           | tee -a "$GITHUB_STEP_SUMMARY"
+
+  device-timing:
+    name: Device timing estimate (QEMU instruction counts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target riscv32imac-unknown-none-elf --target riscv32imafc-unknown-none-elf
+          rustup default stable
+      - name: Install QEMU
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-misc
+          qemu-system-riscv32 --version
+      - name: Count instructions per operation
+        working-directory: bench/device
+        run: |
+          ./run.sh riscv32imac-unknown-none-elf release | tee soft.csv
+          ./run.sh riscv32imafc-unknown-none-elf release | tee fpu.csv
+          ./run.sh riscv32imac-unknown-none-elf size | tee size.csv
+      - name: Estimate ESP32 timings
+        working-directory: bench/device
+        run: node report.mjs soft.csv fpu.csv size.csv | tee -a "$GITHUB_STEP_SUMMARY"
