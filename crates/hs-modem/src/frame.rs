@@ -254,10 +254,10 @@ mod tests {
                     *b ^= n | 1;
                 }
             }
-            if let Ok(decoded) = decode_body(len, &body) {
-                if decoded != payload {
-                    wrong += 1;
-                }
+            if let Ok(decoded) = decode_body(len, &body)
+                && decoded != payload
+            {
+                wrong += 1;
             }
             let header: [u8; HEADER_LEN] =
                 pseudo_random(HEADER_LEN, seed ^ 0x5eed).try_into().unwrap();

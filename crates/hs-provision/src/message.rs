@@ -209,7 +209,7 @@ impl ProvisionRequest {
 
     /// Decodes a padded plaintext. Strict: every byte must be accounted for.
     pub(crate) fn decode(plain: &[u8]) -> Result<Self, Error> {
-        if plain.is_empty() || plain.len() % REQUEST_PAD_BLOCK != 0 {
+        if plain.is_empty() || !plain.len().is_multiple_of(REQUEST_PAD_BLOCK) {
             return Err(Error::Rejected);
         }
         let mut r = Reader(plain);

@@ -307,7 +307,7 @@ mod tests {
         let device = device();
         let code = device.pairing_code();
         let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
-        let (n, _) = seal_request(&code, &request(), &mut entropy(1), &mut frame).unwrap();
+        let (n, _) = seal_request(code, &request(), &mut entropy(1), &mut frame).unwrap();
         for needle in [&b"Attic"[..], b"horse", b"greenhouse"] {
             assert!(!frame[..n].windows(needle.len()).any(|w| w == needle));
         }
@@ -318,7 +318,7 @@ mod tests {
         let device = device();
         let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
         let (n, _) = seal_request(
-            &device.pairing_code(),
+            device.pairing_code(),
             &request(),
             &mut entropy(1),
             &mut frame,
@@ -342,7 +342,7 @@ mod tests {
         let device = device();
         let mut frame = [0u8; MAX_REQUEST_FRAME_LEN + 64];
         let (n, _) = seal_request(
-            &device.pairing_code(),
+            device.pairing_code(),
             &request(),
             &mut entropy(1),
             &mut frame,
@@ -368,7 +368,7 @@ mod tests {
         let mut small = [0u8; 100];
         assert_eq!(
             seal_request(
-                &device.pairing_code(),
+                device.pairing_code(),
                 &request(),
                 &mut entropy(1),
                 &mut small
@@ -394,7 +394,7 @@ mod tests {
 
         let other = DeviceSecrets::from_root(&[0x43; 32]);
         let (n, _) = seal_request(
-            &other.pairing_code(),
+            other.pairing_code(),
             &request(),
             &mut entropy(1),
             &mut frame,
@@ -432,7 +432,7 @@ mod tests {
         let device = device();
         let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
         let (n, mut opener) = seal_request(
-            &device.pairing_code(),
+            device.pairing_code(),
             &request(),
             &mut entropy(1),
             &mut frame,
@@ -467,8 +467,8 @@ mod tests {
         let code = device.pairing_code();
         let mut f1 = [0u8; MAX_REQUEST_FRAME_LEN];
         let mut f2 = [0u8; MAX_REQUEST_FRAME_LEN];
-        let (n1, mut opener1) = seal_request(&code, &request(), &mut entropy(1), &mut f1).unwrap();
-        let (n2, _) = seal_request(&code, &request(), &mut entropy(9), &mut f2).unwrap();
+        let (n1, mut opener1) = seal_request(code, &request(), &mut entropy(1), &mut f1).unwrap();
+        let (n2, _) = seal_request(code, &request(), &mut entropy(9), &mut f2).unwrap();
         let (_, _sealer1) = device.open_request(&f1[..n1]).unwrap();
         let (_, mut sealer2) = device.open_request(&f2[..n2]).unwrap();
         let reply = sealer2.seal(&JOINED, &mut entropy(3)).unwrap();
@@ -483,7 +483,7 @@ mod tests {
         let device = device();
         let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
         let (n, _) = seal_request(
-            &device.pairing_code(),
+            device.pairing_code(),
             &request(),
             &mut entropy(1),
             &mut frame,
@@ -505,7 +505,7 @@ mod tests {
         let device = device();
         let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
         let (n, mut opener) = seal_request(
-            &device.pairing_code(),
+            device.pairing_code(),
             &request(),
             &mut entropy(1),
             &mut frame,
