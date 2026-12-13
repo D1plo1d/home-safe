@@ -177,5 +177,8 @@ If the attacker has also seen the pairing code:
 - **No forward secrecy against device compromise.** Someone who later
   extracts the device root can decrypt old recorded requests. Changing the
   Wi-Fi password after decommissioning a device covers the exposure.
+- **Elliptic curves.** The request's secrecy against someone who has seen
+  the pairing code rests on X25519. If that falls, the pairing secret is the
+  only protection, and the code must be treated as a secret outright.
 - **Presence.** The modem tells a room that provisioning is happening and
   how long the request is, to within 32 bytes.

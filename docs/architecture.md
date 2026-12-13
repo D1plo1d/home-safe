@@ -191,6 +191,73 @@ extension. The minimum needed to reconnect to a device (name, pairing code,
 last known address) is about 150 bytes per device, stored encrypted in the
 user's own Google Drive or iCloud.
 
+### 9. WebTransport is the browser transport — Decided
+
+Browser-to-device traffic runs over WebTransport and nothing else. WebRTC
+data channels were considered as a fallback and rejected: the standard is
+old, message sizes are tightly limited, and streams suffer head-of-line
+blocking. The work is to make WebTransport fit on the device, not to route
+around it.
+
+**Candidate stack.** [`embedded-quic`](https://github.com/microtun/embedded-quic)
+(0.5.0) is a `no_std`, sans-io QUIC client and server with no allocator and
+no `unsafe`. It supports the hybrid post-quantum key exchange browsers offer
+by default (X25519MLKEM768), ECDSA P-256 signatures, streams and datagrams,
+and is interop-tested against Quinn. All of a connection's memory is fixed at
+compile time by four parameters. Measured on a 64-bit host with
+`size_of::<Connection<S, B, P, D>>()`:
+
+| Stream slots `S` | Buffer per stream `B` | Datagram queue `D` | Connection size |
+|---|---|---|---|
+| 8 | 1024 | 2400 | 48.5 kB |
+| 12 | 1024 | 2400 | 58.9 kB |
+| 12 | 2048 | 2400 | 82.9 kB |
+| 12 | 4096 | 2400 | 130.9 kB |
+| 16 | 2048 | 2400 | 101.2 kB |
+
+A WebTransport session needs about 8 slots before the application opens any
+stream (HTTP/3 control and QPACK streams in both directions, plus the CONNECT
+stream), so 12 slots with 2 kB buffers, about 83 kB, is a realistic starting
+point. That fits in an ESP32-S3's internal RAM a few times over.
+
+**What is missing.**
+
+1. *X.509 on the wire.* `embedded-quic` authenticates with raw public keys
+   (RFC 7250) and refuses clients that do not offer them. Browsers only
+   accept X.509. The server has to send a certificate as opaque bytes and
+   sign with its key; it never has to parse one. This needs a patch upstream
+   or a fork.
+2. *HTTP/3 and WebTransport.* A small sans-io layer of our own: SETTINGS,
+   QPACK without the dynamic table, one extended CONNECT, then stream and
+   datagram framing.
+3. *Proof against a real browser,* then on hardware.
+
+`embedded-quic` is new and unaudited. If it does not hold up, the fallback is
+Quinn's `quinn-proto` on ESP-IDF with `std` and a heap, which is mature but
+has no fixed memory bound.
+
+### 10. Classical signatures only where a browser forces them — Decided
+
+Browsers require the pinned WebTransport certificate to be ECDSA P-256 (it is
+the only algorithm every browser must accept for hash-pinned certificates,
+and RSA is forbidden). That signature is the one classical-only primitive in
+the system, and nothing rests on it: the certificate is pinned by hash, and
+the device is authenticated by the X-Wing session inside. Someone who can
+forge P-256 signatures can impersonate the TLS layer and then fails the inner
+handshake.
+
+- TLS key exchange with browsers uses X25519MLKEM768, so the outer layer's
+  confidentiality is post-quantum too.
+- The certificate algorithm must stay swappable. If browsers accept ML-DSA
+  for pinned certificates, the device switches; if they withdraw P-256
+  before offering a replacement, the transport stops working, so this is an
+  availability risk to watch, not a confidentiality one.
+- The inner session is hybrid by design: it holds if either ML-KEM-768 or
+  X25519 holds.
+- The audio provisioning leg is the exception worth knowing about. It uses
+  X25519 plus the pairing secret (decision 2). If elliptic curves fall, that
+  leg is protected by the pairing secret alone.
+
 ## Platform constraints checked in December 2026
 
 These are facts about browsers that the design depends on. They move; recheck
@@ -213,6 +280,15 @@ before relying on them.
   WebTransport. Expect a one-time prompt. Source:
   [Chrome blog](https://developer.chrome.com/blog/local-network-access),
   [guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access).
+- **Post-quantum TLS in browsers.** Chrome, Firefox, Safari and Edge offer
+  X25519MLKEM768 key exchange by default. No browser negotiates ML-DSA server
+  certificates by default yet. After the NSA's 2 December 2026 advisory to
+  accelerate the post-quantum transition, Chrome and Edge announced they will
+  stop trusting certificate *authorities* with P-256 keys on 15 March 2027;
+  leaf keys and certificates that chain to no root, like ours, are not
+  covered, but Google has said it may restrict more. Source:
+  [Chrome Root Program notice](https://groups.google.com/a/ccadb.org/g/public/c/E4M_IG6VT_o),
+  [browser comparison](https://www.postquantumsecurity.org/publications/browsers_pqc.html).
 - **WebAuthn PRF** works with Google Password Manager on Android and with
   Apple Passwords; third-party password managers and some hardware-key paths
   are uneven. A fallback is needed. Source:
@@ -221,11 +297,10 @@ before relying on them.
 ## Risks, in the order they could sink the design
 
 1. **WebTransport on an ESP32.** WebTransport means HTTP/3 over QUIC with
-   TLS 1.3, on a microcontroller. No off-the-shelf stack for this is known to
-   work. This needs a hardware spike before more is built on top of it. If it
-   fails, the E2E session does not care what carries it, so a lighter
-   transport can replace it, but browser rules for reaching local devices
-   over anything else are restrictive.
+   TLS 1.3, on a microcontroller. Memory no longer looks like the obstacle
+   (decision 9), but no one has shown a browser completing a WebTransport
+   session against an ESP32, and the candidate QUIC stack needs X.509
+   support added first.
 2. **Safari and certificate hashes** (above).
 3. **The modem on real hardware.** It is validated against a simulated room
    only. Real speakers, microphones, AGC and noise suppression will need
@@ -242,7 +317,7 @@ before relying on them.
 |---|---|
 | **M0** (this change) | Crypto core, pairing code, sealed provisioning, audio modem, simulation, wasm self-test |
 | **M1** | `hs-session` handshake and record layer; deterministic certificates |
-| **M2** | Hardware spikes: QUIC/WebTransport on ESP32, modem on real audio, wasm runtime with hot swap |
+| **M2** | WebTransport: X.509 in the QUIC stack, our HTTP/3 and WebTransport layer, a real browser session on the host, then on an ESP32. Also: modem on real audio, wasm runtime with hot swap |
 | **M3** | Bootstrap app: QR scan, audio, passkey vault, connect, fetch and cache the device app |
 | **M4** | Firmware: provisioning mode, Wi-Fi, mDNS, enrolment, update channels, app host |
 | **M5** | Clusters: round-robin connect, replication, CRDT store, queries, leader election |
