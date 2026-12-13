@@ -63,13 +63,17 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal --target riscv32imac-unknown-none-elf
+          rustup toolchain install stable --profile minimal \
+            --target riscv32imac-unknown-none-elf --target riscv32imc-unknown-none-elf
           rustup default stable
+      # RV32IMAC is the ESP32-C6 and ESP32-C5; RV32IMC is the ESP32-C3, which
+      # has no atomic instructions.
       - name: Build shared crates for RISC-V
-        run: >
-          cargo build --release --locked
-          --target riscv32imac-unknown-none-elf
-          -p hs-crypto -p hs-provision -p hs-modem
+        run: |
+          for target in riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf; do
+            cargo build --release --locked --target "$target" \
+              -p hs-crypto -p hs-provision -p hs-modem
+          done
 
   wasm:
     name: Browser build, self-test and size budget
@@ -120,8 +124,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal \
-            --target riscv32imac-unknown-none-elf --target riscv32imafc-unknown-none-elf
+          rustup toolchain install stable --profile minimal --target riscv32imac-unknown-none-elf
           rustup default stable
       - name: Install QEMU
         run: |
@@ -133,9 +136,8 @@ jobs:
       - name: Count instructions per operation
         working-directory: bench/device
         run: |
-          ./run.sh riscv32imac-unknown-none-elf release | tee soft.csv
-          ./run.sh riscv32imafc-unknown-none-elf release | tee fpu.csv
+          ./run.sh riscv32imac-unknown-none-elf release | tee speed.csv
           ./run.sh riscv32imac-unknown-none-elf size | tee size.csv
       - name: Estimate ESP32 timings
         working-directory: bench/device
-        run: node report.mjs soft.csv fpu.csv size.csv | tee -a "$GITHUB_STEP_SUMMARY"
+        run: node report.mjs speed.csv size.csv | tee -a "$GITHUB_STEP_SUMMARY"

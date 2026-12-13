@@ -238,7 +238,7 @@ compile time by four parameters. Measured on a 64-bit host with
 A WebTransport session uses 5 to 7 slots before the application opens any
 stream (HTTP/3 control and QPACK streams in both directions, plus the CONNECT
 stream), so 12 slots with 2 kB buffers, about 83 kB, is a realistic starting
-point. That fits in an ESP32-S3's internal RAM a few times over. These are
+point: about a sixth of an ESP32-C6's 512 kB. These are
 sizes of the QUIC connection only; the HTTP/3 layer, TLS handshake stack use
 and the network stack come on top and are not measured yet.
 
@@ -279,6 +279,36 @@ handshake.
 - The audio provisioning leg is the exception worth knowing about. It uses
   X25519 plus the pairing secret (decision 2). If elliptic curves fall, that
   leg is protected by the pairing secret alone.
+
+### 11. RISC-V ESP32s first — Decided
+
+The first hardware targets are Espressif's RISC-V chips, not the Xtensa
+ESP32-S3 the early drafts assumed.
+
+| Chip | Core | Clock | RAM | External PSRAM | Wi-Fi |
+|---|---|---|---|---|---|
+| ESP32-C3 | RV32IMC | 160 MHz | 400 kB | no | 2.4 GHz |
+| ESP32-C6 | RV32IMAC | 160 MHz | 512 kB | no | 2.4 GHz, Wi-Fi 6 |
+| ESP32-C5 | RV32IMAC | 240 MHz | 384 kB | yes, up to 16 MB | 2.4 and 5 GHz, Wi-Fi 6 |
+
+Sources: [Espressif product pages](https://www.espressif.com/en/products/socs/esp32-c5),
+[chip comparison](https://randomnerdtutorials.com/?p=228322),
+[Zephyr's ESP32-C5 notes](https://docs.zephyrproject.org/latest/boards/espressif/common/soc-esp32c5-features.html).
+
+What follows from this:
+
+- **Standard Rust.** These are upstream Rust targets, so no vendor compiler
+  fork is needed, and the bare-metal `no_std` path matches the QUIC stack
+  chosen in decision 9. CI builds the shared crates for both instruction
+  sets.
+- **No FPU, one core.** The audio modem was rewritten in integer arithmetic
+  for this reason. Everything shares a single core.
+- **Exact instruction counts.** The timing benchmark runs the chips' real
+  instruction set under QEMU; see [device-timings.md](device-timings.md).
+- **RAM is the constraint.** One WebTransport connection is about 83 kB of
+  QUIC state, 16% of a C6's memory, before the Wi-Fi stack, the wasm
+  runtime and the applications. The C6 has no way to add memory; the C5
+  does.
 
 ## Platform constraints checked in December 2026
 
@@ -350,9 +380,10 @@ Estimated device timings for every operation are in
 
 ## Open questions
 
-1. **Hardware.** Which ESP32? The plan assumes an ESP32-S3 with PSRAM (FPU
-   for the modem, memory for QUIC and wasm). Does the device have both a
-   microphone and a speaker, and how is the QR code presented?
+1. **Hardware.** RISC-V first (decision 11), but which chip leads: the C6
+   (more RAM on chip, no expansion) or the C5 (faster, PSRAM, dual band)?
+   Does the device have both a microphone and a speaker, and how is the QR
+   code presented?
 2. **Pairing secret in the QR code** (decision 2): acceptable?
 3. **iPhone support**: required at launch?
 4. **Resale.** The pairing secret is static. Should factory reset rotate it,

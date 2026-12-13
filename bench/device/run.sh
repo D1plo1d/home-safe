@@ -3,7 +3,6 @@
 # QEMU with exact instruction counting. Prints `BENCH,<name>,<instructions>`.
 #
 #   ./run.sh riscv32imac-unknown-none-elf release
-#   ./run.sh riscv32imafc-unknown-none-elf release
 #   ./run.sh riscv32imac-unknown-none-elf size
 #
 # Needs: rustup target add <target>, and qemu-system-riscv32.

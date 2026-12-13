@@ -1,6 +1,6 @@
 // Turns instruction counts from run.sh into estimated ESP32 timings.
 //
-//   node report.mjs <rv32imac release> <rv32imafc release> [<rv32imac size>]
+//   node report.mjs <rv32imac release> [<rv32imac size>]
 //
 // Instruction counts are exact. Times are estimates: an emulator counts
 // instructions, not cycles, so each count is multiplied by an assumed
@@ -9,9 +9,10 @@
 import { readFileSync } from "node:fs";
 
 const CYCLES_PER_INSTRUCTION = 1.5;
+// Both chips run the measured instruction set (RV32IMAC, no FPU).
 const chips = {
-  c6: { name: "ESP32-C6", hz: 160e6 }, // RV32IMAC, no FPU: measured instruction set
-  s3: { name: "ESP32-S3", hz: 240e6 }, // Xtensa LX7 with FPU: RV32IMAFC used as a stand-in
+  c6: { name: "ESP32-C6", hz: 160e6 },
+  c5: { name: "ESP32-C5", hz: 240e6 },
 };
 
 function load(path) {
@@ -27,13 +28,12 @@ function load(path) {
   return out;
 }
 
-const [softPath, fpuPath, sizePath] = process.argv.slice(2);
-if (!softPath || !fpuPath) {
-  console.error("usage: report.mjs <rv32imac.csv> <rv32imafc.csv> [<rv32imac-size.csv>]");
+const [countsPath, sizePath] = process.argv.slice(2);
+if (!countsPath) {
+  console.error("usage: report.mjs <rv32imac.csv> [<rv32imac-size.csv>]");
   process.exit(2);
 }
-const soft = load(softPath);
-const fpu = load(fpuPath);
+const counts = load(countsPath);
 const size = sizePath ? load(sizePath) : null;
 
 const ms = (instructions, chip) =>
@@ -61,8 +61,7 @@ function derive(m) {
   d.set("outbound_per_kb_both_layers", d.get("quic_send_per_kb") + m.get("chacha20poly1305_seal_1k"));
   return d;
 }
-const S = derive(soft);
-const F = derive(fpu);
+const S = derive(counts);
 const Z = size ? derive(size) : null;
 
 const rows = [
@@ -93,26 +92,26 @@ const rows = [
 ];
 
 const lines = [];
-lines.push(`| Operation | Instructions (RV32IMAC) | ${chips.c6.name} est. | Instructions (RV32IMAFC) | ${chips.s3.name} est. |`);
-lines.push("|---|---:|---:|---:|---:|");
+lines.push(`| Operation | Instructions | ${chips.c6.name} est. | ${chips.c5.name} est. |`);
+lines.push("|---|---:|---:|---:|");
 for (const [label, key, audio] of rows) {
   if (!key) {
-    lines.push(`| ${label} | | | | |`);
+    lines.push(`| ${label} | | | |`);
     continue;
   }
-  const audioMs = typeof audio === "string" ? soft.get(audio) : audio;
-  const cell = (m, chip) => {
-    const t = ms(m.get(key), chip);
+  const audioMs = typeof audio === "string" ? counts.get(audio) : audio;
+  const cell = (chip) => {
+    const t = ms(S.get(key), chip);
     // For audio work, also show processing time as a share of real time.
     return audioMs ? `${fmtMs(t)} (${((t / audioMs) * 100).toFixed(0)}% of real time)` : fmtMs(t);
   };
-  lines.push(`| ${label} | ${fmtCount(S.get(key))} | ${cell(S, chips.c6)} | ${fmtCount(F.get(key))} | ${cell(F, chips.s3)} |`);
+  lines.push(`| ${label} | ${fmtCount(S.get(key))} | ${cell(chips.c6)} | ${cell(chips.c5)} |`);
 }
 console.log(lines.join("\n"));
 console.log();
 console.log(
-  `Times assume ${CYCLES_PER_INSTRUCTION} clock cycles per instruction at ${chips.c6.hz / 1e6} MHz (${chips.c6.name}) and ${chips.s3.hz / 1e6} MHz (${chips.s3.name}). ` +
-    `The ${chips.s3.name} is an Xtensa core; its column uses RISC-V with a hardware FPU as a stand-in, so treat it as rougher.`,
+  `Instructions are counted on RV32IMAC, the instruction set of both chips. Times assume ${CYCLES_PER_INSTRUCTION} clock cycles per instruction ` +
+    `at ${chips.c6.hz / 1e6} MHz (${chips.c6.name}) and ${chips.c5.hz / 1e6} MHz (${chips.c5.name}).`,
 );
 
 if (Z) {
@@ -120,7 +119,7 @@ if (Z) {
   const ratios = keys.map((k) => `${(Z.get(k) / S.get(k)).toFixed(2)}x`);
   console.log();
   console.log(
-    `Size-optimised build (opt-level "z") relative to the speed-optimised one, RV32IMAC: ` +
+    `Size-optimised build (opt-level "z") relative to the speed-optimised one: ` +
       `QUIC handshake ${ratios[0]}, inner handshake ${ratios[1]}, inbound data ${ratios[2]}, modem receive ${ratios[3]}.`,
   );
 }

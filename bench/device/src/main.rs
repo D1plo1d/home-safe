@@ -1,10 +1,9 @@
 //! Counts the instructions each Home Secure operation costs on a 32-bit
 //! RISC-V core.
 //!
-//! Built for `riscv32imac-unknown-none-elf` (the ESP32-C6's instruction set)
-//! or `riscv32imafc-unknown-none-elf` (the same plus a single-precision FPU)
-//! and run under `qemu-system-riscv32 -icount shift=0`, where the `minstret`
-//! counter is exact. See `run.sh`.
+//! Built for `riscv32imac-unknown-none-elf`, the instruction set of the
+//! ESP32-C6 and ESP32-C5, and run under `qemu-system-riscv32 -icount
+//! shift=0`, where the `minstret` counter is exact. See `run.sh`.
 //!
 //! On a host it runs the same suite as a smoke test and reports nanoseconds
 //! in place of instructions, which are only good for spotting breakage.
