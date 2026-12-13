@@ -1,5 +1,6 @@
 //! Device-side secrets, all derived from one root.
 
+use hs_cert::TransportSecret;
 use hs_crypto::dh::DhSecret;
 use hs_crypto::identity::{IdentitySecret, SEED_LEN};
 use hs_crypto::kdf::Prk;
@@ -18,6 +19,7 @@ const ROOT_LABEL: &[u8] = b"home-safe/device-root/v1";
 pub struct DeviceSecrets {
     identity_seed: Zeroizing<[u8; SEED_LEN]>,
     pub(crate) provision_dh: DhSecret,
+    transport: TransportSecret,
     pub(crate) code: PairingCode,
 }
 
@@ -32,16 +34,19 @@ impl DeviceSecrets {
         let provision_dh = DhSecret::from_bytes(*derive(b"provisioning dh"));
         // Computed once here: fingerprinting the identity runs ML-KEM key
         // generation, which is too slow to repeat for every audio frame.
+        let transport = TransportSecret::from_seed(&derive(b"transport key"));
         let code = PairingCode {
             provision_key: provision_dh.public(),
             pairing_secret: *derive(b"pairing secret"),
             identity: IdentitySecret::from_seed(*identity_seed)
                 .public()
                 .fingerprint(),
+            transport: transport.public(),
         };
         Self {
             identity_seed,
             provision_dh,
+            transport,
             code,
         }
     }
@@ -52,6 +57,11 @@ impl DeviceSecrets {
     /// around instead of calling this per connection.
     pub fn identity(&self) -> IdentitySecret {
         IdentitySecret::from_seed(*self.identity_seed)
+    }
+
+    /// The key behind the device's WebTransport certificates.
+    pub fn transport(&self) -> &TransportSecret {
+        &self.transport
     }
 
     /// The pairing code to print as this device's QR code.
@@ -84,5 +94,7 @@ mod tests {
         assert_ne!(code.pairing_secret, [1u8; 32]);
         assert_ne!(code.provision_key.0, code.pairing_secret);
         assert_eq!(code.identity, a.identity().public().fingerprint());
+        assert_eq!(code.transport, a.transport().public());
+        assert_ne!(code.transport, c.pairing_code().transport);
     }
 }

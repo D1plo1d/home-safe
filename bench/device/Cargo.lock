@@ -412,6 +412,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-cert"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
+ "p256",
+ "zeroize",
+]
+
+[[package]]
 name = "hs-crypto"
 version = "0.0.0"
 dependencies = [
@@ -430,6 +439,7 @@ version = "0.0.0"
 dependencies = [
  "embedded-alloc",
  "embedded-quic",
+ "hs-cert",
  "hs-crypto",
  "hs-modem",
  "hs-provision",
@@ -450,6 +460,7 @@ dependencies = [
 name = "hs-provision"
 version = "0.0.0"
 dependencies = [
+ "hs-cert",
  "hs-crypto",
  "zeroize",
 ]

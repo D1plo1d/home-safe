@@ -54,6 +54,8 @@ function derive(m) {
   // Inner session, device side: answering the hello, then checking the
   // client's confirmation.
   d.set("session_handshake_device", m.get("session_device_accept") + m.get("session_device_finish"));
+  // A new certificate period: the certificate itself and its private key.
+  d.set("cert_new_period", m.get("cert_build") + m.get("cert_leaf_key"));
   d.set("quic_receive_per_kb", m.get("quic_server_receive_32k") / 32);
   d.set("quic_send_per_kb", m.get("quic_server_send_32k") / 32);
   // One kilobyte arriving from the browser: QUIC, then our inner decryption.
@@ -73,6 +75,8 @@ const rows = [
   ["Decrypting the request", "provision_open_request"],
   ["Encrypting the reply", "provision_seal_reply"],
   ["Generating the reply audio", "modem_transmit_reply", "info_reply_audio_ms"],
+  ["**Once a week**"],
+  ["New transport certificate and key", "cert_new_period"],
   ["**Connecting**"],
   ["QUIC + TLS 1.3 handshake, device side", "quic_handshake_server"],
   ["Inner ML-KEM handshake, device side", "session_handshake_device"],

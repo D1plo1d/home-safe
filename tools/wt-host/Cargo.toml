@@ -20,6 +20,4 @@ embedded-quic = { path = "../../vendor/embedded-quic", default-features = false,
     "aes-256-gcm",
 ] }
 hs-webtransport = { path = "../../crates/hs-webtransport" }
-rcgen = "0.14"
-time = "0.3"
-sha2 = "0.10"
+hs-cert = { path = "../../crates/hs-cert" }

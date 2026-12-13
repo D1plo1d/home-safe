@@ -8,7 +8,7 @@
 //! tracked in CI.
 //!
 //! Right now this crate proves the foundation: the exact crates the device
-//! runs (`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session`) compile to a small
+//! runs (`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session`, `hs-cert`) compile to a small
 //! WebAssembly module with **no imports**, and a complete provisioning
 //! exchange runs correctly inside it ([`self_test`]). The user-facing app
 //! (camera, audio, passkeys, transport) is built on top of this next.
@@ -71,7 +71,8 @@ fn over_sound(frame: &[u8]) -> Option<Vec<u8>> {
 ///
 /// Covers the post-quantum identity (ML-KEM-768 key generation,
 /// encapsulation, decapsulation), the sealed request and reply, the audio
-/// modem in both directions, and the end-to-end session handshake. Returns
+/// modem in both directions, the derived transport certificate, and the
+/// end-to-end session handshake. Returns
 /// `true` only if all of it agrees.
 pub fn self_test() -> bool {
     let mut entropy = FixedStream(0x686f_6d65_2d73_6166);
@@ -129,6 +130,23 @@ pub fn self_test() -> bool {
         return false;
     };
     if opener.open(&heard) != Ok(status) {
+        return false;
+    }
+
+    // The device's WebTransport certificate: the browser works out the
+    // hashes to pin from the pairing code alone, and the device's
+    // certificate for the same moment has to be one of them.
+    let code = device.pairing_code();
+    let now = 1_765_584_000;
+    let Ok(pinned) = hs_cert::certificate_hashes(&code.transport, &code.pairing_secret, now) else {
+        return false;
+    };
+    let period = hs_cert::Period::at(now);
+    let presented =
+        hs_cert::certificate(&device.transport().public(), &code.pairing_secret, period);
+    if !presented.is_ok_and(|c| pinned[1] == c.hash())
+        || device.transport().leaf_key(period).is_err()
+    {
         return false;
     }
 

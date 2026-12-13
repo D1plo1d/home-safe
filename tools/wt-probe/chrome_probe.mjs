@@ -47,13 +47,17 @@ const page = await browser.newPage();
 await page.goto(`http://localhost:${page_server.address().port}/`);
 
 // 3. In the page: connect with the hash pinned, echo a stream and a datagram.
-async function probe({ port, sha256 }) {
+// A case pins one hash (`sha256`) or several (`sha256s`).
+async function probe({ port, sha256, sha256s }) {
   const text = (s) => new TextEncoder().encode(s);
-  const hash = Uint8Array.from(sha256.match(/../g).map((h) => parseInt(h, 16)));
+  const hashes = (sha256s || [sha256]).map((hex) => ({
+    algorithm: "sha-256",
+    value: Uint8Array.from(hex.match(/../g).map((h) => parseInt(h, 16))),
+  }));
   const deadline = new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), 8000));
   try {
     const wt = new WebTransport(`https://127.0.0.1:${port}/`, {
-      serverCertificateHashes: [{ algorithm: "sha-256", value: hash }],
+      serverCertificateHashes: hashes,
     });
     await Promise.race([wt.ready, deadline]);
 
@@ -85,8 +89,10 @@ async function probe({ port, sha256 }) {
 console.log(`Chrome ${browser.version()}\n`);
 console.log("| Certificate | Accepted | Detail |");
 console.log("|---|---|---|");
-// The first case is the one that must work.
+// The first case is the one that must work. A case may also say what it
+// expects (`expect: true` or `false`), and then it must come out that way.
 let baseline = false;
+let surprises = 0;
 for (const c of cases) {
   if (c.unavailable) {
     console.log(`| ${c.about} | not tested | server side: ${c.unavailable} |`);
@@ -94,10 +100,11 @@ for (const c of cases) {
   }
   const result = await page.evaluate(probe, c);
   if (c === cases[0]) baseline = result.ok;
+  if (c.expect !== undefined && c.expect !== result.ok) surprises += 1;
   console.log(`| ${c.about} | ${result.ok ? "yes" : "no"} | ${result.detail} |`);
 }
 
 await browser.close();
 page_server.close();
 server.kill();
-process.exit(baseline ? 0 : 1);
+process.exit(baseline && surprises === 0 ? 0 : 1);

@@ -79,6 +79,7 @@ Consequences that shape the design:
 | `tools/wt-host`, `tools/wt-probe` | Host server on our stack, and browser probes | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `crates/hs-session` | End-to-end session: ML-KEM handshake and record protection | Built, not wired in |
+| `crates/hs-cert` | Weekly transport certificates a paired browser can compute | Built |
 | `crates/hs-store`, `hs-cluster` | CRDT store, replication, leader election | Planned |
 | `firmware/` | ESP32 firmware and wasm app host | Planned, after hardware spikes |
 
@@ -131,7 +132,8 @@ the modem's current rate that is about 28 extra seconds of sound, and the
 So the audio leg gets its post-quantum protection a different way:
 
 - The QR code carries an X25519 key, a 256-bit **pairing secret**, and the
-  fingerprint of the device's ML-KEM identity: 97 bytes.
+  fingerprint of the device's ML-KEM identity. With the transport key of
+  decision 6 the whole code is 130 bytes.
 - The request is encrypted under `HKDF(X25519 shared secret || pairing secret)`.
 
 An attacker who has not seen the QR code learns nothing even with a quantum
@@ -188,7 +190,7 @@ transport-agnostic, so the same code can secure device-to-device links.
 It is not wired into the transport yet, and the design has had no outside
 review.
 
-### 6. Certificates any paired browser can compute, that only the device can use — Proposed
+### 6. Certificates any paired browser can compute, that only the device can use — Built, not yet reviewed
 
 WebTransport lets a page connect to a server whose certificate no authority
 vouches for, if the page supplies the certificate's hash, but only for
@@ -196,12 +198,13 @@ vouches for, if the page supplies the certificate's hash, but only for
 (valid for at most two weeks, no RSA). A device that rotates certificates that
 often has to get every new hash to every browser somehow.
 
-Proposal: make the certificate for each period something a paired browser
-can rebuild byte for byte, offline, however long it has been away, without
-being able to use it.
+So the certificate for each week is something a paired browser can rebuild
+byte for byte, offline, however long it has been away, without being able to
+use it. `crates/hs-cert` implements it and
+[protocols/certificates.md](protocols/certificates.md) specifies it.
 
 - **The key inside the certificate** stays private to the device. The device
-  holds a master P-256 key `k` with public key `K = k·G`. For period `i` both
+  holds a transport key `k` with public key `K = k·G`. For week `i` both
   sides compute a public tweak `t = H(K, i)`. The device uses `k + t`; the
   browser computes the matching public key `K + t·G`. This is the additive
   derivation used by Bitcoin wallets and Tor onion services.
@@ -209,10 +212,18 @@ being able to use it.
   and signs deterministically (RFC 6979), so every paired browser produces
   the identical signature and therefore the identical certificate.
 
-The browser passes the hashes for the previous, current and next period. No
+The browser passes the hashes for the previous, current and next week. No
 user can impersonate the device's outer layer to another user, because the
 TLS handshake needs the private key inside the certificate. `K` (33 bytes)
-has to reach the browser in the pairing code or the audio reply.
+travels in the pairing code, which grows from 97 to 130 bytes.
+
+Chrome 158 opens a session to our own stack presenting such a certificate,
+with the hashes computed from the pairing code alone, and refuses when they
+are computed with the wrong pairing secret. This runs in CI.
+
+The device needs a clock that is right to within three days. One that has
+lost the time and has no way to get it cannot be connected to; see the
+risks below.
 
 **Tested against Chrome 158** with `tools/wt-probe` (13 December 2026). Each
 row is a real WebTransport session with the certificate's hash pinned,
@@ -240,10 +251,10 @@ If another browser insists on self-signed certificates, the fallback there
 is a certificate derived wholly from the pairing secret, which works but
 lets any paired user impersonate the outer layer (never the inner one).
 
-The device needs the correct time, which is why the provisioning request
-carries a timestamp. TLS is not a trust layer here (consequence 1 of the
-trust boundary); this only keeps the outer layer from being weaker than it
-has to be.
+The provisioning request carries a timestamp, which is how the device first
+learns the time. TLS is not a trust layer here (consequence 1 of the trust
+boundary); this only keeps the outer layer from being weaker than it has to
+be.
 
 ### 7. Data model — Proposed
 
@@ -428,13 +439,18 @@ Estimated device timings for every operation are in
 5. **Cloud storage without a backend.** Google Drive and iCloud both need an
    app registration to be used from a static page. That is a central
    dependency, though not a server.
+6. **A device that does not know the time.** Its certificate is chosen by
+   date and checked against the browser's clock (decision 6). A device that
+   loses power, has no battery-backed clock and cannot reach a time server
+   is unreachable until something tells it the time. Nothing does yet;
+   candidates are another device in the cluster, or the audio channel.
 
 ## Roadmap
 
 | Milestone | Scope |
 |---|---|
 | **M0** (this change) | Crypto core, pairing code, sealed provisioning, audio modem, simulation, wasm self-test |
-| **M1** | `hs-session` handshake and record layer (built); deterministic certificates (next) |
+| **M1** | `hs-session` handshake and record layer; derived certificates (both built, neither reviewed) |
 | **M2** | WebTransport: X.509 in the QUIC stack, our HTTP/3 and WebTransport layer, a real browser session on the host, then on an ESP32. Also: modem on real audio, wasm runtime with hot swap |
 | **M3** | Bootstrap app: QR scan, audio, passkey vault, connect, fetch and cache the device app |
 | **M4** | Firmware: provisioning mode, Wi-Fi, mDNS, enrolment, update channels, app host |
@@ -453,3 +469,5 @@ Estimated device timings for every operation are in
    which needs a display or a reprinted code?
 5. **More than one user.** Who may enrol a second user, and how?
 6. **Cloud drive registration** (risk 5): acceptable?
+7. **Keeping time** (risk 6). Is internet time (SNTP) acceptable when the
+   network has it, and what should an offline device fall back to?

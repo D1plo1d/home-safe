@@ -1,10 +1,10 @@
 //! A WebTransport echo server built from the pieces the device will run:
 //! the vendored `embedded-quic` stack (fixed memory, no allocator) and the
-//! `hs-webtransport` codecs. Only the socket, the clock, the randomness and
-//! the certificate generator are host conveniences.
+//! `hs-webtransport` codecs, presenting an `hs-cert` certificate. Only the
+//! socket, the clock and the randomness are host conveniences.
 //!
-//! It prints one JSON line saying where it listens and the SHA-256 hash of
-//! its certificate, in the format `tools/wt-probe/chrome_probe.mjs` reads,
+//! It prints one JSON line saying where it listens and which certificate
+//! hashes a paired browser would pin, in the format `tools/wt-probe/chrome_probe.mjs` reads,
 //! then serves one connection at a time until killed.
 
 use std::collections::HashMap;
@@ -15,7 +15,6 @@ use std::time::{Duration, Instant as StdInstant};
 use embedded_quic::{Config, Connection, Event, Identity, Instant, StreamId};
 use hs_webtransport::h3::{self, BidiStream, UniStream};
 use hs_webtransport::{qpack, session};
-use sha2::{Digest, Sha256};
 
 /// Sized for one WebTransport session: 16 stream slots, 2 kB per stream,
 /// 64 packet slots, 4 kB of datagram queue each way.
@@ -39,33 +38,50 @@ fn random(buf: &mut [u8]) {
         .expect("OS randomness");
 }
 
-/// A P-256 key and a ten-day self-signed certificate for it.
-fn make_identity() -> (Identity, Vec<u8>) {
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).expect("key");
-    let mut params =
-        rcgen::CertificateParams::new(vec!["localhost".to_string(), "127.0.0.1".to_string()])
-            .expect("names");
-    let now = time::OffsetDateTime::now_utc();
-    params.not_before = now - time::Duration::hours(1);
-    params.not_after = now + time::Duration::days(10) - time::Duration::hours(1);
-    let certificate = params
-        .self_signed(&key)
-        .expect("certificate")
-        .der()
-        .to_vec();
+/// What the device holds and what a paired browser holds.
+struct Pairing {
+    transport: hs_cert::TransportSecret,
+    pairing_secret: [u8; 32],
+}
 
-    // The raw scalar sits in the PKCS#8 wrapper after the ECPrivateKey
-    // version: INTEGER 1, then OCTET STRING of 32 bytes.
-    let pkcs8 = key.serialize_der();
-    let marker = [0x02, 0x01, 0x01, 0x04, 0x20];
-    let at = pkcs8
-        .windows(marker.len())
-        .position(|w| w == marker)
-        .expect("PKCS#8 P-256 key")
-        + marker.len();
-    let scalar: [u8; 32] = pkcs8[at..at + 32].try_into().expect("32 bytes");
-    let identity = Identity::from_p256_secret(&scalar).expect("valid scalar");
-    (identity, certificate)
+impl Pairing {
+    fn random() -> Self {
+        let mut seed = [0u8; 32];
+        random(&mut seed);
+        let mut pairing_secret = [0u8; 32];
+        random(&mut pairing_secret);
+        Self {
+            transport: hs_cert::TransportSecret::from_seed(&seed),
+            pairing_secret,
+        }
+    }
+
+    /// The device's side: this week's certificate and the private key that
+    /// goes with it.
+    fn device_identity(&self, now: u64) -> (Identity, hs_cert::Certificate) {
+        let period = hs_cert::Period::at(now);
+        let certificate =
+            hs_cert::certificate(&self.transport.public(), &self.pairing_secret, period)
+                .expect("valid transport key");
+        let leaf = self.transport.leaf_key(period).expect("valid leaf key");
+        let identity = Identity::from_p256_secret(leaf.expose()).expect("valid scalar");
+        (identity, certificate)
+    }
+}
+
+/// The browser's side: the hashes to pin, worked out from the 33-byte public
+/// key and the pairing secret alone.
+fn browser_hashes(transport: &[u8; 33], pairing_secret: &[u8; 32], now: u64) -> String {
+    let transport = hs_cert::TransportPublic::from_bytes(transport).expect("valid public key");
+    let hashes =
+        hs_cert::certificate_hashes(&transport, pairing_secret, now).expect("valid public key");
+    let hex = |hash: &[u8; 32]| hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    format!(
+        r#"["{}","{}","{}"]"#,
+        hex(&hashes[0]),
+        hex(&hashes[1]),
+        hex(&hashes[2])
+    )
 }
 
 enum Stream {
@@ -234,14 +250,21 @@ impl Session {
 }
 
 fn main() {
-    let (identity, certificate) = make_identity();
-    let hash: String = Sha256::digest(&certificate)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock is after 1970")
+        .as_secs();
+    let pairing = Pairing::random();
+    let (identity, certificate) = pairing.device_identity(now);
+    let certificate = certificate.as_der();
+    let public = pairing.transport.public().to_bytes();
+    let paired = browser_hashes(&public, &pairing.pairing_secret, now);
+    // Someone who knows the device's public key but not the pairing secret.
+    let stranger = browser_hashes(&public, &[0; 32], now);
+
     let mut config = Config::new(&ALPN);
     config.identity = Some(&identity);
-    config.x509_certificate = Some(&certificate);
+    config.x509_certificate = Some(certificate);
     // A browser refuses to connect at all unless it may open its three
     // HTTP/3 unidirectional streams.
     config.max_remote_uni_streams = MAX_REMOTE_UNI_STREAMS;
@@ -250,7 +273,7 @@ fn main() {
     let socket = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
     let port = socket.local_addr().expect("address").port();
     println!(
-        r#"[{{"name":"own-stack","about":"Our stack (embedded QUIC + hs-webtransport), P-256 self-signed","port":{port},"sha256":"{hash}"}}]"#
+        r#"[{{"name":"own-stack","about":"Our stack, derived certificate, hashes computed as a paired browser would","port":{port},"sha256s":{paired},"expect":true}},{{"name":"own-stack-stranger","about":"Same device, hashes computed without the pairing secret","port":{port},"sha256s":{stranger},"expect":false}}]"#
     );
     eprintln!(
         "wt-host: one connection is {} kB of fixed QUIC state",

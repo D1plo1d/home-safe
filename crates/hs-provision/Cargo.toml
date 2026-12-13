@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+hs-cert.workspace = true
 hs-crypto.workspace = true
 zeroize.workspace = true
 

@@ -63,6 +63,7 @@ pub fn run(p: &mut impl Platform) {
     let mut rng = Stream(0x686f_6d65);
     primitives(p, &mut rng);
     session(p, &mut rng);
+    certificates(p, &mut rng);
     let (device, frame) = provisioning(p, &mut rng);
     modem(p, &mut rng, &device, &frame);
     quic_layer(p, &mut rng);
@@ -97,6 +98,19 @@ fn primitives(p: &mut impl Platform, rng: &mut Stream) {
         identity.decapsulate(&ciphertext)
     });
     assert!(sent.expose() == received.expose());
+}
+
+/// The weekly certificate: what the device computes when a period turns.
+fn certificates(p: &mut impl Platform, rng: &mut Stream) {
+    let transport = hs_cert::TransportSecret::from_seed(&rng.array());
+    let pairing_secret: [u8; 32] = rng.array();
+    let period = hs_cert::Period(2924);
+    let certificate = measure(p, "cert_build", || {
+        hs_cert::certificate(&transport.public(), &pairing_secret, period)
+    })
+    .expect("valid key");
+    measure(p, "cert_leaf_key", || transport.leaf_key(period)).expect("valid key");
+    core::hint::black_box(certificate.hash());
 }
 
 /// The end-to-end session handshake, as the device experiences it.

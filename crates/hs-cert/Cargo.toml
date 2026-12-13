@@ -1,0 +1,21 @@
+[package]
+name = "hs-cert"
+description = "Home Secure transport certificates: short-lived certificates a paired browser can rebuild but only the device can use."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-crypto.workspace = true
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+x509-parser = "0.18"
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "alloc"] }
+
+[lints]
+workspace = true
