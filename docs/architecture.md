@@ -215,10 +215,12 @@ compile time by four parameters. Measured on a 64-bit host with
 | 12 | 4096 | 2400 | 130.9 kB |
 | 16 | 2048 | 2400 | 101.2 kB |
 
-A WebTransport session needs about 8 slots before the application opens any
+A WebTransport session uses 5 to 7 slots before the application opens any
 stream (HTTP/3 control and QPACK streams in both directions, plus the CONNECT
 stream), so 12 slots with 2 kB buffers, about 83 kB, is a realistic starting
-point. That fits in an ESP32-S3's internal RAM a few times over.
+point. That fits in an ESP32-S3's internal RAM a few times over. These are
+sizes of the QUIC connection only; the HTTP/3 layer, TLS handshake stack use
+and the network stack come on top and are not measured yet.
 
 **What is missing.**
 
