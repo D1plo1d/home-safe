@@ -1,7 +1,7 @@
 //! The modem against the simulated acoustic channel.
 //!
 //! Thresholds here sit several dB inside what `examples/sweep.rs` measures
-//! (reliable to about -6 dB SNR with no echo and -2 dB in the small room),
+//! (reliable to about -6 dB SNR with no echo and 0 dB in the small room),
 //! so a failure means a real regression, not an unlucky seed.
 
 use hs_modem::{Demodulator, Error, Modulator};

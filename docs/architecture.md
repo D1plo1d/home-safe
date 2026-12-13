@@ -132,7 +132,7 @@ budget in `web/bootstrap/tests/wasm_self_test.mjs`. The module has zero
 imports today; each browser API it needs later is one hand-written import.
 
 The first measurement, with the whole crypto, provisioning and modem core
-linked in: 130 kB raw, 48 kB gzip, 41 kB brotli. The budget is 64 kB gzip.
+linked in: 134 kB raw, 51 kB gzip, 44 kB brotli. The budget is 64 kB gzip.
 
 The release profile for the whole workspace is `opt-level = "z"`, fat LTO,
 one codegen unit, `panic = "abort"`.

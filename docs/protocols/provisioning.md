@@ -119,6 +119,7 @@ mDNS name is the stable identifier.
 
 ## Sound
 
+Integer arithmetic on 16-bit samples throughout, so no FPU is needed.
 Multi-tone FSK: four simultaneous tones per symbol, one from each of four
 16-tone sub-bands (1875 Hz to 5812.5 Hz, 62.5 Hz apart), 40 ms per symbol
 (32 ms integrated, 8 ms guard), 16 bits per symbol.
@@ -136,7 +137,7 @@ Measured against the simulated channel (`cargo run --release -p hs-sim
 | Channel | Reliable down to |
 |---|---|
 | no echo | about -6 dB signal-to-noise |
-| three echoes within 30 ms | about -2 dB |
+| three echoes within 30 ms | 0 dB (92% of frames at -2 dB) |
 | sample clock error | at least ±1000 ppm |
 
 These numbers are from simulation. Nothing here has been through a real

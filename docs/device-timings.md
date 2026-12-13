@@ -31,11 +31,11 @@ sized for one WebTransport session.
 | **First boot** | | | | |
 | Derive identity and pairing code | 7.2 M | 67 ms | 7.2 M | 45 ms |
 | **Provisioning over sound** | | | | |
-| Listening, per 500 ms of audio | 487.8 M | 4.6 s (915% of real time) | 21.5 M | 134 ms (27% of real time) |
-| Receiving the request | 1.00 G | 9.4 s (193% of real time) | 44.0 M | 275 ms (6% of real time) |
+| Listening, per 500 ms of audio | 4.8 M | 45 ms (9% of real time) | 4.7 M | 29 ms (6% of real time) |
+| Receiving the request | 154.6 M | 1.4 s (30% of real time) | 154.3 M | 964 ms (20% of real time) |
 | Decrypting the request | 2.6 M | 25 ms | 2.6 M | 17 ms |
 | Encrypting the reply | 16 k | 150 µs | 16 k | 100 µs |
-| Generating the reply audio | 181.8 M | 1.7 s (115% of real time) | 144.5 M | 903 ms (61% of real time) |
+| Generating the reply audio | 2.8 M | 26 ms (2% of real time) | 2.7 M | 17 ms (1% of real time) |
 | **Connecting** | | | | |
 | QUIC + TLS 1.3 handshake, device side | 18.0 M | 168 ms | 18.0 M | 112 ms |
 | Inner X-Wing handshake, device side (planned) | 22.8 M | 214 ms | 22.8 M | 143 ms |
@@ -67,12 +67,15 @@ data, and nothing on the modem.
 2. **Double encryption is affordable.** About 164 000 instructions per
    kilobyte through QUIC and the inner layer: roughly 650 kB/s on a C6 and
    1 MB/s on an S3, on one core. The inner layer is about 40% of that.
-3. **The modem needs an FPU or a rewrite.** In floating point without an FPU
-   it runs at 9 times real time while merely listening, so it cannot work on
-   a C6 as written. With an FPU, listening takes about a quarter of a core.
-   A fixed-point demodulator would remove the dependency.
-4. **Generating audio is wasteful.** The modulator calls `sin` for every tone
-   of every sample, which costs 60% of real time even with an FPU. A
-   recurrence or table oscillator fixes that.
+3. **The modem runs in real time without an FPU.** Listening takes about
+   9% of a C6 core and receiving a frame about 30%. The first version used
+   floating point and needed 9 times real time just to listen on a chip
+   without an FPU; it was rewritten in integer arithmetic with a correlator
+   that reuses work between overlapping windows. Listening got about 100
+   times cheaper, receiving 6.5 times, generating audio 66 times.
+4. **Receiving is now the expensive part of the modem,** at roughly 37
+   instructions per tone per sample. Narrower accumulators or an FFT at
+   16 kHz would cut that further if it ever matters; it only runs for the
+   five seconds a provisioning request lasts.
 5. **Compile the cryptography for speed.** The size-first profile more than
    doubles the cost of bulk encryption.
