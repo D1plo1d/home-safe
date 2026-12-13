@@ -1,0 +1,16 @@
+[package]
+name = "hs-modem"
+description = "Home Secure data-over-sound modem: multi-tone FSK with Reed-Solomon FEC, no_std."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true
+reed-solomon.workspace = true
+
+[lints]
+workspace = true
