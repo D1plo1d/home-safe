@@ -8,6 +8,13 @@ on:
 permissions:
   contents: read
 
+# Naming the shell makes GitHub run steps with `pipefail`, so a command that
+# fails in front of `| tee` fails the step. Without it the size budget, the
+# wasm self-test and the Chrome session could fail without failing CI.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

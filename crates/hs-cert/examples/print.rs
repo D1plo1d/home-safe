@@ -15,6 +15,6 @@ fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock is after 1970")
         .as_secs();
-    let cert = certificate(&device.public(), &[9; 32], Period::at(now)).expect("valid key");
+    let cert = certificate(&device.public(), Period::at(now));
     std::io::stdout().write_all(cert.as_der()).expect("stdout");
 }

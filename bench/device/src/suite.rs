@@ -100,16 +100,15 @@ fn primitives(p: &mut impl Platform, rng: &mut Stream) {
     assert!(sent.expose() == received.expose());
 }
 
-/// The weekly certificate: what the device computes when a period turns.
+/// The transport key and the weekly certificate.
 fn certificates(p: &mut impl Platform, rng: &mut Stream) {
-    let transport = hs_cert::TransportSecret::from_seed(&rng.array());
-    let pairing_secret: [u8; 32] = rng.array();
-    let period = hs_cert::Period(2924);
+    let seed: [u8; 32] = rng.array();
+    let transport = measure(p, "transport_key_derive", || {
+        hs_cert::TransportSecret::from_seed(&seed)
+    });
     let certificate = measure(p, "cert_build", || {
-        hs_cert::certificate(&transport.public(), &pairing_secret, period)
-    })
-    .expect("valid key");
-    measure(p, "cert_leaf_key", || transport.leaf_key(period)).expect("valid key");
+        hs_cert::certificate(&transport.public(), hs_cert::Period(2924))
+    });
     core::hint::black_box(certificate.hash());
 }
 

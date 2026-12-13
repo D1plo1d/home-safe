@@ -35,12 +35,12 @@ browser                                              device
 
 ## Pairing code
 
-130 bytes, base64url without padding (174 characters), carried in the fragment
+161 bytes, base64url without padding (215 characters), carried in the fragment
 of the bootstrap app's URL so that scanning it with a phone camera opens the
 app and the code is never sent to the web server:
 
 ```text
-https://<bootstrap app>/#<174 characters>
+https://<bootstrap app>/#<215 characters>
 ```
 
 | Offset | Length | Field |
@@ -49,7 +49,7 @@ https://<bootstrap app>/#<174 characters>
 | 1 | 32 | device provisioning key (X25519 public key) |
 | 33 | 32 | pairing secret |
 | 65 | 32 | identity fingerprint: SHA-256("home-safe/identity/v1" ‖ ML-KEM-768 public key) |
-| 97 | 33 | transport key: compressed P-256 point, for [certificates](certificates.md) |
+| 97 | 64 | transport key: the X and Y coordinates of a P-256 point, for [certificates](certificates.md) |
 
 All three values are derived on the device from its root secret:
 

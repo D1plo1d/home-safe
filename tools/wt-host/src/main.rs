@@ -38,50 +38,12 @@ fn random(buf: &mut [u8]) {
         .expect("OS randomness");
 }
 
-/// What the device holds and what a paired browser holds.
-struct Pairing {
-    transport: hs_cert::TransportSecret,
-    pairing_secret: [u8; 32],
-}
-
-impl Pairing {
-    fn random() -> Self {
-        let mut seed = [0u8; 32];
-        random(&mut seed);
-        let mut pairing_secret = [0u8; 32];
-        random(&mut pairing_secret);
-        Self {
-            transport: hs_cert::TransportSecret::from_seed(&seed),
-            pairing_secret,
-        }
-    }
-
-    /// The device's side: this week's certificate and the private key that
-    /// goes with it.
-    fn device_identity(&self, now: u64) -> (Identity, hs_cert::Certificate) {
-        let period = hs_cert::Period::at(now);
-        let certificate =
-            hs_cert::certificate(&self.transport.public(), &self.pairing_secret, period)
-                .expect("valid transport key");
-        let leaf = self.transport.leaf_key(period).expect("valid leaf key");
-        let identity = Identity::from_p256_secret(leaf.expose()).expect("valid scalar");
-        (identity, certificate)
-    }
-}
-
-/// The browser's side: the hashes to pin, worked out from the 33-byte public
-/// key and the pairing secret alone.
-fn browser_hashes(transport: &[u8; 33], pairing_secret: &[u8; 32], now: u64) -> String {
-    let transport = hs_cert::TransportPublic::from_bytes(transport).expect("valid public key");
-    let hashes =
-        hs_cert::certificate_hashes(&transport, pairing_secret, now).expect("valid public key");
+/// The hashes a paired browser pins, worked out from the 64-byte public key
+/// in the pairing code and the date, as JSON.
+fn browser_hashes(transport: &hs_cert::TransportPublic, now: u64) -> String {
     let hex = |hash: &[u8; 32]| hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    format!(
-        r#"["{}","{}","{}"]"#,
-        hex(&hashes[0]),
-        hex(&hashes[1]),
-        hex(&hashes[2])
-    )
+    let [a, b, c] = hs_cert::certificate_hashes(transport, now).map(|hash| hex(&hash));
+    format!(r#"["{a}","{b}","{c}"]"#)
 }
 
 enum Stream {
@@ -254,13 +216,18 @@ fn main() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("clock is after 1970")
         .as_secs();
-    let pairing = Pairing::random();
-    let (identity, certificate) = pairing.device_identity(now);
+    let mut seed = [0u8; 32];
+    random(&mut seed);
+    // The device's side: its transport key and this week's certificate.
+    let transport = hs_cert::TransportSecret::from_seed(&seed);
+    let identity = Identity::from_p256_secret(transport.expose()).expect("valid scalar");
+    let certificate = hs_cert::certificate(&transport.public(), hs_cert::Period::at(now));
     let certificate = certificate.as_der();
-    let public = pairing.transport.public().to_bytes();
-    let paired = browser_hashes(&public, &pairing.pairing_secret, now);
-    // Someone who knows the device's public key but not the pairing secret.
-    let stranger = browser_hashes(&public, &[0; 32], now);
+    // The browser's side: only the public key, as carried in a pairing code.
+    let paired = browser_hashes(&hs_cert::TransportPublic(transport.public().0), now);
+    // A browser paired with some other device.
+    random(&mut seed);
+    let other = browser_hashes(&hs_cert::TransportSecret::from_seed(&seed).public(), now);
 
     let mut config = Config::new(&ALPN);
     config.identity = Some(&identity);
@@ -273,7 +240,7 @@ fn main() {
     let socket = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
     let port = socket.local_addr().expect("address").port();
     println!(
-        r#"[{{"name":"own-stack","about":"Our stack, derived certificate, hashes computed as a paired browser would","port":{port},"sha256s":{paired},"expect":true}},{{"name":"own-stack-stranger","about":"Same device, hashes computed without the pairing secret","port":{port},"sha256s":{stranger},"expect":false}}]"#
+        r#"[{{"name":"own-stack","about":"Our stack, derived certificate, hashes computed as a paired browser would","port":{port},"sha256s":{paired},"expect":true}},{{"name":"own-stack-other","about":"Same device, hashes computed for another device's key","port":{port},"sha256s":{other},"expect":false}}]"#
     );
     eprintln!(
         "wt-host: one connection is {} kB of fixed QUIC state",

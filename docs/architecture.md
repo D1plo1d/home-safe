@@ -133,7 +133,7 @@ So the audio leg gets its post-quantum protection a different way:
 
 - The QR code carries an X25519 key, a 256-bit **pairing secret**, and the
   fingerprint of the device's ML-KEM identity. With the transport key of
-  decision 6 the whole code is 130 bytes.
+  decision 6 the whole code is 161 bytes.
 - The request is encrypted under `HKDF(X25519 shared secret || pairing secret)`.
 
 An attacker who has not seen the QR code learns nothing even with a quantum
@@ -203,27 +203,39 @@ byte for byte, offline, however long it has been away, without being able to
 use it. `crates/hs-cert` implements it and
 [protocols/certificates.md](protocols/certificates.md) specifies it.
 
-- **The key inside the certificate** stays private to the device. The device
-  holds a transport key `k` with public key `K = k·G`. For week `i` both
-  sides compute a public tweak `t = H(K, i)`. The device uses `k + t`; the
-  browser computes the matching public key `K + t·G`. This is the additive
-  derivation used by Bitcoin wallets and Tor onion services.
-- **The key that signs the certificate** is derived from the pairing secret
-  and signs deterministically (RFC 6979), so every paired browser produces
-  the identical signature and therefore the identical certificate.
+- The device has one long-term P-256 **transport key**. The private half
+  never leaves it. The public half (64 bytes) travels in the pairing code,
+  which grows from 97 to 161 bytes.
+- Each week's certificate is a fixed template around that public key and
+  the week's dates. It contains nothing secret and nothing random, so the
+  device and the browser compute the same bytes.
+- The browser pins the hashes for the previous, current and next week.
 
-The browser passes the hashes for the previous, current and next week. No
-user can impersonate the device's outer layer to another user, because the
-TLS handshake needs the private key inside the certificate. `K` (33 bytes)
-travels in the pairing code, which grows from 97 to 130 bytes.
+No user can impersonate the device's outer layer to another user, because
+the TLS handshake needs the private key. Computing a certificate takes a few
+hashes; the browser needs no elliptic-curve code for it.
+
+**This is simpler than first proposed.** The proposal gave every week its
+own key (the long-term key plus a public tweak) and had the certificate
+signed by a key derived from the pairing secret. That was built, and Chrome
+accepted it. It added 25 kB gzipped of P-256 code to the bootstrap app, half
+as much again, for no security: a public tweak means one week's key gives
+away the rest, and a signing key every paired user holds vouches for
+nothing. What is built instead uses the same key every week and fills the
+certificate's signature field with a hash, since nothing can check a
+signature on a certificate that is pinned and names an unknown issuer. The
+cost of the simpler design is the one any server certificate has: a stolen
+transport key works until the device is reset.
 
 Chrome 158 opens a session to our own stack presenting such a certificate,
-with the hashes computed from the pairing code alone, and refuses when they
-are computed with the wrong pairing secret. This runs in CI.
+with the hashes computed from the public key and the date alone, and refuses
+hashes computed for another key. This runs in CI.
 
 The device needs a clock that is right to within three days. One that has
 lost the time and has no way to get it cannot be connected to; see the
 risks below.
+
+The probe that established what Chrome requires:
 
 **Tested against Chrome 158** with `tools/wt-probe` (13 December 2026). Each
 row is a real WebTransport session with the certificate's hash pinned,
@@ -241,15 +253,14 @@ echoing a stream and a datagram:
 | ML-DSA-44, self-signed, 10 days | no |
 
 So in Chrome the certificate does not have to be self-signed and whoever
-signs it is not examined, which is what this design needs. The two-week
+signs it is not examined, which is what this design relies on. The two-week
 limit is enforced. The key *inside* the certificate has to be ECDSA, P-256
 or P-384. The ML-DSA failure does not show which side refused: Chrome may
 not offer that signature algorithm, or the test server may not have been
-able to sign with it. Firefox and Safari are not tested yet.
-
-If another browser insists on self-signed certificates, the fallback there
-is a certificate derived wholly from the pairing secret, which works but
-lets any paired user impersonate the outer layer (never the inner one).
+able to sign with it. Firefox and Safari are not tested yet. A browser that
+insisted on self-signed certificates could not be served by any scheme in
+which the browser computes the certificate, since that takes the private
+key.
 
 The provisioning request carries a timestamp, which is how the device first
 learns the time. TLS is not a trust layer here (consequence 1 of the trust
@@ -471,3 +482,5 @@ Estimated device timings for every operation are in
 6. **Cloud drive registration** (risk 5): acceptable?
 7. **Keeping time** (risk 6). Is internet time (SNTP) acceptable when the
    network has it, and what should an offline device fall back to?
+8. **One transport key for the device's life** (decision 6): acceptable, or
+   is weekly key rotation worth 25 kB in the bootstrap app?

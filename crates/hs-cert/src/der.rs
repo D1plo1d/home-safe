@@ -24,9 +24,10 @@ const KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x0f];
 /// 2.5.4.3, commonName.
 const COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
 
-/// Who the certificate says signed it. Never the same as the subject, so
-/// that nothing mistakes the certificate for a self-signed one.
-const ISSUER: &[u8] = b"home-safe pairing";
+/// Who the certificate says issued it. Never the same as the subject, so
+/// that nothing mistakes the certificate for a self-signed one and tries to
+/// check its signature.
+const ISSUER: &[u8] = b"home-safe pinned by hash";
 const SUBJECT: &[u8] = b"home-safe device";
 
 /// A DER writer over a fixed buffer.
@@ -120,7 +121,7 @@ impl<const N: usize> Writer<N> {
 }
 
 /// Writes the `TBSCertificate`: the part that is signed.
-pub(crate) fn to_be_signed<const N: usize>(w: &mut Writer<N>, period: Period, leaf: &[u8; 65]) {
+pub(crate) fn to_be_signed<const N: usize>(w: &mut Writer<N>, period: Period, key: &[u8; 64]) {
     w.nested(SEQUENCE, |w| {
         // Version 3.
         w.nested(CONTEXT_0, |w| w.unsigned(&[2]));
@@ -141,8 +142,9 @@ pub(crate) fn to_be_signed<const N: usize>(w: &mut Writer<N>, period: Period, le
                 w.value(OID, PRIME256V1);
             });
             w.nested(BIT_STRING, |w| {
-                w.raw(&[0]);
-                w.raw(leaf);
+                // No unused bits, then the point, uncompressed.
+                w.raw(&[0, 4]);
+                w.raw(key);
             });
         });
         // One extension, critical: the key is for signatures only. Chrome
@@ -161,7 +163,7 @@ pub(crate) fn to_be_signed<const N: usize>(w: &mut Writer<N>, period: Period, le
     });
 }
 
-/// Writes the whole certificate around an already signed part.
+/// Writes the whole certificate around the part that would be signed.
 pub(crate) fn certificate<const N: usize>(w: &mut Writer<N>, tbs: &[u8], r: &[u8], s: &[u8]) {
     w.nested(SEQUENCE, |w| {
         w.raw(tbs);

@@ -23,7 +23,7 @@ cargo run -p hs-sim --example provision
 ```
 
 ```text
-1. Device QR code (174 characters after the #):
+1. Device QR code (215 characters after the #):
    https://app.example/#AU7wE4j4qd6sgHL727NfXv6U8ho8mX...
 
 2. Browser seals the Wi-Fi credentials: 176 bytes, 4.9 s of sound.

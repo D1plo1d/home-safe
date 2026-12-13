@@ -12,8 +12,8 @@ publish = false
 
 [dependencies]
 hs-crypto = { path = "../../crates/hs-crypto" }
-hs-provision = { path = "../../crates/hs-provision" }
-hs-cert = { path = "../../crates/hs-cert" }
+hs-cert = { path = "../../crates/hs-cert", features = ["device"] }
+hs-provision = { path = "../../crates/hs-provision", features = ["device"] }
 hs-modem = { path = "../../crates/hs-modem" }
 hs-session = { path = "../../crates/hs-session" }
 # The TLS/QUIC layer planned for WebTransport, with the algorithms a browser

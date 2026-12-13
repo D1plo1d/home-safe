@@ -85,7 +85,11 @@ pub fn self_test() -> bool {
     }
 
     // Device, pairing code, request.
-    let device = DeviceSecrets::from_root(&entropy.array());
+    // The browser never needs the device's half of the transport key, so
+    // this build has no elliptic-curve code to derive one with. Any 64 bytes
+    // stand in for it here.
+    let transport = hs_cert::TransportPublic(entropy.array());
+    let device = DeviceSecrets::from_root_with_transport(&entropy.array(), transport);
     let (Ok(ssid), Ok(wifi_secret), Ok(hostname)) = (
         Ssid::new(b"self-test"),
         WifiSecret::new(b"not a real password"),
@@ -133,20 +137,12 @@ pub fn self_test() -> bool {
         return false;
     }
 
-    // The device's WebTransport certificate: the browser works out the
-    // hashes to pin from the pairing code alone, and the device's
-    // certificate for the same moment has to be one of them.
-    let code = device.pairing_code();
+    // The hashes to pin for the device's WebTransport certificate, worked
+    // out from the pairing code alone.
     let now = 1_765_584_000;
-    let Ok(pinned) = hs_cert::certificate_hashes(&code.transport, &code.pairing_secret, now) else {
-        return false;
-    };
-    let period = hs_cert::Period::at(now);
-    let presented =
-        hs_cert::certificate(&device.transport().public(), &code.pairing_secret, period);
-    if !presented.is_ok_and(|c| pinned[1] == c.hash())
-        || device.transport().leaf_key(period).is_err()
-    {
+    let pinned = hs_cert::certificate_hashes(&device.pairing_code().transport, now);
+    let presented = hs_cert::certificate(&transport, hs_cert::Period::at(now));
+    if pinned[1] != presented.hash() || pinned[0] == pinned[2] {
         return false;
     }
 
