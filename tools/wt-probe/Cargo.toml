@@ -1,0 +1,17 @@
+[package]
+name = "wt-probe"
+description = "Host-side probe: which pinned certificates does a real browser accept for WebTransport?"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: a development tool with heavy host-only dependencies.
+[workspace]
+
+[dependencies]
+wtransport = { version = "0.7.2", default-features = false, features = ["aws-lc-rs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs_unstable", "pem"] }
+time = "0.3"
+sha2 = "0.10"

@@ -68,6 +68,13 @@ cargo build --release --target wasm32-unknown-unknown -p hs-bootstrap
 node web/bootstrap/tests/wasm_self_test.mjs target/wasm32-unknown-unknown/release/hs_bootstrap.wasm
 ```
 
+Which pinned certificates a real browser accepts for WebTransport (needs
+Chrome and Playwright; not run in CI):
+
+```sh
+cd tools/wt-probe && cargo build --release && node chrome_probe.mjs
+```
+
 Modem performance against channel conditions:
 
 ```sh
