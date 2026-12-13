@@ -159,22 +159,42 @@ code. The client identity is authenticated against the owner fingerprint
 enrolled during provisioning. The handshake is transport-agnostic so the same
 code secures browser-to-device and device-to-device links.
 
-### 6. TLS certificates derived from the pairing secret — Proposed
+### 6. Certificates any paired browser can compute, that only the device can use — Proposed
 
-WebTransport lets a page connect to a server with a self-signed certificate
-if the page supplies the certificate's hash, but only for
+WebTransport lets a page connect to a server whose certificate no authority
+vouches for, if the page supplies the certificate's hash, but only for
 [short-lived ECDSA certificates](https://www.w3.org/TR/webtransport/#custom-certificate-requirements)
-(valid for at most two weeks, no RSA). A device that rotates certificates that often has to get
-every new hash to every browser somehow.
+(valid for at most two weeks, no RSA). A device that rotates certificates that
+often has to get every new hash to every browser somehow.
 
-Proposal: derive each period's certificate key and the entire certificate
-deterministically from the pairing secret and the period number. Any paired
-browser can then *compute* the current hash with the same Rust code, offline,
-however long it has been away. This is safe because TLS is not a trust layer
-here (consequence 1 of the trust boundary).
+Proposal: make the certificate for each period something a paired browser
+can rebuild byte for byte, offline, however long it has been away, without
+being able to use it.
 
-The device needs the correct time to do this, which is why the provisioning
-request carries a timestamp.
+- **The key inside the certificate** stays private to the device. The device
+  holds a master P-256 key `k` with public key `K = k·G`. For period `i` both
+  sides compute a public tweak `t = H(K, i)`. The device uses `k + t`; the
+  browser computes the matching public key `K + t·G`. This is the additive
+  derivation used by Bitcoin wallets and Tor onion services.
+- **The key that signs the certificate** is derived from the pairing secret
+  and signs deterministically (RFC 6979), so every paired browser produces
+  the identical signature and therefore the identical certificate.
+
+The browser passes the hashes for the previous, current and next period. No
+user can impersonate the device's outer layer to another user, because the
+TLS handshake needs the private key inside the certificate. `K` (33 bytes)
+has to reach the browser in the pairing code or the audio reply.
+
+This depends on browsers accepting a pinned certificate that is not
+self-signed. Pinning replaces chain validation, so they should, but it has to
+be tested. If they do not, the fallback is a self-signed certificate derived
+wholly from the pairing secret, which works but lets any paired user
+impersonate the outer layer (never the inner one).
+
+The device needs the correct time, which is why the provisioning request
+carries a timestamp. TLS is not a trust layer here (consequence 1 of the
+trust boundary); this only keeps the outer layer from being weaker than it
+has to be.
 
 ### 7. Data model — Proposed
 
@@ -295,6 +315,9 @@ before relying on them.
   Apple Passwords; third-party password managers and some hardware-key paths
   are uneven. A fallback is needed. Source:
   [Corbado support matrix](https://www.corbado.com/blog/passkeys-prf-webauthn).
+
+Estimated device timings for every operation are in
+[device-timings.md](device-timings.md).
 
 ## Risks, in the order they could sink the design
 
