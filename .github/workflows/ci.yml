@@ -126,7 +126,9 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-misc
+          # Newer Ubuntu releases ship the RISC-V emulators in their own package.
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-riscv \
+            || sudo apt-get install -y -qq --no-install-recommends qemu-system-misc
           qemu-system-riscv32 --version
       - name: Count instructions per operation
         working-directory: bench/device
