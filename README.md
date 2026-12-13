@@ -6,8 +6,9 @@ Memory-safe Rust on ESP32 devices, post-quantum end-to-end encryption
 from the browser to the device, WebAssembly applications that hot-reload on
 the device, and no cloud service: the only central piece is a static web page.
 
-**Status: early.** The first vertical slice works in simulation. No firmware
-or user-facing web app exists yet. Read
+**Status: early.** Provisioning works in simulation and a real Chrome opens
+WebTransport sessions to the device-side stack on a host. No firmware or
+user-facing web app exists yet. Read
 [docs/architecture.md](docs/architecture.md) for the design, the risks and
 the roadmap.
 
@@ -43,10 +44,14 @@ The two bursts are written to `target/hs-sim/request.wav` and `reply.wav`.
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: multi-tone FSK with Reed-Solomon |
+| [`crates/hs-webtransport`](crates/hs-webtransport) | HTTP/3 and WebTransport codecs for the device-side server |
 | [`crates/hs-sim`](crates/hs-sim) | Acoustic channel model, end-to-end simulations, demos |
+| [`vendor/embedded-quic`](vendor) | The QUIC stack, patched to present X.509 certificates |
+| [`tools/wt-host`](tools/wt-host) | WebTransport echo server on our own stack, for browser tests |
 | [`web/bootstrap`](web/bootstrap) | Browser bootstrap core, Rust to WebAssembly |
 
-`hs-crypto`, `hs-provision` and `hs-modem` are `no_std` and forbid `unsafe`.
+`hs-crypto`, `hs-provision`, `hs-modem` and `hs-webtransport` are `no_std`
+and forbid `unsafe`.
 The same code is compiled for the device, the browser and the tests.
 
 ## Development
@@ -68,11 +73,14 @@ cargo build --release --target wasm32-unknown-unknown -p hs-bootstrap
 node web/bootstrap/tests/wasm_self_test.mjs target/wasm32-unknown-unknown/release/hs_bootstrap.wasm
 ```
 
-Which pinned certificates a real browser accepts for WebTransport (needs
-Chrome and Playwright; not run in CI):
+A real Chrome session against our own stack (run in CI), and which pinned
+certificates Chrome accepts (not in CI). Both need Chrome and Playwright:
 
 ```sh
-cd tools/wt-probe && cargo build --release && node chrome_probe.mjs
+(cd tools/wt-host && cargo build --release)
+cd tools/wt-probe && npm install --no-save playwright-core
+node chrome_probe.mjs ../wt-host/target/release/wt-host
+cargo build --release && node chrome_probe.mjs
 ```
 
 Modem performance against channel conditions:

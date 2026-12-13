@@ -1,0 +1,167 @@
+# embedded-quic
+
+A `no_std` QUIC client and server for microcontrollers. Post-quantum key exchange by default.
+No heap, no `unsafe`, no I/O.
+
+- **Sans-io.** You bring the socket, the clock and the RNG. The library only turns datagrams in into datagrams out.
+- **No allocator.** Every buffer has a size fixed at compile time, and a connection is a plain value you can put in a `static`. `alloc` is optional.
+- **Post-quantum key exchange by default.** SecP384r1MLKEM1024 key exchange, ECDSA P-384 signatures, ChaCha20-Poly1305.
+- **Pinned keys, not certificates.** TLS 1.3 with raw public keys (RFC 7250). A peer is authenticated by the SHA-256 hash of its public key, with no X.509 and no CA store.
+
+## Usage
+
+```toml
+[dependencies]
+embedded-quic = "0.4"
+```
+
+A client is one loop. Feed it datagrams, fire its timer, handle events, and send what it produces:
+
+```rust,no_run
+use embedded_quic::{Config, Connection, Error, Event, Instant, PeerAuth};
+
+static ALPN: [&[u8]; 1] = [b"my-proto"];
+// SHA-256 of the server's public key, from `Identity::spki_sha256`.
+static SERVER_KEY: [[u8; 32]; 1] = [[0; 32]];
+static CONFIG: Config = {
+    let mut cfg = Config::new(&ALPN);
+    cfg.peer_auth = PeerAuth::Pinned(&SERVER_KEY);
+    cfg
+};
+
+fn run(
+    mut recv: impl FnMut(&mut [u8]) -> Option<usize>,
+    mut send: impl FnMut(&[u8]),
+    now: impl Fn() -> Instant,
+    rng: impl FnMut(&mut [u8]),
+) -> Result<(), Error> {
+    let mut conn: Connection = Connection::new();
+    conn.connect(&CONFIG, now(), rng)?;
+    let mut buf = [0; 1500];
+
+    while !conn.is_closed() {
+        while let Some(n) = recv(&mut buf) {
+            conn.handle_datagram(now(), &mut buf[..n]);
+        }
+        if conn.poll_timeout().is_some_and(|deadline| deadline <= now()) {
+            conn.handle_timeout(now());
+        }
+        while let Some(event) = conn.poll_event() {
+            match event {
+                Event::Connected => {
+                    let id = conn.open_bidi()?;
+                    conn.stream_write(id, b"hello", true)?;
+                }
+                Event::StreamReadable(id) => {
+                    let mut data = [0; 512];
+                    while let Ok((n, fin)) = conn.stream_read(id, &mut data) {
+                        println!("{:?}", &data[..n]);
+                        if fin {
+                            conn.close(now(), 0, "done");
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        while let Some(n) = conn.poll_transmit(now(), &mut buf) {
+            send(&buf[..n]);
+        }
+        // Sleep until a datagram arrives or `conn.poll_timeout()` passes.
+    }
+    Ok(())
+}
+```
+
+A server runs the same loop, starting with `Connection::accept`, or hands routing for many connections to `Endpoint`. Make its key with `Identity::from_p384_secret` and give clients `identity.spki_sha256()` to pin.
+
+NewReno is the congestion controller unless you set `cfg.congestion_control = CongestionControl::Cubic`. CUBIC regains its window faster after a loss on long, fast paths; on short paths it behaves like NewReno. Each endpoint picks its own; the peer doesn't need to match. Either controller grows its window only while the window is what limits sending, so CUBIC helps only once `B` and `P` (see [Sizing](#sizing)) are large enough not to cap the flight first.
+
+To see both sides working over real UDP, run `cargo run --example echo`.
+
+## Sizing
+
+All memory is set by the const generics on `Connection<'a, S, B, P, D>`:
+
+| | Meaning | Default |
+|-----|---------------------------------------------------|------|
+| `S` | Concurrent stream slots (1–32) | 4 |
+| `B` | Per-stream send buffer and receive window, in bytes | 2048 |
+| `P` | Sent-packet slots, 16 of them reserved for probes | 48 |
+| `D` | Datagram queue each way, in bytes (0 disables datagrams) | 0 |
+
+Without `alloc`, all of this memory is inline in the `Connection` value. With `alloc`, the buffers sized by `B`, `P` and `D` are allocated on the heap when `connect` or `accept` first starts the connection, and reused if it starts again; if that allocation fails, they return `Error::WouldBlock`. The handshake's CRYPTO buffers (about 11 KB with the default algorithms) are allocated the same way and freed once the handshake is confirmed. The `Connection` value is then a few kilobytes plus about 320 bytes per stream slot, whatever `B`, `P` and `D` are, so `new_boxed` never builds a large value on the stack.
+
+Choose them from your bandwidth-delay product. Each stream moves at most `B` bytes per round trip, the connection at most `S × B`, and no more than `P − 16` packets are in flight at once. With the defaults, one stream carries about 20 KB/s over a 100 ms link. The default `P` alone caps the flight at 32 × 1200 bytes, about 3 Mbit/s at 100 ms, whatever the congestion window; to let a larger window carry traffic, raise `S × B` and `P − 16` to cover your bandwidth-delay product.
+
+## Performance
+
+The `perf/` tool in the repository measures goodput between two hosts. On loopback on a TUXEDO InfinityBook Pro 14 laptop (AMD Ryzen 7 8845HS, Linux), with one connection, 8 streams, host-sized buffers (`S`=18, `B`=256 KiB, `P`=1024) and the default features:
+
+| Congestion control | Goodput | Loss | Overhead | Stream fairness |
+|---|---|---|---|---|
+| CUBIC | 1.53 Gbit/s | 0 % | 3.0 % | 1.0000 |
+| NewReno | 1.48 Gbit/s | 0 % | 3.0 % | 1.0000 |
+
+Not a bad result for a microcontroller-oriented QUIC implementation.
+
+## Features
+
+Enable any combination, as long as there is at least one key exchange, one signature scheme and one cipher. Defaults are in **bold**.
+
+| | |
+|--------------|---|
+| Key exchange | **`secp384r1mlkem1024`**, `x25519mlkem768`, `secp256r1mlkem768`, `ml-kem-768`, `ml-kem-1024`, `x25519`, `secp256r1`, `secp384r1` |
+| Signatures | **`ecdsa-p384`**, `ecdsa-p256`, `ed25519` |
+| Ciphers | **`chacha20-poly1305`**, `aes-128-gcm`, `aes-256-gcm` |
+| Other | `alloc`, `defmt` or `log` (pick one), `all-algorithms` |
+
+## Supported
+
+- QUIC v1 ([RFC 9000], [RFC 9001], [RFC 9002]) and QUIC v2 ([RFC 9369])
+- Version Negotiation and the version information transport parameter ([RFC 9368])
+- TLS 1.3 ([RFC 8446]) with raw public keys ([RFC 7250]), optional client authentication, ALPN ([RFC 7301]) and SNI ([RFC 6066])
+- Hybrid post-quantum key exchange ([RFC 10024]) and standalone ML-KEM ([draft-ietf-tls-mlkem])
+- ECDSA (P-256, P-384) and Ed25519 signatures
+- Bidirectional and unidirectional streams, with stream and connection flow control
+- Unreliable datagrams ([RFC 9221])
+- NewReno congestion control with pacing ([RFC 9002 §7]), or CUBIC ([RFC 9438])
+- Key updates ([RFC 9001 §6])
+- Connection migration and NAT rebinding, with path validation ([RFC 9000 §9])
+- Server address validation with Retry tokens, plus per-address admission limits ([RFC 9000 §8.1])
+- Detection of incoming stateless resets ([RFC 9000 §10.3])
+
+## Not supported
+
+- 0-RTT and session resumption
+- X.509 certificates and CA chains: peers are authenticated by pinned key only
+- Sending stateless resets
+- Server preferred address ([RFC 9000 §9.6]): the parameter is validated, then ignored
+- Compatible version upgrades: a client stays on the version it started with
+- ECN
+- Congestion controllers other than NewReno and CUBIC, and HyStart++
+- HTTP/3 or any other application protocol: this crate is the transport only
+
+[RFC 6066]: https://www.rfc-editor.org/rfc/rfc6066
+[RFC 7250]: https://www.rfc-editor.org/rfc/rfc7250
+[RFC 7301]: https://www.rfc-editor.org/rfc/rfc7301
+[RFC 8446]: https://www.rfc-editor.org/rfc/rfc8446
+[RFC 9000]: https://www.rfc-editor.org/rfc/rfc9000
+[RFC 9000 §8.1]: https://www.rfc-editor.org/rfc/rfc9000#section-8.1
+[RFC 9000 §9]: https://www.rfc-editor.org/rfc/rfc9000#section-9
+[RFC 9000 §9.6]: https://www.rfc-editor.org/rfc/rfc9000#section-9.6
+[RFC 9000 §10.3]: https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+[RFC 9001]: https://www.rfc-editor.org/rfc/rfc9001
+[RFC 9001 §6]: https://www.rfc-editor.org/rfc/rfc9001#section-6
+[RFC 9002]: https://www.rfc-editor.org/rfc/rfc9002
+[RFC 9002 §7]: https://www.rfc-editor.org/rfc/rfc9002#section-7
+[RFC 9221]: https://www.rfc-editor.org/rfc/rfc9221
+[RFC 9368]: https://www.rfc-editor.org/rfc/rfc9368
+[RFC 9369]: https://www.rfc-editor.org/rfc/rfc9369
+[RFC 9438]: https://www.rfc-editor.org/rfc/rfc9438
+[RFC 10024]: https://www.rfc-editor.org/rfc/rfc10024
+[draft-ietf-tls-mlkem]: https://datatracker.ietf.org/doc/draft-ietf-tls-mlkem/
+
+## License
+
+Licensed under either of [Apache-2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.

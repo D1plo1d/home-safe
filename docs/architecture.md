@@ -74,6 +74,10 @@ Consequences that shape the design:
 | `crates/hs-modem` | Data-over-sound modem | Built, simulated only |
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `web/bootstrap` | Browser bootstrap, Rust to wasm | Core only: self-test and size budget |
+| `crates/hs-webtransport` | HTTP/3 and WebTransport codecs for the device-side server | Built |
+| `vendor/embedded-quic` | The QUIC stack, with X.509 server certificates added | Vendored |
+| `tools/wt-host`, `tools/wt-probe` | Host server on our stack, and browser probes | Built |
+| `bench/device` | Instruction counts per operation under QEMU | Built |
 | `crates/hs-session` | End-to-end session handshake and record layer | Next |
 | `crates/hs-store`, `hs-cluster` | CRDT store, replication, leader election | Planned |
 | `firmware/` | ESP32 firmware and wasm app host | Planned, after hardware spikes |
@@ -273,24 +277,37 @@ compile time by four parameters. Measured on a 64-bit host with
 | 12 | 4096 | 2400 | 130.9 kB |
 | 16 | 2048 | 2400 | 101.2 kB |
 
-A WebTransport session uses 5 to 7 slots before the application opens any
-stream (HTTP/3 control and QPACK streams in both directions, plus the CONNECT
-stream), so 12 slots with 2 kB buffers, about 83 kB, is a realistic starting
-point: about a sixth of an ESP32-C6's 512 kB. These are
-sizes of the QUIC connection only; the HTTP/3 layer, TLS handshake stack use
-and the network stack come on top and are not measured yet.
+These are sizes of the QUIC connection only; TLS handshake stack use and
+the network stack come on top and are not measured yet.
 
-**What is missing.**
+**Proven against a real browser** (13 December 2026). `tools/wt-host` is a
+WebTransport echo server made of the pieces the device will run: the QUIC
+stack above and our own HTTP/3 and WebTransport codecs
+(`crates/hs-webtransport`). Chrome 158 opens a session to it with the
+certificate hash pinned, sends an extended CONNECT that our QPACK decoder
+reads, and echoes a stream and a datagram. CI repeats this on every change.
+
+Two things had to be built to get there:
 
 1. *X.509 on the wire.* `embedded-quic` authenticates with raw public keys
-   (RFC 7250) and refuses clients that do not offer them. Browsers only
-   accept X.509. The server has to send a certificate as opaque bytes and
-   sign with its key; it never has to parse one. This needs a patch upstream
-   or a fork.
-2. *HTTP/3 and WebTransport.* A small sans-io layer of our own: SETTINGS,
-   QPACK without the dynamic table, one extended CONNECT, then stream and
-   datagram framing.
-3. *Proof against a real browser,* then on hardware.
+   (RFC 7250) and refused clients that do not offer them, which is every
+   browser. `vendor/embedded-quic` is the upstream crate plus a small patch
+   that lets a server present an X.509 certificate as opaque bytes. See
+   `vendor/README.md`; the change should go upstream.
+2. *HTTP/3 and WebTransport.* `hs-webtransport` is `no_std`, allocation-free
+   codecs: SETTINGS, stream classification, QPACK without the dynamic table
+   (including Huffman strings), the CONNECT response, and session framing.
+
+**What it costs in memory.** A browser will not connect unless it may open
+three unidirectional streams for HTTP/3 itself, and the QUIC stack keeps a
+slot in reserve for every stream the peer may still open. With room for the
+CONNECT stream and a few application streams each way that comes to 16
+slots, so the connection that Chrome talked to is 107 kB of fixed state
+(2 kB per stream buffer). Three of those slots do almost nothing after the
+first second; shrinking them is the obvious saving.
+
+**What is still unproven.** The same thing on a chip, with a real network
+stack, and against Firefox and Safari.
 
 `embedded-quic` is new and unaudited. If it does not hold up, the fallback is
 Quinn's `quinn-proto` on ESP-IDF with `std` and a heap, which is mature but
@@ -345,8 +362,8 @@ What follows from this:
   for this reason. Everything shares a single core.
 - **Exact instruction counts.** The timing benchmark runs the chips' real
   instruction set under QEMU; see [device-timings.md](device-timings.md).
-- **RAM is the constraint.** One WebTransport connection is about 83 kB of
-  QUIC state, 16% of a C6's memory, before the Wi-Fi stack, the wasm
+- **RAM is the constraint.** One WebTransport connection is about 107 kB of
+  QUIC state, a fifth of a C6's memory, before the Wi-Fi stack, the wasm
   runtime and the applications. The C6 has no way to add memory; the C5
   does.
 
@@ -391,11 +408,10 @@ Estimated device timings for every operation are in
 
 ## Risks, in the order they could sink the design
 
-1. **WebTransport on an ESP32.** WebTransport means HTTP/3 over QUIC with
-   TLS 1.3, on a microcontroller. Memory no longer looks like the obstacle
-   (decision 9), but no one has shown a browser completing a WebTransport
-   session against an ESP32, and the candidate QUIC stack needs X.509
-   support added first.
+1. **WebTransport on an ESP32.** A real Chrome now completes a session
+   against our stack on a host (decision 9), and memory fits on paper. It
+   has not run on a chip, where the Wi-Fi stack, a single core and 100 kB
+   per connection all have to coexist.
 2. **Safari and certificate hashes** (above).
 3. **The modem on real hardware.** It is validated against a simulated room
    only. Real speakers, microphones, AGC and noise suppression will need

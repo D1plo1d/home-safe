@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "web/*"]
 # Standalone packages with their own targets, profiles and lockfiles.
-exclude = ["bench/device", "tools/wt-probe"]
+exclude = ["bench/device", "tools/wt-probe", "tools/wt-host", "vendor/embedded-quic"]
 
 [workspace.package]
 version = "0.0.0"
