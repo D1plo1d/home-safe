@@ -221,3 +221,9 @@ jobs:
           google-chrome --version
           node web/bootstrap/tests/e2e.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # The same thing the way a person tries it: the simulator serving the
+      # app itself, as ./try-it.sh runs it, kept across a restart.
+      - name: Run the by-hand setup in Chrome
+        run: |
+          node web/bootstrap/tests/try_it.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
