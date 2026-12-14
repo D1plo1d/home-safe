@@ -1,0 +1,17 @@
+[package]
+name = "device-sim"
+description = "A Home Secure device on a host: the real device core behind a UDP socket, with a simulated room for its microphone and speaker."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: a development tool with host-only dependencies.
+[workspace]
+
+[dependencies]
+hs-device = { path = "../../crates/hs-device" }
+hs-sim = { path = "../../crates/hs-sim" }
+
+[profile.release]
+opt-level = 2

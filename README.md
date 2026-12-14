@@ -14,47 +14,60 @@ the roadmap.
 
 ## What works today
 
-First-contact provisioning, end to end, on a simulated acoustic channel: a
-browser scans a device's QR code, encrypts Wi-Fi credentials to it, plays
-them as sound, and the device answers the same way.
+On a host, with the device simulated and a real Chrome as the browser, the
+whole path from a new device to its app on your screen:
+
+1. The page opens with the device's QR code in its address. It creates a
+   vault locked by a passkey.
+2. You type the Wi-Fi details. The page seals them to the device and plays
+   them as sound; the device joins and answers the same way.
+3. The page connects over WebTransport, recognising the device's
+   certificate by a hash it computed itself.
+4. Inside that connection the two authenticate each other with post-quantum
+   keys. Nothing is served before this.
+5. The page fetches the device's own app, checks it, keeps it, and runs it
+   in a sandbox. Taps reach the device; changes at the device reach the app.
+
+```sh
+web/bootstrap/build.sh
+(cd tools/device-sim && cargo build --release)
+(cd web/bootstrap && npm install --no-save playwright-core)
+node web/bootstrap/tests/e2e.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim
+```
+
+What is real in that test: Chrome, its WebTransport and passkey code, the
+page, the WebAssembly module, the device core and its QUIC stack. What is
+simulated: the room the sound crosses, and the Wi-Fi.
+
+**Nothing has run on a chip yet,** and no sound has crossed a real room.
+
+The sound on its own, with the room's echoes and noise written to WAV files:
 
 ```sh
 cargo run -p hs-sim --example provision
 ```
 
-```text
-1. Device QR code (215 characters after the #):
-   https://app.example/#AU7wE4j4qd6sgHL727NfXv6U8ho8mX...
-
-2. Browser seals the Wi-Fi credentials: 176 bytes, 4.9 s of sound.
-   Room: three echoes within 30 ms, noise 6 dB below the signal.
-
-3. Device heard it and decrypted:
-   network "Attic Network", hostname greenhouse-1.local, owner Fingerprint(61842c22aecb..)
-
-4. Device answered in 1.5 s of sound; browser decrypted: Joined { ipv4: [192, 168, 4, 27], port: 4433 }
-```
-
-The two bursts are written to `target/hs-sim/request.wav` and `reply.wav`.
-
 ## Layout
 
 | Path | Purpose |
 |---|---|
+| [`crates/hs-device`](crates/hs-device) | The whole device above its hardware, with no I/O of its own |
+| [`web/bootstrap`](web/bootstrap) | The single-page app: a Rust/WebAssembly core and a page script |
+| [`web/device-app`](web/device-app) | The app a device serves to browsers |
+| [`tools/device-sim`](tools/device-sim) | The device core on a host, for browser tests |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: multi-tone FSK with Reed-Solomon |
 | [`crates/hs-cert`](crates/hs-cert) | Weekly WebTransport certificates a paired browser can compute but not use ([spec](docs/protocols/certificates.md)) |
-| [`crates/hs-session`](crates/hs-session) | End-to-end session: ML-KEM handshake and record protection ([spec](docs/protocols/session.md)) |
+| [`crates/hs-session`](crates/hs-session) | End-to-end session: ML-KEM handshake, records, wire format ([spec](docs/protocols/session.md)) |
 | [`crates/hs-webtransport`](crates/hs-webtransport) | HTTP/3 and WebTransport codecs for the device-side server |
 | [`crates/hs-sim`](crates/hs-sim) | Acoustic channel model, end-to-end simulations, demos |
 | [`vendor/embedded-quic`](vendor) | The QUIC stack, patched to present X.509 certificates |
-| [`tools/wt-host`](tools/wt-host) | WebTransport echo server on our own stack, for browser tests |
-| [`web/bootstrap`](web/bootstrap) | Browser bootstrap core, Rust to WebAssembly |
 
-`hs-crypto`, `hs-provision`, `hs-modem`, `hs-session`, `hs-cert` and
-`hs-webtransport` are `no_std` and forbid `unsafe`.
-The same code is compiled for the device, the browser and the tests.
+The requests a device answers are in [docs/protocols/app.md](docs/protocols/app.md).
+Every crate under `crates/` except `hs-sim` is `no_std` and forbids
+`unsafe`. The same code is compiled for the device, the browser and the
+tests.
 
 ## Development
 
@@ -64,24 +77,22 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-Portability is checked in CI: the shared crates build for a bare-metal
-RISC-V target, and the bootstrap builds for `wasm32-unknown-unknown`, runs a
-full provisioning exchange under Node, and must stay inside its size budget.
+CI also builds the device core for both chips (bare-metal RISC-V), builds
+the page's module for `wasm32-unknown-unknown` and holds it to a size
+budget, estimates on-chip timings under QEMU, and runs the Chrome test
+above.
 
 ```sh
-rustup target add wasm32-unknown-unknown riscv32imac-unknown-none-elf
-cargo build --release --target riscv32imac-unknown-none-elf -p hs-crypto -p hs-provision -p hs-modem
-cargo build --release --target wasm32-unknown-unknown -p hs-bootstrap
-node web/bootstrap/tests/wasm_self_test.mjs target/wasm32-unknown-unknown/release/hs_bootstrap.wasm
+rustup target add wasm32-unknown-unknown riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf
+cargo build --release --target riscv32imac-unknown-none-elf -p hs-device
+cargo build --release --target riscv32imafc-unknown-none-elf -p hs-device
+node web/bootstrap/tests/wasm_self_test.mjs web/bootstrap/dist/hs_bootstrap.wasm
 ```
 
-A real Chrome session against our own stack (run in CI), and which pinned
-certificates Chrome accepts (not in CI). Both need Chrome and Playwright:
+Which pinned certificates Chrome accepts (not in CI):
 
 ```sh
-(cd tools/wt-host && cargo build --release)
 cd tools/wt-probe && npm install --no-save playwright-core
-node chrome_probe.mjs ../wt-host/target/release/wt-host
 cargo build --release && node chrome_probe.mjs
 ```
 

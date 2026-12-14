@@ -1,0 +1,224 @@
+//! First contact, through the device core: sound in, actions and sound out.
+
+use hs_crypto::identity::{Fingerprint, IdentitySecret};
+use hs_device::{AUDIO_RATE, Action, Device, Instant, State};
+use hs_modem::{Demodulator, Modulator};
+use hs_provision::{
+    Hostname, MAX_REQUEST_FRAME_LEN, PairingCode, ProvisionRequest, ProvisionStatus, ReplyOpener,
+    Ssid, WifiSecret, seal_request,
+};
+
+fn entropy(dest: &mut [u8]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STATE: AtomicU64 = AtomicU64::new(1);
+    for b in dest {
+        let mut z = STATE.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        *b = (z ^ (z >> 31)) as u8;
+    }
+}
+
+const NOW: Instant = Instant::from_micros(5_000_000);
+const UNIX: u64 = 1_765_584_000;
+
+fn device(stored: Option<&[u8]>) -> Device<u8> {
+    Device::new(&[3; 32], stored, b"<p>app</p>", entropy, 2)
+}
+
+fn owner() -> Fingerprint {
+    IdentitySecret::from_seed([5; 64]).public().fingerprint()
+}
+
+fn request(owner: Fingerprint) -> ProvisionRequest {
+    ProvisionRequest {
+        unix_time: UNIX,
+        owner,
+        ssid: Ssid::new(b"Attic Network").unwrap(),
+        wifi_secret: WifiSecret::new(b"correct horse battery").unwrap(),
+        hostname: Hostname::new("greenhouse-1").unwrap(),
+    }
+}
+
+/// What a browser does: seal the request and turn it into sound.
+fn say(code: &PairingCode, request: &ProvisionRequest) -> (Vec<i16>, ReplyOpener) {
+    let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
+    let (len, opener) = seal_request(code, request, &mut entropy, &mut frame).unwrap();
+    let mut modulator = Modulator::new(AUDIO_RATE, &frame[..len]).unwrap();
+    let mut samples: Vec<i16> = std::iter::from_fn(|| modulator.next_i16()).collect();
+    samples.extend([0i16; 4000]);
+    (samples, opener)
+}
+
+fn play_to(device: &mut Device<u8>, samples: &[i16]) {
+    for chunk in samples.chunks(320) {
+        device.push_audio(NOW, chunk);
+    }
+}
+
+/// What the device's speaker plays, heard by the browser.
+fn hear(device: &mut Device<u8>, mut opener: ReplyOpener) -> Option<ProvisionStatus> {
+    let mut demodulator = Demodulator::new(AUDIO_RATE).unwrap();
+    let mut chunk = [0i16; 320];
+    let mut status = None;
+    loop {
+        let n = device.poll_audio(&mut chunk);
+        if n == 0 {
+            break;
+        }
+        demodulator.push_i16(&chunk[..n]);
+    }
+    demodulator.push_i16(&[0i16; 4000]);
+    while let Some(frame) = demodulator.poll() {
+        if let Ok(frame) = frame {
+            status = opener.open(&frame).ok().or(status);
+        }
+    }
+    status
+}
+
+fn actions(device: &mut Device<u8>) -> Vec<Action> {
+    std::iter::from_fn(|| device.poll_action()).collect()
+}
+
+#[test]
+fn a_new_device_is_provisioned_over_sound() {
+    let mut device = device(None);
+    assert!(device.is_listening());
+    assert_eq!(device.unix_time(NOW), None);
+    let code = device.pairing_code().clone();
+
+    let (sound, opener) = say(&code, &request(owner()));
+    play_to(&mut device, &sound);
+
+    // The device asks its platform to join the network, and now knows the
+    // time.
+    let asked = actions(&mut device);
+    let [Action::JoinNetwork(network)] = &asked[..] else {
+        panic!("expected one request to join, got {asked:?}");
+    };
+    assert_eq!(network.ssid.as_bytes(), b"Attic Network");
+    assert_eq!(network.secret.expose(), b"correct horse battery");
+    assert_eq!(network.hostname.as_str(), "greenhouse-1");
+    assert_eq!(device.unix_time(NOW), Some(UNIX));
+    assert!(
+        device.state().users.is_empty(),
+        "not enrolled until it is online"
+    );
+
+    // The platform reports success; the device enrols the owner, asks to
+    // be saved, and says so over sound.
+    device.network_joined([192, 168, 1, 23], 443);
+    assert_eq!(actions(&mut device), [Action::Persist]);
+    assert_eq!(device.state().users, [owner()]);
+    assert!(!device.is_listening());
+    assert_eq!(
+        hear(&mut device, opener),
+        Some(ProvisionStatus::Joined {
+            ipv4: [192, 168, 1, 23],
+            port: 443
+        })
+    );
+
+    // After a restart it comes back as it was, and is not listening.
+    let stored = device.state().to_bytes();
+    let restarted = self::device(Some(&stored));
+    assert_eq!(restarted.state(), &State::from_bytes(&stored).unwrap());
+    assert!(!restarted.is_listening());
+    assert_eq!(restarted.pairing_code(), &code);
+}
+
+#[test]
+fn a_failed_join_is_reported_and_can_be_retried() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let (sound, opener) = say(&code, &request(owner()));
+    play_to(&mut device, &sound);
+    actions(&mut device);
+
+    device.network_failed(ProvisionStatus::AuthenticationFailed);
+    assert_eq!(
+        hear(&mut device, opener),
+        Some(ProvisionStatus::AuthenticationFailed)
+    );
+    assert!(device.state().users.is_empty());
+    assert!(device.state().network.is_none());
+    assert!(device.is_listening());
+
+    let (sound, opener) = say(&code, &request(owner()));
+    play_to(&mut device, &sound);
+    assert!(matches!(actions(&mut device)[..], [Action::JoinNetwork(_)]));
+    device.network_joined([10, 0, 0, 2], 443);
+    assert!(matches!(
+        hear(&mut device, opener),
+        Some(ProvisionStatus::Joined { .. })
+    ));
+}
+
+#[test]
+fn an_owned_device_refuses_a_second_owner() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let (sound, _) = say(&code, &request(owner()));
+    play_to(&mut device, &sound);
+    device.network_joined([10, 0, 0, 2], 443);
+    actions(&mut device);
+    let mut drain = [0i16; 1024];
+    while device.poll_audio(&mut drain) > 0 {}
+
+    // Put back into listening mode by its button, and addressed by someone
+    // else who has seen the QR code.
+    device.set_listening(true);
+    let stranger = IdentitySecret::from_seed([6; 64]).public().fingerprint();
+    let (sound, opener) = say(&code, &request(stranger));
+    play_to(&mut device, &sound);
+    assert_eq!(actions(&mut device), []);
+    assert_eq!(
+        hear(&mut device, opener),
+        Some(ProvisionStatus::AlreadyOwned)
+    );
+    assert_eq!(device.state().users, [owner()]);
+
+    // The owner may send it to a new network.
+    let (sound, opener) = say(&code, &request(owner()));
+    play_to(&mut device, &sound);
+    assert!(matches!(actions(&mut device)[..], [Action::JoinNetwork(_)]));
+    device.network_joined([10, 0, 0, 9], 443);
+    assert!(matches!(
+        hear(&mut device, opener),
+        Some(ProvisionStatus::Joined { .. })
+    ));
+    assert_eq!(device.state().users, [owner()]);
+}
+
+#[test]
+fn sound_meant_for_another_device_is_ignored() {
+    let mut device = device(None);
+    let other: Device<u8> = Device::new(&[4; 32], None, b"", entropy, 1);
+    let (sound, _) = say(other.pairing_code(), &request(owner()));
+    play_to(&mut device, &sound);
+    assert_eq!(actions(&mut device), []);
+    assert_eq!(device.poll_audio(&mut [0i16; 64]), 0);
+}
+
+#[test]
+fn the_output_can_be_set_from_the_device() {
+    let mut device = device(None);
+    device.set_output(true);
+    assert_eq!(
+        actions(&mut device),
+        [Action::SetOutput(true), Action::Persist]
+    );
+    device.set_output(true);
+    assert_eq!(actions(&mut device), []);
+    assert!(device.state().output);
+}
+
+#[test]
+fn no_connections_without_the_time() {
+    let mut device = device(None);
+    let mut packet = [0u8; 1200];
+    device.handle_udp(NOW, 1, &mut packet);
+    assert_eq!(device.connections(), 0);
+    assert_eq!(device.poll_timeout(), None);
+}

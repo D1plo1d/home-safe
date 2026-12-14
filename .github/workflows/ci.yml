@@ -71,15 +71,19 @@ jobs:
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal \
-            --target riscv32imac-unknown-none-elf --target riscv32imc-unknown-none-elf
+            --target riscv32imac-unknown-none-elf --target riscv32imafc-unknown-none-elf
           rustup default stable
       # RV32IMAC is the ESP32-C6 and ESP32-C5; RV32IMC is the ESP32-C3, which
       # has no atomic instructions.
-      - name: Build shared crates for RISC-V
+      # RV32IMAC is the ESP32-C5 (and C6); RV32IMAFC is the ESP32-S31.
+      # hs-device is the whole device above the hardware: QUIC,
+      # WebTransport, the session, provisioning and the app.
+      - name: Build the device for RISC-V
         run: |
-          for target in riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf; do
+          for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
-              -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert
+              -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
+              -p hs-device
           done
 
   wasm:
@@ -150,7 +154,7 @@ jobs:
         run: node report.mjs speed.csv size.csv | tee -a "$GITHUB_STEP_SUMMARY"
 
   browser:
-    name: Chrome WebTransport session against our stack
+    name: End to end in Chrome against the simulated device
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -169,19 +173,22 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
           rustup default stable
-      - name: Build the host server
-        working-directory: tools/wt-host
+      - name: Build the single-page app
+        run: web/bootstrap/build.sh
+      - name: Build the simulated device
+        working-directory: tools/device-sim
         run: cargo build --release --locked
       - name: Install Playwright
-        working-directory: tools/wt-probe
+        working-directory: web/bootstrap
         run: npm install --no-save playwright-core
-      # A real Chrome opens a WebTransport session to the vendored QUIC stack
-      # plus hs-webtransport, with the certificate hash pinned, and echoes a
-      # stream and a datagram.
-      - name: Connect with Chrome
-        working-directory: tools/wt-probe
+      # A real Chrome runs the page against the real device core on a host:
+      # passkey vault, provisioning by sound through a simulated room,
+      # WebTransport with pinned hashes, the inner handshake, the device's
+      # app fetched, cached and run, commands and events both ways.
+      - name: Run the app in Chrome
         run: |
           google-chrome --version
-          node chrome_probe.mjs ../wt-host/target/release/wt-host | tee -a "$GITHUB_STEP_SUMMARY"
+          node web/bootstrap/tests/e2e.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"

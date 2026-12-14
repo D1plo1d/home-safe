@@ -23,7 +23,7 @@ const { chromium } = loadPlaywright();
 
 // 1. Start the echo servers and read where they listen.
 // The server to probe: this tool's certificate variants by default, or any
-// binary that prints the same one-line JSON manifest (such as tools/wt-host).
+// binary that prints the same one-line JSON manifest.
 const binary = process.argv[2] || new URL("./target/release/wt-probe", import.meta.url).pathname;
 const server = spawn(binary, { stdio: ["ignore", "pipe", "inherit"] });
 const cases = await new Promise((resolve, reject) => {

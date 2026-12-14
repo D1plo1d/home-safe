@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home Secure device</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.4 system-ui, sans-serif; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+  main { text-align: center; padding: 1.5rem; }
+  h1 { font-size: 1.25rem; font-weight: 600; margin: 0 0 1.5rem; }
+  button {
+    width: 9rem; height: 9rem; border-radius: 50%; border: 2px solid currentColor;
+    background: transparent; color: inherit; font: inherit; font-size: 1.5rem; cursor: pointer;
+  }
+  button[aria-pressed="true"] { background: #f5c542; color: #1b1b1b; border-color: #f5c542; }
+  p { opacity: .7; min-height: 1.4em; }
+</style>
+<main>
+  <h1 id="name">Device</h1>
+  <button id="switch" aria-pressed="false" disabled>…</button>
+  <p id="note"></p>
+</main>
+<script>
+  // The device's own app. It runs in a sandboxed frame inside the
+  // bootstrap page and reaches the device only through it: every request
+  // travels inside the end-to-end session the bootstrap page holds.
+  const pending = new Map();
+  let next = 0;
+  const request = (bytes) => new Promise((resolve, reject) => {
+    const id = ++next;
+    pending.set(id, { resolve, reject });
+    parent.postMessage({ homeSecure: 1, id, request: Uint8Array.from(bytes) }, "*");
+  });
+  const button = document.getElementById("switch");
+  const note = document.getElementById("note");
+  const show = (on) => {
+    button.disabled = false;
+    button.setAttribute("aria-pressed", String(on));
+    button.textContent = on ? "On" : "Off";
+  };
+  addEventListener("message", (e) => {
+    if (e.source !== parent || !e.data || e.data.homeSecure !== 1) return;
+    if (e.data.id) {
+      const waiting = pending.get(e.data.id);
+      pending.delete(e.data.id);
+      if (!waiting) return;
+      if (e.data.error) waiting.reject(new Error(e.data.error));
+      else waiting.resolve(new Uint8Array(e.data.response));
+    } else if (e.data.event) {
+      // 'E', state: the output changed, whoever changed it.
+      const event = new Uint8Array(e.data.event);
+      if (event[0] === 69) show(event[1] === 1);
+    } else if (e.data.name) {
+      document.getElementById("name").textContent = e.data.name;
+    }
+  });
+  const switchTo = async (how) => {
+    try {
+      const reply = await request([3, how]);
+      if (reply[0] !== 0) throw new Error("the device refused");
+      show(reply[1] === 1);
+      note.textContent = "";
+    } catch (error) {
+      note.textContent = "Could not reach the device: " + error.message;
+    }
+  };
+  button.addEventListener("click", () => switchTo(3));
+  switchTo(0);
+</script>

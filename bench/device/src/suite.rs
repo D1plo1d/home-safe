@@ -250,7 +250,7 @@ fn modem(p: &mut impl Platform, rng: &mut Stream, device: &DeviceSecrets, frame:
 }
 
 /// Stream slots, per-stream buffer, sent-packet slots and datagram queue
-/// sized for one WebTransport session, as in `tools/wt-host`.
+/// sized for one WebTransport session, as in `crates/hs-device`.
 type Conn<'a> = quic::Connection<'a, 16, 2048, 64, 4096>;
 
 /// Moves datagrams between the two ends until neither has anything to send,

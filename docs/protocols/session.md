@@ -77,7 +77,15 @@ Every stream starts with a header from whoever opened it:
 ```text
 00                  the handshake stream
 01 ‖ number[8]      a stream of records; number is big endian
+02                  the identity stream
 ```
+
+**Identity stream.** A client that has the device's fingerprint but not yet
+its 1184-byte identity key opens a stream with header `02`. The device
+answers with the key and closes the stream. The client checks the key
+against the fingerprint before using it, and keeps it for next time.
+Nothing here is secret or needs authenticating: a wrong key fails the
+fingerprint check.
 
 **Handshake stream.** The client opens one stream with header `00`, sends
 the hello, reads the reply, sends the finish and closes the stream. Until

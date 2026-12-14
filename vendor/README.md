@@ -22,7 +22,7 @@ Clients that offer raw public keys behave exactly as before, and the crate's
 own tests pass unchanged (`RUST_MIN_STACK=33554432 cargo test`; the larger
 stack is needed by upstream's loopback tests in debug builds).
 
-Verified against Chrome with `tools/wt-host`. This change should be offered
+Verified against Chrome by the end-to-end test (`web/bootstrap/tests/e2e.mjs`). This change should be offered
 upstream; until it lands there, this copy is what the project builds.
 
 To update: replace the directory with the new upstream release and reapply

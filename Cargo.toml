@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "web/*"]
+members = ["crates/*", "web/bootstrap"]
 # Standalone packages with their own targets, profiles and lockfiles.
-exclude = ["bench/device", "tools/wt-probe", "tools/wt-host", "vendor/embedded-quic"]
+exclude = ["bench/device", "tools/wt-probe", "tools/device-sim", "vendor/embedded-quic"]
 
 [workspace.package]
 version = "0.0.0"
@@ -18,6 +18,8 @@ hs-provision = { path = "crates/hs-provision" }
 hs-modem = { path = "crates/hs-modem" }
 hs-cert = { path = "crates/hs-cert" }
 hs-session = { path = "crates/hs-session" }
+hs-webtransport = { path = "crates/hs-webtransport" }
+hs-device = { path = "crates/hs-device" }
 hs-sim = { path = "crates/hs-sim" }
 
 # Cryptography: pure Rust, no_std, no C toolchain needed for esp32 or wasm32.
