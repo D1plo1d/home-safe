@@ -303,12 +303,34 @@ the browser spreading its connections across a cluster; and the rest of
 Raft (an agreed log) for data that needs more than "one device at a time".
 Deleted keys are remembered for ever, which will need pruning.
 
-### 8. Vault and connection info — Proposed
+### 8. Vault and connection info — Built in the browser; cloud storage not started
 
-User data at rest is encrypted with a key derived from the WebAuthn PRF
-extension. The minimum needed to reconnect to a device (name, pairing code,
-last known address) is about 150 bytes per device, stored encrypted in the
-user's own Google Drive or iCloud.
+What the page keeps (the user's identity key and, for each device, its
+pairing code, name and last address) is one encrypted record in the
+browser's storage: the vault.
+
+- The vault is encrypted with a random **vault key** (AES-256-GCM, through
+  WebCrypto).
+- The vault key is stored wrapped twice. Once under a key from the
+  **passkey**, through the WebAuthn PRF extension, for everyday unlocking;
+  where a browser cannot do that, under a passphrase instead (PBKDF2,
+  600,000 rounds).
+- And once under a **backup code**: 160 random bits, shown once as 32
+  characters when the vault is made. The page does not go on until the
+  user says the code is saved. The code is not stored anywhere.
+- The stored record can be saved as a **backup file**. It is exactly as
+  encrypted as it is in the browser. The file and the code together set up
+  a new phone with the same identity and devices, so no device has to be
+  reset. Recovering issues a new vault key, a new lock and a new backup
+  code.
+
+Losing the passkey and the backup code loses the vault. Since a device
+belongs to its first owner's identity, that means resetting every device.
+That is deliberate: there is nobody else who could let the user back in.
+
+Not built: keeping the record in the user's own Google Drive or iCloud, so
+that a backup file does not have to be saved by hand and does not go stale
+when a device is added. Both need an app registration with the provider.
 
 ### 9. WebTransport is the browser transport — Decided
 

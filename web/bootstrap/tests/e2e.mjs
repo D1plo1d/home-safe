@@ -90,10 +90,23 @@ try {
   check(!page.url().includes(sim.pairing), "the pairing code is removed from the address bar");
   step("the page loads and takes the pairing code out of the address bar");
 
-  // 2. Lock the vault with a passkey.
+  // 2. Lock the vault with a passkey. The page shows a backup code and
+  // will not go on until the user says it is saved.
   await page.click("#passkey");
+  await page.waitForSelector("#backupCode");
+  const backupCode = await page.textContent("#backupCode");
+  check(/^([0-9A-HJKMNP-TV-Z]{4}-){7}[0-9A-HJKMNP-TV-Z]{4}$/.test(backupCode), `a backup code is shown (${backupCode.length} characters)`);
+  await page.click("#saved");
+  await page.waitForSelector("#status.error");
+  check(await page.$("#network") === null, "no way on without confirming the code is saved");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
+  const downloaded = readFileSync(await download.path(), "utf8");
+  check(download.suggestedFilename() === "home-secure-backup.json" && JSON.parse(downloaded).backup, "a backup file can be saved");
+  check(!downloaded.includes(backupCode) && !downloaded.includes(backupCode.replaceAll("-", "")), "the backup file does not contain the code");
+  await page.check("#savedCode");
+  await page.click("#saved");
   await page.waitForSelector("#network");
-  step("a passkey with key derivation creates the vault");
+  step("a passkey with key derivation creates the vault, and the backup code must be saved to go on");
 
   // 3. Send the Wi-Fi details by sound; the device joins and answers.
   check((await deviceState()).owned === false, "the device starts without an owner");
@@ -127,7 +140,7 @@ try {
 
   // 7. Nothing readable is left in storage.
   const stored = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)));
-  for (const secret of [sim.pairing, "Attic Network", "correct horse battery", "greenhouse-1"]) {
+  for (const secret of [sim.pairing, "Attic Network", "correct horse battery", "greenhouse-1", backupCode, backupCode.replaceAll("-", "")]) {
     check(!stored.includes(secret), `storage does not contain ${JSON.stringify(secret)} in the clear`);
   }
   check(stored.includes("home-secure/vault/v1"), "the vault is stored");
@@ -150,6 +163,9 @@ try {
   await other.waitForSelector("#usePassphrase");
   await other.fill("#passphrase", "a passphrase for the stranger");
   await other.click("#usePassphrase");
+  await other.waitForSelector("#backupCode");
+  await other.check("#savedCode");
+  await other.click("#saved");
   await other.waitForSelector("#network");
   await other.fill("#network", "Evil Network");
   await other.fill("#password", "password123");
@@ -169,7 +185,59 @@ try {
   check(state.users === 1 && state.hostname === "greenhouse-1", "the device is unchanged");
   step("a second person with the QR code cannot take the device over");
 
-  // 10. Below the page: what the device does for a connection that has
+  // 10. The phone is lost. On a new one, with a backup file saved after the
+  // device was added and the backup code, the user is back: same identity,
+  // same devices, no need to touch the device.
+  const backupFile = await page.evaluate(() => localStorage.getItem("home-secure/vault/v1"));
+  const replacement = await browser.newContext();
+  const phone = await replacement.newPage();
+  const phoneCdp = await replacement.newCDPSession(phone);
+  await phoneCdp.send("WebAuthn.enable");
+  await phoneCdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true,
+    },
+  });
+  await phone.goto(`${origin}/`);
+  await phone.click("#restore");
+  const asFile = (contents) => ({ name: "home-secure-backup.json", mimeType: "application/json", buffer: Buffer.from(contents) });
+  await phone.setInputFiles("#backupFile", asFile(backupFile));
+  // A wrong code opens nothing and stores nothing.
+  const wrongCode = backupCode.slice(0, -1) + (backupCode.endsWith("0") ? "1" : "0");
+  await phone.fill("#code", wrongCode);
+  await phone.click("#recover");
+  await phone.waitForSelector("#status.error");
+  check((await phone.textContent("#status")).includes("not this vault's backup code"), "a wrong backup code is refused");
+  check(await phone.evaluate(() => localStorage.length) === 0, "nothing is stored until the backup opens");
+  // The right code, typed the way people type: lower case, with spaces.
+  await phone.fill("#code", backupCode.toLowerCase().replaceAll("-", " "));
+  await phone.click("#recover");
+  await phone.click("#passkey");
+  await phone.waitForSelector("#backupCode");
+  const newCode = await phone.textContent("#backupCode");
+  check(newCode !== backupCode, "recovering gives a new backup code");
+  await phone.check("#savedCode");
+  await phone.click("#saved");
+  const restored = phone.frameLocator("#app");
+  await restored.locator("#switch", { hasText: "On" }).waitFor({ timeout: 30000 });
+  await restored.locator("#switch").click();
+  await restored.locator("#switch", { hasText: "Off" }).waitFor();
+  check((await deviceState()).output === false, "the restored phone controls the device");
+  check((await deviceState()).users === 1, "the device still has one user: the same identity");
+  // The old code does not open what the new phone stores.
+  const rekeyed = await phone.evaluate(() => localStorage.getItem("home-secure/vault/v1"));
+  const third = await (await browser.newContext()).newPage();
+  await third.goto(`${origin}/`);
+  await third.click("#restore");
+  await third.setInputFiles("#backupFile", asFile(rekeyed));
+  await third.fill("#code", backupCode);
+  await third.click("#recover");
+  await third.waitForSelector("#status.error");
+  check((await third.textContent("#status")).includes("not this vault's backup code"), "the old code does not open the re-locked vault");
+  step("a lost phone: a backup file and the backup code restore identity and devices on a new one");
+
+  // 11. Below the page: what the device does for a connection that has
   // not authenticated. The hashes are computed here with the same module.
   const wasm = (await WebAssembly.instantiate(readFileSync(join(dist, "hs_bootstrap.wasm")), {})).instance.exports;
   const input = Buffer.concat([Buffer.alloc(4), Buffer.alloc(4), Buffer.from(sim.pairing)]);
@@ -213,7 +281,7 @@ try {
   check(raw.identity === "closed after 1184 bytes", `anyone may read the public identity key (${raw.identity})`);
   check(raw.request === "reset after 0 bytes", `a request without a session gets nothing (${raw.request})`);
   check(raw.unknown === "reset after 0 bytes", `an unknown stream gets nothing (${raw.unknown})`);
-  check((await deviceState()).output === true, "the device's output is untouched");
+  check((await deviceState()).output === false, "the device's output is untouched");
   step("without the handshake, a connection gets the public key and nothing else");
 } catch (error) {
   failed = true;
