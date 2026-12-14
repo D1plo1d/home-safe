@@ -1,0 +1,120 @@
+//! Wi-Fi and the two things the device asks of the wider network: an
+//! address, and the time.
+
+use embassy_net::udp::{PacketMetadata, UdpSocket};
+use embassy_net::{IpAddress, Stack, dns::DnsQueryType};
+use embassy_time::{Duration, with_timeout};
+use esp_hal::peripherals::WIFI;
+use esp_radio::wifi::sta::StationConfig;
+use esp_radio::wifi::{
+    AuthenticationMethodConfig, Config, ConnectionError, DisconnectReason, Interface,
+    WifiController,
+};
+use hs_device::{Network, ProvisionStatus, sntp};
+
+/// Where to ask the time. Any public time server will do.
+const TIME_SERVER: &str = "pool.ntp.org";
+
+pub struct Radio {
+    controller: WifiController<'static>,
+}
+
+impl Radio {
+    /// Starts the radio. Returns it and the network interface it provides.
+    pub fn new(wifi: WIFI<'static>) -> (Self, Interface) {
+        let controller =
+            WifiController::new(wifi, Default::default()).expect("the radio starts once, at boot");
+        (Self { controller }, Interface::station())
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.controller.is_connected()
+    }
+
+    /// Joins a network and waits for an address. On failure, says why in
+    /// the terms the device reports to the browser.
+    pub async fn join(
+        &mut self,
+        network: &Network,
+        stack: Stack<'static>,
+    ) -> Result<[u8; 4], ProvisionStatus> {
+        let secret = network.secret.expose();
+        let authentication = if secret.is_empty() {
+            AuthenticationMethodConfig::Open
+        } else {
+            AuthenticationMethodConfig::Wpa2Personal(
+                secret
+                    .try_into()
+                    .map_err(|_| ProvisionStatus::AuthenticationFailed)?,
+            )
+        };
+        let station = StationConfig::default()
+            .with_ssid(
+                network
+                    .ssid
+                    .as_bytes()
+                    .try_into()
+                    .map_err(|_| ProvisionStatus::NetworkNotFound)?,
+            )
+            .with_authentication(authentication);
+        self.controller
+            .set_config(&Config::Station(station))
+            .map_err(|_| ProvisionStatus::NetworkNotFound)?;
+
+        match with_timeout(Duration::from_secs(20), self.controller.connect_async()).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(ConnectionError::Failed(info))) => {
+                return Err(match info.reason {
+                    DisconnectReason::AuthenticationFailed
+                    | DisconnectReason::HandshakeTimeout
+                    | DisconnectReason::FourWayHandshakeTimeout => {
+                        ProvisionStatus::AuthenticationFailed
+                    }
+                    _ => ProvisionStatus::NetworkNotFound,
+                });
+            }
+            _ => return Err(ProvisionStatus::NetworkNotFound),
+        }
+
+        with_timeout(Duration::from_secs(15), stack.wait_config_up())
+            .await
+            .map_err(|_| ProvisionStatus::NoAddress)?;
+        stack
+            .config_v4()
+            .map(|config| config.address.address().octets())
+            .ok_or(ProvisionStatus::NoAddress)
+    }
+}
+
+/// Asks a time server what time it is. `None` if there is no answer, as on
+/// a network with no way out.
+pub async fn time_of_day(stack: Stack<'static>, entropy: fn(&mut [u8])) -> Option<u64> {
+    let server = with_timeout(
+        Duration::from_secs(5),
+        stack.dns_query(TIME_SERVER, DnsQueryType::A),
+    )
+    .await
+    .ok()?
+    .ok()?
+    .first()
+    .copied()?;
+    let IpAddress::Ipv4(server) = server;
+
+    let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 2], [PacketMetadata::EMPTY; 2]);
+    let (mut rx_buf, mut tx_buf) = ([0u8; 128], [0u8; 128]);
+    let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx_buf, &mut tx_meta, &mut tx_buf);
+    socket.bind(0).ok()?;
+
+    let mut nonce = [0u8; 8];
+    entropy(&mut nonce);
+    socket
+        .send_to(&sntp::request(nonce), (server, sntp::PORT))
+        .await
+        .ok()?;
+    let mut answer = [0u8; 128];
+    let (n, _) = with_timeout(Duration::from_secs(3), socket.recv_from(&mut answer))
+        .await
+        .ok()?
+        .ok()?;
+    sntp::parse(&answer[..n], nonce)
+}

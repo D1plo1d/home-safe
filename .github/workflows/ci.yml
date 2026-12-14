@@ -153,6 +153,35 @@ jobs:
         working-directory: bench/device
         run: node report.mjs speed.csv size.csv | tee -a "$GITHUB_STEP_SUMMARY"
 
+  firmware:
+    name: Firmware build (ESP32-C5 and ESP32-S31)
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --target riscv32imac-unknown-none-elf --target riscv32imafc-unknown-none-elf
+          rustup default stable
+      # The firmware is built and linked for both chips, which checks that
+      # it fits their memory. It is not run: there is no chip here.
+      - name: Build for the ESP32-C5
+        run: firmware/build.sh c5
+      - name: Build for the ESP32-S31
+        run: firmware/build.sh s31
+
   browser:
     name: End to end in Chrome against the simulated device
     runs-on: ubuntu-latest

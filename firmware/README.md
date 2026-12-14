@@ -1,0 +1,75 @@
+# Firmware
+
+Home Secure for the ESP32-C5 and ESP32-S31.
+
+**This has been built and never run.** It compiles and links for both chips.
+Nobody has flashed it. Everything a device does above its hardware is in
+`crates/hs-device` and is tested on a host and against a real browser; this
+crate is the part underneath, written from Espressif's documentation.
+Expect the first hours on a board to go into this crate.
+
+## What is here
+
+| File | Does |
+|---|---|
+| `src/main.rs` | Start-up and the one loop that moves packets, sound, button presses and time between the hardware and the device core |
+| `src/network.rs` | Joining Wi-Fi and reporting why not; asking the time |
+| `src/storage.rs` | The root secret and the device's state in flash |
+| `src/board.rs` | Memory sizes and pins |
+
+It is built on Espressif's bare-metal Rust crates (`esp-hal`, `esp-radio`,
+`esp-rtos`) and `embassy-net`. No ESP-IDF, no C toolchain.
+
+## Build
+
+```sh
+rustup target add riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf
+firmware/build.sh c5     # ESP32-C5
+firmware/build.sh s31    # ESP32-S31
+```
+
+Espressif's crates need Rust 1.100 or newer.
+
+## Flash
+
+With [`espflash`](https://github.com/esp-rs/espflash) and the board on USB:
+
+```sh
+espflash flash --monitor firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware
+```
+
+The default partition table has the `nvs` partition the firmware stores its
+secrets in. There is no console output yet; add logging before debugging.
+
+## Wiring
+
+Set in `src/board.rs`. The defaults:
+
+| Function | Pin | Part |
+|---|---|---|
+| Switched output | GPIO10 | an LED or a relay driver |
+| Button, to ground | GPIO28 (C5), GPIO9 (S31) | press: flip the output; hold five seconds: listen for a new network |
+| Microphone clock, select, data | GPIO2, GPIO3, GPIO4 | I2S microphone such as an INMP441 |
+| Amplifier clock, select, data | GPIO5, GPIO6, GPIO7 | I2S amplifier such as a MAX98357A, and a speaker |
+
+The S31 pins are placeholders: check them against the board before use.
+
+## What to check first on a board
+
+1. **It boots and joins a network.** The memory sizes in `board.rs` are
+   estimates. The C5 build leaves a 58 kB stack; the handshake's stack use
+   has not been measured.
+2. **Sound.** The sample format the microphone delivers, its level, and
+   whether the 16 kHz clock is accurate enough for the modem.
+3. **One browser connection** from the single-page app, on the same network.
+4. **The time.** Without a time server and after a power cut longer than
+   three days, the device cannot present a certificate browsers accept.
+
+## Before it is a product
+
+- Turn on flash encryption and secure boot. The root secret and the Wi-Fi
+  password are in flash.
+- Print the QR code. The pairing code comes from `Device::pairing_code()`;
+  nothing shows it yet.
+- More than one browser at a time on the C5 needs the heap in external RAM.
+- IPv6, Ethernet on the S31, and updating over the air are not done.

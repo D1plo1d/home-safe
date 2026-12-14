@@ -1,0 +1,63 @@
+[package]
+name = "hs-firmware"
+description = "Home Secure firmware for the ESP32-C5 and ESP32-S31: the device core, and the hardware under it."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: it only builds for the chips.
+[workspace]
+
+[features]
+# Exactly one chip. See README.md for the target that goes with each.
+esp32c5 = [
+    "esp-hal/esp32c5",
+    "esp-radio/esp32c5",
+    "esp-rtos/esp32c5",
+    "esp-alloc/esp32c5",
+    "esp-bootloader-esp-idf/esp32c5",
+]
+esp32s31 = [
+    "esp-hal/esp32s31",
+    "esp-radio/esp32s31",
+    "esp-rtos/esp32s31",
+    "esp-alloc/esp32s31",
+    "esp-bootloader-esp-idf/esp32s31",
+]
+
+[dependencies]
+hs-device = { path = "../crates/hs-device" }
+
+esp-hal = { version = "1.3.0", features = ["unstable"] }
+esp-radio = { version = "1.0.0-rc.0", features = ["wifi", "unstable"] }
+esp-rtos = { version = "0.5.0", features = ["esp-radio", "esp-alloc", "embassy"] }
+esp-alloc = "0.12.0"
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }
+embassy-executor = "0.10.0"
+embassy-net = { version = "0.9.1", features = ["udp", "dhcpv4", "dns", "medium-ethernet", "multicast", "proto-ipv4"] }
+embassy-time = "0.5.2"
+embassy-futures = "0.1"
+static_cell = "2"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = 2
+panic = "abort"
+
+# The cryptography is several times slower built for size (see
+# docs/device-timings.md); build it, and the radio driver, for speed.
+[profile.release.package.embedded-quic]
+opt-level = 3
+[profile.release.package.ml-kem]
+opt-level = 3
+[profile.release.package.chacha20]
+opt-level = 3
+[profile.release.package.poly1305]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.esp-radio]
+opt-level = 3
