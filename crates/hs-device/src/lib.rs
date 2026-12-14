@@ -17,13 +17,19 @@
 //!   authenticated end to end (`hs-session`).
 //! - **The app.** The device's own web app, sent to the browser on request,
 //!   and the requests that app makes (see [`app`]).
+//!
+//! Two small helpers for the platform's network code live here too, because
+//! they are protocol logic worth testing on a host: answering for the
+//! device's name ([`mdns`]) and asking the time ([`sntp`]).
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
 pub mod app;
+pub mod mdns;
 mod provision;
+pub mod sntp;
 mod state;
 mod transport;
 
@@ -35,9 +41,10 @@ use embedded_quic::{Config, Identity};
 use hs_cert::{Period, TransportSecret};
 use hs_crypto::identity::{Fingerprint, IdentitySecret, PUBLIC_LEN};
 use hs_crypto::kdf::sha256;
-use hs_provision::{DeviceSecrets, PairingCode, ProvisionStatus};
+use hs_provision::{DeviceSecrets, PairingCode};
 
 pub use embedded_quic::Instant;
+pub use hs_provision::ProvisionStatus;
 pub use provision::AUDIO_RATE;
 pub use state::{Network, State};
 

@@ -1,0 +1,335 @@
+//! Home Secure firmware.
+//!
+//! Everything a device *does* is in `hs-device`, which is tested on a host.
+//! This crate is the hardware under it: memory, the radio, the network
+//! stack, flash, the clock, a microphone and speaker, a button and an
+//! output pin. Its job is to carry bytes and samples between those and the
+//! device core, and to do what the core asks.
+//!
+//! **This firmware has been built but never run.** Nobody has flashed it to
+//! a chip. Treat everything below the device core as a first draft against
+//! the manufacturer's documentation.
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod board;
+mod network;
+mod storage;
+
+use embassy_executor::Spawner;
+use embassy_futures::select::{Either3, select3};
+use embassy_net::udp::{PacketMetadata, UdpSocket};
+use embassy_net::{IpAddress, IpEndpoint, StackResources};
+use embassy_time::{Duration, Instant as Clock, Timer};
+use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
+use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
+use esp_hal::rng::{Trng, TrngSource};
+use esp_hal::time::Rate;
+use esp_hal::timer::timg::TimerGroup;
+use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
+use hs_device::{AUDIO_RATE, Action, DEFAULT_PORT, Device, Instant, mdns};
+use static_cell::StaticCell;
+
+use network::Radio;
+use storage::Storage;
+
+esp_bootloader_esp_idf::esp_app_desc!();
+
+/// The app this device serves to browsers.
+static WEB_APP: &[u8] = include_bytes!("../../web/device-app/index.html");
+
+/// How many sound samples to move at a time.
+const SOUND_CHUNK: usize = 512;
+
+/// How often to look for work when nothing has woken the loop.
+const TICK: Duration = Duration::from_millis(20);
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    // Restarting is the only recovery a device without a console has.
+    esp_hal::system::software_reset()
+}
+
+/// Random bytes from the chip's hardware generator.
+fn entropy(dest: &mut [u8]) {
+    Trng::try_new()
+        .expect("the entropy source is switched on at start-up and never off")
+        .read(dest);
+}
+
+fn now() -> Instant {
+    Instant::from_micros(Clock::now().as_micros())
+}
+
+#[embassy_executor::task]
+async fn run_network(mut runner: embassy_net::Runner<'static, esp_radio::wifi::Interface>) -> ! {
+    runner.run().await
+}
+
+#[esp_rtos::main]
+async fn main(spawner: Spawner) -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default());
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
+    esp_alloc::heap_allocator!(size: board::HEAP_BYTES);
+
+    let timers = TimerGroup::new(peripherals.TIMG0);
+    esp_rtos::start(timers.timer0);
+
+    // True randomness needs this source running. It stays on for good.
+    core::mem::forget(TrngSource::new(peripherals.RNG, peripherals.ADC1));
+
+    // What the device remembers: its root secret, made on first boot, and
+    // its state.
+    let mut storage = Storage::new(peripherals.FLASH);
+    let saved = storage.load(entropy);
+    let mut device: Device<IpEndpoint> = Device::new(
+        &saved.root,
+        saved.state.as_deref(),
+        WEB_APP,
+        entropy,
+        board::MAX_CONNECTIONS,
+    );
+    if let Some(unix) = saved.last_known_time {
+        // Better than nothing after a power cut: right if the device was
+        // off for less than the certificate's three days of tolerance.
+        device.set_unix_time(now(), unix);
+    }
+
+    let mut output = Output::new(
+        board::pin!(peripherals, output),
+        Level::Low,
+        OutputConfig::default(),
+    );
+    output.set_level(device.state().output.into());
+    let button = Input::new(
+        board::pin!(peripherals, button),
+        InputConfig::default().with_pull(Pull::Up),
+    );
+
+    // The microphone and the speaker, for first contact. Sound is sent as
+    // 16-bit stereo frames; the device core works in mono.
+    let sound = TdmConfig::new_tdm_philips()
+        .with_sample_rate(Rate::from_hz(AUDIO_RATE))
+        .with_data_format(DataFormat::Data16Channel16)
+        .with_channels(Channels::STEREO);
+    let i2s = I2s::new(peripherals.I2S0, peripherals.DMA_CH0, sound).expect("a valid sound format");
+    let microphone = i2s
+        .i2s_rx
+        .with_bclk(board::pin!(peripherals, mic_clock))
+        .with_ws(board::pin!(peripherals, mic_select))
+        .with_din(board::pin!(peripherals, mic_data))
+        .build();
+    let speaker = i2s
+        .i2s_tx
+        .with_bclk(board::pin!(peripherals, amp_clock))
+        .with_ws(board::pin!(peripherals, amp_select))
+        .with_dout(board::pin!(peripherals, amp_data))
+        .build();
+    let mut heard = microphone
+        .read(dma_rx_stream_buffer!(4092, 1024))
+        .expect("the microphone starts");
+    let mut played = speaker
+        .write(dma_tx_stream_buffer!(4092, 1024))
+        .expect("the speaker starts");
+    let mut frames = [0u8; 4 * SOUND_CHUNK];
+    let mut samples = [0i16; SOUND_CHUNK];
+
+    // The radio and the network stack on top of it.
+    let mut seed = [0u8; 8];
+    entropy(&mut seed);
+    static RESOURCES: StaticCell<StackResources<4>> = StaticCell::new();
+    let (mut radio, interface) = Radio::new(peripherals.WIFI);
+    let (stack, runner) = embassy_net::new(
+        interface,
+        embassy_net::Config::dhcpv4(Default::default()),
+        RESOURCES.init(StackResources::new()),
+        u64::from_le_bytes(seed),
+    );
+    spawner.spawn(run_network(runner).expect("room for the network task"));
+
+    // One socket for browsers, one for the local name service.
+    let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 8], [PacketMetadata::EMPTY; 8]);
+    let (mut rx_buf, mut tx_buf) = ([0u8; 6000], [0u8; 6000]);
+    let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx_buf, &mut tx_meta, &mut tx_buf);
+    socket.bind(DEFAULT_PORT).expect("a free port");
+    let (mut mdns_rx_meta, mut mdns_tx_meta) =
+        ([PacketMetadata::EMPTY; 4], [PacketMetadata::EMPTY; 4]);
+    let (mut mdns_rx_buf, mut mdns_tx_buf) = ([0u8; 1500], [0u8; 512]);
+    let mut names = UdpSocket::new(
+        stack,
+        &mut mdns_rx_meta,
+        &mut mdns_rx_buf,
+        &mut mdns_tx_meta,
+        &mut mdns_tx_buf,
+    );
+    names.bind(mdns::PORT).expect("a free port");
+    let group = IpEndpoint::new(IpAddress::v4(224, 0, 0, 251), mdns::PORT);
+
+    // A device that has been set up before goes straight back to its
+    // network.
+    let mut wanted = device.state().network.clone();
+    let mut address: Option<[u8; 4]> = None;
+    let mut next_join = Clock::now();
+    let mut next_time_check = Clock::now();
+    let mut last_saved_time = Clock::now();
+    let mut pressed_at: Option<Clock> = None;
+    let mut packet = [0u8; 1500];
+    let mut question = [0u8; 512];
+
+    loop {
+        // Wait for a packet from a browser, a question about our name, or
+        // the next tick.
+        let event = select3(
+            socket.recv_from(&mut packet),
+            names.recv_from(&mut question),
+            Timer::after(TICK),
+        )
+        .await;
+        match event {
+            Either3::First(Ok((n, from))) => {
+                device.handle_udp(now(), from.endpoint, &mut packet[..n])
+            }
+            Either3::Second(Ok((n, _))) => {
+                if let (Some(ipv4), Some(network)) = (address, &device.state().network) {
+                    if let Some(reply) =
+                        mdns::answer(&question[..n], network.hostname.as_str(), ipv4)
+                    {
+                        let _ = names.send_to(&reply, group).await;
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        // Sound in. The microphone is always drained so that it does not
+        // back up; the samples are only used while the device is listening.
+        loop {
+            let waiting = heard.available_bytes().min(frames.len()) / 4 * 4;
+            if waiting == 0 {
+                break;
+            }
+            heard.pop(&mut frames[..waiting]);
+            if device.is_listening() {
+                let count = waiting / 4;
+                for (sample, frame) in samples.iter_mut().zip(frames.as_chunks::<4>().0) {
+                    *sample = i16::from_le_bytes([frame[0], frame[1]]);
+                }
+                device.push_audio(now(), &samples[..count]);
+            }
+        }
+        // Sound out, when the device has something to say.
+        loop {
+            let room = (played.available_bytes() / 4).min(SOUND_CHUNK);
+            let count = if room == 0 {
+                0
+            } else {
+                device.poll_audio(&mut samples[..room])
+            };
+            if count == 0 {
+                break;
+            }
+            for (frame, sample) in frames
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(&samples[..count])
+            {
+                let [low, high] = sample.to_le_bytes();
+                *frame = [low, high, low, high];
+            }
+            played.push(&frames[..4 * count]);
+        }
+
+        // The button: a press flips the output; held for five seconds, it
+        // puts the device back into listening for a new network.
+        match (button.is_low(), pressed_at) {
+            (true, None) => pressed_at = Some(Clock::now()),
+            (true, Some(since)) if Clock::now() >= since + Duration::from_secs(5) => {
+                device.set_listening(true);
+            }
+            (false, Some(since)) => {
+                pressed_at = None;
+                if Clock::now() < since + Duration::from_secs(5) {
+                    let on = !device.state().output;
+                    device.set_output(on);
+                }
+            }
+            _ => {}
+        }
+
+        // Timers.
+        let at = now();
+        if device
+            .poll_timeout()
+            .is_some_and(|deadline| deadline.as_micros() <= at.as_micros())
+        {
+            device.handle_timeout(at);
+        }
+
+        // What the device core asks for.
+        while let Some(action) = device.poll_action() {
+            match action {
+                Action::JoinNetwork(network) => {
+                    wanted = Some(network);
+                    address = None;
+                    next_join = Clock::now();
+                }
+                Action::Persist => storage.save(device.state(), device.unix_time(now())),
+                Action::SetOutput(on) => output.set_level(on.into()),
+            }
+        }
+
+        // Join, or rejoin, the network.
+        if let Some(network) = &wanted
+            && (address.is_none() || !radio.is_connected())
+            && Clock::now() >= next_join
+        {
+            address = None;
+            match radio.join(network, stack).await {
+                Ok(ipv4) => {
+                    address = Some(ipv4);
+                    let _ = stack.join_multicast_group(IpAddress::v4(224, 0, 0, 251));
+                    let _ = names
+                        .send_to(&mdns::announcement(network.hostname.as_str(), ipv4), group)
+                        .await;
+                    device.network_joined(ipv4, DEFAULT_PORT);
+                    next_time_check = Clock::now();
+                }
+                Err(status) => {
+                    device.network_failed(status);
+                    // A network that was joined before may only be away.
+                    if device.state().network.is_none() {
+                        wanted = None;
+                    }
+                    next_join = Clock::now() + Duration::from_secs(15);
+                }
+            }
+        }
+
+        // The time of day, from the network when there is one.
+        if address.is_some() && Clock::now() >= next_time_check {
+            next_time_check = Clock::now() + Duration::from_secs(3600);
+            if let Some(unix) = network::time_of_day(stack, entropy).await {
+                device.set_unix_time(now(), unix);
+            } else {
+                next_time_check = Clock::now() + Duration::from_secs(60);
+            }
+        }
+        // Remember it across power cuts, without wearing the flash out.
+        if Clock::now() >= last_saved_time + Duration::from_secs(6 * 3600)
+            && device.unix_time(now()).is_some()
+        {
+            last_saved_time = Clock::now();
+            storage.save(device.state(), device.unix_time(now()));
+        }
+
+        // Send what the device core has to send.
+        while let Some((n, to)) = device.poll_udp(now(), &mut packet) {
+            if socket.send_to(&packet[..n], to).await.is_err() {
+                break;
+            }
+        }
+    }
+}

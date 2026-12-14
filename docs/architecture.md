@@ -83,7 +83,7 @@ Consequences that shape the design:
 | `tools/wt-probe` | Probe of which pinned certificates a browser accepts | Built |
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
-| `firmware/` | Firmware for the ESP32-C5 and ESP32-S31 | Next |
+| `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
 | `crates/hs-store`, `hs-cluster` | CRDT store, replication, leader election | Planned |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
@@ -473,7 +473,7 @@ Estimated device timings for every operation are in
 | **M1** | Session handshake and records; derived certificates | Done, unreviewed |
 | **M2** | X.509 in the QUIC stack, HTTP/3 and WebTransport, the device core, a real browser session on a host | Done on a host |
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
-| **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Next |
+| **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
 | **M5** | On-device wasm programs with hot reload and update channels | Planned |
 | **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Planned |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |

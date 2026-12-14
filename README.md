@@ -54,6 +54,7 @@ cargo run -p hs-sim --example provision
 | [`crates/hs-device`](crates/hs-device) | The whole device above its hardware, with no I/O of its own |
 | [`web/bootstrap`](web/bootstrap) | The single-page app: a Rust/WebAssembly core and a page script |
 | [`web/device-app`](web/device-app) | The app a device serves to browsers |
+| [`firmware`](firmware) | Firmware for the ESP32-C5 and ESP32-S31 (built, never run) |
 | [`tools/device-sim`](tools/device-sim) | The device core on a host, for browser tests |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
