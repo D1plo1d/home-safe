@@ -37,10 +37,11 @@ fn happy_path_in_a_noisy_room() {
 
     assert_eq!(t.device_received, Some(request(&owner)));
     assert_eq!(t.browser_received, Some(JOINED));
-    // The whole exchange should take seconds, not tens of seconds.
+    // The whole exchange is a short piece of music: about ten seconds one
+    // way and three and a half back.
     let seconds = t.request_audio.len() as f32 / BROWSER_RATE as f32
         + t.reply_audio.len() as f32 / DEVICE_RATE as f32;
-    assert!(seconds < 8.0, "{seconds} s on air");
+    assert!(seconds < 15.0, "{seconds} s on air");
 }
 
 #[test]

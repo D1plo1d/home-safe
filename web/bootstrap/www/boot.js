@@ -601,7 +601,7 @@ function add(pairing) {
         <label for="name">Name for the device</label><input id="name" autocomplete="off" placeholder="greenhouse-1">
         <button id="send">Send by sound</button>`, {
     send: async () => {
-      say("Sending…");
+      say("Sending by sound. It takes about ten seconds, then the device answers.");
       const device = await provision(pairing, $("network").value, $("password").value, $("name").value.trim().toLowerCase());
       vault.data.devices.push(device);
       await vault.save();

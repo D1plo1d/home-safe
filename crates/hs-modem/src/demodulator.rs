@@ -3,13 +3,16 @@
 //! Two stages, both in integer arithmetic on 16-bit samples:
 //!
 //! * **Search.** Audio is cut into short blocks (a sixteenth of a symbol's
-//!   integration window). Each block is correlated once against the sixteen
-//!   tones of the sync word. Because the oscillators run continuously, block
+//!   integration window). Each block is correlated once against the twelve
+//!   notes of the sync word. Because the oscillators run continuously, block
 //!   results add up coherently, so the correlation over any window is a
 //!   running sum of sixteen blocks. Scoring a candidate alignment then costs
 //!   a handful of operations instead of re-reading the audio.
-//! * **Receive.** Once aligned, each symbol's window is correlated against
-//!   all sixty-four tones and the loudest in each sub-band wins.
+//! * **Receive.** Once aligned, the receiver knows where in the piece each
+//!   symbol falls: which chord is sounding and which note the tune is on.
+//!   Each symbol's window is correlated against the chord's notes that the
+//!   tune is not using, and the byte is the one whose four notes together
+//!   are loudest.
 
 use alloc::collections::VecDeque;
 use alloc::vec;
@@ -17,11 +20,14 @@ use alloc::vec::Vec;
 
 use crate::Error;
 use crate::dsp::{self, HighPass, POWER_SHIFT};
-use crate::frame::{self, HEADER_LEN, HEADER_SYMBOLS};
+use crate::frame::{self, HEADER_LEN};
 use crate::profile::{
-    GUARD_S, INTEGRATION_S, MIN_SAMPLE_RATE, SUB_BANDS, SYNC, Symbol, TONES_PER_BAND,
-    period_samples, tone_hz,
+    CANDIDATES, Free, GUARD_S, INTEGRATION_S, MIN_SAMPLE_RATE, SYNC, TOP_NOTE, note_hz,
+    period_samples,
 };
+
+/// Notes sounding together in each symbol of the sync word.
+const PAIR: usize = 2;
 
 /// Blocks per integration window.
 const BLOCKS: usize = 16;
@@ -36,15 +42,16 @@ const PLATEAU_NUM: u64 = 9;
 const PLATEAU_DEN: u64 = 10;
 /// Scores remembered from before the threshold was crossed.
 const PRE_TRIGGER: usize = 8;
-/// Corner frequency of the input high-pass, below the lowest tone.
-const HIGH_PASS_HZ: f32 = 1200.0;
+/// Corner frequency of the input high-pass, below the lowest note that
+/// carries anything.
+const HIGH_PASS_HZ: f32 = 450.0;
 /// Bits dropped from a block's correlation sum so it fits 32 bits.
 const BLOCK_SHIFT: u32 = 8;
 
 /// What is remembered about the window ending at one block.
 #[derive(Clone, Copy, Default)]
 struct WindowStats {
-    /// For each sync symbol, the power on its four tones.
+    /// For each sync symbol, the power on its two notes.
     on_tones: [u64; SYNC.len()],
     /// The window's energy, scaled so that `on_tones / scale` is the share
     /// of energy on those tones as a `SCORE_BITS` fraction.
@@ -55,13 +62,13 @@ struct WindowStats {
 struct FrontEnd {
     /// Samples per block.
     hop: usize,
-    /// Oscillator step for each sync tone, indexed `[symbol][band]`.
-    steps: [[u32; SUB_BANDS]; SYNC.len()],
-    phases: [[u32; SUB_BANDS]; SYNC.len()],
+    /// Oscillator step for each sync note, indexed `[symbol][voice]`.
+    steps: [[u32; PAIR]; SYNC.len()],
+    phases: [[u32; PAIR]; SYNC.len()],
     /// Correlation of each of the last `BLOCKS` blocks with each sync tone.
-    blocks: [[[(i32, i32); SUB_BANDS]; SYNC.len()]; BLOCKS],
+    blocks: [[[(i32, i32); PAIR]; SYNC.len()]; BLOCKS],
     /// Running sums over those blocks.
-    window: [[(i64, i64); SUB_BANDS]; SYNC.len()],
+    window: [[(i64, i64); PAIR]; SYNC.len()],
     block_energy: [u64; BLOCKS],
     window_energy: u64,
     /// Ring of window statistics, indexed by block number modulo its length.
@@ -75,11 +82,11 @@ struct FrontEnd {
 
 impl FrontEnd {
     fn new(sample_rate: f32, hop: usize, period: f32) -> Self {
-        let mut steps = [[0; SUB_BANDS]; SYNC.len()];
+        let mut steps = [[0; PAIR]; SYNC.len()];
         let mut lags = [0; SYNC.len()];
-        for (index, symbol) in SYNC.iter().enumerate() {
-            for band in 0..SUB_BANDS {
-                steps[index][band] = dsp::phase_step(tone_hz(band, symbol[band]), sample_rate);
+        for (index, pair) in SYNC.iter().enumerate() {
+            for (voice, &note) in pair.iter().enumerate() {
+                steps[index][voice] = dsp::phase_step(note_hz(note), sample_rate);
             }
             let symbols_back = (SYNC.len() - 1 - index) as f32;
             lags[index] = libm::roundf(symbols_back * period / hop as f32) as usize;
@@ -87,9 +94,9 @@ impl FrontEnd {
         Self {
             hop,
             steps,
-            phases: [[0; SUB_BANDS]; SYNC.len()],
-            blocks: [[[(0, 0); SUB_BANDS]; SYNC.len()]; BLOCKS],
-            window: [[(0, 0); SUB_BANDS]; SYNC.len()],
+            phases: [[0; PAIR]; SYNC.len()],
+            blocks: [[[(0, 0); PAIR]; SYNC.len()]; BLOCKS],
+            window: [[(0, 0); PAIR]; SYNC.len()],
             block_energy: [0; BLOCKS],
             window_energy: 0,
             history: vec![WindowStats::default(); lags[0] + 1],
@@ -114,7 +121,7 @@ impl FrontEnd {
 
         let mut stats = WindowStats::default();
         for symbol in 0..SYNC.len() {
-            for band in 0..SUB_BANDS {
+            for band in 0..PAIR {
                 let (re, im, phase) =
                     dsp::correlate(block, self.phases[symbol][band], self.steps[symbol][band]);
                 self.phases[symbol][band] = phase;
@@ -144,9 +151,9 @@ impl FrontEnd {
     /// the most recent `BLOCKS` blocks: zero to `SCORE_ONE`.
     ///
     /// For each sync symbol this is the share of signal energy sitting on its
-    /// four tones; the score is the *worst* symbol's share. Taking the minimum
+    /// two notes; the score is the *worst* symbol's share. Taking the minimum
     /// means a steady whistle or hum, which can match one symbol perfectly,
-    /// scores zero: all four different tone sets have to appear in order.
+    /// scores zero: all six different pairs have to appear in order.
     fn score(&self) -> u64 {
         let newest = self.count - 1;
         let len = self.history.len() as u64;
@@ -198,8 +205,8 @@ pub struct Demodulator {
     period: f32,
     /// Samples of guard interval.
     guard: f32,
-    /// Oscillator step for every tone, indexed `[band][tone]`.
-    steps: [[u32; TONES_PER_BAND]; SUB_BANDS],
+    /// Oscillator step for every note.
+    steps: [u32; TOP_NOTE as usize + 1],
     filter: HighPass,
     front: FrontEnd,
     /// Filtered samples not yet discarded.
@@ -220,11 +227,9 @@ impl Demodulator {
         let fs = sample_rate as f32;
         let hop = (libm::roundf(INTEGRATION_S * fs / BLOCKS as f32) as usize).max(1);
         let period = period_samples(fs);
-        let mut steps = [[0; TONES_PER_BAND]; SUB_BANDS];
-        for (band, row) in steps.iter_mut().enumerate() {
-            for (tone, step) in row.iter_mut().enumerate() {
-                *step = dsp::phase_step(tone_hz(band, tone as u8), fs);
-            }
+        let mut steps = [0; TOP_NOTE as usize + 1];
+        for (note, step) in steps.iter_mut().enumerate() {
+            *step = dsp::phase_step(note_hz(note as u8), fs);
         }
         Ok(Self {
             window: BLOCKS * hop,
@@ -397,16 +402,26 @@ impl Demodulator {
         let Some(x) = self.samples_at(start, self.window) else {
             return Step::NeedMore;
         };
-        let mut symbol: Symbol = [0; SUB_BANDS];
-        for (band, value) in symbol.iter_mut().enumerate() {
-            let mut best = 0u64;
-            for (tone, &step) in self.steps[band].iter().enumerate() {
-                let (re, im, _) = dsp::correlate(x, 0, step);
-                let p = dsp::power(re, im, POWER_SHIFT);
-                if p > best {
-                    best = p;
-                    *value = tone as u8;
-                }
+        // How loud each note that could be carrying data is.
+        let free = Free::at(index - SYNC.len());
+        let mut power = [0u64; CANDIDATES];
+        for (power, &note) in power.iter_mut().zip(free.notes()) {
+            let (re, im, _) = dsp::correlate(x, 0, self.steps[usize::from(note)]);
+            *power = dsp::power(re, im, POWER_SHIFT);
+        }
+        // The byte whose four notes are loudest together.
+        let mut byte = 0u8;
+        let mut best = 0u64;
+        for (value, &chosen) in free.choices().iter().enumerate() {
+            let mut sum = 0;
+            let mut left = chosen;
+            while left != 0 {
+                sum += power[left.trailing_zeros() as usize];
+                left &= left - 1;
+            }
+            if sum > best {
+                best = sum;
+                byte = value as u8;
             }
         }
         // Keep the sync correlator in step, so that searching can resume
@@ -426,12 +441,12 @@ impl Demodulator {
         else {
             unreachable!();
         };
-        bytes.extend_from_slice(&frame::symbol_to_bytes(symbol));
+        bytes.push(byte);
         *next += 1;
         let received = *next - SYNC.len();
 
         match payload_len {
-            None if received == HEADER_SYMBOLS => {
+            None if received == HEADER_LEN => {
                 let header: [u8; HEADER_LEN] = bytes[..HEADER_LEN].try_into().unwrap();
                 match frame::decode_header(&header) {
                     Ok(len) => {
@@ -446,7 +461,7 @@ impl Demodulator {
                 }
                 Step::Continue
             }
-            Some(len) if received == HEADER_SYMBOLS + frame::body_symbols(len) => {
+            Some(len) if received == HEADER_LEN + frame::body_len(len) => {
                 let result = frame::decode_body(len, bytes);
                 let end = origin + self.symbol_offset(SYNC.len() + received);
                 self.resume_search(end);
@@ -501,13 +516,13 @@ enum Step {
 mod tests {
     use super::*;
     use crate::Modulator;
-    use crate::frame::PREAMBLE_SYMBOLS;
+    use crate::profile::{CLOSE_SYMBOLS, PREAMBLE_SYMBOLS};
     use alloc::vec;
     use core::f32::consts::PI;
 
     /// Number of symbols on air for a payload of `payload_len` bytes.
     fn frame_symbols(payload_len: usize) -> usize {
-        PREAMBLE_SYMBOLS + HEADER_SYMBOLS + frame::body_symbols(payload_len)
+        PREAMBLE_SYMBOLS + HEADER_LEN + frame::body_len(payload_len) + CLOSE_SYMBOLS
     }
 
     fn payload(len: usize) -> Vec<u8> {
@@ -526,7 +541,7 @@ mod tests {
                 let mut rx = Demodulator::new(rate).unwrap();
                 rx.push(&vec![0.0; 1234]);
                 let audio: Vec<f32> = Modulator::new(rate, &data).unwrap().collect();
-                assert!(audio.len() as f32 <= (frame_symbols(len) as f32 + 0.1) * rx.period);
+                assert!(audio.len() as f32 <= (frame_symbols(len) as f32 + 0.2) * rx.period);
                 rx.push(&audio);
                 rx.push(&vec![0.0; rate as usize / 10]);
                 assert_eq!(drain(&mut rx), [Ok(data)], "rate {rate} len {len}");
@@ -583,9 +598,9 @@ mod tests {
         let mut rx = Demodulator::new(16_000).unwrap();
         rx.push(&vec![0.0; 32_000]);
         assert!(rx.poll().is_none());
-        // A steady whistle on one of the sync tones.
+        // A steady whistle on one of the sync word's notes.
         let whistle: Vec<f32> = (0..32_000)
-            .map(|n| libm::sinf(2.0 * PI * 1937.5 * n as f32 / 16_000.0))
+            .map(|n| libm::sinf(2.0 * PI * note_hz(SYNC[2][0]) * n as f32 / 16_000.0))
             .collect();
         rx.push(&whistle);
         assert!(rx.poll().is_none());

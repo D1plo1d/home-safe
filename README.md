@@ -114,7 +114,7 @@ cargo run -p hs-sim --example provision
 | [`crates/hs-cluster`](crates/hs-cluster) | For clusters: data that merges without conflict, and leader election (logic only, not yet on the network) |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
-| [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: multi-tone FSK with Reed-Solomon |
+| [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: a short tune whose accompaniment is the data, with Reed-Solomon |
 | [`crates/hs-cert`](crates/hs-cert) | Weekly WebTransport certificates a paired browser can compute but not use ([spec](docs/protocols/certificates.md)) |
 | [`crates/hs-session`](crates/hs-session) | End-to-end session: ML-KEM handshake, records, wire format ([spec](docs/protocols/session.md)) |
 | [`crates/hs-webtransport`](crates/hs-webtransport) | HTTP/3 and WebTransport codecs for the device-side server |

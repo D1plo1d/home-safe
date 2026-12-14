@@ -30,11 +30,11 @@ sized for one WebTransport session.
 | **Once a week** | | | |
 | New transport certificate | 47 k | 443 µs | 295 µs |
 | **Provisioning over sound** | | | |
-| Listening, per 500 ms of audio | 4.8 M | 45 ms (9% of real time) | 30 ms (6% of real time) |
-| Receiving the request | 154.6 M | 1.4 s (30% of real time) | 966 ms (20% of real time) |
+| Listening, per 500 ms of audio | 4.9 M | 46 ms (9% of real time) | 31 ms (6% of real time) |
+| Receiving the request (10.2 s of sound) | 142.7 M | 1.3 s (13% of real time) | 892 ms (9% of real time) |
 | Decrypting the request | 2.6 M | 25 ms | 17 ms |
 | Encrypting the reply | 16 k | 154 µs | 103 µs |
-| Generating the reply audio | 2.8 M | 26 ms (2% of real time) | 17 ms (1% of real time) |
+| Generating the reply audio (3.4 s of sound) | 21.5 M | 201 ms (6% of real time) | 134 ms (4% of real time) |
 | **Connecting** | | | |
 | QUIC + TLS 1.3 handshake, device side | 18.0 M | 168 ms | 112 ms |
 | Inner ML-KEM handshake, device side | 6.7 M | 63 ms | 42 ms |
@@ -67,15 +67,17 @@ nothing on the modem.
    kilobyte through QUIC and the inner layer: roughly 650 kB/s on a C6 and
    1 MB/s on a C5. The inner layer is about 40% of that.
 3. **The modem runs in real time without an FPU.** Listening takes about
-   9% of a C6 and receiving a frame about 30%. The first version used
+   9% of a C6 and receiving a frame about 13%. The first version used
    floating point and needed 9 times real time just to listen; it was
    rewritten in integer arithmetic with a correlator that reuses work
-   between overlapping windows. Listening got about 100 times cheaper,
-   receiving 6.5 times, generating audio 66 times.
-4. **Receiving is now the expensive part of the modem,** at roughly 37
-   instructions per tone per sample. Narrower accumulators or an FFT at
-   16 kHz would cut that further if it ever matters; it only runs for the
-   five seconds a provisioning request lasts.
+   between overlapping windows, which made listening about 100 times
+   cheaper.
+4. **The musical sound costs the device little.** It lasts twice as long,
+   but the receiver checks at most 12 notes a symbol where the earlier
+   sound had 64 tones, so receiving a request takes slightly fewer
+   instructions in all than it did. Generating the reply went from 2.8 M to
+   21.5 M instructions (a tune, a bass and four notes, each with its own
+   loudness, where there were four plain tones): still 6% of real time.
 5. **Compile the cryptography for speed.** The size-first profile more than
    doubles the cost of bulk encryption.
 6. **Save the transport public key at first boot.** Deriving it is one

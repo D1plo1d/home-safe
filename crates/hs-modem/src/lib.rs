@@ -6,12 +6,17 @@
 //!
 //! # Signal design
 //!
-//! * **Multi-tone FSK.** Each symbol sounds four tones at once, one from each
-//!   of four 16-tone sub-bands between 1.9 and 5.8 kHz: 16 bits per symbol.
-//!   The receiver only ever asks "which tone in this sub-band is loudest",
-//!   so it is indifferent to volume, AGC and the uneven frequency response of
-//!   phone speakers and MEMS microphones.
-//! * **40 ms symbols** (32 ms integration + 8 ms guard), 400 bit/s raw. The
+//! * **A short piece of music.** Two chords alternate, a bass and a tune
+//!   play over them, and the data is the accompaniment: in every symbol,
+//!   four of the current chord's twelve notes sound, and which four is one
+//!   byte. The receiver knows the piece, so it knows the chord and which
+//!   note the tune is on, and only ever asks "which four of the others are
+//!   loudest together". That makes it indifferent to volume, AGC and the
+//!   uneven frequency response of phone speakers and MEMS microphones. The
+//!   notes run from 560 Hz to 5 kHz; the piece is in the Dorian mode, in
+//!   just intonation, which puts every note on a frequency the receiver
+//!   can separate exactly. See the `profile` module's source for the score.
+//! * **40 ms symbols** (32 ms integration + 8 ms guard), 200 bit/s raw. The
 //!   guard absorbs room echo and makes symbol timing uncritical.
 //! * **Reed-Solomon** over GF(256) with roughly 25% parity, plus a CRC-16.
 //! * **Sample-rate agnostic.** Everything is defined in hertz and seconds;
