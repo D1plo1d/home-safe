@@ -59,24 +59,68 @@ function call(op, ...parts) {
 // ----------------------------------------------------------------- vault
 //
 // Everything the page keeps (the user's identity and the list of devices)
-// is encrypted with a key that only exists while the page is unlocked. The
-// key comes from the passkey's PRF output where the browser supports that,
-// and from a passphrase otherwise.
+// is encrypted with a random vault key. That key is stored twice, wrapped
+// two ways: under the passkey (or a passphrase) for everyday use, and under
+// a backup code that is shown once, when the vault is made. Whoever has the
+// stored vault and either of those can open it. Nobody else can, and that
+// includes the user who has lost both.
 
 const VAULT = "home-secure/vault/v1";
 const vaultAad = utf8.encode(VAULT);
+const backupAad = utf8.encode(`${VAULT}/backup`);
+
+// Backup codes: 160 random bits as 32 characters, in groups of four. The
+// alphabet leaves out the letters that look like digits.
+const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const CODE_BYTES = 20;
+const backupCode = {
+  format(bytes) {
+    let bits = 0n;
+    for (const byte of bytes) bits = (bits << 8n) | BigInt(byte);
+    let out = "";
+    for (let i = CODE_BYTES * 8 / 5 - 1; i >= 0; i--) {
+      out += CODE_ALPHABET[Number((bits >> BigInt(5 * i)) & 31n)];
+    }
+    return out.match(/.{4}/g).join("-");
+  },
+  parse(typed) {
+    const cleaned = typed.toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0").replace(/[^0-9A-Z]/g, "");
+    if (cleaned.length !== CODE_BYTES * 8 / 5 || /[^0-9A-HJKMNP-TV-Z]/.test(cleaned)) {
+      throw new Error("A backup code is 32 letters and digits");
+    }
+    let bits = 0n;
+    for (const character of cleaned) bits = (bits << 5n) | BigInt(CODE_ALPHABET.indexOf(character));
+    const bytes = new Uint8Array(CODE_BYTES);
+    for (let i = CODE_BYTES - 1; i >= 0; i--) { bytes[i] = Number(bits & 255n); bits >>= 8n; }
+    return bytes;
+  },
+};
 
 const vault = {
   key: null,
   data: null,
-  record: () => JSON.parse(localStorage.getItem(VAULT) || "null"),
+  header: null,
+  // A backup file that has been chosen but not yet opened.
+  imported: null,
+  record() { return this.imported || JSON.parse(localStorage.getItem(VAULT) || "null"); },
 
-  async keyFromSecret(secret, salt, slow) {
+  async keyFromSecret(secret, salt, slow, info = vaultAad) {
     const raw = await crypto.subtle.importKey("raw", secret, slow ? "PBKDF2" : "HKDF", false, ["deriveKey"]);
     const how = slow
       ? { name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 }
-      : { name: "HKDF", hash: "SHA-256", salt, info: vaultAad };
+      : { name: "HKDF", hash: "SHA-256", salt, info };
     return crypto.subtle.deriveKey(how, raw, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  },
+
+  async seal(key, plain, additionalData) {
+    const iv = random(12);
+    const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, plain);
+    return { iv: base64.encode(iv), data: base64.encode(new Uint8Array(sealed)) };
+  },
+
+  async open(key, sealed, additionalData) {
+    return new Uint8Array(await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: base64.decode(sealed.iv), additionalData }, key, base64.decode(sealed.data)));
   },
 
   // Asks the passkey for its PRF output for this vault's salt.
@@ -94,7 +138,9 @@ const vault = {
     return new Uint8Array(output);
   },
 
-  async createWithPasskey() {
+  // The two everyday locks. Each returns what to store about the lock and
+  // the key it yields.
+  async newPasskey() {
     const salt = random(32);
     const created = await navigator.credentials.create({
       publicKey: {
@@ -110,42 +156,91 @@ const vault = {
     if (!prf?.enabled && !prf?.results) throw new Error("This passkey cannot derive keys");
     const credential = new Uint8Array(created.rawId);
     const output = prf.results?.first ? new Uint8Array(prf.results.first) : await this.prf(credential, salt);
-    this.key = await this.keyFromSecret(output, salt, false);
-    await this.start({ kind: "passkey", credential: base64.encode(credential), salt: base64.encode(salt) });
+    return {
+      about: { kind: "passkey", credential: base64.encode(credential), salt: base64.encode(salt) },
+      key: await this.keyFromSecret(output, salt, false),
+    };
   },
 
-  async createWithPassphrase(passphrase) {
+  async newPassphrase(passphrase) {
+    if (passphrase.length < 8) throw new Error("Use at least 8 characters");
     const salt = random(32);
-    this.key = await this.keyFromSecret(utf8.encode(passphrase), salt, true);
-    await this.start({ kind: "passphrase", salt: base64.encode(salt) });
+    return {
+      about: { kind: "passphrase", salt: base64.encode(salt) },
+      key: await this.keyFromSecret(utf8.encode(passphrase), salt, true),
+    };
   },
 
-  async start(header) {
-    this.header = header;
-    this.data = { identity: base64.encode(random(64)), devices: [] };
+  // Locks the vault's contents under a fresh vault key, wraps that key
+  // under `lock` and under a new backup code, and stores the result.
+  // Returns the backup code. It is not kept anywhere: show it to the user.
+  async lockWith(lock) {
+    const vaultKey = random(32);
+    const code = random(CODE_BYTES);
+    const backupSalt = random(32);
+    const backupKey = await this.keyFromSecret(code, backupSalt, false, backupAad);
+    this.header = {
+      ...lock.about,
+      wrapped: await this.seal(lock.key, vaultKey, vaultAad),
+      backup: { salt: base64.encode(backupSalt), ...(await this.seal(backupKey, vaultKey, backupAad)) },
+    };
+    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    vaultKey.fill(0);
     await this.save();
+    const shown = backupCode.format(code);
+    code.fill(0);
+    return shown;
+  },
+
+  // A new vault, with a new identity for the user.
+  create(lock) {
+    this.data = { identity: base64.encode(random(64)), devices: [] };
+    return this.lockWith(lock);
+  },
+
+  async openWith(wrappingKey, wrapped, additionalData) {
+    const record = this.record();
+    const vaultKey = await this.open(wrappingKey, wrapped, additionalData);
+    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    vaultKey.fill(0);
+    this.data = JSON.parse(text.decode(await this.open(this.key, record, vaultAad)));
+    const { iv, data, ...header } = record;
+    this.header = header;
   },
 
   async unlock(passphrase) {
     const record = this.record();
     const salt = base64.decode(record.salt);
-    this.key = record.kind === "passkey"
+    const key = record.kind === "passkey"
       ? await this.keyFromSecret(await this.prf(base64.decode(record.credential), salt), salt, false)
       : await this.keyFromSecret(utf8.encode(passphrase), salt, true);
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64.decode(record.iv), additionalData: vaultAad },
-      this.key, base64.decode(record.data));
-    this.header = { kind: record.kind, credential: record.credential, salt: record.salt };
-    this.data = JSON.parse(text.decode(plain));
+    await this.openWith(key, record.wrapped, vaultAad).catch(() => { throw new Error("That did not unlock the vault"); });
   },
 
+  // The way back in without the passkey or passphrase.
+  async unlockWithBackupCode(typed) {
+    const record = this.record();
+    if (!record) throw new Error("There is nothing here to unlock");
+    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), false, backupAad);
+    await this.openWith(key, record.backup, backupAad).catch(() => { throw new Error("That is not this vault's backup code"); });
+  },
+
+  // Takes a backup file. Nothing is stored until it has been opened.
+  importFile(contents) {
+    let record;
+    try { record = JSON.parse(contents); } catch { record = null; }
+    if (!record?.backup?.salt || !record.wrapped || !record.iv || !record.data) {
+      throw new Error("That is not a Home Secure backup file");
+    }
+    this.imported = record;
+  },
+
+  // What a backup file holds: the stored vault, as encrypted as it is here.
+  exportFile() { return localStorage.getItem(VAULT); },
+
   async save() {
-    const iv = random(12);
-    const sealed = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: vaultAad }, this.key, utf8.encode(JSON.stringify(this.data)));
-    localStorage.setItem(VAULT, JSON.stringify({
-      ...this.header, iv: base64.encode(iv), data: base64.encode(new Uint8Array(sealed)),
-    }));
+    localStorage.setItem(VAULT, JSON.stringify({ ...this.header, ...(await this.seal(this.key, utf8.encode(JSON.stringify(this.data)), vaultAad)) }));
+    this.imported = null;
   },
 
   identity() { return base64.decode(this.data.identity); },
@@ -413,28 +508,89 @@ function show(html, handlers = {}) {
   }
 }
 
+const NEW_LOCK = `<button id="passkey">Create a passkey</button>
+  <label for="passphrase">Or a passphrase</label><input id="passphrase" type="password" autocomplete="new-password">
+  <button id="usePassphrase">Use passphrase</button>`;
+
+// The buttons of NEW_LOCK: make the lock, lock the vault with it (new, or
+// the one just recovered), and show the backup code that results.
+const newLockHandlers = (lockVault, after) => ({
+  passkey: async () => backup(await lockVault(await vault.newPasskey()), after),
+  usePassphrase: async () => backup(await lockVault(await vault.newPassphrase($("passphrase").value)), after),
+});
+
 function lock(pairing) {
   const after = () => (pairing && !vault.data.devices.some((d) => d.pairing === pairing) ? add(pairing) : devices());
   const record = vault.record();
   if (record?.kind === "passkey") {
-    show(`<button id="unlock">Unlock with passkey</button>`, { unlock: async () => { await vault.unlock(); after(); } });
+    show(`<button id="unlock">Unlock with passkey</button><button id="useBackup">Use backup code</button>`, {
+      unlock: async () => { await vault.unlock(); after(); },
+      useBackup: () => recover(after, false),
+    });
   } else if (record) {
     show(`<label for="passphrase">Passphrase</label><input id="passphrase" type="password" autocomplete="current-password">
-          <button id="unlock">Unlock</button>`,
-      { unlock: async () => { await vault.unlock($("passphrase").value); after(); } });
+          <button id="unlock">Unlock</button><button id="useBackup">Use backup code</button>`, {
+      unlock: async () => { await vault.unlock($("passphrase").value); after(); },
+      useBackup: () => recover(after, false),
+    });
   } else {
     show(`<p>Your devices and your identity are kept on this browser, encrypted. Choose how to lock them.</p>
-          <button id="passkey">Create a passkey</button>
-          <label for="passphrase">Or a passphrase</label><input id="passphrase" type="password" autocomplete="new-password">
-          <button id="usePassphrase">Use passphrase</button>`, {
-      passkey: async () => { await vault.createWithPasskey(); after(); },
-      usePassphrase: async () => {
-        if ($("passphrase").value.length < 8) throw new Error("Use at least 8 characters");
-        await vault.createWithPassphrase($("passphrase").value);
-        after();
-      },
+          ${NEW_LOCK}<p>Set up before?</p><button id="restore">Restore from a backup</button>`, {
+      ...newLockHandlers((lock) => vault.create(lock), after),
+      restore: () => recover(after, true),
     });
   }
+}
+
+function saveBackupFile() {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([vault.exportFile()], { type: "application/json" }));
+  link.download = "home-secure-backup.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// Shows a new backup code. There is no way on without saying it is saved.
+function backup(code, after) {
+  say("");
+  show(`<p><strong>Save your backup code.</strong> It is the only way back in if you lose your passkey or
+        forget your passphrase, and it will not be shown again. Write it down or put it in a password manager.</p>
+        <p><output id="backupCode" style="font: 1.1rem/1.6 ui-monospace, monospace; user-select: all"></output></p>
+        <p>A backup file holds your devices and identity, still encrypted. With the file and the code you can
+        set up a new phone. Keep them in different places, and save a new file after adding a device.</p>
+        <button id="download">Save backup file</button>
+        <label><input type="checkbox" id="savedCode" style="width: auto"> I have saved the backup code</label>
+        <button id="saved">Continue</button>`, {
+    download: saveBackupFile,
+    saved: () => {
+      if (!$("savedCode").checked) throw new Error("Save the backup code first, then tick the box");
+      after();
+    },
+  });
+  $("backupCode").textContent = code;
+}
+
+// Getting back in with the backup code: into the vault stored here, or
+// into one from a backup file. Either way the vault then gets a new lock
+// and a new backup code, and the old ones stop working here.
+function recover(after, fromFile) {
+  say("");
+  show(`${fromFile ? `<label for="backupFile">Backup file</label><input id="backupFile" type="file" accept="application/json,.json">` : ""}
+        <label for="code">Backup code</label>
+        <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button id="recover">Unlock</button>`, {
+    recover: async () => {
+      if (fromFile) {
+        const file = $("backupFile").files[0];
+        if (!file) throw new Error("Choose the backup file");
+        vault.importFile(await file.text());
+      }
+      await vault.unlockWithBackupCode($("code").value);
+      say("");
+      show(`<p>Unlocked. Now choose a new lock. You will get a new backup code; the old one stops working here.</p>${NEW_LOCK}`,
+        newLockHandlers((lock) => vault.lockWith(lock), after));
+    },
+  });
 }
 
 function add(pairing) {
@@ -458,8 +614,11 @@ function devices(message = "") {
   say(message);
   const list = vault.data.devices;
   if (!list.length) return show(`<p>No devices yet. Scan a device's QR code to add it.</p>`);
-  show(list.map((_, i) => `<button id="device${i}"></button>`).join(""),
-    Object.fromEntries(list.map((d, i) => [`device${i}`, () => open(d)])));
+  show(`${list.map((_, i) => `<button id="device${i}"></button>`).join("")}
+        <p><button id="download">Save backup file</button></p>`, {
+    ...Object.fromEntries(list.map((d, i) => [`device${i}`, () => open(d)])),
+    download: saveBackupFile,
+  });
   list.forEach((d, i) => { $(`device${i}`).textContent = d.name; });
   if (list.length === 1 && !message) open(list[0]).catch((error) => say(String(error.message || error), true));
 }
