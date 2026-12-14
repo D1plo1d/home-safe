@@ -59,13 +59,13 @@ const a = call(2, Buffer.alloc(64, 1));
 const b = call(2, Buffer.alloc(64, 2));
 expect("identity fingerprints", a?.length === 32 && b?.length === 32 && !a.equals(b));
 
-// A provisioning request becomes about five seconds of sound.
+// A provisioning request becomes about ten seconds of sound.
 const field = (s) => { const f = Buffer.alloc(2 + s.length); f.writeUInt16BE(s.length); f.set(Buffer.from(s), 2); return f; };
 const rate = Buffer.alloc(4);
 rate.writeUInt32BE(48000);
 const sound = call(4, Buffer.concat([rate, time, Buffer.alloc(32, 3), Buffer.alloc(64, 1),
   field(pairing), field("Attic Network"), field("correct horse battery"), field("greenhouse-1")]));
-expect("a provisioning request is turned into sound", sound && sound.length / 2 / 48000 > 3 && sound.length / 2 / 48000 < 8);
+expect("a provisioning request is turned into sound", sound && sound.length / 2 / 48000 > 8 && sound.length / 2 / 48000 < 12);
 expect("silence is not an answer", call(5, Buffer.alloc(9600))?.length === 0);
 
 // No session yet: nothing that needs one works.

@@ -98,46 +98,85 @@ pub(crate) fn to_i16(sample: f32) -> i16 {
     (sample * 32767.0) as i16
 }
 
-/// Second-order Butterworth high-pass, in Q14 fixed point (direct form I).
+/// Fourth-order Butterworth high-pass, in fixed point: two second-order
+/// sections (direct form I) one after the other.
 ///
 /// Removes mains hum, handling noise and room rumble before energy is
 /// measured, so that loud low-frequency interference cannot hide a signal.
+/// It has to be steep: the lowest note that carries data is not far above
+/// the hum it must remove.
 pub(crate) struct HighPass {
-    b: [i32; 3],
-    a: [i32; 2],
+    sections: [Section; 2],
+}
+
+/// Fractional bits in the coefficients.
+const COEFF_BITS: u32 = 24;
+/// Fractional bits kept in the samples between and inside the sections, so
+/// that a very quiet signal is not lost in rounding.
+const STATE_BITS: u32 = 8;
+
+struct Section {
+    b: [i64; 3],
+    a: [i64; 2],
     x: [i32; 2],
     y: [i32; 2],
 }
 
-const COEFF_BITS: u32 = 14;
-
-impl HighPass {
-    pub(crate) fn new(cutoff_hz: f32, sample_rate: f32) -> Self {
+impl Section {
+    /// A second-order high-pass with the given sharpness at the corner.
+    fn new(cutoff_hz: f32, sample_rate: f32, q: f32) -> Self {
         let w0 = 2.0 * core::f32::consts::PI * cutoff_hz / sample_rate;
         let (sin, cos) = (libm::sinf(w0), libm::cosf(w0));
-        let alpha = sin / (2.0 * core::f32::consts::FRAC_1_SQRT_2);
+        let alpha = sin / (2.0 * q);
         let a0 = 1.0 + alpha;
-        let q = |v: f32| libm::roundf(v / a0 * (1 << COEFF_BITS) as f32) as i32;
+        let fixed = |v: f32| libm::roundf(v / a0 * (1u32 << COEFF_BITS) as f32) as i64;
         Self {
-            b: [q((1.0 + cos) / 2.0), q(-(1.0 + cos)), q((1.0 + cos) / 2.0)],
-            a: [q(-2.0 * cos), q(1.0 - alpha)],
+            b: [
+                fixed((1.0 + cos) / 2.0),
+                fixed(-(1.0 + cos)),
+                fixed((1.0 + cos) / 2.0),
+            ],
+            a: [fixed(-2.0 * cos), fixed(1.0 - alpha)],
             x: [0; 2],
             y: [0; 2],
         }
     }
 
     #[inline]
-    pub(crate) fn process(&mut self, sample: i16) -> i16 {
-        let x = i32::from(sample);
-        let acc = i64::from(self.b[0]) * i64::from(x)
-            + i64::from(self.b[1]) * i64::from(self.x[0])
-            + i64::from(self.b[2]) * i64::from(self.x[1])
-            - i64::from(self.a[0]) * i64::from(self.y[0])
-            - i64::from(self.a[1]) * i64::from(self.y[1]);
-        let y = (acc >> COEFF_BITS).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i32;
+    fn process(&mut self, x: i32) -> i32 {
+        let acc = self.b[0] * i64::from(x)
+            + self.b[1] * i64::from(self.x[0])
+            + self.b[2] * i64::from(self.x[1])
+            - self.a[0] * i64::from(self.y[0])
+            - self.a[1] * i64::from(self.y[1]);
+        // Twice full scale is room enough for the filter's overshoot.
+        const LIMIT: i64 = 1 << (16 + STATE_BITS);
+        let y = (acc >> COEFF_BITS).clamp(-LIMIT, LIMIT) as i32;
         self.x = [x, self.x[0]];
         self.y = [y, self.y[0]];
-        y as i16
+        y
+    }
+}
+
+impl HighPass {
+    pub(crate) fn new(cutoff_hz: f32, sample_rate: f32) -> Self {
+        // The two sharpnesses that make a fourth-order Butterworth filter.
+        Self {
+            sections: [
+                Section::new(cutoff_hz, sample_rate, 0.541_196_1),
+                Section::new(cutoff_hz, sample_rate, 1.306_563),
+            ],
+        }
+    }
+
+    #[inline]
+    pub(crate) fn process(&mut self, sample: i16) -> i16 {
+        let mut v = i32::from(sample) << STATE_BITS;
+        for section in &mut self.sections {
+            v = section.process(v);
+        }
+        ((v + (1 << (STATE_BITS - 1))) >> STATE_BITS)
+            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
     }
 }
 
@@ -219,23 +258,32 @@ mod tests {
         let rms = |x: &[i16]| {
             libm::sqrt(x.iter().map(|&s| f64::from(s) * f64::from(s)).sum::<f64>() / x.len() as f64)
         };
-        let run = |hz: f32| {
-            let x = tone(hz, rate, 10_000.0, 8000);
-            let mut f = HighPass::new(1200.0, rate);
+        let gain = |hz: f32, amplitude: f32| {
+            let x = tone(hz, rate, amplitude, 8000);
+            let mut f = HighPass::new(450.0, rate);
             let y: Vec<i16> = x.iter().map(|&s| f.process(s)).collect();
             rms(&y[4000..]) / rms(&x[4000..])
         };
-        assert!(run(50.0) < 0.01, "50 Hz gain {}", run(50.0));
-        assert!(run(120.0) < 0.02, "120 Hz gain {}", run(120.0));
+        let run = |hz: f32| gain(hz, 10_000.0);
+        assert!(run(50.0) < 0.001, "50 Hz gain {}", run(50.0));
+        assert!(run(120.0) < 0.01, "120 Hz gain {}", run(120.0));
+        // The lowest note that carries data, and the highest.
         assert!(
-            (0.9..1.1).contains(&run(1875.0)),
-            "1875 Hz gain {}",
-            run(1875.0)
+            (0.9..1.02).contains(&run(562.5)),
+            "562.5 Hz gain {}",
+            run(562.5)
         );
         assert!(
-            (0.95..1.05).contains(&run(5800.0)),
-            "5800 Hz gain {}",
-            run(5800.0)
+            (0.98..1.02).contains(&run(5000.0)),
+            "5000 Hz gain {}",
+            run(5000.0)
+        );
+        // A signal of a few steps of the converter comes through as well as
+        // a loud one.
+        assert!(
+            (0.9..1.1).contains(&gain(1875.0, 4.0)),
+            "quiet gain {}",
+            gain(1875.0, 4.0)
         );
     }
 

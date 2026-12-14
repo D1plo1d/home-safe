@@ -75,7 +75,10 @@ nothing on the modem.
 4. **Receiving is now the expensive part of the modem,** at roughly 37
    instructions per tone per sample. Narrower accumulators or an FFT at
    16 kHz would cut that further if it ever matters; it only runs for the
-   five seconds a provisioning request lasts.
+   ten seconds a provisioning request lasts. (Measured on the earlier
+   sound, which had 64 tones to check in each symbol. The musical one has
+   at most 12, and a steeper input filter; see the table for current
+   figures.)
 5. **Compile the cryptography for speed.** The size-first profile more than
    doubles the cost of bulk encryption.
 6. **Save the transport public key at first boot.** Deriving it is one

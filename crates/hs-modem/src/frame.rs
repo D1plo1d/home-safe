@@ -1,20 +1,19 @@
-//! Framing: payload bytes to symbols and back.
+//! Framing: payload bytes to the bytes sent, and back.
 //!
 //! ```text
-//! on air:  lead-in | sync x4 | header | body
+//! on air:  lead-in | sync word | header | body | close
 //! header:  RS(8,2) over the payload length (u16, little endian)
 //! body:    payload || CRC-16, split into blocks of at most 128 bytes,
 //!          each block followed by its Reed-Solomon parity
 //! ```
 //!
-//! Two bytes map to one symbol: each sub-band carries one nibble.
+//! Each byte of header and body is one symbol.
 
 use alloc::vec::Vec;
 
 use reed_solomon::{Decoder, Encoder};
 
 use crate::Error;
-use crate::profile::{LEAD_IN, SUB_BANDS, SYNC, Symbol};
 
 /// Largest payload a single frame can carry.
 pub const MAX_PAYLOAD_LEN: usize = 512;
@@ -24,12 +23,6 @@ const HEADER_ECC_LEN: usize = 6;
 pub(crate) const HEADER_LEN: usize = HEADER_DATA_LEN + HEADER_ECC_LEN;
 const CRC_LEN: usize = 2;
 const MAX_BLOCK_DATA_LEN: usize = 128;
-const BYTES_PER_SYMBOL: usize = SUB_BANDS / 2;
-
-/// Symbols before the header: lead-in and sync word.
-pub(crate) const PREAMBLE_SYMBOLS: usize = 1 + SYNC.len();
-/// Symbols carrying the header.
-pub(crate) const HEADER_SYMBOLS: usize = HEADER_LEN / BYTES_PER_SYMBOL;
 
 /// Parity bytes for a block of `data_len` bytes: about 25%, at least 8.
 /// Corrects up to half that many corrupted bytes.
@@ -48,11 +41,6 @@ fn block_sizes(payload_len: usize) -> impl Iterator<Item = usize> {
 /// Number of body bytes on air for a payload of `payload_len` bytes.
 pub(crate) fn body_len(payload_len: usize) -> usize {
     block_sizes(payload_len).map(|k| k + ecc_len(k)).sum()
-}
-
-/// Number of symbols carrying the body.
-pub(crate) fn body_symbols(payload_len: usize) -> usize {
-    body_len(payload_len).div_ceil(BYTES_PER_SYMBOL)
 }
 
 /// CRC-16/CCITT-FALSE.
@@ -78,42 +66,23 @@ fn check_len(payload_len: usize) -> Result<(), Error> {
     Ok(())
 }
 
-fn bytes_to_symbols(bytes: &[u8], out: &mut Vec<Symbol>) {
-    for pair in bytes.chunks(BYTES_PER_SYMBOL) {
-        let a = pair[0];
-        let b = pair.get(1).copied().unwrap_or(0);
-        out.push([a & 0x0f, a >> 4, b & 0x0f, b >> 4]);
-    }
-}
-
-/// Inverse of [`bytes_to_symbols`] for a single symbol.
-pub(crate) fn symbol_to_bytes(symbol: Symbol) -> [u8; BYTES_PER_SYMBOL] {
-    [symbol[0] | (symbol[1] << 4), symbol[2] | (symbol[3] << 4)]
-}
-
-/// Builds the complete symbol sequence for a payload.
-pub(crate) fn encode(payload: &[u8]) -> Result<Vec<Symbol>, Error> {
+/// Builds the bytes sent for a payload: header, then body.
+pub(crate) fn encode(payload: &[u8]) -> Result<Vec<u8>, Error> {
     check_len(payload.len())?;
-    let mut symbols =
-        Vec::with_capacity(PREAMBLE_SYMBOLS + HEADER_SYMBOLS + body_symbols(payload.len()));
-    symbols.push(LEAD_IN);
-    symbols.extend_from_slice(&SYNC);
-
+    let mut sent = Vec::with_capacity(HEADER_LEN + body_len(payload.len()));
     let header = Encoder::new(HEADER_ECC_LEN).encode(&(payload.len() as u16).to_le_bytes());
-    bytes_to_symbols(&header, &mut symbols);
+    sent.extend_from_slice(&header);
 
     let mut data = Vec::with_capacity(payload.len() + CRC_LEN);
     data.extend_from_slice(payload);
     data.extend_from_slice(&crc16(payload).to_le_bytes());
 
-    let mut body = Vec::with_capacity(body_len(payload.len()));
     let mut offset = 0;
     for k in block_sizes(payload.len()) {
-        body.extend_from_slice(&Encoder::new(ecc_len(k)).encode(&data[offset..offset + k]));
+        sent.extend_from_slice(&Encoder::new(ecc_len(k)).encode(&data[offset..offset + k]));
         offset += k;
     }
-    bytes_to_symbols(&body, &mut symbols);
-    Ok(symbols)
+    Ok(sent)
 }
 
 /// Recovers the payload length from received header bytes.
@@ -150,10 +119,6 @@ pub(crate) fn decode_body(payload_len: usize, bytes: &[u8]) -> Result<Vec<u8>, E
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn symbols_to_bytes(symbols: &[Symbol]) -> Vec<u8> {
-        symbols.iter().flat_map(|&s| symbol_to_bytes(s)).collect()
-    }
 
     fn pseudo_random(len: usize, seed: u32) -> Vec<u8> {
         let mut x = seed.wrapping_mul(2_654_435_761) | 1;
@@ -192,12 +157,8 @@ mod tests {
     fn round_trip_every_length() {
         for len in 1..=MAX_PAYLOAD_LEN {
             let payload = pseudo_random(len, len as u32);
-            let symbols = encode(&payload).unwrap();
-            assert_eq!(
-                symbols.len(),
-                PREAMBLE_SYMBOLS + HEADER_SYMBOLS + body_symbols(len)
-            );
-            let bytes = symbols_to_bytes(&symbols[PREAMBLE_SYMBOLS..]);
+            let bytes = encode(&payload).unwrap();
+            assert_eq!(bytes.len(), HEADER_LEN + body_len(len));
             let header: [u8; HEADER_LEN] = bytes[..HEADER_LEN].try_into().unwrap();
             assert_eq!(decode_header(&header).unwrap(), len);
             assert_eq!(decode_body(len, &bytes[HEADER_LEN..]).unwrap(), payload);
@@ -216,8 +177,7 @@ mod tests {
     #[test]
     fn corrects_errors_up_to_capacity() {
         let payload = pseudo_random(200, 7);
-        let symbols = encode(&payload).unwrap();
-        let clean = symbols_to_bytes(&symbols[PREAMBLE_SYMBOLS..]);
+        let clean = encode(&payload).unwrap();
 
         // Header: 6 parity bytes correct 3 errors.
         let mut header: [u8; HEADER_LEN] = clean[..HEADER_LEN].try_into().unwrap();
@@ -245,8 +205,7 @@ mod tests {
         for seed in 0..3000u32 {
             let len = 1 + (seed as usize * 7) % 300;
             let payload = pseudo_random(len, seed);
-            let symbols = encode(&payload).unwrap();
-            let mut body = symbols_to_bytes(&symbols[PREAMBLE_SYMBOLS..])[HEADER_LEN..].to_vec();
+            let mut body = encode(&payload).unwrap()[HEADER_LEN..].to_vec();
             let noise = pseudo_random(body.len(), seed ^ 0xdead_beef);
             let density = 2 + seed % 5;
             for (b, n) in body.iter_mut().zip(&noise) {

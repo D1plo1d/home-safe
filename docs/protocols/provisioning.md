@@ -24,10 +24,10 @@ browser                                              device
    |                                                    |  provisioning mode)
    | <---------------- QR: pairing code --------------- |
    |                                                    |
-   | seal(request) ========= sound, ~5 s ============>  |
+   | seal(request) ========= sound, ~10 s ===========>  |
    |                                                    | open(request)
    |                                                    | join Wi-Fi
-   | <======== sound, ~1.5 s ============ seal(status)  |
+   | <======== sound, ~3.5 s ============ seal(status)  |
    | open(status)                                       |
    |                                                    |
    | ---- connect over the network, ML-KEM session ---> |
@@ -120,26 +120,80 @@ mDNS name is the stable identifier.
 
 ## Sound
 
-Integer arithmetic on 16-bit samples throughout, so no FPU is needed.
-Multi-tone FSK: four simultaneous tones per symbol, one from each of four
-16-tone sub-bands (1875 Hz to 5812.5 Hz, 62.5 Hz apart), 40 ms per symbol
-(32 ms integrated, 8 ms guard), 16 bits per symbol.
+The sound is a short piece of music, and the data is its accompaniment.
+Integer arithmetic on 16-bit samples in the receiver throughout, so no FPU
+is needed.
+
+**Notes.** A symbol lasts 40 ms: 8 ms of guard, in which the notes change,
+then 32 ms the receiver listens to. Every note is a whole number of cycles
+in 32 ms, that is, a multiple of 31.25 Hz, so notes sounding together can be
+told apart exactly. Below, a note is written as that multiple: note 60 is
+1875 Hz.
+
+**The piece** is in the Dorian mode in just intonation, on a tonic of 937.5
+Hz (note 30, close to B flat). Written as if the tonic were D, two chords
+alternate, forty symbols (one bar of four beats, 1.6 s) each:
+
+| Chord | Bass | The twelve notes data chooses among |
+|---|---|---|
+| D F A C (tonic, minor seventh) | 15 | 18 27 30 36 45 54 60 72 90 108 120 144 |
+| G B D F (fourth, major with seventh) | 20 | 25 30 36 40 50 60 72 80 100 120 144 160 |
+
+The tune is eight bars long and then repeats. As notes and the number of
+symbols each lasts, a bar to a line:
 
 ```text
-lead-in[1 symbol] ‖ sync word[4] ‖ header ‖ body
-header = Reed-Solomon(8,2) over payload length (u16, little endian)
-body   = payload ‖ CRC-16/CCITT-FALSE, in blocks of at most 128 bytes,
-         each followed by Reed-Solomon parity (about 25%, at least 8 bytes)
+60x10  72x10  90x10  80x10
+100x15 90x5   80x20
+90x10  108x10 90x5   80x5   72x10
+80x10  100x10 120x20
+108x10 90x10  72x10  60x10
+50x10  60x10  80x10  100x10
+90x10  72x5   80x5   90x10  108x10
+100x20 80x20
 ```
+
+**A data symbol** sounds the chord's bass note, the tune's note, and four of
+the chord's twelve notes: which four is one byte. If the tune is on one of
+the twelve, that note is left to the tune and the four are chosen from the
+other eleven. The ways of choosing four of the n notes available (n is 11 or
+12) are listed in dictionary order, lowest notes first, and byte b takes way
+number floor(b * ways / 256), where ways is 330 or 495. The receiver
+measures how loud each available note is and takes the byte whose four are
+loudest together. Bass and tune carry nothing; the receiver knows where
+they are and ignores them. How loud each part is, and how the tune's notes
+ring and the bass pulses, is the sender's business and not part of the
+protocol.
+
+```text
+lead-in[2 symbols] ‖ sync word[6] ‖ header ‖ body ‖ close[14]
+lead-in   = notes 30 and 45 together, twice
+sync word = pairs of notes, one pair a symbol:
+            18+60  27+72  30+90  36+108  45+120  54+144
+header    = Reed-Solomon(8,2) over payload length (u16, little endian)
+body      = payload ‖ CRC-16/CCITT-FALSE, in blocks of at most 128 bytes,
+            each followed by Reed-Solomon parity (about 25%, at least 8 bytes)
+close     = the tonic chord with its sixth (30 36 45 50) over bass 15 and
+            tune note 60: for the listener, ignored by the receiver
+```
+
+Header and body are one byte a symbol; the first data symbol is the first
+symbol of the first bar. The receiver finds the sync word by looking for
+its six pairs in order; no note appears in it twice.
 
 Measured against the simulated channel (`cargo run --release -p hs-sim
 --example sweep`), 176-byte frames, phone at 48 kHz to device at 16 kHz:
 
 | Channel | Reliable down to |
 |---|---|
-| no echo | about -6 dB signal-to-noise |
-| three echoes within 30 ms | 0 dB (92% of frames at -2 dB) |
+| no echo | -4 dB signal-to-noise (nothing at -6 dB) |
+| three echoes within 30 ms | 0 dB (95% of frames; 30% at -2 dB) |
 | sample clock error | at least ±1000 ppm |
+
+The sound this replaced (four tones at a time from sixty-four evenly spaced
+ones, no tune) took half as long, 4.9 s and 1.5 s, and held about 2 dB
+further into noise: -6 dB without echo, and 92% of frames at -2 dB with.
+The owner chose the music.
 
 These numbers are from simulation. Nothing here has been through a real
 speaker and microphone yet.
