@@ -14,6 +14,13 @@ hs-device = { path = "../../crates/hs-device", features = ["programs"] }
 hs-programs = { path = "../../crates/hs-programs" }
 hs-sim = { path = "../../crates/hs-sim" }
 getrandom = "0.4"
+qrcode = { version = "0.15", default-features = false }
+# The computer's real microphone and speakers, for setting the device up
+# from a phone. Optional because on Linux it needs the ALSA headers.
+cpal = { version = "0.18", optional = true }
+
+[features]
+audio = ["dep:cpal"]
 
 [profile.release]
 opt-level = 2

@@ -8,7 +8,7 @@
 //! On start it prints one line of JSON:
 //!
 //! ```text
-//! {"udp_port":…,"control_port":…,"pairing":"<the QR code's text>"}
+//! {"udp_port":…,"control_port":…,"address":"<IPv4>","pairing":"<the QR code's text>"}
 //! ```
 //!
 //! and then serves, on `control_port`, a few plain-HTTP endpoints that play
@@ -27,6 +27,7 @@
 //!
 //! ```text
 //! device-sim --site <dir> [--state <file>] [--http-port <port>]
+//!            [--lan] [--address <IPv4>] [--app <https address>] [--sound]
 //! ```
 //!
 //! `--site` also serves the single-page app from that directory on the
@@ -35,9 +36,27 @@
 //! between runs, as flash does on a chip; without it every run is a new
 //! device. While it runs, typing `b` and Enter presses the device's button
 //! and `l` holds it down (listen for a new network).
+//!
+//! # From another device
+//!
+//! By default the device is only reachable from this computer. `--lan` puts
+//! it on the network this computer is on, at this computer's address (or
+//! the one given with `--address`, for a computer with several). `--app`
+//! names where the single-page app is hosted for other devices (they need
+//! it over HTTPS, which this program does not serve) and prints the QR code
+//! a phone scans to set the device up from there. `--sound` makes the device
+//! listen through this computer's microphone and answer through its
+//! speakers, which is how a phone reaches a device that is not on the
+//! network yet; it needs the `audio` feature.
+
+mod qr;
+// The conversion is used only with the microphone and speakers, but is
+// always built so that it is always tested.
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+mod sound;
 
 use std::io::{BufRead, ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
@@ -58,7 +77,8 @@ fn to_hex(bytes: &[u8]) -> String {
 }
 
 fn from_hex(text: &str) -> Option<Vec<u8>> {
-    (text.len() % 2 == 0)
+    text.len()
+        .is_multiple_of(2)
         .then(|| {
             (0..text.len())
                 .step_by(2)
@@ -74,6 +94,14 @@ struct Options {
     site: Option<PathBuf>,
     state: Option<PathBuf>,
     http_port: u16,
+    /// Be reachable from the network, not just from this computer.
+    lan: bool,
+    /// The address to tell the app the device is at.
+    address: Option<Ipv4Addr>,
+    /// Where the app is hosted for other devices.
+    app: Option<String>,
+    /// Use this computer's microphone and speakers.
+    sound: bool,
 }
 
 fn options() -> Options {
@@ -92,6 +120,24 @@ fn options() -> Options {
                     .parse()
                     .unwrap_or_else(|_| usage("not a port number"))
             }
+            "--lan" => options.lan = true,
+            "--sound" => options.sound = true,
+            "--address" => {
+                options.address = Some(
+                    value()
+                        .parse()
+                        .unwrap_or_else(|_| usage("not an IPv4 address")),
+                )
+            }
+            "--app" => {
+                let app = value();
+                if !app.starts_with("https://") {
+                    usage(
+                        "--app needs an https:// address: browsers only let a page from one talk to devices",
+                    );
+                }
+                options.app = Some(app);
+            }
             _ => usage(&format!("unknown option {flag}")),
         }
     }
@@ -101,6 +147,7 @@ fn options() -> Options {
 fn usage(problem: &str) -> ! {
     eprintln!("device-sim: {problem}");
     eprintln!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
+    eprintln!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
     std::process::exit(2)
 }
 
@@ -146,6 +193,8 @@ struct Sim {
     site: Option<PathBuf>,
     state_file: Option<PathBuf>,
     udp_port: u16,
+    /// Where the device says it can be reached.
+    address: Ipv4Addr,
     started: StdInstant,
     room: Channel,
     rng: SimRng,
@@ -166,7 +215,8 @@ impl Sim {
                         String::from_utf8_lossy(network.ssid.as_bytes()),
                         network.hostname.as_str()
                     );
-                    self.device.network_joined([127, 0, 0, 1], self.udp_port);
+                    self.device
+                        .network_joined(self.address.octets(), self.udp_port);
                 }
                 Action::Persist => {
                     self.save();
@@ -337,6 +387,17 @@ impl Sim {
     }
 }
 
+/// This computer's address on the network it reaches the internet by.
+fn lan_address() -> Option<Ipv4Addr> {
+    // Connecting a UDP socket sends nothing; it only picks the route.
+    let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    probe.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match probe.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
 fn main() {
     let options = options();
     let stored = options.state.as_ref().map(Stored::load).unwrap_or_default();
@@ -347,9 +408,21 @@ fn main() {
     });
     // The same port as last time, so that a browser that remembers the
     // device finds it again.
-    let socket = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], stored.udp_port)))
-        .or_else(|_| UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))))
+    let interface = if options.lan {
+        Ipv4Addr::UNSPECIFIED
+    } else {
+        Ipv4Addr::LOCALHOST
+    };
+    let socket = UdpSocket::bind((interface, stored.udp_port))
+        .or_else(|_| UdpSocket::bind((interface, 0)))
         .expect("bind UDP");
+    let address = match (options.address, options.lan) {
+        (Some(address), _) => address,
+        (None, true) => lan_address().unwrap_or_else(|| {
+            usage("could not tell this computer's network address: give it with --address")
+        }),
+        (None, false) => Ipv4Addr::LOCALHOST,
+    };
     socket.set_nonblocking(true).expect("nonblocking UDP");
     let control = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], options.http_port)))
         .unwrap_or_else(|e| usage(&format!("cannot listen on port {}: {e}", options.http_port)));
@@ -367,6 +440,7 @@ fn main() {
         site: options.site,
         state_file: options.state,
         udp_port,
+        address,
         started: StdInstant::now(),
         room: Channel::small_room().with_snr_db(20.0),
         rng: SimRng::new(u64::from_le_bytes(
@@ -385,7 +459,21 @@ fn main() {
         sim.device.set_unix_time(now, unix);
     }
     let pairing = sim.device.pairing_code().to_text().as_str().to_owned();
-    println!(r#"{{"udp_port":{udp_port},"control_port":{http_port},"pairing":"{pairing}"}}"#);
+    println!(
+        r#"{{"udp_port":{udp_port},"control_port":{http_port},"address":"{address}","pairing":"{pairing}"}}"#
+    );
+
+    #[cfg(feature = "audio")]
+    let mut air = options.sound.then(|| {
+        sound::Air::open().unwrap_or_else(|problem| {
+            eprintln!("device-sim: {problem}");
+            std::process::exit(1)
+        })
+    });
+    #[cfg(not(feature = "audio"))]
+    if options.sound {
+        usage("--sound needs the program built with --features audio");
+    }
 
     if sim.site.is_some() {
         let here = format!("http://localhost:{http_port}");
@@ -411,11 +499,56 @@ fn main() {
         }
         eprintln!();
         eprintln!("Any Wi-Fi name and password will do: this device always joins.");
-        eprintln!("Sound goes to it directly; nothing will play from the speakers.");
+        eprintln!("From that address, sound goes to the device directly; nothing will");
+        eprintln!("play from the speakers.");
         eprintln!();
         eprintln!("Type b and Enter to press the device's button, l and Enter to hold");
         eprintln!("it down (listen for a new network). Ctrl-C stops the device.");
         eprintln!();
+    }
+
+    if let Some(app) = &options.app {
+        let app = app.trim_end_matches('/');
+        match &sim.device.state().network {
+            None => {
+                let link = format!("{app}/#{pairing}");
+                eprintln!("To set it up from a phone instead, scan this with the phone's camera");
+                eprintln!("(it is the QR code a real device would have on it):");
+                eprintln!();
+                match qr::draw(&link) {
+                    Some(code) => eprint!("{code}"),
+                    None => eprintln!("  (too long to draw as a QR code)"),
+                }
+                eprintln!();
+                eprintln!("  {link}");
+            }
+            Some(_) => {
+                eprintln!("On the phone that set it up, open:");
+                eprintln!();
+                eprintln!("  {app}/");
+            }
+        }
+        eprintln!();
+        if options.lan {
+            eprintln!("The phone must be on the same network as this computer. The device");
+            eprintln!("is at {address}, port {udp_port}.");
+        } else {
+            eprintln!("Without --lan the device is only reachable from this computer, so a");
+            eprintln!("phone will not be able to connect to it.");
+        }
+        if options.sound {
+            eprintln!("It is listening through this computer's microphone and will answer");
+            eprintln!("through its speakers: turn the volume up on both, and hold the phone");
+            eprintln!("close. Type m and Enter to see how loud the microphone is hearing.");
+        } else {
+            eprintln!("Without --sound the device cannot hear a phone, so a phone cannot set");
+            eprintln!("it up, only connect once it is.");
+        }
+        eprintln!();
+    }
+    #[cfg(feature = "audio")]
+    if let Some(air) = &air {
+        eprintln!("device-sim: {}", air.description);
     }
 
     // Key presses from the terminal.
@@ -463,6 +596,18 @@ fn main() {
                     sim.device.set_listening(true);
                     eprintln!("device-sim: listening for a new network");
                 }
+                #[cfg(feature = "audio")]
+                "m" => match &mut air {
+                    Some(air) => {
+                        let level = std::mem::take(&mut air.level);
+                        eprintln!(
+                            "device-sim: microphone since last asked: {:.0} dB, peak {:.0}% of full scale",
+                            level.db(),
+                            level.peak * 100.0
+                        );
+                    }
+                    None => eprintln!("device-sim: not using the microphone (start with --sound)"),
+                },
                 _ => {}
             }
         }
@@ -470,6 +615,23 @@ fn main() {
             idle = false;
             if let Err(e) = sim.control(stream) {
                 eprintln!("device-sim: control request failed: {e}");
+            }
+        }
+        #[cfg(feature = "audio")]
+        if let Some(air) = &mut air {
+            let heard = air.hear();
+            for chunk in heard.chunks(320) {
+                idle = false;
+                sim.device.push_audio(sim.now(), chunk);
+                sim.act();
+            }
+            let mut chunk = [0i16; 1024];
+            loop {
+                let n = sim.device.poll_audio(&mut chunk);
+                air.say(&chunk[..n]);
+                if n == 0 {
+                    break;
+                }
             }
         }
         let now = sim.now();
