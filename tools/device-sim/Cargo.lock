@@ -50,6 +50,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
 
 [[package]]
+name = "base64ct"
+version = "1.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+
+[[package]]
 name = "block-buffer"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -240,6 +246,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-sim"
+version = "0.0.0"
+dependencies = [
+ "hs-device",
+ "hs-sim",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -405,6 +419,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-device"
+version = "0.0.0"
+dependencies = [
+ "embedded-quic",
+ "hs-cert",
+ "hs-crypto",
+ "hs-modem",
+ "hs-provision",
+ "hs-session",
+ "hs-webtransport",
+]
+
+[[package]]
+name = "hs-modem"
+version = "0.0.0"
+dependencies = [
+ "libm",
+ "reed-solomon",
+]
+
+[[package]]
+name = "hs-provision"
+version = "0.0.0"
+dependencies = [
+ "hs-cert",
+ "hs-crypto",
+ "zeroize",
+]
+
+[[package]]
+name = "hs-session"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
+]
+
+[[package]]
+name = "hs-sim"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
+ "hs-modem",
+ "hs-provision",
+]
+
+[[package]]
 name = "hs-webtransport"
 version = "0.0.0"
 
@@ -457,6 +517,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "ml-kem"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -467,6 +533,7 @@ dependencies = [
  "keccak",
  "kem",
  "module-lattice",
+ "pkcs8",
  "rand_core",
  "sha3",
  "shake",
@@ -505,6 +572,16 @@ dependencies = [
  "primefield",
  "primeorder",
  "sha2",
+]
+
+[[package]]
+name = "pkcs8"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
+dependencies = [
+ "der",
+ "spki",
 ]
 
 [[package]]
@@ -576,6 +653,12 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "reed-solomon"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13de68c877a77f35885442ac72c8beb7c2f0b09380c43b734b9d63d1db69ee54"
 
 [[package]]
 name = "rfc6979"
@@ -665,6 +748,7 @@ version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7ef958a98b9d5da290cfc78946e9f3e61e1e62a18db0d92cac0b83cc161491a9"
 dependencies = [
+ "base64ct",
  "der",
 ]
 
@@ -729,15 +813,6 @@ dependencies = [
  "group",
  "hybrid-array",
  "primefield",
-]
-
-[[package]]
-name = "wt-host"
-version = "0.0.0"
-dependencies = [
- "embedded-quic",
- "hs-cert",
- "hs-webtransport",
 ]
 
 [[package]]

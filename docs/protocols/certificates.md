@@ -109,8 +109,7 @@ all of them, and the signing key was known to every paired user.
 
 - Chrome 158 accepts this certificate from our own QUIC stack with the three
   hashes computed from `K` and the date alone, and refuses the connection
-  when the hashes are computed for a different key (`tools/wt-host`, run in
-  CI).
+  when the hash is wrong (`web/bootstrap/tests/e2e.mjs`, run in CI).
 - Chrome 158 refuses a certificate with no extensions, which is why there is
   one.
 - The known answer below was rebuilt byte for byte by an independent

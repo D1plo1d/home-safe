@@ -1,0 +1,229 @@
+// End to end, in a real Chrome: the single-page app against a simulated
+// device (the real device core on a host).
+//
+//   node web/bootstrap/tests/e2e.mjs <dist dir> <device-sim binary>
+//
+// What is real: Chrome, its WebTransport and passkey code (with a virtual
+// authenticator), the page, the WebAssembly module, the device core and
+// the QUIC stack. What is simulated: the room the sound travels through,
+// and the device's Wi-Fi.
+
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+
+const [dist, simulator] = process.argv.slice(2);
+if (!dist || !simulator) {
+  console.error("usage: e2e.mjs <dist dir> <device-sim binary>");
+  process.exit(2);
+}
+function loadPlaywright() {
+  for (const base of [import.meta.url, "file:///opt/npm-tools/node_modules/", "file:///usr/lib/node_modules/"]) {
+    for (const name of ["playwright-core", "playwright"]) {
+      try { return createRequire(base)(name); } catch {}
+    }
+  }
+  throw new Error("Playwright not found: npm i playwright-core");
+}
+const { chromium } = loadPlaywright();
+
+const steps = [];
+const step = (name) => { steps.push(name); console.log(`ok  ${name}`); };
+const check = (condition, what) => { if (!condition) throw new Error(`failed: ${what}`); };
+
+// The device.
+const device = spawn(simulator, { stdio: ["ignore", "pipe", "inherit"] });
+const sim = await new Promise((resolve, reject) => {
+  createInterface({ input: device.stdout }).once("line", (line) => resolve(JSON.parse(line)));
+  device.once("exit", (code) => reject(new Error(`simulator exited early (${code})`)));
+});
+const room = `http://127.0.0.1:${sim.control_port}`;
+const deviceState = async () => (await fetch(`${room}/state`)).json();
+
+// The static site.
+const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
+const site = http.createServer((request, response) => {
+  const path = new URL(request.url, "http://x").pathname;
+  const file = path === "/" ? "index.html" : path.slice(1);
+  try {
+    const body = readFileSync(join(dist, file));
+    response.writeHead(200, { "Content-Type": types[file.slice(file.lastIndexOf("."))] || "application/octet-stream" });
+    response.end(body);
+  } catch {
+    response.writeHead(404).end();
+  }
+}).listen(0, "127.0.0.1");
+await new Promise((r) => site.once("listening", r));
+const origin = `http://localhost:${site.address().port}`;
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME || "/usr/bin/google-chrome",
+  args: ["--no-sandbox", ...(process.env.NETLOG ? [`--log-net-log=${process.env.NETLOG}`] : [])],
+});
+let failed = false;
+let page;
+try {
+  const context = await browser.newContext();
+  page = await context.newPage();
+  page.on("console", (m) => { if (m.type() === "error") console.log(`    page error: ${m.text()}`); });
+  page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
+
+  // A passkey authenticator that can derive keys, as phones have.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  // Chrome's virtual authenticator only speaks to the page's own CDP
+  // session, and has to exist before the page asks for a passkey.
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true,
+    },
+  });
+  console.log(`Chrome ${browser.version()}\n`);
+
+  // 1. Scan the QR code: the page opens with the pairing code in the fragment.
+  await page.goto(`${origin}/?room=${encodeURIComponent(room)}#${sim.pairing}`);
+  await page.waitForSelector("#passkey");
+  check(!page.url().includes(sim.pairing), "the pairing code is removed from the address bar");
+  step("the page loads and takes the pairing code out of the address bar");
+
+  // 2. Lock the vault with a passkey.
+  await page.click("#passkey");
+  await page.waitForSelector("#network");
+  step("a passkey with key derivation creates the vault");
+
+  // 3. Send the Wi-Fi details by sound; the device joins and answers.
+  check((await deviceState()).owned === false, "the device starts without an owner");
+  await page.fill("#network", "Attic Network");
+  await page.fill("#password", "correct horse battery");
+  await page.fill("#name", "greenhouse-1");
+  await page.click("#send");
+
+  // 4. The page connects, authenticates, fetches the device's app and runs it.
+  const app = page.frameLocator("#app");
+  await app.locator("#switch", { hasText: "Off" }).waitFor({ timeout: 30000 });
+  let state = await deviceState();
+  check(state.owned && state.users === 1 && state.hostname === "greenhouse-1", "the device is provisioned");
+  check(state.connections === 1, "one connection is open");
+  step("the request crosses the simulated room and the device joins and answers");
+  step("WebTransport with pinned hashes, then the inner handshake");
+  check(await app.locator("#name").textContent() === "greenhouse-1", "the app shows the device's name");
+  check(await page.evaluate(() => window.homeSecure.counters.appDownloads) === 1, "the app was downloaded once");
+  step("the device's app is downloaded, checked against its hash and run");
+
+  // 5. A command from the app reaches the device.
+  await app.locator("#switch").click();
+  await app.locator("#switch", { hasText: "On" }).waitFor();
+  check((await deviceState()).output === true, "the device's output is on");
+  step("a tap in the app switches the device's output on");
+
+  // 6. A change made at the device reaches the app.
+  await fetch(`${room}/button`, { method: "POST" });
+  await app.locator("#switch", { hasText: "Off" }).waitFor();
+  step("pressing the device's button updates the app (datagram event)");
+
+  // 7. Nothing readable is left in storage.
+  const stored = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)));
+  for (const secret of [sim.pairing, "Attic Network", "correct horse battery", "greenhouse-1"]) {
+    check(!stored.includes(secret), `storage does not contain ${JSON.stringify(secret)} in the clear`);
+  }
+  check(stored.includes("home-secure/vault/v1"), "the vault is stored");
+  step("what the page stores is encrypted");
+
+  // 8. Come back later: unlock, reconnect, and run the app from the cache.
+  await page.goto(`${origin}/`);
+  await page.click("#unlock");
+  await app.locator("#switch", { hasText: "Off" }).waitFor({ timeout: 30000 });
+  check(await page.evaluate(() => window.homeSecure.counters.appDownloads) === 0, "the app came from the cache");
+  await app.locator("#switch").click();
+  await app.locator("#switch", { hasText: "On" }).waitFor();
+  check((await deviceState()).output === true, "the device's output is on again");
+  step("after a reload the passkey unlocks the vault and the cached app runs");
+
+  // 9. Someone else with the QR code, but not enrolled, gets nowhere.
+  const stranger = await browser.newContext();
+  const other = await stranger.newPage();
+  await other.goto(`${origin}/?room=${encodeURIComponent(room)}#${sim.pairing}`);
+  await other.waitForSelector("#usePassphrase");
+  await other.fill("#passphrase", "a passphrase for the stranger");
+  await other.click("#usePassphrase");
+  await other.waitForSelector("#network");
+  await other.fill("#network", "Evil Network");
+  await other.fill("#password", "password123");
+  await other.fill("#name", "mine-now");
+  // An owned device is not listening at all.
+  await other.click("#send");
+  await other.waitForSelector("#status.error", { timeout: 30000 });
+  let refusal = await other.textContent("#status");
+  check(refusal.includes("did not answer"), `an owned device ignores requests (got ${JSON.stringify(refusal)})`);
+  // Even put back into listening mode by its button, it refuses a new owner.
+  await fetch(`${room}/listen`, { method: "POST" });
+  await other.click("#send");
+  await other.waitForFunction(() => document.getElementById("status").textContent.includes("belongs"), null, { timeout: 30000 });
+  refusal = await other.textContent("#status");
+  check(refusal.includes("already belongs"), `the stranger is told the device is owned (got ${JSON.stringify(refusal)})`);
+  state = await deviceState();
+  check(state.users === 1 && state.hostname === "greenhouse-1", "the device is unchanged");
+  step("a second person with the QR code cannot take the device over");
+
+  // 10. Below the page: what the device does for a connection that has
+  // not authenticated. The hashes are computed here with the same module.
+  const wasm = (await WebAssembly.instantiate(readFileSync(join(dist, "hs_bootstrap.wasm")), {})).instance.exports;
+  const input = Buffer.concat([Buffer.alloc(4), Buffer.alloc(4), Buffer.from(sim.pairing)]);
+  input.writeUInt32BE(Math.floor(Date.now() / 1000), 4);
+  const at = wasm.hs_input(input.length);
+  new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+  check(wasm.hs_call(3) === 96, "the module computes three hashes");
+  const hashes = Array.from(new Uint8Array(wasm.memory.buffer, wasm.hs_output(), 96));
+  const raw = await other.evaluate(async ({ port, hashes }) => {
+    const pin = (bytes) => ({ serverCertificateHashes: [{ algorithm: "sha-256", value: Uint8Array.from(bytes) }] });
+    const url = `https://127.0.0.1:${port}/`;
+    const out = {};
+    // A hash that is not the device's certificate.
+    out.wrongHash = await new WebTransport(url, pin(hashes.slice(0, 32).map((b) => b ^ 1))).ready.then(() => "connected", () => "refused");
+    // The right hash, and then no handshake.
+    const transport = new WebTransport(url, pin(hashes.slice(32, 64)));
+    await transport.ready;
+    const exchange = async (bytes) => {
+      const stream = await transport.createBidirectionalStream();
+      const writer = stream.writable.getWriter();
+      writer.write(Uint8Array.from(bytes)).catch(() => {});
+      writer.close().catch(() => {});
+      const reader = stream.readable.getReader();
+      let received = 0;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) return `closed after ${received} bytes`;
+          received += value.length;
+        }
+      } catch { return `reset after ${received} bytes`; }
+    };
+    out.identity = await exchange([2]);
+    // A request on a record stream, as the app would send it, unencrypted.
+    out.request = await exchange([1, 0, 0, 0, 0, 0, 0, 0, 0, 0x80, 1, 3, ...new Array(16).fill(0)]);
+    out.unknown = await exchange([9, 9, 9]);
+    transport.close();
+    return out;
+  }, { port: sim.udp_port, hashes });
+  check(raw.wrongHash === "refused", `Chrome refuses a certificate whose hash is not pinned (${raw.wrongHash})`);
+  check(raw.identity === "closed after 1184 bytes", `anyone may read the public identity key (${raw.identity})`);
+  check(raw.request === "reset after 0 bytes", `a request without a session gets nothing (${raw.request})`);
+  check(raw.unknown === "reset after 0 bytes", `an unknown stream gets nothing (${raw.unknown})`);
+  check((await deviceState()).output === true, "the device's output is untouched");
+  step("without the handshake, a connection gets the public key and nothing else");
+} catch (error) {
+  failed = true;
+  console.error(`\nFAILED after ${steps.length} steps: ${error.message}`);
+  const status = await page?.textContent("#status").catch(() => null);
+  const panel = await page?.textContent("#panel").catch(() => null);
+  console.error(`the page says: ${JSON.stringify(status)}; it shows: ${JSON.stringify(panel)}`);
+} finally {
+  await browser.close();
+  site.close();
+  device.kill();
+}
+process.exit(failed ? 1 : 0);

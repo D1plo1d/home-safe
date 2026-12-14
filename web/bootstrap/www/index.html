@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Home Secure</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.45 system-ui, sans-serif; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+  main { max-width: 26rem; width: 100%; margin: 0 auto; padding: 1.25rem; box-sizing: border-box; }
+  h1 { font-size: 1.2rem; margin: 0 0 1rem; }
+  label { display: block; margin: .75rem 0 .25rem; font-size: .9rem; }
+  input { width: 100%; box-sizing: border-box; padding: .6rem; font: inherit; }
+  button { margin: 1rem .5rem 0 0; padding: .65rem 1rem; font: inherit; cursor: pointer; }
+  #status { min-height: 1.5em; opacity: .75; margin: .75rem 0 0; }
+  #status.error { opacity: 1; color: #c0392b; }
+  iframe { flex: 1; border: 0; width: 100%; }
+  [hidden] { display: none !important; }
+</style>
+<main id="shell">
+  <h1>Home Secure</h1>
+  <div id="panel"></div>
+  <p id="status" role="status"></p>
+</main>
+<iframe id="app" title="Device" sandbox="allow-scripts" hidden></iframe>
+<script type="module" src="boot.js"></script>
+</html>

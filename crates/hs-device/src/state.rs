@@ -1,0 +1,145 @@
+//! What a device has to remember across restarts.
+
+use alloc::vec::Vec;
+
+use hs_crypto::identity::Fingerprint;
+use hs_provision::{Hostname, Ssid, WifiSecret};
+
+const VERSION: u8 = 1;
+
+/// The network a device was told to join, and the name to announce there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Network {
+    /// Network name.
+    pub ssid: Ssid,
+    /// Its credential.
+    pub secret: WifiSecret,
+    /// The device's mDNS name, without `.local`.
+    pub hostname: Hostname,
+}
+
+/// Everything the device keeps in flash besides its root secret.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    /// The network to join. `None` until the device has been provisioned.
+    pub network: Option<Network>,
+    /// Identities allowed to open a session. The first is the owner.
+    pub users: Vec<Fingerprint>,
+    /// The state of the device's switched output.
+    pub output: bool,
+}
+
+impl State {
+    /// Encodes the state for storage. The result contains the Wi-Fi
+    /// credential and belongs in encrypted flash.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.push(VERSION);
+        out.push(u8::from(self.output));
+        out.push(self.users.len() as u8);
+        for user in &self.users {
+            out.extend_from_slice(&user.0);
+        }
+        match &self.network {
+            None => out.push(0),
+            Some(network) => {
+                out.push(1);
+                for field in [
+                    network.ssid.as_bytes(),
+                    network.secret.expose(),
+                    network.hostname.as_str().as_bytes(),
+                ] {
+                    out.push(field.len() as u8);
+                    out.extend_from_slice(field);
+                }
+            }
+        }
+        out
+    }
+
+    /// Decodes stored state. Returns `None` for anything this version did
+    /// not write, in which case the device starts unprovisioned.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut rest = bytes;
+        let mut take = |n: usize| {
+            let (head, tail) = rest.split_at_checked(n)?;
+            rest = tail;
+            Some(head)
+        };
+        if take(1)? != [VERSION] {
+            return None;
+        }
+        let output = match take(1)?[0] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let count = usize::from(take(1)?[0]);
+        let mut users = Vec::with_capacity(count);
+        for _ in 0..count {
+            users.push(Fingerprint(take(32)?.try_into().ok()?));
+        }
+        let network = match take(1)?[0] {
+            0 => None,
+            1 => {
+                let mut field = || {
+                    let len = usize::from(take(1)?[0]);
+                    take(len)
+                };
+                let ssid = Ssid::new(field()?).ok()?;
+                let secret = WifiSecret::new(field()?).ok()?;
+                let hostname = Hostname::new(core::str::from_utf8(field()?).ok()?).ok()?;
+                Some(Network {
+                    ssid,
+                    secret,
+                    hostname,
+                })
+            }
+            _ => return None,
+        };
+        rest.is_empty().then_some(Self {
+            network,
+            users,
+            output,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> State {
+        State {
+            network: Some(Network {
+                ssid: Ssid::new(b"Attic Network").unwrap(),
+                secret: WifiSecret::new(b"correct horse").unwrap(),
+                hostname: Hostname::new("greenhouse-1").unwrap(),
+            }),
+            users: alloc::vec![Fingerprint([7; 32]), Fingerprint([9; 32])],
+            output: true,
+        }
+    }
+
+    #[test]
+    fn round_trip() {
+        for state in [State::default(), sample()] {
+            assert_eq!(State::from_bytes(&state.to_bytes()), Some(state));
+        }
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        let bytes = sample().to_bytes();
+        assert_eq!(State::from_bytes(&[]), None);
+        for cut in 0..bytes.len() {
+            assert_eq!(State::from_bytes(&bytes[..cut]), None, "cut at {cut}");
+        }
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert_eq!(State::from_bytes(&longer), None);
+        let mut other_version = bytes;
+        other_version[0] = 2;
+        assert_eq!(State::from_bytes(&other_version), None);
+    }
+}

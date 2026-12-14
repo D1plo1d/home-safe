@@ -34,31 +34,32 @@ impl Tls {
         let identity = cfg
             .identity
             .ok_or(TransportError::internal("server has no identity"))?;
-        let (peer_share, alpn, want_client_auth, x509) = match self.negotiate_client_hello(cfg, body)? {
-            ClientHelloAction::Retry {
-                suite,
-                group,
-                invariants,
-            } => {
-                self.suite = Some(suite);
-                self.hrr_group = group;
-                self.hrr_invariants = invariants;
-                return self.send_hello_retry(msg, sink);
-            }
-            ClientHelloAction::Accept {
-                suite,
-                share,
-                alpn,
-                transport_params,
-                want_client_auth,
-                x509,
-            } => {
-                self.suite = Some(suite);
-                self.set_alpn(alpn)?;
-                self.peer_params = Some(transport_params);
-                (share, alpn, want_client_auth, x509)
-            }
-        };
+        let (peer_share, alpn, want_client_auth, x509) =
+            match self.negotiate_client_hello(cfg, body)? {
+                ClientHelloAction::Retry {
+                    suite,
+                    group,
+                    invariants,
+                } => {
+                    self.suite = Some(suite);
+                    self.hrr_group = group;
+                    self.hrr_invariants = invariants;
+                    return self.send_hello_retry(msg, sink);
+                }
+                ClientHelloAction::Accept {
+                    suite,
+                    share,
+                    alpn,
+                    transport_params,
+                    want_client_auth,
+                    x509,
+                } => {
+                    self.suite = Some(suite);
+                    self.set_alpn(alpn)?;
+                    self.peer_params = Some(transport_params);
+                    (share, alpn, want_client_auth, x509)
+                }
+            };
         self.record_handshake(msg);
 
         // ServerHello goes out at Initial level. Recording it completes the

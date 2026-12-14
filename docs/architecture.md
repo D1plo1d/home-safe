@@ -72,18 +72,21 @@ Consequences that shape the design:
 | `crates/hs-crypto` | Identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305, entropy trait | Built |
 | `crates/hs-provision` | Pairing code, sealed Wi-Fi request and status reply | Built |
 | `crates/hs-modem` | Data-over-sound modem | Built, simulated only |
-| `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
-| `web/bootstrap` | Browser bootstrap, Rust to wasm | Core only: self-test and size budget |
+| `crates/hs-session` | End-to-end session: ML-KEM handshake, records, wire format | Built |
+| `crates/hs-cert` | Weekly transport certificates a paired browser can compute | Built |
 | `crates/hs-webtransport` | HTTP/3 and WebTransport codecs for the device-side server | Built |
 | `vendor/embedded-quic` | The QUIC stack, with X.509 server certificates added | Vendored |
-| `tools/wt-host`, `tools/wt-probe` | Host server on our stack, and browser probes | Built |
+| `crates/hs-device` | The whole device above its hardware, with no I/O of its own | Built, run on a host only |
+| `web/bootstrap` | The single-page app: a Rust/wasm core and a page script | Built, tested in Chrome |
+| `web/device-app` | The app a device serves to browsers | Built: one switch |
+| `tools/device-sim` | The device core on a host, with a simulated room and Wi-Fi | Built |
+| `tools/wt-probe` | Probe of which pinned certificates a browser accepts | Built |
+| `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
-| `crates/hs-session` | End-to-end session: ML-KEM handshake and record protection | Built, not wired in |
-| `crates/hs-cert` | Weekly transport certificates a paired browser can compute | Built |
+| `firmware/` | Firmware for the ESP32-C5 and ESP32-S31 | Next |
 | `crates/hs-store`, `hs-cluster` | CRDT store, replication, leader election | Planned |
-| `firmware/` | ESP32 firmware and wasm app host | Planned, after hardware spikes |
 
-The first three crates are `no_std`, contain no `unsafe`, and are compiled
+Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every
 protocol are the same code.
 
@@ -188,9 +191,9 @@ stream and the datagram flow then get their own keys. The handshake is
 transport-agnostic, so the same code can secure device-to-device links.
 
 Its layout on the transport is fixed too: a handshake stream, then numbered
-streams of length-prefixed records and numbered datagrams. No server or
-browser speaks it over a real connection yet, and the design has had no
-outside review.
+streams of length-prefixed records and numbered datagrams. The device core
+and the single-page app speak it over a real WebTransport connection from
+Chrome in CI. The design has had no outside review.
 
 ### 6. Certificates any paired browser can compute, that only the device can use — Built, not yet reviewed
 
@@ -311,12 +314,12 @@ compile time by four parameters. Measured on a 64-bit host with
 These are sizes of the QUIC connection only; TLS handshake stack use and
 the network stack come on top and are not measured yet.
 
-**Proven against a real browser** (13 December 2026). `tools/wt-host` is a
-WebTransport echo server made of the pieces the device will run: the QUIC
-stack above and our own HTTP/3 and WebTransport codecs
-(`crates/hs-webtransport`). Chrome 158 opens a session to it with the
-certificate hash pinned, sends an extended CONNECT that our QPACK decoder
-reads, and echoes a stream and a datagram. CI repeats this on every change.
+**Proven against a real browser** (13 December 2026). The device core
+(`crates/hs-device`) runs the QUIC stack above and our own HTTP/3 and
+WebTransport codecs (`crates/hs-webtransport`). On a host, behind a UDP
+socket, Chrome 158 opens a session to it with the certificate hash pinned,
+sends an extended CONNECT that our QPACK decoder reads, and then runs the
+whole application over it. CI repeats this on every change.
 
 Two things had to be built to get there:
 
@@ -368,35 +371,39 @@ handshake.
   X25519 plus the pairing secret (decision 2). If elliptic curves fall, that
   leg is protected by the pairing secret alone.
 
-### 11. RISC-V ESP32s first — Decided
+### 11. Two chips: ESP32-C5 and ESP32-S31 — Decided
 
-The first hardware targets are Espressif's RISC-V chips, not the Xtensa
-ESP32-S3 the early drafts assumed.
+The supported hardware is two of Espressif's RISC-V chips.
 
-| Chip | Core | Clock | RAM | External PSRAM | Wi-Fi |
-|---|---|---|---|---|---|
-| ESP32-C3 | RV32IMC | 160 MHz | 400 kB | no | 2.4 GHz |
-| ESP32-C6 | RV32IMAC | 160 MHz | 512 kB | no | 2.4 GHz, Wi-Fi 6 |
-| ESP32-C5 | RV32IMAC | 240 MHz | 384 kB | yes, up to 16 MB | 2.4 and 5 GHz, Wi-Fi 6 |
+| Chip | Cores | Instruction set | Clock | RAM | PSRAM | Network |
+|---|---|---|---|---|---|---|
+| ESP32-C5 | 1 | RV32IMAC | 240 MHz | 384 kB | up to 16 MB | Wi-Fi 6, 2.4 and 5 GHz |
+| ESP32-S31 | 2 | RV32IMAFC | 320 MHz | 512 kB | up to 32 MB | Wi-Fi 6, 2.4 GHz; gigabit Ethernet |
 
-Sources: [Espressif product pages](https://www.espressif.com/en/products/socs/esp32-c5),
-[chip comparison](https://randomnerdtutorials.com/?p=228322),
-[Zephyr's ESP32-C5 notes](https://docs.zephyrproject.org/latest/boards/espressif/common/soc-esp32c5-features.html).
+Sources: [ESP32-C5](https://www.espressif.com/en/products/socs/esp32-c5),
+[ESP32-S31](https://www.espressif.com/en/products/socs/esp32-s31) and its
+[module datasheet](https://documentation.espressif.com/esp32-s31-wroom-1_wroom-1u_datasheet_en.pdf).
+The S31 was announced in March 2026 and its datasheets are still marked
+preliminary.
 
 What follows from this:
 
-- **Standard Rust.** These are upstream Rust targets, so no vendor compiler
-  fork is needed, and the bare-metal `no_std` path matches the QUIC stack
-  chosen in decision 9. CI builds the shared crates for both instruction
-  sets.
-- **No FPU, one core.** The audio modem was rewritten in integer arithmetic
-  for this reason. Everything shares a single core.
-- **Exact instruction counts.** The timing benchmark runs the chips' real
-  instruction set under QEMU; see [device-timings.md](device-timings.md).
+- **Standard Rust.** Both are upstream Rust targets
+  (`riscv32imac-unknown-none-elf`, `riscv32imafc-unknown-none-elf`), so no
+  vendor compiler fork is needed. CI builds the whole device core for both.
+  Espressif's Rust HAL and radio driver list both chips.
+- **The C5 is the floor.** One core, no FPU, 384 kB. Everything has to fit
+  and run there; the audio modem is integer arithmetic for this reason. The
+  S31's second core and FPU are headroom, not a requirement.
 - **RAM is the constraint.** One WebTransport connection is about 107 kB of
-  QUIC state, a fifth of a C6's memory, before the Wi-Fi stack, the wasm
-  runtime and the applications. The C6 has no way to add memory; the C5
-  does.
+  QUIC state. Both chips take PSRAM, which is where more than a couple of
+  connections, and the on-device programs, will have to live.
+- **Timings.** The benchmark runs the C5's instruction set under QEMU; see
+  [device-timings.md](device-timings.md). The S31 is faster per instruction
+  and has not been modelled separately.
+
+The ESP32-C6 has the C5's instruction set and would run the same build, but
+has no PSRAM and is not a target. The Xtensa chips are not targets.
 
 ## Platform constraints checked in December 2026
 
@@ -460,22 +467,25 @@ Estimated device timings for every operation are in
 
 ## Roadmap
 
-| Milestone | Scope |
-|---|---|
-| **M0** (this change) | Crypto core, pairing code, sealed provisioning, audio modem, simulation, wasm self-test |
-| **M1** | `hs-session` handshake and record layer; derived certificates (both built, neither reviewed) |
-| **M2** | WebTransport: X.509 in the QUIC stack, our HTTP/3 and WebTransport layer, a real browser session on the host, then on an ESP32. Also: modem on real audio, wasm runtime with hot swap |
-| **M3** | Bootstrap app: QR scan, audio, passkey vault, connect, fetch and cache the device app |
-| **M4** | Firmware: provisioning mode, Wi-Fi, mDNS, enrolment, update channels, app host |
-| **M5** | Clusters: round-robin connect, replication, CRDT store, queries, leader election |
-| **M6** | Connection info in the user's cloud drive |
+| Milestone | Scope | State |
+|---|---|---|
+| **M0** | Crypto core, pairing code, sealed provisioning, audio modem, simulation | Done |
+| **M1** | Session handshake and records; derived certificates | Done, unreviewed |
+| **M2** | X.509 in the QUIC stack, HTTP/3 and WebTransport, the device core, a real browser session on a host | Done on a host |
+| **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
+| **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Next |
+| **M5** | On-device wasm programs with hot reload and update channels | Planned |
+| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Planned |
+| **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
+
+Not done anywhere: anything on a real chip, sound through a real speaker
+and microphone, scanning the QR code with the camera from inside the page
+(a phone's own camera opens the page with the code), Firefox and Safari.
 
 ## Open questions
 
-1. **Hardware.** RISC-V first (decision 11), but which chip leads: the C6
-   (more RAM on chip, no expansion) or the C5 (faster, PSRAM, dual band)?
-   Does the device have both a microphone and a speaker, and how is the QR
-   code presented?
+1. **Hardware.** The chips are settled (decision 11). Does the device have
+   both a microphone and a speaker, and how is the QR code presented?
 2. **Pairing secret in the QR code** (decision 2): acceptable?
 3. **iPhone support**: required at launch?
 4. **Resale.** The pairing secret is static. Should factory reset rotate it,
