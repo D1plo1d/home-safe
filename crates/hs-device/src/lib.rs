@@ -70,6 +70,9 @@ pub enum Action {
     Persist,
     /// Drive the switched output.
     SetOutput(bool),
+    /// Store the program on this channel ([`Device::program`]); it is new.
+    #[cfg(feature = "programs")]
+    StoreProgram(hs_programs::Channel),
 }
 
 /// What every connection shares.
@@ -84,6 +87,8 @@ pub(crate) struct Shared {
     actions: VecDeque<Action>,
     /// The output changed and connections have not been told yet.
     output_changed: bool,
+    #[cfg(feature = "programs")]
+    programs: hs_programs::Programs,
 }
 
 impl Shared {
@@ -151,6 +156,8 @@ impl<A: Copy + PartialEq> Device<A> {
                 entropy,
                 actions: VecDeque::new(),
                 output_changed: false,
+                #[cfg(feature = "programs")]
+                programs: hs_programs::Programs::new(),
             },
             transport: secrets.transport(),
             secrets,
@@ -170,6 +177,46 @@ impl<A: Copy + PartialEq> Device<A> {
     /// What the device would store.
     pub fn state(&self) -> &State {
         &self.shared.state
+    }
+
+    /// Puts back a program that was stored before a restart. Call it for
+    /// each stored program before anything else; the device then follows
+    /// the channel it followed before. Returns whether the program was
+    /// accepted.
+    #[cfg(feature = "programs")]
+    pub fn restore_program(&mut self, channel: hs_programs::Channel, wasm: &[u8]) -> bool {
+        let installed = self.shared.programs.install(channel, wasm.to_vec()).is_ok();
+        if self.shared.state.beta {
+            // Fails until the beta program has been put back; that is fine.
+            let _ = self.shared.programs.follow(hs_programs::Channel::Beta);
+        }
+        installed
+    }
+
+    /// The program installed on a channel, for storing.
+    #[cfg(feature = "programs")]
+    pub fn program(&self, channel: hs_programs::Channel) -> Option<&[u8]> {
+        self.shared.programs.bytes(channel)
+    }
+
+    /// Answers a request as if an authenticated browser had sent it.
+    ///
+    /// This is what the transport calls once a connection has proved who
+    /// it is. It is public so that a platform can offer the same requests
+    /// over something it trusts by other means, such as a serial console,
+    /// and so that tests can reach the handler without a network. It does
+    /// no authentication of its own.
+    pub fn request(&mut self, request: &[u8]) -> Vec<u8> {
+        let reply = match app::handle(&mut self.shared, request) {
+            app::Reply::Bytes(bytes) => bytes,
+            app::Reply::App => {
+                let mut bytes = alloc::vec![app::STATUS_OK];
+                bytes.extend_from_slice(self.shared.app);
+                bytes
+            }
+        };
+        self.announce_output();
+        reply
     }
 
     /// The next thing the platform should do, if anything.

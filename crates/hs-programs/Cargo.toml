@@ -1,0 +1,19 @@
+[package]
+name = "hs-programs"
+description = "Home Secure on-device programs: WebAssembly modules that can be replaced while running, on stable and beta channels."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-crypto.workspace = true
+wasmi = { version = "2.0.6", default-features = false, features = ["validate", "prefer-btree-collections", "portable-dispatch"] }
+
+[dev-dependencies]
+wat = "1"
+
+[lints]
+workspace = true

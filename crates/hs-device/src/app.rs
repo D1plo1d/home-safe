@@ -14,10 +14,32 @@ pub const OP_APP: u8 = 2;
 /// Read or change the switched output.
 pub const OP_SWITCH: u8 = 3;
 
+/// List the programs on the device.
+pub const OP_PROGRAMS: u8 = 0x10;
+/// Install a program on a channel.
+pub const OP_INSTALL: u8 = 0x11;
+/// Follow a channel.
+pub const OP_FOLLOW: u8 = 0x12;
+/// Pass a request to the running program.
+pub const OP_CALL: u8 = 0x13;
+
+/// The largest program that can be installed.
+pub const MAX_PROGRAM_LEN: usize = 64 * 1024;
+
 /// The response starts with this when the request was carried out.
 pub const STATUS_OK: u8 = 0;
 /// The response is this byte alone when the request was not understood.
 pub const STATUS_BAD_REQUEST: u8 = 1;
+
+/// What was sent is not a program this device can run.
+pub const STATUS_NOT_A_PROGRAM: u8 = 2;
+/// The new program would not take over the running one's state. The
+/// running one carries on.
+pub const STATUS_STATE_REFUSED: u8 = 3;
+/// The program failed to answer.
+pub const STATUS_PROGRAM_FAILED: u8 = 4;
+/// There is no program there.
+pub const STATUS_NO_PROGRAM: u8 = 5;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -45,7 +67,87 @@ pub(crate) enum Reply {
     App,
 }
 
+/// The longest request that starts with this byte.
+pub(crate) fn max_request_len(first: u8) -> usize {
+    if cfg!(feature = "programs") && first == OP_INSTALL {
+        MAX_PROGRAM_LEN + 2
+    } else {
+        4096
+    }
+}
+
+#[cfg(feature = "programs")]
+fn programs(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
+    use hs_programs::{Channel, Error};
+
+    let status = |result: Result<(), Error>| {
+        alloc::vec![match result {
+            Ok(()) => STATUS_OK,
+            Err(Error::NotAProgram) => STATUS_NOT_A_PROGRAM,
+            Err(Error::StateRefused) => STATUS_STATE_REFUSED,
+            Err(Error::Failed) => STATUS_PROGRAM_FAILED,
+            Err(Error::Missing) => STATUS_NO_PROGRAM,
+        }]
+    };
+    Some(match request {
+        [OP_PROGRAMS] => {
+            let programs = &shared.programs;
+            let mut out = alloc::vec![
+                STATUS_OK,
+                programs.following().to_byte(),
+                u8::from(programs.is_running()),
+            ];
+            for channel in [Channel::Stable, Channel::Beta] {
+                match programs.hash(channel) {
+                    Some(hash) => {
+                        out.push(1);
+                        out.extend_from_slice(&hash);
+                    }
+                    None => out.push(0),
+                }
+            }
+            out
+        }
+        [OP_INSTALL, channel, wasm @ ..] => {
+            let channel = Channel::from_byte(*channel)?;
+            let result = shared.programs.install(channel, wasm.to_vec());
+            if result.is_ok() {
+                shared
+                    .actions
+                    .push_back(crate::Action::StoreProgram(channel));
+            }
+            status(result)
+        }
+        [OP_FOLLOW, channel] => {
+            let channel = Channel::from_byte(*channel)?;
+            let result = shared.programs.follow(channel);
+            if result.is_ok() && shared.state.beta != (channel == Channel::Beta) {
+                shared.state.beta = channel == Channel::Beta;
+                shared.actions.push_back(crate::Action::Persist);
+            }
+            status(result)
+        }
+        [OP_CALL, payload @ ..] => {
+            let mut output = shared.state.output;
+            match shared.programs.call(&mut output, payload) {
+                Ok(response) => {
+                    shared.set_output(output);
+                    let mut out = alloc::vec![STATUS_OK];
+                    out.extend_from_slice(&response);
+                    out
+                }
+                Err(error) => status(Err(error)),
+            }
+        }
+        _ => return None,
+    })
+}
+
 pub(crate) fn handle(shared: &mut Shared, request: &[u8]) -> Reply {
+    #[cfg(feature = "programs")]
+    if let Some(reply) = programs(shared, request) {
+        return Reply::Bytes(reply);
+    }
     let bad = || Reply::Bytes(alloc::vec![STATUS_BAD_REQUEST]);
     match request {
         [OP_INFO] => {

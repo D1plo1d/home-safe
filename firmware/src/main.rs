@@ -278,6 +278,10 @@ async fn main(spawner: Spawner) -> ! {
                 }
                 Action::Persist => storage.save(device.state(), device.unix_time(now())),
                 Action::SetOutput(on) => output.set_level(on.into()),
+                // Not kept yet: a program has to be installed again after
+                // a restart.
+                #[cfg(feature = "programs")]
+                Action::StoreProgram(_) => {}
             }
         }
 

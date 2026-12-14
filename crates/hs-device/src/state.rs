@@ -27,6 +27,8 @@ pub struct State {
     pub users: Vec<Fingerprint>,
     /// The state of the device's switched output.
     pub output: bool,
+    /// Whether the device follows the beta channel for its programs.
+    pub beta: bool,
 }
 
 impl State {
@@ -35,7 +37,7 @@ impl State {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.push(VERSION);
-        out.push(u8::from(self.output));
+        out.push(u8::from(self.output) | u8::from(self.beta) << 1);
         out.push(self.users.len() as u8);
         for user in &self.users {
             out.extend_from_slice(&user.0);
@@ -69,11 +71,11 @@ impl State {
         if take(1)? != [VERSION] {
             return None;
         }
-        let output = match take(1)?[0] {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
+        let flags = take(1)?[0];
+        if flags > 3 {
+            return None;
+        }
+        let (output, beta) = (flags & 1 != 0, flags & 2 != 0);
         let count = usize::from(take(1)?[0]);
         let mut users = Vec::with_capacity(count);
         for _ in 0..count {
@@ -101,6 +103,7 @@ impl State {
             network,
             users,
             output,
+            beta,
         })
     }
 }
@@ -118,6 +121,7 @@ mod tests {
             }),
             users: alloc::vec![Fingerprint([7; 32]), Fingerprint([9; 32])],
             output: true,
+            beta: true,
         }
     }
 

@@ -68,6 +68,9 @@ impl Sim {
                 Action::SetOutput(on) => {
                     eprintln!("device-sim: output {}", if on { "on" } else { "off" })
                 }
+                Action::StoreProgram(channel) => {
+                    eprintln!("device-sim: program stored ({channel:?})")
+                }
             }
         }
     }
