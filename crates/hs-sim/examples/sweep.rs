@@ -31,7 +31,19 @@ fn main() {
         "frame success rate, 176-byte payload, phone 48 kHz -> device 16 kHz, {trials} trials"
     );
     println!("{:>8} {:>10} {:>12}", "SNR dB", "anechoic", "small room");
-    for snr in [12.0, 9.0, 6.0, 3.0, 0.0, -2.0, -4.0, -6.0, -8.0] {
+    // Signal-to-noise ratios to try can be given as arguments, to look at a
+    // few points quickly; with none, the whole table.
+    let chosen: Vec<f32> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let quick = !chosen.is_empty();
+    let snrs = if quick {
+        chosen
+    } else {
+        vec![12.0, 9.0, 6.0, 3.0, 0.0, -2.0, -4.0, -6.0, -8.0]
+    };
+    for snr in snrs {
         let a = rate(
             &Channel::default().with_snr_db(snr),
             48_000,
@@ -47,6 +59,9 @@ fn main() {
             trials,
         );
         println!("{snr:>8.1} {:>9.0}% {:>11.0}%", a * 100.0, b * 100.0);
+    }
+    if quick {
+        return;
     }
     println!("\nclock error (small room, 6 dB SNR)");
     for ppm in [-1000.0, -300.0, -100.0, 100.0, 300.0, 1000.0] {

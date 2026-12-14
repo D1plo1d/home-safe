@@ -31,13 +31,20 @@ const SCORE_ONE: u64 = 1 << SCORE_BITS;
 /// Minimum sync score to consider a frame present: about 1% of one for
 /// noise, one for a clean frame. See [`FrontEnd::score`].
 const SYNC_THRESHOLD: u64 = SCORE_ONE * 15 / 100;
+/// How many of the sync word's sixteen notes (four voices, four symbols)
+/// must be the loudest of their voice's four. Each voice has only four
+/// notes to choose from, so energy on the right ones is not enough to tell
+/// the sync word from other chords; the order of the notes is. Three may be
+/// wrong, for the notes a room swallows. By chance, each is right one time
+/// in four, and thirteen of sixteen about four times in a million.
+const MIN_SYNC_NOTES: u32 = 13;
 /// Candidates within this fraction of the best score count as the plateau.
 const PLATEAU_NUM: u64 = 9;
 const PLATEAU_DEN: u64 = 10;
 /// Scores remembered from before the threshold was crossed.
 const PRE_TRIGGER: usize = 8;
 /// Corner frequency of the input high-pass, below the lowest tone.
-const HIGH_PASS_HZ: f32 = 1200.0;
+const HIGH_PASS_HZ: f32 = 450.0;
 /// Bits dropped from a block's correlation sum so it fits 32 bits.
 const BLOCK_SHIFT: u32 = 8;
 
@@ -46,6 +53,9 @@ const BLOCK_SHIFT: u32 = 8;
 struct WindowStats {
     /// For each sync symbol, the power on its four tones.
     on_tones: [u64; SYNC.len()],
+    /// For each sync symbol, in how many voices its note was the loudest
+    /// of that voice's four.
+    loudest: [u8; SYNC.len()],
     /// The window's energy, scaled so that `on_tones / scale` is the share
     /// of energy on those tones as a `SCORE_BITS` fraction.
     scale: u64,
@@ -113,6 +123,10 @@ impl FrontEnd {
         self.block_energy[slot] = energy;
 
         let mut stats = WindowStats::default();
+        // Each voice plays each of its four notes once in the sync word, so
+        // these correlators cover every note there is, and the loudest in a
+        // voice says which sync symbol that voice would be playing.
+        let mut loudest = [(0u64, 0usize); SUB_BANDS];
         for symbol in 0..SYNC.len() {
             for band in 0..SUB_BANDS {
                 let (re, im, phase) =
@@ -123,7 +137,16 @@ impl FrontEnd {
                 let sum = &mut self.window[symbol][band];
                 sum.0 += i64::from(new.0) - i64::from(old.0);
                 sum.1 += i64::from(new.1) - i64::from(old.1);
-                stats.on_tones[symbol] += dsp::power(sum.0, sum.1, POWER_SHIFT - BLOCK_SHIFT);
+                let power = dsp::power(sum.0, sum.1, POWER_SHIFT - BLOCK_SHIFT);
+                stats.on_tones[symbol] += power;
+                if power > loudest[band].0 {
+                    loudest[band] = (power, symbol);
+                }
+            }
+        }
+        for (power, symbol) in loudest {
+            if power > 0 {
+                stats.loudest[symbol] += 1;
             }
         }
         // A pure tone of amplitude A over N samples has correlation power
@@ -147,16 +170,25 @@ impl FrontEnd {
     /// four tones; the score is the *worst* symbol's share. Taking the minimum
     /// means a steady whistle or hum, which can match one symbol perfectly,
     /// scores zero: all four different tone sets have to appear in order.
+    ///
+    /// On top of that, the notes have to be the right ones in the right
+    /// order (see [`MIN_SYNC_NOTES`]); if they are not, the score is zero
+    /// however much energy sits on them.
     fn score(&self) -> u64 {
         let newest = self.count - 1;
         let len = self.history.len() as u64;
         let mut score = SCORE_ONE;
+        let mut notes = 0;
         for (symbol, &lag) in self.lags.iter().enumerate() {
             let stats = &self.history[((newest - lag as u64) % len) as usize];
             if stats.scale == 0 {
                 return 0;
             }
             score = score.min(stats.on_tones[symbol] / stats.scale);
+            notes += u32::from(stats.loudest[symbol]);
+        }
+        if notes < MIN_SYNC_NOTES {
+            return 0;
         }
         score
     }
@@ -502,6 +534,7 @@ mod tests {
     use super::*;
     use crate::Modulator;
     use crate::frame::PREAMBLE_SYMBOLS;
+    use crate::profile::{INTRO, OUTRO};
     use alloc::vec;
     use core::f32::consts::PI;
 
@@ -526,7 +559,9 @@ mod tests {
                 let mut rx = Demodulator::new(rate).unwrap();
                 rx.push(&vec![0.0; 1234]);
                 let audio: Vec<f32> = Modulator::new(rate, &data).unwrap().collect();
-                assert!(audio.len() as f32 <= (frame_symbols(len) as f32 + 0.1) * rx.period);
+                // The frame, and the chords played before and after it.
+                let symbols = frame_symbols(len) + INTRO.len() + OUTRO.len();
+                assert!(audio.len() as f32 <= (symbols as f32 + 0.2) * rx.period);
                 rx.push(&audio);
                 rx.push(&vec![0.0; rate as usize / 10]);
                 assert_eq!(drain(&mut rx), [Ok(data)], "rate {rate} len {len}");

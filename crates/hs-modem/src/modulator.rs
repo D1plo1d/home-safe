@@ -3,7 +3,9 @@
 use alloc::vec::Vec;
 
 use crate::dsp::{cos_q15, phase_step, sin_q15};
-use crate::profile::{MIN_SAMPLE_RATE, RAMP_S, SUB_BANDS, Symbol, period_samples, tone_hz};
+use crate::profile::{
+    INTRO, MIN_SAMPLE_RATE, OUTRO, RAMP_S, SUB_BANDS, Symbol, VOICE_LEVEL, period_samples, tone_hz,
+};
 use crate::{Error, frame};
 
 /// Fractional bits in sample positions.
@@ -21,8 +23,8 @@ impl Voices {
     #[inline]
     fn next(&mut self) -> i32 {
         let mut sum = 0;
-        for (phase, step) in self.phase.iter_mut().zip(self.step) {
-            sum += sin_q15(*phase);
+        for ((phase, step), level) in self.phase.iter_mut().zip(self.step).zip(VOICE_LEVEL) {
+            sum += (sin_q15(*phase) * level) >> 15;
             *phase = phase.wrapping_add(step);
         }
         sum
@@ -60,7 +62,11 @@ impl Modulator {
         if sample_rate < MIN_SAMPLE_RATE {
             return Err(Error::SampleRate);
         }
-        let symbols = frame::encode(payload)?;
+        // A few chords before and after, for whoever is listening. The
+        // receiver only looks for the sync word and ignores them.
+        let mut symbols = INTRO.to_vec();
+        symbols.extend(frame::encode(payload)?);
+        symbols.extend_from_slice(&OUTRO);
         let sample_rate = sample_rate as f32;
         let q16 = |samples: f32| (samples * (1u32 << POS_BITS) as f32 + 0.5) as u32;
         let mut this = Self {
@@ -74,7 +80,7 @@ impl Modulator {
             current: Voices::default(),
             previous: None,
         };
-        this.current = this.voices(0);
+        this.current = this.voices(0, None);
         Ok(this)
     }
 
@@ -95,11 +101,19 @@ impl Modulator {
         self.total_samples() as f32 / self.sample_rate
     }
 
-    fn voices(&self, index: usize) -> Voices {
+    /// The notes of symbol `index`. A voice that keeps the note it had in
+    /// `before` carries on where it was, so a held note is one unbroken
+    /// tone and not two that fade across each other.
+    fn voices(&self, index: usize, before: Option<&Voices>) -> Voices {
         let mut v = Voices::default();
         if let Some(symbol) = self.symbols.get(index) {
             for (band, step) in v.step.iter_mut().enumerate() {
                 *step = phase_step(tone_hz(band, symbol[band]), self.sample_rate);
+                if let Some(before) = before
+                    && before.step[band] == *step
+                {
+                    v.phase[band] = before.phase[band];
+                }
             }
         }
         v
@@ -122,22 +136,23 @@ impl Modulator {
             self.previous = None;
             32767
         };
-        // Each voice sum is scaled to one tone's range first, so the
-        // products below stay inside 32 bits.
+        // The voices' levels add up to full scale, so each sum is within
+        // one tone's range and the products below stay inside 32 bits.
         let mut mix = 0i32;
         if !ending {
-            mix += (self.current.next() / SUB_BANDS as i32 * fade_in) >> 15;
+            mix += (self.current.next() * fade_in) >> 15;
         }
         if let Some(previous) = &mut self.previous {
-            mix += (previous.next() / SUB_BANDS as i32 * (32767 - fade_in)) >> 15;
+            mix += (previous.next() * (32767 - fade_in)) >> 15;
         }
 
         self.pos += 1 << POS_BITS;
         if !ending && self.pos >= self.period {
             self.pos -= self.period;
             self.index += 1;
+            let next = self.voices(self.index, Some(&self.current));
             self.previous = Some(self.current);
-            self.current = self.voices(self.index);
+            self.current = next;
         }
         // `mix` is within ±32767; scale to ±amplitude.
         Some(((mix * self.amplitude) >> 15) as i16)

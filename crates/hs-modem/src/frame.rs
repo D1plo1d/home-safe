@@ -7,7 +7,7 @@
 //!          each block followed by its Reed-Solomon parity
 //! ```
 //!
-//! Two bytes map to one symbol: each sub-band carries one nibble.
+//! One byte maps to one symbol: each of the four voices carries two bits.
 
 use alloc::vec::Vec;
 
@@ -24,7 +24,7 @@ const HEADER_ECC_LEN: usize = 6;
 pub(crate) const HEADER_LEN: usize = HEADER_DATA_LEN + HEADER_ECC_LEN;
 const CRC_LEN: usize = 2;
 const MAX_BLOCK_DATA_LEN: usize = 128;
-const BYTES_PER_SYMBOL: usize = SUB_BANDS / 2;
+const BYTES_PER_SYMBOL: usize = SUB_BANDS / 4;
 
 /// Symbols before the header: lead-in and sync word.
 pub(crate) const PREAMBLE_SYMBOLS: usize = 1 + SYNC.len();
@@ -79,16 +79,14 @@ fn check_len(payload_len: usize) -> Result<(), Error> {
 }
 
 fn bytes_to_symbols(bytes: &[u8], out: &mut Vec<Symbol>) {
-    for pair in bytes.chunks(BYTES_PER_SYMBOL) {
-        let a = pair[0];
-        let b = pair.get(1).copied().unwrap_or(0);
-        out.push([a & 0x0f, a >> 4, b & 0x0f, b >> 4]);
+    for &byte in bytes {
+        out.push([byte & 3, (byte >> 2) & 3, (byte >> 4) & 3, byte >> 6]);
     }
 }
 
 /// Inverse of [`bytes_to_symbols`] for a single symbol.
 pub(crate) fn symbol_to_bytes(symbol: Symbol) -> [u8; BYTES_PER_SYMBOL] {
-    [symbol[0] | (symbol[1] << 4), symbol[2] | (symbol[3] << 4)]
+    [symbol[0] | (symbol[1] << 2) | (symbol[2] << 4) | (symbol[3] << 6)]
 }
 
 /// Builds the complete symbol sequence for a payload.
