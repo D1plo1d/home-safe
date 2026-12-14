@@ -11,7 +11,9 @@ publish = false
 
 [dependencies]
 hs-device = { path = "../../crates/hs-device", features = ["programs"] }
+hs-programs = { path = "../../crates/hs-programs" }
 hs-sim = { path = "../../crates/hs-sim" }
+getrandom = "0.4"
 
 [profile.release]
 opt-level = 2

@@ -41,6 +41,31 @@ simulated: the room the sound crosses, and the Wi-Fi.
 
 **Nothing has run on a chip yet,** and no sound has crossed a real room.
 
+### Try it yourself
+
+A device on your own computer, and the app for it, in one command:
+
+```sh
+rustup target add wasm32-unknown-unknown   # once
+./try-it.sh
+```
+
+It prints an address. Open it in Chrome: that stands in for scanning the
+device's QR code. Then go through it as a user would: choose a passkey or a
+passphrase, save the backup code, type a Wi-Fi name and password (any will
+do; this device always joins) and a name for the device. Its app appears,
+with one switch.
+
+- Typing `b` and Enter in the terminal presses the device's button.
+- Stop it with Ctrl-C and run `./try-it.sh` again: it is the same device,
+  still set up, and the browser reconnects. `./try-it.sh fresh` starts a
+  brand-new one.
+- The sound is carried to the device directly, through a simulated room.
+  Nothing plays from the speakers.
+
+This is the real device core, the real QUIC stack and the real page. Only
+the hardware is missing.
+
 The sound on its own, with the room's echoes and noise written to WAV files:
 
 ```sh

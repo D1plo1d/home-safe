@@ -22,25 +22,129 @@
 //! - `POST /listen`: someone holds the button down, putting the device
 //!   back into listening for a provisioning request.
 //! - `GET /state`: what the device would store, summarised as JSON.
+//!
+//! # Trying it by hand
+//!
+//! ```text
+//! device-sim --site <dir> [--state <file>] [--http-port <port>]
+//! ```
+//!
+//! `--site` also serves the single-page app from that directory on the
+//! control port and prints the address to open, so one program is all it
+//! takes to try the whole flow in a browser. `--state` keeps the device
+//! between runs, as flash does on a chip; without it every run is a new
+//! device. While it runs, typing `b` and Enter presses the device's button
+//! and `l` holds it down (listen for a new network).
 
-use std::io::{ErrorKind, Read, Write};
+use std::io::{BufRead, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
 use hs_device::{AUDIO_RATE, Action, Device, Instant};
+use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
 use hs_sim::rng::SimRng;
 
 static WEB_APP: &[u8] = include_bytes!("../../../web/device-app/index.html");
 
 fn random(buf: &mut [u8]) {
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(buf))
-        .expect("OS randomness");
+    getrandom::fill(buf).expect("OS randomness");
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    (text.len() % 2 == 0)
+        .then(|| {
+            (0..text.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+                .collect()
+        })
+        .flatten()
+}
+
+/// What the command line asked for.
+#[derive(Default)]
+struct Options {
+    site: Option<PathBuf>,
+    state: Option<PathBuf>,
+    http_port: u16,
+}
+
+fn options() -> Options {
+    let mut options = Options::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(flag) = args.next() {
+        let mut value = || {
+            args.next()
+                .unwrap_or_else(|| usage(&format!("{flag} needs a value")))
+        };
+        match flag.as_str() {
+            "--site" => options.site = Some(value().into()),
+            "--state" => options.state = Some(value().into()),
+            "--http-port" => {
+                options.http_port = value()
+                    .parse()
+                    .unwrap_or_else(|_| usage("not a port number"))
+            }
+            _ => usage(&format!("unknown option {flag}")),
+        }
+    }
+    options
+}
+
+fn usage(problem: &str) -> ! {
+    eprintln!("device-sim: {problem}");
+    eprintln!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
+    std::process::exit(2)
+}
+
+/// What a device keeps in flash, kept in a file instead.
+#[derive(Default)]
+struct Stored {
+    root: Option<[u8; 32]>,
+    udp_port: u16,
+    state: Option<Vec<u8>>,
+    programs: Vec<(ProgramChannel, Vec<u8>)>,
+}
+
+impl Stored {
+    fn load(path: &PathBuf) -> Self {
+        let mut stored = Self::default();
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return stored;
+        };
+        for line in text.lines() {
+            match line.split(' ').collect::<Vec<_>>()[..] {
+                ["root", hex] => stored.root = from_hex(hex).and_then(|b| b.try_into().ok()),
+                ["port", port] => stored.udp_port = port.parse().unwrap_or(0),
+                ["state", hex] => stored.state = from_hex(hex),
+                ["program", channel, hex] => {
+                    let channel = match channel {
+                        "beta" => ProgramChannel::Beta,
+                        _ => ProgramChannel::Stable,
+                    };
+                    stored
+                        .programs
+                        .extend(from_hex(hex).map(|wasm| (channel, wasm)));
+                }
+                _ => {}
+            }
+        }
+        stored
+    }
 }
 
 struct Sim {
     device: Device<SocketAddr>,
+    root: [u8; 32],
+    site: Option<PathBuf>,
+    state_file: Option<PathBuf>,
     udp_port: u16,
     started: StdInstant,
     room: Channel,
@@ -64,15 +168,55 @@ impl Sim {
                     );
                     self.device.network_joined([127, 0, 0, 1], self.udp_port);
                 }
-                Action::Persist => eprintln!("device-sim: state saved"),
+                Action::Persist => {
+                    self.save();
+                    eprintln!("device-sim: state saved")
+                }
                 Action::SetOutput(on) => {
                     eprintln!("device-sim: output {}", if on { "on" } else { "off" })
                 }
                 Action::StoreProgram(channel) => {
+                    self.save();
                     eprintln!("device-sim: program stored ({channel:?})")
                 }
             }
         }
+    }
+
+    /// Writes what the device keeps to the state file, if there is one.
+    fn save(&self) {
+        let Some(path) = &self.state_file else {
+            return;
+        };
+        let mut text = format!(
+            "root {}\nport {}\nstate {}\n",
+            to_hex(&self.root),
+            self.udp_port,
+            to_hex(&self.device.state().to_bytes())
+        );
+        for (name, channel) in [
+            ("stable", ProgramChannel::Stable),
+            ("beta", ProgramChannel::Beta),
+        ] {
+            if let Some(wasm) = self.device.program(channel) {
+                text += &format!("program {name} {}\n", to_hex(wasm));
+            }
+        }
+        if let Err(e) = std::fs::write(path, text) {
+            eprintln!("device-sim: could not save state: {e}");
+        }
+    }
+
+    /// The single-page app's files, when asked to serve them.
+    fn site_file(&self, path: &str) -> Option<(&'static str, Vec<u8>)> {
+        let (name, kind) = match path {
+            "/" | "/index.html" => ("index.html", "text/html"),
+            "/boot.js" => ("boot.js", "text/javascript"),
+            "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
+            _ => return None,
+        };
+        let body = std::fs::read(self.site.as_ref()?.join(name)).ok()?;
+        Some((kind, body))
     }
 
     /// Plays sound into the room for the device to hear, and returns what
@@ -176,6 +320,10 @@ impl Sim {
                 ("200 OK", "application/json", self.state_json().into_bytes())
             }
             ("GET", "/state") => ("200 OK", "application/json", self.state_json().into_bytes()),
+            ("GET", path) => match self.site_file(path) {
+                Some((kind, body)) => ("200 OK", kind, body),
+                None => ("404 Not Found", "text/plain", b"not found".to_vec()),
+            },
             _ => ("404 Not Found", "text/plain", b"not found".to_vec()),
         };
         write!(
@@ -190,16 +338,34 @@ impl Sim {
 }
 
 fn main() {
-    let mut root = [0u8; 32];
-    random(&mut root);
-    let socket = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind UDP");
+    let options = options();
+    let stored = options.state.as_ref().map(Stored::load).unwrap_or_default();
+    let root = stored.root.unwrap_or_else(|| {
+        let mut root = [0u8; 32];
+        random(&mut root);
+        root
+    });
+    // The same port as last time, so that a browser that remembers the
+    // device finds it again.
+    let socket = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], stored.udp_port)))
+        .or_else(|_| UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0))))
+        .expect("bind UDP");
     socket.set_nonblocking(true).expect("nonblocking UDP");
-    let control = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind TCP");
+    let control = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], options.http_port)))
+        .unwrap_or_else(|e| usage(&format!("cannot listen on port {}: {e}", options.http_port)));
     control.set_nonblocking(true).expect("nonblocking TCP");
     let udp_port = socket.local_addr().expect("address").port();
+    let http_port = control.local_addr().expect("address").port();
 
+    let mut device = Device::new(&root, stored.state.as_deref(), WEB_APP, random, 4);
+    for (channel, wasm) in &stored.programs {
+        device.restore_program(*channel, wasm);
+    }
     let mut sim = Sim {
-        device: Device::new(&root, None, WEB_APP, random, 4),
+        device,
+        root,
+        site: options.site,
+        state_file: options.state,
         udp_port,
         started: StdInstant::now(),
         room: Channel::small_room().with_snr_db(20.0),
@@ -207,11 +373,60 @@ fn main() {
             root[..8].try_into().expect("eight bytes"),
         )),
     };
-    println!(
-        r#"{{"udp_port":{udp_port},"control_port":{},"pairing":"{}"}}"#,
-        control.local_addr().expect("address").port(),
-        sim.device.pairing_code().to_text().as_str()
-    );
+    sim.save();
+    // A device that was set up before knows the time, as one with a
+    // network would from a time server.
+    if sim.device.state().network.is_some() {
+        let unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after 1970")
+            .as_secs();
+        let now = sim.now();
+        sim.device.set_unix_time(now, unix);
+    }
+    let pairing = sim.device.pairing_code().to_text().as_str().to_owned();
+    println!(r#"{{"udp_port":{udp_port},"control_port":{http_port},"pairing":"{pairing}"}}"#);
+
+    if sim.site.is_some() {
+        let here = format!("http://localhost:{http_port}");
+        eprintln!();
+        eprintln!("A Home Secure device is running on this computer.");
+        eprintln!();
+        match &sim.device.state().network {
+            None => {
+                eprintln!("It is new. To set it up, open this in Chrome (it stands in for");
+                eprintln!("scanning the device's QR code):");
+                eprintln!();
+                eprintln!("  {here}/?room={here}#{pairing}");
+            }
+            Some(network) => {
+                eprintln!(
+                    "It is set up as {}. Open this in the",
+                    network.hostname.as_str()
+                );
+                eprintln!("browser you set it up with:");
+                eprintln!();
+                eprintln!("  {here}/?room={here}");
+            }
+        }
+        eprintln!();
+        eprintln!("Any Wi-Fi name and password will do: this device always joins.");
+        eprintln!("Sound goes to it directly; nothing will play from the speakers.");
+        eprintln!();
+        eprintln!("Type b and Enter to press the device's button, l and Enter to hold");
+        eprintln!("it down (listen for a new network). Ctrl-C stops the device.");
+        eprintln!();
+    }
+
+    // Key presses from the terminal.
+    let (keys, pressed) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            if keys.send(line).is_err() {
+                break;
+            }
+        }
+    });
 
     let mut packet = [0u8; 1500];
     loop {
@@ -236,6 +451,19 @@ fn main() {
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => panic!("UDP receive: {e}"),
+            }
+        }
+        if let Ok(key) = pressed.try_recv() {
+            match key.trim() {
+                "b" => {
+                    let on = !sim.device.state().output;
+                    sim.device.set_output(on);
+                }
+                "l" => {
+                    sim.device.set_listening(true);
+                    eprintln!("device-sim: listening for a new network");
+                }
+                _ => {}
             }
         }
         if let Ok((stream, _)) = control.accept() {
