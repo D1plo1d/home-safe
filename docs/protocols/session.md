@@ -65,24 +65,66 @@ confirm_C  = AEAD(HKDF-Expand(prk, "client confirm"), nonce 0, aad = transcript,
 4. Accept no application data until `confirm_C` verifies. Only then is the
    user authenticated.
 
-## Records
+## On the transport
 
-Each stream direction and each datagram direction has its own key:
+The session runs over any transport that offers reliable streams and,
+optionally, unreliable datagrams. For browsers that is WebTransport. The
+transport's own stream numbers are not used, because a browser does not
+reveal them to a page.
+
+Every stream starts with a header from whoever opened it:
 
 ```text
-key = HKDF-Expand(prk, kind[1] ‖ from_client[1] ‖ id[8, little endian])
-      kind "s" for a stream (id = the transport's stream id), "d" for datagrams (id = 0)
+00                  the handshake stream
+01 ‖ number[8]      a stream of records; number is big endian
 ```
 
-- **Streams:** records are sealed with a counter nonce starting at zero and
-  must be opened in order. A record that is altered, repeated, dropped or
-  reordered fails, and the stream is abandoned.
-- **Datagrams:** each carries its 64-bit number, used as the nonce. The
-  receiver accepts a number once, and only if it is newer than, or within
-  64 of, the newest it has accepted.
+**Handshake stream.** The client opens one stream with header `00`, sends
+the hello, reads the reply, sends the finish and closes the stream. Until
+the finish verifies, the device accepts no record streams and no datagrams.
 
-How records are framed on a stream is the transport integration's job and
-is not specified yet.
+**Record streams.** Each side numbers the streams it opens from zero. The
+two directions of a stream have separate keys:
+
+```text
+key = HKDF-Expand(prk, "s" ‖ opened_by_client[1] ‖ sent_by_client[1] ‖ number[8])
+```
+
+After the header a stream is a sequence of records, in both directions if
+the stream is bidirectional:
+
+```text
+record = header[2] ‖ ciphertext[length] ‖ tag[16]
+header = last[1 bit] ‖ length[15 bits]          length ≤ 4096
+```
+
+A record is sealed with ChaCha20-Poly1305 under the direction's key, with
+the record's position in that direction (0, 1, 2, …) as the nonce and its
+header as associated data. The sender sets `last` on its final record, which
+may be empty.
+
+The receiver:
+
+- accepts a stream number from the peer once, and only if it is newer than,
+  or within 64 of, the newest it has accepted;
+- refuses a header whose length is over 4096 without waiting for more;
+- abandons the stream if a record fails, or if anything follows the last
+  record;
+- treats a stream that ends without a last record as cut short.
+
+**Datagrams.** Each direction has one key:
+
+```text
+key      = HKDF-Expand(prk, "d" ‖ sent_by_client[1] ‖ sent_by_client[1] ‖ 0[8])
+datagram = number[8] ‖ ciphertext ‖ tag[16]
+```
+
+`number` counts the sender's datagrams from zero, big endian, and is the
+nonce. The receiver accepts a number once, and only if it is newer than, or
+within 64 of, the newest it has accepted. A datagram that fails to verify
+does not use up its number.
+
+Overhead: 18 bytes per record, 9 per stream, 24 per datagram.
 
 ## What it provides
 
@@ -101,6 +143,10 @@ is not specified yet.
   be the device.
 - **No cross-talk.** Keys are bound to the device, to the whole transcript,
   and to the stream and direction.
+- **No replay, reordering or silent truncation** by whoever carries the
+  bytes. A record cannot be repeated, moved or dropped, a whole stream
+  cannot be played back within the session, and a stream cannot be ended
+  early without the receiver knowing.
 
 ## Known limits
 
@@ -113,3 +159,12 @@ is not specified yet.
   proven.** It must not act on the claim until the finish verifies.
 - **No session resumption and no rekeying.** A new connection is a new
   handshake.
+- **Record lengths and stream counts are visible** to whoever carries the
+  bytes. Contents are not.
+- **A stream that arrives more than 64 behind the newest is refused,** as
+  the price of refusing replays with fixed memory. The opener has to retry
+  on a new stream.
+- **Stream headers are not authenticated on their own.** A changed number
+  selects keys under which the first record fails. Someone carrying the
+  bytes can use up stream numbers this way, which is no more than they can
+  do by dropping packets.

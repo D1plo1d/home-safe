@@ -19,9 +19,10 @@
 //!   finish: confirmation                                         -->
 //! ```
 //!
-//! After that both hold a [`Session`], from which each stream and the
-//! datagram flow get their own keys ([`Session::stream`],
-//! [`Session::datagrams`]).
+//! After that both hold a [`Session`]. Every stream either side opens gets
+//! keys of its own ([`Streams`]) and carries a sequence of sealed records;
+//! datagrams are sealed one by one. This crate also fixes how all of that is
+//! laid out on the transport, so the two ends only have to move bytes.
 //!
 //! The protocol is specified in `docs/protocols/session.md`. It is new and
 //! has not been reviewed by anyone else.
@@ -35,7 +36,10 @@ pub use handshake::{
     CLIENT_FINISH_LEN, CLIENT_HELLO_LEN, ClientHandshake, DEVICE_REPLY_LEN, DeviceHandshake,
     client_start, device_accept,
 };
-pub use record::{DatagramOpener, DatagramSealer, Opener, Sealer, Session, TAG_LEN};
+pub use record::{
+    DATAGRAM_OVERHEAD, DatagramOpener, DatagramSealer, MAX_RECORD_LEN, Opener, RECORD_OVERHEAD,
+    Record, STREAM_HEADER_LEN, Sealer, Session, StreamKind, Streams, TAG_LEN,
+};
 
 /// Session errors. Deliberately uninformative: a peer learns only that the
 /// handshake or a record was not accepted.
@@ -44,8 +48,14 @@ pub enum Error {
     /// The handshake message was malformed, came from someone who is not
     /// who they claim to be, or from a user the device has not enrolled.
     Rejected,
-    /// A record failed authentication, was replayed, or is too old.
+    /// A record, datagram or stream header was malformed, failed
+    /// authentication, was replayed, or is too old.
     BadRecord,
+    /// A stream ended before its final record.
+    Truncated,
+    /// The content is too long for one record, or the output buffer is too
+    /// short for the result.
+    TooLong,
 }
 
 impl core::fmt::Display for Error {
@@ -53,6 +63,8 @@ impl core::fmt::Display for Error {
         f.write_str(match self {
             Error::Rejected => "handshake rejected",
             Error::BadRecord => "record rejected",
+            Error::Truncated => "stream cut short",
+            Error::TooLong => "too long",
         })
     }
 }
