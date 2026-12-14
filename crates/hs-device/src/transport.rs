@@ -9,7 +9,7 @@ use embedded_quic::{Connection, Event, StreamId};
 use hs_crypto::identity::Fingerprint;
 use hs_session::{
     CLIENT_FINISH_LEN, CLIENT_HELLO_LEN, DATAGRAM_OVERHEAD, DEVICE_REPLY_LEN, DeviceHandshake,
-    MAX_RECORD_LEN, Opener, RECORD_OVERHEAD, Sealer, Session, StreamKind, device_accept,
+    Opener, RECORD_OVERHEAD, Sealer, Session, StreamKind, device_accept,
 };
 use hs_webtransport::h3::{self, BidiStream};
 use hs_webtransport::{qpack, session as wt};
@@ -33,8 +33,6 @@ pub(crate) const MAX_REMOTE_BIDI_STREAMS: u64 = 5;
 /// How much of a response goes into one record. Small enough that a sealed
 /// record fits the stack's 2 kB stream buffer.
 const RESPONSE_CHUNK: usize = 1024;
-/// The longest request the device will collect before answering.
-const MAX_REQUEST_LEN: usize = MAX_RECORD_LEN;
 
 /// Something went wrong on a stream; it is abandoned.
 struct Abandon;
@@ -357,8 +355,9 @@ impl Wt {
                             .open_record(&mut records.received)
                             .map_err(|_| Abandon)?;
                         let Some(record) = record else { break };
-                        if records.answered
-                            || records.request.len() + record.content.len() > MAX_REQUEST_LEN
+                        let first = records.request.first().or(record.content.first());
+                        let limit = first.map_or(0, |&first| app::max_request_len(first));
+                        if records.answered || records.request.len() + record.content.len() > limit
                         {
                             return Err(Abandon);
                         }

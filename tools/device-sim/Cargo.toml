@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [dependencies]
-hs-device = { path = "../../crates/hs-device" }
+hs-device = { path = "../../crates/hs-device", features = ["programs"] }
 hs-sim = { path = "../../crates/hs-sim" }
 
 [profile.release]

@@ -77,6 +77,7 @@ Consequences that shape the design:
 | `crates/hs-webtransport` | HTTP/3 and WebTransport codecs for the device-side server | Built |
 | `vendor/embedded-quic` | The QUIC stack, with X.509 server certificates added | Vendored |
 | `crates/hs-device` | The whole device above its hardware, with no I/O of its own | Built, run on a host only |
+| `crates/hs-programs` | On-device WebAssembly programs: stable and beta channels, replaced while running | Built; in the simulator, not in the firmware builds |
 | `web/bootstrap` | The single-page app: a Rust/wasm core and a page script | Built, tested in Chrome |
 | `web/device-app` | The app a device serves to browsers | Built: one switch |
 | `tools/device-sim` | The device core on a host, with a simulated room and Wi-Fi | Built |
@@ -474,7 +475,7 @@ Estimated device timings for every operation are in
 | **M2** | X.509 in the QUIC stack, HTTP/3 and WebTransport, the device core, a real browser session on a host | Done on a host |
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
 | **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
-| **M5** | On-device wasm programs with hot reload and update channels | Planned |
+| **M5** | On-device wasm programs with hot reload and update channels | Runtime and requests done and tested on a host. Not in the firmware: needs external RAM, and storage for programs |
 | **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Planned |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
 

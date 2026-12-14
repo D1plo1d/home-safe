@@ -26,6 +26,12 @@ esp32s31 = [
     "esp-bootloader-esp-idf/esp32s31",
 ]
 
+# Programs installed at run time (WebAssembly). Adds about 600 kB of flash
+# for the interpreter, and each running program needs at least 64 kB of
+# heap, twice that while one replaces another. Do not turn it on before the
+# heap is in external RAM. Programs are not yet kept across a restart.
+programs = ["hs-device/programs"]
+
 [dependencies]
 hs-device = { path = "../crates/hs-device" }
 

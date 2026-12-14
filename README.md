@@ -56,6 +56,7 @@ cargo run -p hs-sim --example provision
 | [`web/device-app`](web/device-app) | The app a device serves to browsers |
 | [`firmware`](firmware) | Firmware for the ESP32-C5 and ESP32-S31 (built, never run) |
 | [`tools/device-sim`](tools/device-sim) | The device core on a host, for browser tests |
+| [`crates/hs-programs`](crates/hs-programs) | On-device WebAssembly programs, replaceable while running, on stable and beta channels |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: multi-tone FSK with Reed-Solomon |

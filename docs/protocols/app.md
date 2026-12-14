@@ -26,8 +26,38 @@ status byte (`00` done, `01` not understood) followed by the result.
 `how` is `00` report, `01` on, `02` off, `03` toggle. `output` is `00` off
 or `01` on. Numbers are big endian.
 
-A request may be at most 4096 bytes. Responses have no limit; the device
-sends the app in records of 1024 bytes.
+A request may be at most 4096 bytes, except Install. Responses have no
+limit; the device sends the app in records of 1024 bytes.
+
+## Programs
+
+A device built with program support runs WebAssembly programs that can be
+replaced while it runs. It keeps one per channel (`00` stable, `01` beta)
+and runs the one on the channel it follows. What a program is, and how one
+takes over from another without a gap, is in `crates/hs-programs`.
+
+| Operation | Request | Result |
+|---|---|---|
+| Programs | `10` | following[1] ‖ running[1] ‖ then for stable and for beta: `00`, or `01` ‖ SHA-256[32] |
+| Install | `11` ‖ channel[1] ‖ module | none |
+| Follow | `12` ‖ channel[1] | none |
+| Call | `13` ‖ request | the program's response |
+
+A module may be at most 64 kB. Further statuses:
+
+| Status | Meaning |
+|---|---|
+| `02` | not a program this device can run |
+| `03` | the new program would not take the running one's state; the running one carries on |
+| `04` | the program failed to answer; it carries on |
+| `05` | there is no program there |
+
+Installing on the channel the device follows, and following another
+channel, replace the running program between two requests. If the
+replacement cannot start or will not take the state, nothing changes.
+
+Any enrolled user may install a program. A program can read and switch the
+device's output and can do nothing else to the device.
 
 ## Datagrams
 

@@ -72,4 +72,9 @@ The S31 pins are placeholders: check them against the board before use.
 - Print the QR code. The pairing code comes from `Device::pairing_code()`;
   nothing shows it yet.
 - More than one browser at a time on the C5 needs the heap in external RAM.
-- IPv6, Ethernet on the S31, and updating over the air are not done.
+- On-device programs (`--features programs`) are off: the interpreter adds
+  about 600 kB of flash, and a running program needs at least 64 kB of
+  heap, twice that while one replaces another. That needs the heap in
+  external RAM first. Programs are also not yet kept across a restart.
+- IPv6, Ethernet on the S31, and updating the firmware over the air are not
+  done.
