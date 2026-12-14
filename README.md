@@ -83,6 +83,9 @@ address) and sends the Wi-Fi details as sound, so turn the volume up on
 both and hold the phone near the computer. The phone and the computer have
 to be on the same network.
 
+- Some terminals draw the QR code with stripes through it. If the phone
+  will not read it, open the `qr.svg` address printed under it and scan
+  that.
 - Typing `m` and Enter shows how loud the microphone is hearing.
 - On Linux this needs the ALSA headers (`libasound2-dev` on Debian and
   Ubuntu).

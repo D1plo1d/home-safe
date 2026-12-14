@@ -195,6 +195,8 @@ struct Sim {
     udp_port: u16,
     /// Where the device says it can be reached.
     address: Ipv4Addr,
+    /// The QR code a phone scans to set the device up, while it is new.
+    qr: Option<qr::Code>,
     started: StdInstant,
     room: Channel,
     rng: SimRng,
@@ -370,6 +372,10 @@ impl Sim {
                 ("200 OK", "application/json", self.state_json().into_bytes())
             }
             ("GET", "/state") => ("200 OK", "application/json", self.state_json().into_bytes()),
+            ("GET", "/qr.svg") => match &self.qr {
+                Some(code) => ("200 OK", "image/svg+xml", code.svg().into_bytes()),
+                None => ("404 Not Found", "text/plain", b"no QR code".to_vec()),
+            },
             ("GET", path) => match self.site_file(path) {
                 Some((kind, body)) => ("200 OK", kind, body),
                 None => ("404 Not Found", "text/plain", b"not found".to_vec()),
@@ -441,6 +447,7 @@ fn main() {
         state_file: options.state,
         udp_port,
         address,
+        qr: None,
         started: StdInstant::now(),
         room: Channel::small_room().with_snr_db(20.0),
         rng: SimRng::new(u64::from_le_bytes(
@@ -515,12 +522,24 @@ fn main() {
                 eprintln!("To set it up from a phone instead, scan this with the phone's camera");
                 eprintln!("(it is the QR code a real device would have on it):");
                 eprintln!();
-                match qr::draw(&link) {
-                    Some(code) => eprint!("{code}"),
+                match qr::Code::new(&link) {
+                    Some(code) => {
+                        eprint!("{}", code.terminal());
+                        sim.qr = Some(code);
+                    }
                     None => eprintln!("  (too long to draw as a QR code)"),
                 }
                 eprintln!();
                 eprintln!("  {link}");
+                if sim.qr.is_some() {
+                    eprintln!();
+                    eprintln!(
+                        "If the phone will not read the code from the terminal (some draw it"
+                    );
+                    eprintln!("with stripes), open this on this computer and scan it from there:");
+                    eprintln!();
+                    eprintln!("  http://localhost:{http_port}/qr.svg");
+                }
             }
             Some(_) => {
                 eprintln!("On the phone that set it up, open:");

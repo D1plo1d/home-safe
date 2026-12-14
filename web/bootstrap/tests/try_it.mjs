@@ -113,9 +113,16 @@ try {
   running = await start(port, ["--lan", "--app", `${hosted}/`], join(mkdtempSync(join(tmpdir(), "home-secure-")), "device.txt"));
   const link = `${hosted}/#${running.manifest.pairing}`;
   check(running.said().includes(`  ${link}\n`), "it prints the link the QR code holds");
-  const drawn = running.said().split("\n").filter((line) => line.includes("\u001b[30;107m"));
-  check(drawn.length > 20 && drawn.every((line) => line.length === drawn[0].length), `it draws a QR code (${drawn.length} lines)`);
-  check(/[\u2580\u2584\u2588]/.test(drawn.join("")), "the QR code has dark modules");
+  const drawn = running.said().split("\n").filter((line) => line.endsWith("\u001b[0m"));
+  check(drawn.length > 20, `it draws a QR code (${drawn.length} lines)`);
+  check(/[\u2580\u2584]/.test(drawn.join("")) && !drawn.join("").includes("\u2588"),
+    "solid areas of the QR code are background colour, not block characters");
+  // The same code as a picture, for terminals that draw it badly.
+  const pictureAt = `${here}/qr.svg`;
+  check(running.said().includes(`  ${pictureAt}\n`), "it says where the picture of the QR code is");
+  const picture = await fetch(pictureAt);
+  check(picture.status === 200 && picture.headers.get("content-type") === "image/svg+xml"
+    && (await picture.text()).startsWith("<svg "), "it serves the QR code as a picture");
   const onNetwork = running.manifest.address;
   check(/^\d+\.\d+\.\d+\.\d+$/.test(onNetwork) && !onNetwork.startsWith("127."), `it gives its address on the network (${onNetwork})`);
   check(running.said().includes(`is at ${onNetwork}, port ${running.manifest.udp_port}`), "it says where on the network it is");
