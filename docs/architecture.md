@@ -85,7 +85,7 @@ Consequences that shape the design:
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
-| `crates/hs-store`, `hs-cluster` | CRDT store, replication, leader election | Planned |
+| `crates/hs-cluster` | Shared data that merges without conflict; leader election | Logic built and tested with simulated devices; not connected to the network |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every
@@ -273,13 +273,35 @@ learns the time. TLS is not a trust layer here (consequence 1 of the trust
 boundary); this only keeps the outer layer from being weaker than it has to
 be.
 
-### 7. Data model — Proposed
+### 7. Data model — Partly built
 
-Conflict-free replicated data types by default, so writes never wait for a
-quorum. Leader election (Raft-style, with membership defined by the cluster)
-only for state that cannot be expressed as a CRDT. Read replicas are a
-per-collection policy. Cross-device queries fan out over the same E2E
-sessions and merge.
+Data that merges without conflict by default, so writes never wait for
+anyone. A leader, chosen by election, only for what cannot be expressed
+that way.
+
+`crates/hs-cluster` has both as logic with no I/O, tested against simulated
+devices and networks:
+
+- **The store.** Every device holds a full copy of a key-value store and
+  writes to its own. Copies exchange what the other is missing. The later
+  change to a key wins, by a clock that moves forward with everything a
+  device sees, so a device with a wrong or missing clock still orders its
+  own changes after what it knew. Deletions are remembered and can win.
+  Tested: random writes, deletions and one-way exchanges among three
+  devices with disagreeing clocks always converge.
+- **The election.** Raft's leader election: numbered terms, one vote per
+  device per term, a leader needs more than half. A leader that loses
+  touch with the majority stands down. Tested on a network that loses a
+  third of its messages and keeps splitting: no term ever has two leaders,
+  the smaller side of a split has none, and a leader emerges when the
+  network settles.
+
+Not built: devices connecting to one another (a device is only ever a
+server today), so nothing replicates between real devices; which data is
+replicated where (read replicas per collection); queries across devices;
+the browser spreading its connections across a cluster; and the rest of
+Raft (an agreed log) for data that needs more than "one device at a time".
+Deleted keys are remembered for ever, which will need pruning.
 
 ### 8. Vault and connection info — Proposed
 
@@ -476,7 +498,7 @@ Estimated device timings for every operation are in
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
 | **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
 | **M5** | On-device wasm programs with hot reload and update channels | Runtime and requests done and tested on a host. Not in the firmware: needs external RAM, and storage for programs |
-| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Planned |
+| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | The store and the election exist as tested logic. Devices do not connect to one another yet, so nothing replicates; round-robin, replica policy and queries are not started |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
 
 Not done anywhere: anything on a real chip, sound through a real speaker
