@@ -525,6 +525,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-cluster"
+version = "0.0.0"
+
+[[package]]
 name = "hs-crypto"
 version = "0.0.0"
 dependencies = [
