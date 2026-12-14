@@ -66,6 +66,32 @@ with one switch.
 This is the real device core, the real QUIC stack and the real page. Only
 the hardware is missing.
 
+#### From a phone
+
+To set the device up from a phone and use it from there:
+
+```sh
+./try-it.sh phone          # or: ./try-it.sh fresh phone
+```
+
+This puts the device on your network, makes it listen through this
+computer's microphone and answer through its speakers, and draws a QR code
+in the terminal: the one a real device would have printed on it. Scan it
+with the phone's camera. The phone opens the app from this repository's
+GitHub Pages site (a phone needs the app over HTTPS; `HS_APP` names another
+address) and sends the Wi-Fi details as sound, so turn the volume up on
+both and hold the phone near the computer. The phone and the computer have
+to be on the same network.
+
+- Typing `m` and Enter shows how loud the microphone is hearing.
+- On Linux this needs the ALSA headers (`libasound2-dev` on Debian and
+  Ubuntu).
+- The app is published to GitHub Pages from `main` once Pages is switched on
+  for the repository (Settings, Pages, Source: GitHub Actions).
+- The path through real air (phone speaker to laptop microphone and back) is
+  new and has not been tuned on real hardware. Everything else in this mode
+  is tested.
+
 The sound on its own, with the room's echoes and noise written to WAV files:
 
 ```sh

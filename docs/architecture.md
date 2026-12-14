@@ -465,8 +465,17 @@ before relying on them.
   of fixes. Source:
   [caniuse](https://caniuse.com/mdn-api_webtransport_webtransport_options_servercertificatehashes_parameter),
   [Bugzilla 1934402](https://bugzilla.mozilla.org/show_bug.cgi?id=1934402).
-  **Safari support for this option is not confirmed** and has to be tested on
-  a real iPhone before the transport design is final.
+  caniuse now lists Safari on iOS 26.4 and later as supporting it. **That has
+  not been tried here** and has to be tested on a real iPhone before the
+  transport design is final.
+- **Where the app can be hosted.** It needs a plain static HTTPS host that
+  adds no Content-Security-Policy of its own: a policy's `connect-src` governs
+  WebTransport, and the behaviour being specified blocks hash-pinned
+  connections under any policy that does not opt in with
+  `'unsafe-webtransport-hashes'`. Sandboxed hosts that also withhold the
+  microphone (Claude artifacts, for one) cannot run it. The app is published
+  from `main` to GitHub Pages (`.github/workflows/pages.yml`). Source:
+  [WPT sync for the CSP behaviour](https://bugzilla.mozilla.org/show_bug.cgi?id=2016081).
 - **Chrome Local Network Access.** Since Chrome 142, pages need a user
   permission to reach local addresses, and Chrome is extending that to
   WebTransport. Expect a one-time prompt. Source:
