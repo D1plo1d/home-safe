@@ -163,17 +163,41 @@ pub fn self_test() -> bool {
     ) else {
         return false;
     };
-    let Ok((browser_side, finish)) = pending.finish(&owner, &reply) else {
+    let Ok((mut browser_side, finish)) = pending.finish(&owner, &reply) else {
         return false;
     };
-    let Ok((device_side, who)) = answered.finish(&finish) else {
+    let Ok((mut device_side, who)) = answered.finish(&finish) else {
         return false;
     };
-    let mut record = *b"lights on";
-    let tag = browser_side.stream(0).0.seal(&mut record);
+    // One stream, opened by the browser, with a record each way.
+    let (header, mut ask, mut hear) = browser_side.streams.open();
+    let Ok(Some((hs_session::StreamKind::Records(number), _))) =
+        hs_session::StreamKind::parse(&header)
+    else {
+        return false;
+    };
+    let Ok((mut answer, mut listen)) = device_side.streams.accept(number) else {
+        return false;
+    };
+    let mut wire = [0u8; 64];
+    let said = |sealer: &mut hs_session::Sealer,
+                opener: &mut hs_session::Opener,
+                wire: &mut [u8; 64],
+                text: &[u8]| {
+        sealer.seal_record(text, true, wire).is_ok_and(|n| {
+            matches!(opener.open_record(&mut wire[..n]), Ok(Some(r)) if r.content == text && r.last)
+        })
+    };
+    // And a datagram.
+    let mut datagram = [0u8; 64];
+    let heard = browser_side
+        .datagrams_out
+        .seal_datagram(b"ping", &mut datagram)
+        .is_ok_and(|n| device_side.datagrams_in.open_datagram(&mut datagram[..n]) == Ok(b"ping"));
     who == owner_fingerprint
-        && device_side.stream(0).1.open(&mut record, &tag).is_ok()
-        && &record == b"lights on"
+        && said(&mut ask, &mut listen, &mut wire, b"lights on")
+        && said(&mut answer, &mut hear, &mut wire, b"done")
+        && heard
 }
 
 #[cfg(target_arch = "wasm32")]

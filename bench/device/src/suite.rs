@@ -136,17 +136,20 @@ fn session(p: &mut impl Platform, rng: &mut Stream) {
         )
     })
     .expect("hello accepted");
-    let (client, finish) = pending.finish(&user, &reply).expect("reply authentic");
-    let (on_device, _) =
+    let (mut client, finish) = pending.finish(&user, &reply).expect("reply authentic");
+    let (mut on_device, _) =
         measure(p, "session_device_finish", || answered.finish(&finish)).expect("confirmed");
 
-    let mut record = [0x5au8; 1024];
-    let tag = client.stream(0).0.seal(&mut record);
-    let (_, mut opener) = on_device.stream(0);
-    measure(p, "session_open_record_1k", || {
-        opener.open(&mut record, &tag)
-    })
-    .expect("authentic");
+    let mut record = [0u8; 1024 + hs_session::RECORD_OVERHEAD];
+    let (_, mut sealer, _) = client.streams.open();
+    sealer
+        .seal_record(&[0x5a; 1024], false, &mut record)
+        .expect("fits");
+    let (_, mut opener) = on_device.streams.accept(0).expect("new stream");
+    let opened = measure(p, "session_open_record_1k", || {
+        opener.open_record(&mut record).map(|r| r.is_some())
+    });
+    assert!(opened == Ok(true));
 }
 
 fn provisioning(p: &mut impl Platform, rng: &mut Stream) -> (DeviceSecrets, Vec<u8>) {

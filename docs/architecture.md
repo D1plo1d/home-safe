@@ -187,8 +187,10 @@ device has enrolled, the first of which arrives during provisioning. Every
 stream and the datagram flow then get their own keys. The handshake is
 transport-agnostic, so the same code can secure device-to-device links.
 
-It is not wired into the transport yet, and the design has had no outside
-review.
+Its layout on the transport is fixed too: a handshake stream, then numbered
+streams of length-prefixed records and numbered datagrams. No server or
+browser speaks it over a real connection yet, and the design has had no
+outside review.
 
 ### 6. Certificates any paired browser can compute, that only the device can use — Built, not yet reviewed
 

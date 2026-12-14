@@ -4,7 +4,8 @@
 use hs_crypto::Entropy;
 use hs_crypto::identity::{Fingerprint, IdentityPublic, IdentitySecret};
 use hs_session::{
-    CLIENT_FINISH_LEN, CLIENT_HELLO_LEN, ClientHandshake, DEVICE_REPLY_LEN, Error, Session,
+    CLIENT_FINISH_LEN, CLIENT_HELLO_LEN, ClientHandshake, DATAGRAM_OVERHEAD, DEVICE_REPLY_LEN,
+    Error, MAX_RECORD_LEN, Opener, RECORD_OVERHEAD, STREAM_HEADER_LEN, Sealer, Session, StreamKind,
     client_start, device_accept,
 };
 
@@ -66,89 +67,295 @@ fn connect(w: &World, seed: u64) -> (Session, Session) {
     (client, device)
 }
 
+/// Seals one record into a fresh buffer.
+fn sealed(sealer: &mut Sealer, content: &[u8], last: bool) -> Vec<u8> {
+    let mut out = vec![0u8; content.len() + RECORD_OVERHEAD];
+    let n = sealer.seal_record(content, last, &mut out).unwrap();
+    assert_eq!(n, out.len());
+    out
+}
+
+/// Opens one whole record and returns its content and whether it was last.
+fn opened(opener: &mut Opener, record: &[u8]) -> Result<(Vec<u8>, bool), Error> {
+    let mut bytes = record.to_vec();
+    let record = opener.open_record(&mut bytes)?.expect("a whole record");
+    assert_eq!(record.consumed, bytes_len(record.content) + RECORD_OVERHEAD);
+    Ok((record.content.to_vec(), record.last))
+}
+
+fn bytes_len(b: &[u8]) -> usize {
+    b.len()
+}
+
 #[test]
 fn handshake_then_streams_both_ways() {
     let w = world();
-    let (client, device) = connect(&w, 10);
+    let (mut client, mut device) = connect(&w, 10);
 
-    let (mut c_seal, mut c_open) = client.stream(4);
-    let (mut d_seal, mut d_open) = device.stream(4);
+    // The client opens a stream; its header tells the device which.
+    let (header, mut c_seal, mut c_open) = client.streams.open();
+    let (kind, used) = StreamKind::parse(&header).unwrap().unwrap();
+    assert_eq!((kind, used), (StreamKind::Records(0), STREAM_HEADER_LEN));
+    let (mut d_seal, mut d_open) = device.streams.accept(0).unwrap();
+
     for message in [&b"turn on the light"[..], b"", b"and again"] {
-        let mut record = message.to_vec();
-        let tag = c_seal.seal(&mut record);
-        assert!(message.is_empty() || record != message);
-        d_open.open(&mut record, &tag).unwrap();
-        assert_eq!(record, message);
+        let record = sealed(&mut c_seal, message, false);
+        assert!(message.is_empty() || !record.windows(message.len()).any(|w| w == message));
+        assert_eq!(
+            opened(&mut d_open, &record).unwrap(),
+            (message.to_vec(), false)
+        );
 
-        let mut record = message.to_vec();
-        let tag = d_seal.seal(&mut record);
-        c_open.open(&mut record, &tag).unwrap();
-        assert_eq!(record, message);
+        let record = sealed(&mut d_seal, message, false);
+        assert_eq!(
+            opened(&mut c_open, &record).unwrap(),
+            (message.to_vec(), false)
+        );
     }
+
+    // And the device opens one of its own, also numbered zero, with
+    // different keys.
+    let (header, mut d2_seal, _) = device.streams.open();
+    assert_eq!(
+        StreamKind::parse(&header).unwrap().unwrap().0,
+        StreamKind::Records(0)
+    );
+    let (_, mut c2_open) = client.streams.accept(0).unwrap();
+    let record = sealed(&mut d2_seal, b"from the device", true);
+    assert_eq!(opened(&mut c_open, &record), Err(Error::BadRecord));
+    assert_eq!(
+        opened(&mut c2_open, &record).unwrap(),
+        (b"from the device".to_vec(), true)
+    );
+}
+
+#[test]
+fn stream_headers() {
+    assert_eq!(StreamKind::parse(&[]), Ok(None));
+    assert_eq!(
+        StreamKind::parse(&StreamKind::HANDSHAKE_HEADER),
+        Ok(Some((StreamKind::Handshake, 1)))
+    );
+    assert_eq!(
+        StreamKind::parse(&[0, 0xff, 0xff]),
+        Ok(Some((StreamKind::Handshake, 1)))
+    );
+
+    let w = world();
+    let (mut client, _) = connect(&w, 10);
+    client.streams.open();
+    let (header, ..) = client.streams.open();
+    assert_eq!(header, [1, 0, 0, 0, 0, 0, 0, 0, 1]);
+    // Arriving a byte at a time.
+    for n in 1..STREAM_HEADER_LEN {
+        assert_eq!(StreamKind::parse(&header[..n]), Ok(None));
+    }
+    let mut with_data = header.to_vec();
+    with_data.extend_from_slice(b"records follow");
+    assert_eq!(
+        StreamKind::parse(&with_data),
+        Ok(Some((StreamKind::Records(1), STREAM_HEADER_LEN)))
+    );
+    assert_eq!(StreamKind::parse(&[2, 0, 0]), Err(Error::BadRecord));
 }
 
 #[test]
 fn streams_and_sessions_do_not_mix() {
     let w = world();
-    let (client, device) = connect(&w, 10);
-    let (other_client, _) = connect(&w, 20);
+    let (mut client, mut device) = connect(&w, 10);
+    let (mut other_client, mut other_device) = connect(&w, 20);
 
-    let mut record = *b"for stream four";
-    let tag = client.stream(4).0.seal(&mut record);
-    // Another stream, the same stream in the other direction, and the same
-    // stream of another session all refuse it.
-    for mut opener in [
-        device.stream(8).1,
-        client.stream(4).1,
-        other_client.stream(4).1,
-    ] {
-        let mut copy = record;
-        assert_eq!(opener.open(&mut copy, &tag), Err(Error::BadRecord));
-    }
-    let mut copy = record;
-    device.stream(4).1.open(&mut copy, &tag).unwrap();
-    assert_eq!(&copy, b"for stream four");
+    let (_, mut seal_0, mut back_0) = client.streams.open();
+    let (_, _seal_1, _) = client.streams.open();
+    let record = sealed(&mut seal_0, b"for stream zero", false);
+
+    // Another stream of the same session.
+    let (_, mut open_1) = device.streams.accept(1).unwrap();
+    assert_eq!(opened(&mut open_1, &record), Err(Error::BadRecord));
+    // The same stream, in the other direction.
+    assert_eq!(opened(&mut back_0, &record), Err(Error::BadRecord));
+    // The same stream number in another session.
+    let (_, mut elsewhere) = other_device.streams.accept(0).unwrap();
+    assert_eq!(opened(&mut elsewhere, &record), Err(Error::BadRecord));
+    let (_, _, mut elsewhere) = other_client.streams.open();
+    assert_eq!(opened(&mut elsewhere, &record), Err(Error::BadRecord));
+
+    let (_, mut open_0) = device.streams.accept(0).unwrap();
+    assert_eq!(opened(&mut open_0, &record).unwrap().0, b"for stream zero");
 }
 
 #[test]
 fn stream_records_cannot_be_dropped_reordered_or_replayed() {
     let w = world();
-    let (client, device) = connect(&w, 10);
-    let (mut seal, _) = client.stream(0);
-    let mut first = *b"one";
-    let t1 = seal.seal(&mut first);
-    let mut second = *b"two";
-    let t2 = seal.seal(&mut second);
+    let (mut client, mut device) = connect(&w, 10);
+    let (_, mut seal, _) = client.streams.open();
+    let first = sealed(&mut seal, b"one", false);
+    let second = sealed(&mut seal, b"two", false);
 
-    let (_, mut open) = device.stream(0);
+    let (_, mut open) = device.streams.accept(0).unwrap();
     // Second before first: refused.
-    assert_eq!(open.open(&mut second.clone(), &t2), Err(Error::BadRecord));
-    open.open(&mut first.clone(), &t1).unwrap();
+    assert_eq!(opened(&mut open, &second), Err(Error::BadRecord));
+    assert_eq!(opened(&mut open, &first).unwrap().0, b"one");
     // The first again: refused. Then the second, in its place: accepted.
-    assert_eq!(open.open(&mut first.clone(), &t1), Err(Error::BadRecord));
-    open.open(&mut second, &t2).unwrap();
-    assert_eq!(&second, b"two");
+    assert_eq!(opened(&mut open, &first), Err(Error::BadRecord));
+    assert_eq!(opened(&mut open, &second).unwrap().0, b"two");
+}
+
+#[test]
+fn a_whole_stream_cannot_be_played_back() {
+    let w = world();
+    let (mut client, mut device) = connect(&w, 10);
+    for _ in 0..200 {
+        client.streams.open();
+    }
+    let mut accept = |number| device.streams.accept(number).map(|_| ());
+
+    assert_eq!(accept(0), Ok(()));
+    assert_eq!(accept(0), Err(Error::BadRecord)); // the recording, played again
+    assert_eq!(accept(2), Ok(()));
+    assert_eq!(accept(1), Ok(())); // streams may arrive out of order
+    assert_eq!(accept(1), Err(Error::BadRecord));
+    assert_eq!(accept(100), Ok(()));
+    assert_eq!(accept(37), Ok(())); // 63 behind
+    assert_eq!(accept(36), Err(Error::BadRecord)); // 64 behind: too old to track
+    assert_eq!(accept(100), Err(Error::BadRecord));
+}
+
+#[test]
+fn a_stream_cut_short_is_noticed() {
+    let w = world();
+    let (mut client, mut device) = connect(&w, 10);
+    let (_, mut seal, _) = client.streams.open();
+    let (_, mut open) = device.streams.accept(0).unwrap();
+
+    let first = sealed(&mut seal, b"unlock the door, then", false);
+    let last = sealed(&mut seal, b"lock it again", true);
+
+    assert!(!opened(&mut open, &first).unwrap().1);
+    // The transport says the stream is over, but the sender never said so.
+    assert_eq!(open.end_of_stream(), Err(Error::Truncated));
+    assert_eq!(
+        opened(&mut open, &last).unwrap(),
+        (b"lock it again".to_vec(), true)
+    );
+    assert_eq!(open.end_of_stream(), Ok(()));
+
+    // Nothing is accepted after the final record.
+    let extra = sealed(&mut seal, b"more", false);
+    assert_eq!(opened(&mut open, &extra), Err(Error::BadRecord));
+}
+
+#[test]
+fn the_last_record_mark_cannot_be_added_or_removed() {
+    let w = world();
+    let (mut client, mut device) = connect(&w, 10);
+    let (_, mut seal, _) = client.streams.open();
+    let (_, mut open) = device.streams.accept(0).unwrap();
+
+    let mut record = sealed(&mut seal, b"not the end", false);
+    record[0] ^= 0x80;
+    assert_eq!(opened(&mut open, &record), Err(Error::BadRecord));
+    record[0] ^= 0x80;
+    assert!(!opened(&mut open, &record).unwrap().1);
+
+    let mut record = sealed(&mut seal, b"the end", true);
+    record[0] ^= 0x80;
+    assert_eq!(opened(&mut open, &record), Err(Error::BadRecord));
+}
+
+#[test]
+fn records_arrive_in_arbitrary_pieces() {
+    let w = world();
+    let (mut client, mut device) = connect(&w, 10);
+    let (_, mut seal, _) = client.streams.open();
+    let (_, mut open) = device.streams.accept(0).unwrap();
+
+    let messages: Vec<Vec<u8>> = [0usize, 1, 17, 300, MAX_RECORD_LEN]
+        .iter()
+        .map(|&n| (0..n).map(|i| (i * 7 + n) as u8).collect())
+        .collect();
+    let mut wire = Vec::new();
+    for (i, message) in messages.iter().enumerate() {
+        wire.extend(sealed(&mut seal, message, i + 1 == messages.len()));
+    }
+
+    // Deliver in pieces of awkward sizes, as a transport would.
+    let mut buffered = Vec::new();
+    let mut received = Vec::new();
+    for piece in wire.chunks(113) {
+        buffered.extend_from_slice(piece);
+        while let Some(record) = open.open_record(&mut buffered).unwrap() {
+            received.push((record.content.to_vec(), record.last));
+            let consumed = record.consumed;
+            buffered.drain(..consumed);
+        }
+    }
+    assert!(buffered.is_empty());
+    assert_eq!(received.len(), messages.len());
+    for (i, (content, last)) in received.iter().enumerate() {
+        assert_eq!(content, &messages[i]);
+        assert_eq!(*last, i + 1 == messages.len());
+    }
+    assert_eq!(open.end_of_stream(), Ok(()));
+}
+
+#[test]
+fn record_size_limits() {
+    let w = world();
+    let (mut client, mut device) = connect(&w, 10);
+    let (_, mut seal, _) = client.streams.open();
+    let (_, mut open) = device.streams.accept(0).unwrap();
+
+    let mut out = vec![0u8; MAX_RECORD_LEN + RECORD_OVERHEAD + 10];
+    let too_long = vec![0u8; MAX_RECORD_LEN + 1];
+    assert_eq!(
+        seal.seal_record(&too_long, false, &mut out),
+        Err(Error::TooLong)
+    );
+    assert_eq!(
+        seal.seal_record(b"abc", false, &mut out[..20]),
+        Err(Error::TooLong)
+    );
+    // A refused record uses up nothing: the next one is still in sequence.
+    let n = seal.seal_record(b"abc", false, &mut out).unwrap();
+    assert_eq!(n, 3 + RECORD_OVERHEAD);
+    assert_eq!(opened(&mut open, &out[..n]).unwrap().0, b"abc");
+
+    // A header that claims more than a record may hold is refused at once,
+    // before any more of it has to be buffered.
+    let claimed = (MAX_RECORD_LEN as u16 + 1).to_be_bytes();
+    assert_eq!(
+        open.open_record(&mut claimed.clone()).err(),
+        Some(Error::BadRecord)
+    );
+    // An incomplete header or record is simply not ready.
+    assert_eq!(open.open_record(&mut [0u8; 1]), Ok(None));
+    assert_eq!(open.open_record(&mut [0, 5, 1, 2]), Ok(None));
 }
 
 #[test]
 fn datagrams_tolerate_loss_and_reordering_but_not_replay() {
     let w = world();
-    let (client, device) = connect(&w, 10);
-    let (mut seal, _) = client.datagrams();
-    let (_, mut open) = device.datagrams();
+    let (mut client, mut device) = connect(&w, 10);
 
-    let sealed: Vec<_> = (0..200u32)
+    let sealed: Vec<Vec<u8>> = (0..200u32)
         .map(|i| {
-            let mut d = i.to_le_bytes();
-            let (number, tag) = seal.seal(&mut d);
-            assert_eq!(number, u64::from(i));
-            (number, d, tag)
+            let mut out = vec![0u8; 4 + DATAGRAM_OVERHEAD];
+            let n = client
+                .datagrams_out
+                .seal_datagram(&i.to_le_bytes(), &mut out)
+                .unwrap();
+            assert_eq!(n, out.len());
+            assert_eq!(out[..8], u64::from(i).to_be_bytes());
+            out
         })
         .collect();
     let mut try_open = |i: usize| {
-        let (number, mut d, tag) = sealed[i];
-        open.open(number, &mut d, &tag)
-            .map(|()| u32::from_le_bytes(d))
+        let mut datagram = sealed[i].clone();
+        device
+            .datagrams_in
+            .open_datagram(&mut datagram)
+            .map(|content| u32::from_le_bytes(content.try_into().unwrap()))
     };
 
     assert_eq!(try_open(0), Ok(0));
@@ -169,20 +376,52 @@ fn datagrams_tolerate_loss_and_reordering_but_not_replay() {
 #[test]
 fn a_forged_datagram_does_not_block_the_real_one() {
     let w = world();
-    let (client, device) = connect(&w, 10);
-    let (mut seal, _) = client.datagrams();
-    let (_, mut open) = device.datagrams();
-    let mut real = *b"real";
-    let (number, tag) = seal.seal(&mut real);
+    let (mut client, mut device) = connect(&w, 10);
+    let mut real = [0u8; 4 + DATAGRAM_OVERHEAD];
+    client
+        .datagrams_out
+        .seal_datagram(b"real", &mut real)
+        .unwrap();
 
-    let mut forged = *b"fake";
-    assert_eq!(open.open(number, &mut forged, &tag), Err(Error::BadRecord));
+    let mut forged = real;
+    forged[10] ^= 1;
     assert_eq!(
-        open.open(number + 50, &mut real.clone(), &tag),
+        device.datagrams_in.open_datagram(&mut forged),
         Err(Error::BadRecord)
     );
-    open.open(number, &mut real, &tag).unwrap();
-    assert_eq!(&real, b"real");
+    // The right contents under a number from the future.
+    let mut renumbered = real;
+    renumbered[7] = 50;
+    assert_eq!(
+        device.datagrams_in.open_datagram(&mut renumbered),
+        Err(Error::BadRecord)
+    );
+    // Too short to be a datagram at all.
+    assert_eq!(
+        device
+            .datagrams_in
+            .open_datagram(&mut [0u8; DATAGRAM_OVERHEAD - 1]),
+        Err(Error::BadRecord)
+    );
+    assert_eq!(
+        device.datagrams_in.open_datagram(&mut real).unwrap(),
+        b"real"
+    );
+
+    // Datagrams do not cross directions.
+    let mut back = [0u8; 4 + DATAGRAM_OVERHEAD];
+    device
+        .datagrams_out
+        .seal_datagram(b"back", &mut back)
+        .unwrap();
+    assert_eq!(
+        device.datagrams_in.open_datagram(&mut back.clone()),
+        Err(Error::BadRecord)
+    );
+    assert_eq!(
+        client.datagrams_in.open_datagram(&mut back).unwrap(),
+        b"back"
+    );
 }
 
 #[test]
