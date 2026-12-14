@@ -209,6 +209,16 @@ jobs:
       - name: Build the simulated device
         working-directory: tools/device-sim
         run: cargo build --release --locked
+      # Its own parts: the QR code, and sound converted between the device's
+      # rate and a computer's. And that it still builds with a real
+      # microphone and speakers, which no test here has.
+      - name: Test the simulated device
+        working-directory: tools/device-sim
+        run: |
+          cargo test --locked
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libasound2-dev pkg-config
+          cargo check --locked --features audio
       - name: Install Playwright
         working-directory: web/bootstrap
         run: npm install --no-save playwright-core

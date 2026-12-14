@@ -31,8 +31,8 @@ const step = (name) => console.log(`ok  ${name}`);
 const stateFile = join(mkdtempSync(join(tmpdir(), "home-secure-")), "device.txt");
 
 // Starts the device as try-it.sh does. Resolves with what it printed.
-async function start(port) {
-  const device = spawn(simulator, ["--site", dist, "--state", stateFile, "--http-port", String(port)],
+async function start(port, more = [], state = stateFile) {
+  const device = spawn(simulator, ["--site", dist, "--state", state, "--http-port", String(port), ...more],
     { stdio: ["pipe", "pipe", "pipe"] });
   let said = "";
   device.stderr.on("data", (chunk) => { said += chunk; });
@@ -49,6 +49,7 @@ const browser = await chromium.launch({
   args: ["--no-sandbox"],
 });
 let running;
+let onNetworkBrowser;
 let failed = false;
 try {
   running = await start(0);
@@ -102,11 +103,61 @@ try {
   await app.locator("#switch", { hasText: "On" }).waitFor();
   check((await state()).output === true, "the restarted device answers the same browser");
   step("after a restart the device is still set up and the browser reconnects");
+
+  // 5. For a phone: the device on the network instead of on this computer
+  // alone, and a QR code for the app hosted elsewhere. (The phone and the
+  // sound between it and this computer are not something a test has.)
+  running.device.kill();
+  await new Promise((r) => running.device.once("exit", r));
+  const hosted = "https://app.example/home-secure";
+  running = await start(port, ["--lan", "--app", `${hosted}/`], join(mkdtempSync(join(tmpdir(), "home-secure-")), "device.txt"));
+  const link = `${hosted}/#${running.manifest.pairing}`;
+  check(running.said().includes(`  ${link}\n`), "it prints the link the QR code holds");
+  const drawn = running.said().split("\n").filter((line) => line.includes("\u001b[30;107m"));
+  check(drawn.length > 20 && drawn.every((line) => line.length === drawn[0].length), `it draws a QR code (${drawn.length} lines)`);
+  check(/[\u2580\u2584\u2588]/.test(drawn.join("")), "the QR code has dark modules");
+  const onNetwork = running.manifest.address;
+  check(/^\d+\.\d+\.\d+\.\d+$/.test(onNetwork) && !onNetwork.startsWith("127."), `it gives its address on the network (${onNetwork})`);
+  check(running.said().includes(`is at ${onNetwork}, port ${running.manifest.udp_port}`), "it says where on the network it is");
+  // Set up from this computer, the app then connects to the address the
+  // device gave: the network one, as a phone would.
+  // A browser of its own that ignores any proxy configured here, so that
+  // the device's address is reached directly, as it is from a phone.
+  onNetworkBrowser = await chromium.launch({
+    executablePath: process.env.CHROME || "/usr/bin/google-chrome",
+    args: ["--no-sandbox", "--no-proxy-server"],
+  });
+  const lan = await (await onNetworkBrowser.newContext()).newPage();
+  lan.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
+  await lan.goto(`${here}/?room=${here}#${running.manifest.pairing}`);
+  await lan.fill("#passphrase", "another passphrase");
+  await lan.click("#usePassphrase");
+  await lan.waitForSelector("#backupCode");
+  await lan.check("#savedCode");
+  await lan.click("#saved");
+  await lan.fill("#network", "Any Network");
+  await lan.fill("#password", "any password");
+  await lan.fill("#name", "hall-light");
+  await lan.click("#send");
+  const lanApp = lan.frameLocator("#app");
+  await lanApp.locator("#switch", { hasText: "Off" }).waitFor({ timeout: 30000 });
+  await lanApp.locator("#switch").click();
+  await lanApp.locator("#switch", { hasText: "On" }).waitFor();
+  check((await state()).output === true, "the device on the network answers");
+  step(`on the network for a phone: a QR code for the hosted app, and the device reached at ${onNetwork}`);
 } catch (error) {
   failed = true;
   console.error(`\nFAILED: ${error.message}`);
+  // What the app and the device last said, to see why.
+  for (const context of [...browser.contexts(), ...(onNetworkBrowser?.contexts() ?? [])]) {
+    for (const open of context.pages()) {
+      console.error(`  page says: ${await open.locator("#status").textContent().catch(() => "(nothing)")}`);
+    }
+  }
+  console.error(running?.said().split("\n").filter((line) => line.startsWith("device-sim:")).slice(-8).join("\n"));
 } finally {
   await browser.close();
+  await onNetworkBrowser?.close();
   running?.device.kill();
 }
 process.exit(failed ? 1 : 0);
