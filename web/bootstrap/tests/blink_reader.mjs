@@ -44,7 +44,7 @@ const HEIGHT = 240;
 function* camera(light, {
   seed = 1, fps = 30, exposure = 0.5, jitter = 4, dropped = 0, seconds = 45,
   shake = 0, size = 3, glare = 900, at = [0.5, 0.5], window = false, wall = 90, noise = 4, flicker = 0,
-  colour = [0.15, 1, 0.15], adapt = 0,
+  colour = [0.15, 1, 0.15], adapt = 0, tick = 0,
 }) {
   const rng = random(seed);
   const margin = 48;
@@ -75,7 +75,11 @@ function* camera(light, {
     // How much of this frame's exposure the light was on for.
     const open = period * exposure;
     let lit = 0;
-    for (let k = 0; k < 16; k++) lit += light(phase + t - open + (k + 0.5) * open / 16) ? 1 / 16 : 0;
+    for (let k = 0; k < 16; k++) {
+      // A device that only sets its light every so often is that late.
+      const when = phase + t - open + (k + 0.5) * open / 16;
+      lit += light(tick ? Math.floor(when / tick) * tick - tick / 2 : when) ? 1 / 16 : 0;
+    }
     // A camera that sets its own brightness turns down when the light
     // comes on and up again when it goes off, a quarter of a second late.
     dimmed += (adapt * lit - dimmed) * Math.min(1, period / 250);
@@ -152,6 +156,8 @@ const cameras = [
   ["a camera that turns itself down by a third when the light is on", { adapt: 0.35, size: 8, wall: 150 }],
   ["the same, with a window in the picture and a shaking hand", { adapt: 0.35, size: 8, window: true, shake: 1.6 }],
   ["a light of one colour: red", { colour: [1, 0.1, 0.1] }],
+  ["a light set only every 20 ms, as the firmware sets its own", { tick: 20 }],
+  ["a light set only every 50 ms", { tick: 50, fps: 24 }],
   ["15 frames a second and a shaking hand", { fps: 15, exposure: 1, shake: 1.6 }],
 ];
 // What the model shows the reader cannot do. These are run and reported,
