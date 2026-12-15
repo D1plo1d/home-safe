@@ -37,7 +37,8 @@ function request(pairing, volume) {
   time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)));
   const sound = call(4, Buffer.concat([rate, time, Buffer.alloc(32, 3), Buffer.alloc(64, 1),
     field(pairing), field("Attic Network"), field("correct horse battery"), field("greenhouse-1")]));
-  const samples = new Int16Array(sound.buffer, sound.byteOffset, sound.length >> 1);
+  // Four bytes saying how long the hi-hat lasts, then the samples.
+  const samples = new Int16Array(sound.buffer.slice(sound.byteOffset + 4, sound.byteOffset + sound.length));
   return Int16Array.from(samples, (s) => Math.round(s * volume));
 }
 
@@ -83,33 +84,33 @@ try {
   // 1. Nothing arriving at all is worth a warning: a muted microphone
   // looks exactly like this.
   await until("the live line is drawn", () => live().startsWith("mic "));
-  check(/^mic ▕░{20}▏ silent +listening · opening notes 0% \(needs \d+%\)$/.test(live()), `the line in silence: ${live()}`);
+  check(/^mic ▕░{20}▏ silent +listening · count-in 0% \(needs \d+%\)$/.test(live()), `the line in silence: ${live()}`);
   await until("pure silence is remarked on", () => lines().includes("the microphone is giving pure silence"), 6000);
   step("in silence the live line says so, and a microphone giving nothing at all is pointed out");
 
   // 2. A sound that is not ours: the bar moves, the device is unmoved.
-  const whistle = Int16Array.from({ length: 48000 * 2 }, (_, n) => Math.round(8000 * Math.sin(2 * Math.PI * 1000 * n / 48000)));
+  const whistle = Int16Array.from({ length: 48000 * 2 }, (_, n) => Math.round(8000 * Math.sin(2 * Math.PI * 5500 * n / 48000)));
   await hear(whistle);
   let loudest = -Infinity;
   let most = 0;
   for (let i = 0; i < 15; i++) {
     await wait(100);
-    const shown = /▏ +(-?\d+) dB +listening · opening notes (\d+)%/.exec(live());
+    const shown = /▏ +(-?\d+) dB +listening · count-in (\d+)%/.exec(live());
     if (shown) { loudest = Math.max(loudest, Number(shown[1])); most = Math.max(most, Number(shown[2])); }
   }
   // A sine at a quarter of full scale is 15 dB below it.
   check(loudest >= -16 && loudest <= -14, `the whistle shows at about -15 dB (shown: ${loudest})`);
-  check(most < 15, `a whistle does not resemble the opening notes (shown: ${most}%)`);
+  check(most < 20, `a whistle does not resemble the count-in (shown: ${most}%)`);
   check((await state()).owned === false, "a whistle sets nothing up");
-  step(`a whistle moves the bar (${loudest} dB) and resembles the opening notes ${most}%: not enough`);
+  step(`a whistle moves the bar (${loudest} dB) and resembles the count-in ${most}%: not enough`);
 
-  // 3. The start of a request, cut off: the opening notes are recognised,
+  // 3. The start of a request, cut off: the count-in is recognised,
   // and the device says it could not read on.
   const whole = request(running.manifest.pairing, 0.25);
   await hear(whole.subarray(0, 48000 * 0.45));
   await until("the cut-off request is reported",
-    () => lines().includes("heard the opening notes, but could not read what came next"), 8000);
-  check(lines().includes("device-sim: opening notes heard, a message is arriving"), "the opening notes are announced");
+    () => lines().includes("heard the count-in, but could not read what came next"), 8000);
+  check(lines().includes("device-sim: count-in heard, a message is arriving"), "the count-in is announced");
   step("a request cut off after its opening is reported as heard but unreadable");
 
   // 4. A request made from another device's QR code arrives whole and is

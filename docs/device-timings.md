@@ -30,11 +30,11 @@ sized for one WebTransport session.
 | **Once a week** | | | |
 | New transport certificate | 47 k | 443 µs | 295 µs |
 | **Provisioning over sound** | | | |
-| Listening, per 500 ms of audio | 4.9 M | 46 ms (9% of real time) | 31 ms (6% of real time) |
-| Receiving the request (10.2 s of sound) | 142.7 M | 1.3 s (13% of real time) | 892 ms (9% of real time) |
+| Listening, per 500 ms of audio | 7.3 M | 69 ms (14% of real time) | 46 ms (9% of real time) |
+| Receiving the request (12.8 s of sound) | 296.9 M | 2.8 s (22% of real time) | 1.9 s (15% of real time) |
 | Decrypting the request | 2.6 M | 25 ms | 17 ms |
 | Encrypting the reply | 16 k | 154 µs | 103 µs |
-| Generating the reply audio (3.4 s of sound) | 21.5 M | 201 ms (6% of real time) | 134 ms (4% of real time) |
+| Generating the reply audio (4.8 s of sound) | 35.9 M | 337 ms (7% of real time) | 227 ms (5% of real time) |
 | **Connecting** | | | |
 | QUIC + TLS 1.3 handshake, device side | 18.0 M | 168 ms | 112 ms |
 | Inner ML-KEM handshake, device side | 6.7 M | 63 ms | 42 ms |
@@ -67,17 +67,17 @@ nothing on the modem.
    kilobyte through QUIC and the inner layer: roughly 650 kB/s on a C6 and
    1 MB/s on a C5. The inner layer is about 40% of that.
 3. **The modem runs in real time without an FPU.** Listening takes about
-   9% of a C6 and receiving a frame about 13%. The first version used
+   14% of a C6 and receiving a frame about 22%. The first version used
    floating point and needed 9 times real time just to listen; it was
    rewritten in integer arithmetic with a correlator that reuses work
    between overlapping windows, which made listening about 100 times
    cheaper.
-4. **The musical sound costs the device little.** It lasts twice as long,
-   but the receiver checks at most 12 notes a symbol where the earlier
-   sound had 64 tones, so receiving a request takes slightly fewer
-   instructions in all than it did. Generating the reply went from 2.8 M to
-   21.5 M instructions (a tune, a bass and four notes, each with its own
-   loudness, where there were four plain tones): still 6% of real time.
+4. **The hi-hat costs the device more than the sounds before it, and
+   still little.** Its tones are measured over 64 ms where the last sound
+   used 32 ms, and there are forty-eight of them a hit. Listening went from
+   9% to 14% of a C6 and receiving from 13% to 22%. The song costs the
+   device nothing: it does not play one, and the receiver's first step is
+   the filter that removes it.
 5. **Compile the cryptography for speed.** The size-first profile more than
    doubles the cost of bulk encryption.
 6. **Save the transport public key at first boot.** Deriving it is one

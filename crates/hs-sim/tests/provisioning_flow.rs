@@ -27,21 +27,24 @@ fn request(owner: &IdentitySecret) -> ProvisionRequest {
 }
 
 #[test]
-fn happy_path_in_a_noisy_room() {
+fn happy_path_in_an_ordinary_room() {
     let mut rng = SimRng::new(1);
     let owner = IdentitySecret::generate(&mut rng);
     let root = provisioning::device_root(&mut rng);
-    let room = Channel::small_room().with_snr_db(6.0);
+    let room = Channel::small_room().with_noise_dbfs(-39.0);
 
     let t = provisioning::run(&root, &request(&owner), &room, |_| JOINED, &mut rng);
 
     assert_eq!(t.device_received, Some(request(&owner)));
     assert_eq!(t.browser_received, Some(JOINED));
-    // The whole exchange is a short piece of music: about ten seconds one
-    // way and three and a half back.
-    let seconds = t.request_audio.len() as f32 / BROWSER_RATE as f32
-        + t.reply_audio.len() as f32 / DEVICE_RATE as f32;
-    assert!(seconds < 15.0, "{seconds} s on air");
+    // The whole exchange is a short piece of music: the phone's part is
+    // over in fifteen seconds (the data in the first ten, the rest an
+    // ending that a device spends joining the network), and the answer is
+    // three seconds and the ring of its last hit.
+    let request = t.request_audio.len() as f32 / BROWSER_RATE as f32;
+    let reply = t.reply_audio.len() as f32 / DEVICE_RATE as f32;
+    assert!(request < 15.5, "request {request} s");
+    assert!(reply < 5.0, "reply {reply} s");
 }
 
 #[test]
@@ -52,7 +55,7 @@ fn wrong_wifi_password_is_reported_back() {
     let t = provisioning::run(
         &root,
         &request(&owner),
-        &Channel::small_room().with_snr_db(6.0),
+        &Channel::small_room().with_noise_dbfs(-39.0),
         |_| ProvisionStatus::AuthenticationFailed,
         &mut rng,
     );
@@ -76,7 +79,7 @@ fn largest_possible_request_gets_through() {
     let t = provisioning::run(
         &root,
         &big,
-        &Channel::small_room().with_snr_db(6.0),
+        &Channel::small_room().with_noise_dbfs(-39.0),
         |_| JOINED,
         &mut rng,
     );

@@ -120,83 +120,95 @@ mDNS name is the stable identifier.
 
 ## Sound
 
-The sound is a short piece of music, and the data is its accompaniment.
-Integer arithmetic on 16-bit samples in the receiver throughout, so no FPU
-is needed.
+The sound is a short piece of music, and the data is its hi-hat. Integer
+arithmetic on 16-bit samples in the receiver throughout, so no FPU is
+needed.
 
-**Notes.** A symbol lasts 40 ms: 8 ms of guard, in which the notes change,
-then 32 ms the receiver listens to. Every note is a whole number of cycles
-in 32 ms, that is, a multiple of 31.25 Hz, so notes sounding together can be
-told apart exactly. Below, a note is written as that multiple: note 60 is
-1875 Hz.
+**Hits.** The hi-hat plays sixteenth notes at 125 beats a minute: a hit
+every 120 ms. A hit is a burst of twelve tones struck together and dying
+away, and the receiver measures the first 64 ms of it. Every tone is a whole
+number of cycles in 64 ms, so tones sounding together can be told apart
+exactly.
 
-**The piece** is in the Dorian mode in just intonation, on a tonic of 937.5
-Hz (note 30, close to B flat). Written as if the tonic were D, two chords
-alternate, forty symbols (one bar of four beats, 1.6 s) each:
+**Tones.** There are forty-eight, 46.875 Hz apart, from 4750 Hz to 6953 Hz:
+tone t is at (304 + 3t) cycles in 64 ms. The ear hears that band as texture,
+not as pitch. It is cut into twelve slices of four neighbouring tones:
+slice s holds tones 4s to 4s + 3.
 
-| Chord | Bass | The twelve notes data chooses among |
-|---|---|---|
-| D F A C (tonic, minor seventh) | 15 | 18 27 30 36 45 54 60 72 90 108 120 144 |
-| G B D F (fourth, major with seventh) | 20 | 25 30 36 40 50 60 72 80 100 120 144 160 |
-
-The tune is eight bars long and then repeats. As notes and the number of
-symbols each lasts, a bar to a line:
-
-```text
-60x10  72x10  90x10  80x10
-100x15 90x5   80x20
-90x10  108x10 90x5   80x5   72x10
-80x10  100x10 120x20
-108x10 90x10  72x10  60x10
-50x10  60x10  80x10  100x10
-90x10  72x5   80x5   90x10  108x10
-100x20 80x20
-```
-
-**A data symbol** sounds the chord's bass note, the tune's note, and four of
-the chord's twelve notes: which four is one byte. If the tune is on one of
-the twelve, that note is left to the tune and the four are chosen from the
-other eleven. The ways of choosing four of the n notes available (n is 11 or
-12) are listed in dictionary order, lowest notes first, and byte b takes way
-number floor(b * ways / 256), where ways is 330 or 495. The receiver
-measures how loud each available note is and takes the byte whose four are
-loudest together. Bass and tune carry nothing; the receiver knows where
-they are and ignores them. How loud each part is, and how the tune's notes
-ring and the bass pulses, is the sender's business and not part of the
-protocol.
+**A hit carries three bytes.** It sounds one tone from every slice, and
+which of the four is two bits. Byte b of a hit (0 to 2) sets slices 4b to
+4b + 3, its two lowest bits first. The receiver measures all four tones of
+a slice and takes the loudest. Every hit has one tone in every slice, so
+all hits have the same shape and there is no tune in them to hear.
 
 ```text
-lead-in[2 symbols] ‖ sync word[6] ‖ header ‖ body ‖ close[14]
-lead-in   = notes 30 and 45 together, twice
-sync word = pairs of notes, one pair a symbol:
-            18+60  27+72  30+90  36+108  45+120  54+144
+count-in[4 hits] ‖ header and body, three bytes a hit ‖ (ending)
+count-in  = hit h (0 to 3) sounds, in slice s, tone (h * (1 + 2 * (s mod 2)) + s) mod 4
+            of that slice: every slice sounds each of its tones once
 header    = Reed-Solomon(8,2) over payload length (u16, little endian)
 body      = payload ‖ CRC-16/CCITT-FALSE, in blocks of at most 128 bytes,
             each followed by Reed-Solomon parity (about 25%, at least 8 bytes)
-close     = the tonic chord with its sixth (30 36 45 50) over bass 15 and
-            tune note 60: for the listener, ignored by the receiver
+            then zero bytes to a whole number of hits
 ```
 
-Header and body are one byte a symbol; the first data symbol is the first
-symbol of the first bar. The receiver finds the sync word by looking for
-its six pairs in order; no note appears in it twice.
+The receiver finds the count-in by watching the even slices: each of the
+four hits must put more power on its own tones there than on the other
+three tones of those slices, and at least a fifth of all the power in the
+band. Hits that carry data, and sounds that ring on every tone, fail the
+first test; noise fails the second.
+
+**The ending.** A browser's request does not stop when its data does. The
+hi-hat plays on to the end of the bar (sixteen hits to a bar, counted from
+the first hit after the count-in), then for two more beats, then closes on
+one hit of all forty-eight tones left to ring for 1.8 s. None of that
+carries anything, but it is in the band a reply uses, so the device waits
+for it to be over (and a tenth of a second more) before it answers. It
+knows how long that is from the length of the frame. Joining the network
+usually takes longer anyway. A device's reply has no ending: its data, and
+then the open hit.
+
+**The song.** Nothing below 4.4 kHz carries anything, and the receiver
+filters it out (a fourth-order high-pass at 4.5 kHz). The browser plays a
+song there, in time with the hi-hat: a tune, a broken chord and a bass on
+plucked strings, in A minor, five bars that repeat for as long as there is
+data, then an ending that lands on an open chord as the hi-hat's last hit
+rings (`crates/hs-song`). The song, how loud each part is, and how hard
+each hit of the hi-hat is played are the sender's business and not part of
+the protocol; a device answers with the hi-hat alone.
+
+A request of ordinary size is 14.9 s of music, of which the data is the
+first 9.8 s and the hi-hat the first 12.8 s. A reply is 3.0 s and the ring
+of its last hit.
 
 Measured against the simulated channel (`cargo run --release -p hs-sim
---example sweep`), 176-byte frames, phone at 48 kHz to device at 16 kHz:
+--example sweep`), with white noise across the receiver's whole band at a
+level given against full scale, and each sound played as it really is: the
+piece peaking at 0.8 of full scale with the hi-hat at its place in the mix,
+176 bytes, phone at 48 kHz to device at 16 kHz; and a device's answer, the
+hi-hat alone at 0.8, 41 bytes, the other way.
 
-| Channel | Reliable down to |
-|---|---|
-| no echo | -4 dB signal-to-noise (nothing at -6 dB) |
-| three echoes within 30 ms | 0 dB (95% of frames; 30% at -2 dB) |
-| sample clock error | at least ±1000 ppm |
+| | The piece, reliable with noise up to | An answer |
+|---|---|---|
+| no echo | -27 dB or better (not found: 100% at every level tried) | -18 dB (10% at -15 dB) |
+| three echoes within 30 ms | -33 dB (60% of frames at -30 dB) | -21 dB (93% at -18 dB) |
+| sample clock error | ±1000 ppm at -42 dB | |
 
-The sound this replaced (four tones at a time from sixty-four evenly spaced
-ones, no tune) took half as long, 4.9 s and 1.5 s, and held about 2 dB
-further into noise: -6 dB without echo, and 92% of frames at -2 dB with.
-The owner chose the music.
+This is a good deal less than the sound it replaced could take. That one
+(a tune in the Dorian mode whose accompaniment was the data, 560 Hz to
+5 kHz, 10.2 s and 3.4 s) was reliable with white noise up to -11 dB without
+echo and -15 dB with: about 18 dB more than the piece. Two things account
+for it. The hi-hat is percussion, mostly the gaps between hits, and each
+hit dies away; and in the piece it is mixed well under the strings, because
+it is the part that has to be put up with. White noise overstates the loss,
+since a real room has far less noise at 5 to 7 kHz than lower down, but
+how much less is not something a simulation can say. If real rooms turn
+out to need more, the first thing to turn up is the hi-hat's level in the
+mix (`HI_HAT` in `crates/hs-song`), which is worth 1 dB per dB. The owner
+chose the music.
 
 These numbers are from simulation. Nothing here has been through a real
-speaker and microphone yet.
+speaker and microphone yet, and this sound asks more of them than the last
+one did: all of the data is above 4.7 kHz.
 
 ## Security properties
 

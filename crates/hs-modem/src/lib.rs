@@ -6,18 +6,25 @@
 //!
 //! # Signal design
 //!
-//! * **A short piece of music.** Two chords alternate, a bass and a tune
-//!   play over them, and the data is the accompaniment: in every symbol,
-//!   four of the current chord's twelve notes sound, and which four is one
-//!   byte. The receiver knows the piece, so it knows the chord and which
-//!   note the tune is on, and only ever asks "which four of the others are
-//!   loudest together". That makes it indifferent to volume, AGC and the
-//!   uneven frequency response of phone speakers and MEMS microphones. The
-//!   notes run from 560 Hz to 5 kHz; the piece is in the Dorian mode, in
-//!   just intonation, which puts every note on a frequency the receiver
-//!   can separate exactly. See the `profile` module's source for the score.
-//! * **40 ms symbols** (32 ms integration + 8 ms guard), 200 bit/s raw. The
-//!   guard absorbs room echo and makes symbol timing uncritical.
+//! * **The hi-hat of a song.** The data is a hi-hat playing sixteenth notes
+//!   at 125 beats a minute. Each hit is a short burst of twelve tones
+//!   between 4.75 and 7 kHz, where the ear hears texture and not pitch. The
+//!   band is cut into twelve slices of four tones; a hit sounds one tone
+//!   from each, and which one is two bits: three bytes a hit, 200 bit/s
+//!   raw. The receiver only ever asks "which of these four is loudest",
+//!   which makes it indifferent to volume, AGC and the uneven frequency
+//!   response of phone speakers and MEMS microphones. Every hit has the
+//!   same shape, so there is no tune in the data to hear.
+//! * **Room for the song.** Nothing below 4.4 kHz carries anything, and the
+//!   receiver filters it out. Whoever sends is free to play a song there
+//!   in time with the hi-hat (see [`score`] for the timing, and the
+//!   `hs-song` crate for the one the app plays).
+//! * **A count-in and an ending.** A frame opens with four hits that are
+//!   always the same, which is what a receiver looks for. After the data
+//!   the hi-hat plays out the bar and two more beats and closes on an open
+//!   hit; [`Modulator::reply`] leaves the ending out.
+//! * **Hits 120 ms apart**, of which the receiver integrates the first
+//!   64 ms: a hit has died away before the next, which absorbs room echo.
 //! * **Reed-Solomon** over GF(256) with roughly 25% parity, plus a CRC-16.
 //! * **Sample-rate agnostic.** Everything is defined in hertz and seconds;
 //!   a 48 kHz browser and a 16 kHz microcontroller interoperate.
@@ -57,6 +64,30 @@ mod modulator;
 mod profile;
 
 pub use demodulator::{Demodulator, Progress};
+
+/// The timing of the hi-hat, for whoever plays along with it.
+///
+/// A frame made by [`Modulator::new`] is a count-in of one beat, then
+/// [`Modulator::bars`] whole bars of four beats, then an ending of two
+/// beats, then one open hit left to ring.
+pub mod score {
+    use crate::profile;
+
+    /// Seconds from one hit to the next: a sixteenth note.
+    pub const HIT_S: f32 = profile::HIT_S;
+    /// Hits in a beat.
+    pub const BEAT_HITS: usize = profile::BEAT_HITS;
+    /// Hits in a bar.
+    pub const BAR_HITS: usize = profile::BAR_HITS;
+    /// Hits in the count-in.
+    pub const COUNT_IN_HITS: usize = profile::SYNC.len();
+    /// Hits in the ending, before the open hit.
+    pub const ENDING_HITS: usize = profile::ENDING_HITS;
+    /// Seconds the open hit rings for.
+    pub const OPEN_S: f32 = profile::OPEN_LENGTH_S;
+    /// Nothing the modem plays or listens to is below this frequency.
+    pub const FLOOR_HZ: f32 = 4400.0;
+}
 pub use frame::MAX_PAYLOAD_LEN;
 pub use modulator::Modulator;
 pub use profile::MIN_SAMPLE_RATE;

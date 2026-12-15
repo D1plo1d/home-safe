@@ -10,6 +10,11 @@
 //!
 //! The browser and the device here share nothing but the QR code and two
 //! one-way audio paths, exactly as in reality.
+//!
+//! The request is the whole piece the app plays: the hi-hat that carries
+//! it and the song over it. The device answers as soon as the hi-hat is
+//! over, while the song's last chord is still ringing, and the phone's
+//! microphone hears both: its own speaker, close and loud, and the device.
 
 use hs_crypto::Entropy;
 use hs_modem::{Demodulator, Modulator};
@@ -25,6 +30,10 @@ use crate::rng::SimRng;
 pub const BROWSER_RATE: u32 = 48_000;
 /// Sample rate of the device's microphone and speaker.
 pub const DEVICE_RATE: u32 = 16_000;
+
+/// How much louder a phone's own speaker is at its microphone than what
+/// it plays is at the device's: twice as loud, and so overloading it.
+const OWN_SPEAKER: f32 = 2.0;
 
 /// What happened during a simulated provisioning run.
 #[derive(Debug)]
@@ -74,8 +83,11 @@ pub fn run(
     let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
     let (request_frame_len, opener) =
         seal_request(&code, request, rng, &mut frame).expect("valid request");
-    let request_audio: Vec<f32> = Modulator::new(BROWSER_RATE, &frame[..request_frame_len])
-        .expect("frame fits")
+    let piece = hs_song::render(BROWSER_RATE, &frame[..request_frame_len]).expect("frame fits");
+    let request_audio: Vec<f32> = piece
+        .samples
+        .iter()
+        .map(|&s| f32::from(s) / 32768.0)
         .collect();
 
     let mut transcript = Transcript {
@@ -98,13 +110,24 @@ pub fn run(
     let status = join_wifi(&received);
     transcript.device_received = Some(received);
     let reply = sealer.seal(&status, rng).expect("first reply");
-    transcript.reply_audio = Modulator::new(DEVICE_RATE, &reply)
+    transcript.reply_audio = Modulator::reply(DEVICE_RATE, &reply)
         .expect("frame fits")
         .collect();
 
-    // Browser: listen for the answer.
+    // Browser: it has been listening all along, and has heard itself. The
+    // answer comes a moment after the hi-hat ends, over the last chord.
     let heard = room.transmit(&transcript.reply_audio, DEVICE_RATE, BROWSER_RATE, rng);
-    transcript.browser_received = open_any(opener, &listen(&heard, BROWSER_RATE));
+    let answer_at = piece.hi_hat_samples + BROWSER_RATE as usize / 10;
+    let mut microphone: Vec<f32> = transcript
+        .request_audio
+        .iter()
+        .map(|s| (OWN_SPEAKER * s).clamp(-1.0, 1.0))
+        .collect();
+    microphone.resize(microphone.len().max(answer_at + heard.len()), 0.0);
+    for (slot, s) in microphone[answer_at..].iter_mut().zip(&heard) {
+        *slot = (*slot + s).clamp(-1.0, 1.0);
+    }
+    transcript.browser_received = open_any(opener, &listen(&microphone, BROWSER_RATE));
     transcript
 }
 

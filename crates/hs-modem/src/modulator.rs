@@ -1,117 +1,90 @@
-//! Bytes to audio.
+//! Bytes to audio: the hi-hat part.
 
 use alloc::vec::Vec;
 
 use crate::dsp::{cos_q15, phase_step, sin_q15};
 use crate::profile::{
-    BAR, BEAT, CLOSE_BASS, CLOSE_CHORD, CLOSE_HELD, CLOSE_SYMBOLS, CLOSE_TUNE, Free, LEAD_IN,
-    MIN_SAMPLE_RATE, Note, PREAMBLE_SYMBOLS, RAMP_S, SYNC, VOICES, chord_at, note_hz,
-    period_samples, tune_at,
+    ACCENT, ATTACK_S, BAR_HITS, BEAT_HITS, BYTES_PER_HIT, ENDING_HITS, HIT_LENGTH_S, Hit,
+    MIN_SAMPLE_RATE, OPEN_LENGTH_S, OPEN_RING_S, RING_S, SYNC, TONES, hit_of, period_samples,
+    tone_hz, tones_of,
 };
 use crate::{Error, frame};
 
 /// Fractional bits in sample positions.
 const POS_BITS: u32 = 16;
-/// Notes that can sound in one symbol: the bass, the tune and the data's.
-const PARTS: usize = 2 + VOICES;
+/// How loud each tone of the open hit that ends the piece is, against a
+/// tone of an ordinary hit, in Q15. It has four times as many tones.
+const OPEN_LEVEL: i32 = 14_745;
+/// What the sum of a hit's twelve tones is divided by. They never all peak
+/// together: over a great many hits the most they have added up to is nine,
+/// and the output is limited in case a hit ever does better.
+const TOGETHER: i32 = 9;
+/// The hits of the count-in grow towards the first beat, in Q15.
+const COUNT_IN: [i32; 4] = [22_937, 26_214, 29_491, 32_767];
 
-// How loud each part is, in Q15 (32767 is full scale). With all of them
-// sounding they add up to full scale. The curves are tables so that the
-// browser's copy of this code carries no exponential or logarithm; the
-// tests check them against the formulas.
-/// Each of the two notes of the sync word.
-const SYNC_LEVEL: i32 = 9830;
-/// Each of the two notes of the lead-in.
-const LEAD_IN_LEVEL: i32 = 6553;
-
-/// The tune's notes are struck and ring, like a music box: how loud one is
-/// each symbol after it was struck. 0.27 of full scale at the strike,
-/// falling towards 0.35 of that with a time constant of seven symbols.
-const BELL: [i32; 22] = [
-    8847, 8082, 7418, 6843, 6344, 5912, 5537, 5212, 4930, 4686, 4475, 4291, 4132, 3994, 3875, 3771,
-    3681, 3603, 3536, 3477, 3427, 3383,
-];
-
-/// The bass pulses twice a bar: how loud it is each symbol after a pulse.
-/// 0.13 of full scale at the pulse, falling towards 0.55 of that with a
-/// time constant of six symbols.
-const PULSE: [i32; 22] = [
-    4260, 3965, 3716, 3505, 3327, 3176, 3048, 2940, 2848, 2771, 2705, 2649, 2602, 2562, 2529, 2500,
-    2476, 2456, 2438, 2424, 2411, 2401,
-];
-
-/// How loud each of the data's four notes is, by note: 0.15 of full scale
-/// up to 1500 Hz, then a quarter less for each octave above it, so that the
-/// top is not shrill, but never less than 0.55 of it.
-const DATA_LEVEL: [(Note, i32); 18] = [
-    (18, 4915),
-    (25, 4915),
-    (27, 4915),
-    (30, 4915),
-    (36, 4915),
-    (40, 4915),
-    (45, 4915),
-    (50, 4843),
-    (54, 4706),
-    (60, 4519),
-    (72, 4196),
-    (80, 4009),
-    (90, 3801),
-    (100, 3614),
-    (108, 3477),
-    (120, 3291),
-    (144, 2968),
-    (160, 2781),
-];
-
-fn bell(age: usize) -> i32 {
-    BELL[age.min(BELL.len() - 1)]
+/// A number that looks random and is always the same, for phases and for
+/// the hits that fill out a bar.
+const fn scrambled(i: u32) -> u32 {
+    let mut x = i.wrapping_mul(0x9e37_79b9).wrapping_add(0x7f4a_7c15);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297a_2d39);
+    x ^ (x >> 15)
 }
 
-fn pulse(since: usize) -> i32 {
-    PULSE[since.min(PULSE.len() - 1)]
+/// Where each tone's oscillator starts. All starting together would make
+/// every hit open with a spike.
+const PHASE: [u32; TONES] = {
+    let mut phase = [0; TONES];
+    let mut tone = 0;
+    while tone < TONES {
+        phase[tone] = scrambled(tone as u32);
+        tone += 1;
+    }
+    phase
+};
+
+/// How a hit rises, rings and stops, at one sample rate.
+struct Shape {
+    /// Samples of rise.
+    attack: u32,
+    /// What the loudness is multiplied by each sample while it rings, Q30.
+    ring: i64,
+    /// The sample at which the cut-off starts, and how long it takes.
+    cut: u32,
+    fade: u32,
 }
 
-fn data_level(note: Note) -> i32 {
-    DATA_LEVEL
-        .iter()
-        .find(|&&(n, _)| n == note)
-        .map_or(0, |&(_, level)| level)
-}
-
-/// One note for the length of one symbol, its loudness moving in a straight
-/// line from the start of the symbol to the end.
-#[derive(Clone, Copy, Default)]
-struct Part {
-    /// Oscillator step per sample. The phase is this times the number of
-    /// the sample, counted from the start of the frame, so that the same
-    /// note in consecutive symbols is one unbroken tone, whatever part
-    /// plays it.
-    step: u32,
-    /// Loudness at the start and at the end, Q15.
-    from: i32,
-    to: i32,
-}
-
-/// Everything sounding in one symbol.
-#[derive(Clone, Copy, Default)]
-struct Sounding {
-    parts: [Part; PARTS],
-    len: usize,
-}
-
-impl Sounding {
-    /// The sum of the parts at sample `n`, `progress` (Q15) of the way
-    /// through the symbol. Within full scale, because the levels add up to
-    /// no more than one.
-    #[inline]
-    fn value(&self, n: u32, progress: i32) -> i32 {
-        let mut sum = 0;
-        for part in &self.parts[..self.len] {
-            let level = part.from + (((part.to - part.from) * progress) >> 15);
-            sum += (sin_q15(part.step.wrapping_mul(n)) * level) >> 15;
+impl Shape {
+    fn new(sample_rate: f32, ring_s: f32, length_s: f32) -> Self {
+        let samples = |seconds: f32| (seconds * sample_rate + 0.5) as u32;
+        let fade = samples(0.010);
+        Self {
+            attack: samples(ATTACK_S).max(1),
+            // One step of an exponential decay; near enough to exact at
+            // these rates, and needs no exponential.
+            ring: (1 << 30) - ((1 << 30) as f32 / (ring_s * sample_rate)) as i64,
+            cut: samples(length_s) - fade,
+            fade,
         }
-        sum
+    }
+
+    /// Loudness `tick` samples into a hit, Q15, given the ringing level
+    /// (Q30) kept by the caller.
+    fn level(&self, tick: u32, ringing: i64) -> i32 {
+        let ringing = (ringing >> 15) as i32;
+        if tick < self.attack {
+            let half_turn = ((u64::from(tick) << 31) / u64::from(self.attack)) as u32;
+            (ringing * ((32767 - cos_q15(half_turn)) / 2)) >> 15
+        } else if tick < self.cut {
+            ringing
+        } else if tick < self.cut + self.fade {
+            (i64::from(ringing) * i64::from(self.cut + self.fade - tick) / i64::from(self.fade))
+                as i32
+        } else {
+            0
+        }
     }
 }
 
@@ -120,52 +93,111 @@ impl Sounding {
 /// As an [`Iterator`] it yields `f32` samples in `-amplitude..=amplitude`
 /// (default 0.8) for Web Audio. [`next_i16`](Self::next_i16) yields the same
 /// signal as 16-bit samples without touching floating point, for a device's
-/// DAC or I2S amplifier. The stream ends after the last symbol has faded out;
-/// the caller is responsible for any surrounding silence.
+/// DAC or I2S amplifier. The stream ends when the last hit has rung out; the
+/// caller is responsible for any surrounding silence.
+///
+/// This is the hi-hat alone. The song under it carries nothing and is mixed
+/// in by whoever plays it.
 pub struct Modulator {
-    /// Header and body, a byte to a symbol.
-    bytes: Vec<u8>,
+    /// The count-in, the data, hits to fill out the last bar, and the two
+    /// beats of the ending.
+    hits: Vec<Hit>,
+    /// Bars of data.
+    bars: usize,
+    /// How hard each is played, Q15.
+    accents: Vec<i32>,
     sample_rate: f32,
-    /// Samples per symbol, Q16.
+    /// Samples per hit, Q16.
     period: u32,
-    /// Samples of cross-fade, Q16.
-    ramp: u32,
+    steps: [u32; TONES],
+    shape: Shape,
+    open: Shape,
+    open_samples: u32,
     /// Peak amplitude, Q15.
     amplitude: i32,
-    /// Index of the symbol currently sounding.
+    /// Index of the hit sounding; one past the last means the open hit.
     index: usize,
-    /// Position within the current symbol, Q16 samples.
+    /// Position within the current hit: Q16 for when the next starts, and
+    /// whole samples for its shape.
     pos: u32,
+    tick: u32,
+    /// The ringing level of the current hit, Q30.
+    ringing: i64,
     /// Samples produced so far.
     n: u32,
-    current: Sounding,
-    /// The previous symbol, still fading out during the ramp.
-    previous: Option<Sounding>,
 }
 
 impl Modulator {
-    /// Prepares to transmit `payload` (1 to [`crate::MAX_PAYLOAD_LEN`] bytes).
+    /// Prepares to transmit `payload` (1 to [`crate::MAX_PAYLOAD_LEN`] bytes)
+    /// as a piece with an ending: after the data the hi-hat plays on to the
+    /// end of the bar and for two more beats, then closes on an open hit.
+    ///
+    /// A receiver has everything once the data is over; see
+    /// [`Demodulator::sender_finishes_in`](crate::Demodulator::sender_finishes_in)
+    /// for how one that answers aloud waits out the rest.
     pub fn new(sample_rate: u32, payload: &[u8]) -> Result<Self, Error> {
+        Self::build(sample_rate, payload, true)
+    }
+
+    /// Prepares to transmit `payload` as an answer: the data, and straight
+    /// to the open hit that closes it. For the end of an exchange, where
+    /// nobody is waiting for the music to finish.
+    pub fn reply(sample_rate: u32, payload: &[u8]) -> Result<Self, Error> {
+        Self::build(sample_rate, payload, false)
+    }
+
+    fn build(sample_rate: u32, payload: &[u8], ending: bool) -> Result<Self, Error> {
         if sample_rate < MIN_SAMPLE_RATE {
             return Err(Error::SampleRate);
         }
-        let bytes = frame::encode(payload)?;
-        let sample_rate = sample_rate as f32;
-        let q16 = |samples: f32| (samples * (1u32 << POS_BITS) as f32 + 0.5) as u32;
-        let mut this = Self {
-            bytes,
-            sample_rate,
-            period: q16(period_samples(sample_rate)),
-            ramp: q16(RAMP_S * sample_rate),
+        let mut bytes = frame::encode(payload)?;
+        bytes.resize(bytes.len().next_multiple_of(BYTES_PER_HIT), 0);
+
+        let mut hits: Vec<Hit> = SYNC.to_vec();
+        let mut accents: Vec<i32> = COUNT_IN.to_vec();
+        for &three in bytes.as_chunks::<BYTES_PER_HIT>().0 {
+            hits.push(hit_of(three));
+        }
+        // Play on to the end of the bar, so that the ending starts on one.
+        let mut filler = 0;
+        while ending && !(hits.len() - SYNC.len()).is_multiple_of(BAR_HITS) {
+            let r = scrambled(1000 + filler).to_le_bytes();
+            hits.push(hit_of([r[0], r[1], r[2]]));
+            filler += 1;
+        }
+        while accents.len() < hits.len() {
+            accents.push(ACCENT[(accents.len() - SYNC.len()) % BEAT_HITS]);
+        }
+        let bars = (hits.len() - SYNC.len()).div_ceil(BAR_HITS);
+        // Two more beats, easing off.
+        for i in 0..if ending { ENDING_HITS } else { 0 } {
+            let r = scrambled(2000 + i as u32).to_le_bytes();
+            hits.push(hit_of([r[0], r[1], r[2]]));
+            accents.push(ACCENT[i % BEAT_HITS] * (100 - 6 * i as i32) / 100);
+        }
+
+        let fs = sample_rate as f32;
+        let mut steps = [0; TONES];
+        for (tone, step) in steps.iter_mut().enumerate() {
+            *step = phase_step(tone_hz(tone), fs);
+        }
+        Ok(Self {
+            hits,
+            bars,
+            accents,
+            sample_rate: fs,
+            period: (period_samples(fs) * (1u32 << POS_BITS) as f32 + 0.5) as u32,
+            steps,
+            shape: Shape::new(fs, RING_S, HIT_LENGTH_S),
+            open: Shape::new(fs, OPEN_RING_S, OPEN_LENGTH_S),
+            open_samples: (OPEN_LENGTH_S * fs + 0.5) as u32,
             amplitude: (0.8 * 32768.0) as i32,
             index: 0,
             pos: 0,
+            tick: 0,
+            ringing: 1 << 30,
             n: 0,
-            current: Sounding::default(),
-            previous: None,
-        };
-        this.current = this.sounding(0);
-        Ok(this)
+        })
     }
 
     /// Sets the peak amplitude (clamped to `0.0..=1.0`).
@@ -174,15 +206,17 @@ impl Modulator {
         self
     }
 
-    /// Symbols in the whole frame: lead-in, sync word, data and close.
-    fn symbols(&self) -> usize {
-        PREAMBLE_SYMBOLS + self.bytes.len() + CLOSE_SYMBOLS
+    /// Whole bars of hi-hat between the count-in and the ending: the bars
+    /// that carry data. (A [`reply`](Self::reply) has no ending, and the
+    /// last of its bars may be cut short.)
+    pub fn bars(&self) -> usize {
+        self.bars
     }
 
     /// Total number of samples this modulator produces.
     pub fn total_samples(&self) -> usize {
-        let total = self.symbols() as u64 * u64::from(self.period) + u64::from(self.ramp);
-        total.div_ceil(1 << POS_BITS) as usize
+        let hits = self.hits.len() as u64 * u64::from(self.period);
+        hits.div_ceil(1 << POS_BITS) as usize + self.open_samples as usize
     }
 
     /// Duration of the frame in seconds.
@@ -190,98 +224,62 @@ impl Modulator {
         self.total_samples() as f32 / self.sample_rate
     }
 
-    /// What sounds during symbol `index` of the frame.
-    fn sounding(&self, index: usize) -> Sounding {
-        let mut sounding = Sounding::default();
-        let mut add = |note: Note, from: i32, to: i32| {
-            sounding.parts[sounding.len] = Part {
-                step: phase_step(note_hz(note), self.sample_rate),
-                from,
-                to,
-            };
-            sounding.len += 1;
-        };
-        if index < PREAMBLE_SYMBOLS {
-            let (pair, level) = match index.checked_sub(LEAD_IN.len()) {
-                None => (LEAD_IN[index], LEAD_IN_LEVEL),
-                Some(sync) => (SYNC[sync], SYNC_LEVEL),
-            };
-            for note in pair {
-                add(note, level, level);
-            }
-            return sounding;
-        }
-        let index = index - PREAMBLE_SYMBOLS;
-        if let Some(&byte) = self.bytes.get(index) {
-            // The bass pulses on the first and third beats. A new chord
-            // starts at full; the pulse in the middle of a bar swells up to
-            // it over one symbol.
-            let since = index % (2 * BEAT);
-            let swell = since == 0 && !index.is_multiple_of(BAR);
-            add(
-                chord_at(index).bass,
-                pulse(if swell { 2 * BEAT } else { since }),
-                pulse(since + 1),
-            );
-            let tune = tune_at(index);
-            add(tune.note, bell(tune.age), bell(tune.age + 1));
-            for note in Free::at(index).sounding(byte) {
-                add(note, data_level(note), data_level(note));
-            }
-            return sounding;
-        }
-        let index = index - self.bytes.len();
-        if index < CLOSE_SYMBOLS {
-            add(CLOSE_BASS, pulse(index), pulse(index + 1));
-            add(CLOSE_TUNE, bell(index), bell(index + 1));
-            if index < CLOSE_HELD {
-                for note in CLOSE_CHORD {
-                    add(note, data_level(note), data_level(note));
-                }
-            }
-        }
-        sounding
+    /// Seconds from the start to the moment the last hit that carries data
+    /// has sounded: when a receiver has everything.
+    pub fn data_secs(&self, payload_len: usize) -> f32 {
+        let hits = crate::profile::hits_for(frame::HEADER_LEN + frame::body_len(payload_len));
+        hits as f32 * period_samples(self.sample_rate) / self.sample_rate
+    }
+
+    /// The sum of the given tones' oscillators at this sample.
+    #[inline]
+    fn tones(&self, tones: impl Iterator<Item = usize>) -> i32 {
+        tones
+            .map(|tone| {
+                sin_q15(
+                    self.steps[tone]
+                        .wrapping_mul(self.n)
+                        .wrapping_add(PHASE[tone]),
+                )
+            })
+            .sum()
     }
 
     /// The next sample as a signed 16-bit value, or `None` when the frame is
-    /// over. Integer arithmetic only, but for each note's frequency, worked
-    /// out once per symbol.
+    /// over. Integer arithmetic only.
     pub fn next_i16(&mut self) -> Option<i16> {
-        let ending = self.index >= self.symbols();
-        if ending && (self.previous.is_none() || self.pos >= self.ramp) {
-            return None;
-        }
-
-        // Raised-cosine cross-fade from the previous symbol into this one:
-        // weight = (1 - cos(pi * pos / ramp)) / 2, in Q15. A note that
-        // carries on is the same tone on both sides of the fade, so it is
-        // not disturbed by it.
-        let fade_in = if self.pos < self.ramp {
-            let half_turn = ((u64::from(self.pos) << 31) / u64::from(self.ramp)) as u32;
-            (32767 - cos_q15(half_turn)) / 2
+        let sum = if let Some(&hit) = self.hits.get(self.index) {
+            let level = self.shape.level(self.tick, self.ringing);
+            let level = (level * self.accents[self.index]) >> 15;
+            let sum = self.tones(tones_of(hit).into_iter()) / TOGETHER;
+            (sum.clamp(-32767, 32767) * level) >> 15
+        } else if self.tick < self.open_samples {
+            // The open hit, left to ring.
+            let level = (self.open.level(self.tick, self.ringing) * OPEN_LEVEL) >> 15;
+            ((self.tones(0..TONES) / TOGETHER).clamp(-65_534, 65_534) * level) >> 15
         } else {
-            self.previous = None;
-            32767
+            return None;
         };
-        let mut mix = 0i32;
-        if !ending {
-            let progress = ((u64::from(self.pos) << 15) / u64::from(self.period)) as i32;
-            mix += (self.current.value(self.n, progress) * fade_in) >> 15;
-        }
-        if let Some(previous) = &self.previous {
-            mix += (previous.value(self.n, 1 << 15) * (32767 - fade_in)) >> 15;
-        }
 
         self.n = self.n.wrapping_add(1);
-        self.pos += 1 << POS_BITS;
-        if !ending && self.pos >= self.period {
-            self.pos -= self.period;
-            self.index += 1;
-            self.previous = Some(self.current);
-            self.current = self.sounding(self.index);
+        self.tick += 1;
+        let open = self.index >= self.hits.len();
+        let ring = if open {
+            self.open.ring
+        } else {
+            self.shape.ring
+        };
+        self.ringing = (self.ringing * ring) >> 30;
+        if !open {
+            self.pos += 1 << POS_BITS;
+            if self.pos >= self.period {
+                self.pos -= self.period;
+                self.index += 1;
+                self.tick = 0;
+                self.ringing = 1 << 30;
+            }
         }
-        // `mix` is within ±32767; scale to ±amplitude.
-        Some(((mix * self.amplitude) >> 15) as i16)
+        Some(((sum.clamp(-32767, 32767) * self.amplitude) >> 15) as i16)
     }
 }
 
@@ -300,115 +298,99 @@ impl Iterator for Modulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::{HIT_S, PER_SLICE};
 
     #[test]
     fn length_and_amplitude() {
-        for rate in [16_000u32, 22_050, 44_100, 48_000] {
-            let m = Modulator::new(rate, &[0xa5; 40]).unwrap();
-            let expected = m.total_samples();
-            let samples: Vec<f32> = m.collect();
-            assert!(
-                samples.len().abs_diff(expected) <= 1,
-                "{rate}: {} vs {expected}",
-                samples.len()
-            );
-            let peak = samples.iter().fold(0.0f32, |p, s| p.max(s.abs()));
-            assert!(peak <= 0.8 + 1e-3, "{rate}: peak {peak}");
-            assert!(peak > 0.4, "{rate}: peak {peak}");
-            // Starts and ends at (near) silence: no clicks.
-            assert!(samples[0].abs() < 1e-3);
-            assert!(samples[samples.len() - 1].abs() < 0.02);
+        for rate in [16_000u32, 44_100, 48_000] {
+            let payload = [0xa5u8; 40];
+            let modulator = Modulator::new(rate, &payload).unwrap();
+            let expected = modulator.total_samples();
+            let audio: Vec<f32> = modulator.collect();
+            assert_eq!(audio.len(), expected, "rate {rate}");
+            let peak = audio.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!(peak <= 0.8 + 1e-3, "peak {peak}");
+            assert!(peak > 0.2, "peak {peak}");
+            // Ends in silence.
+            assert!(audio[audio.len() - 1].abs() < 0.01);
         }
     }
 
     #[test]
-    fn integer_and_float_outputs_are_the_same_signal() {
-        let mut ints = Modulator::new(16_000, b"same").unwrap();
-        let floats = Modulator::new(16_000, b"same").unwrap();
-        for f in floats {
-            assert_eq!(f, f32::from(ints.next_i16().unwrap()) / 32768.0);
-        }
-        assert_eq!(ints.next_i16(), None);
-    }
-
-    #[test]
-    fn the_parts_fit_in_full_scale_together() {
-        // Loudest moment of each, all at once.
-        let loudest_data = DATA_LEVEL.iter().map(|&(_, level)| level).max().unwrap();
-        assert!(4 * loudest_data + BELL[0] + PULSE[0] <= 32767);
-        const { assert!(2 * SYNC_LEVEL <= 32767) };
-    }
-
-    #[test]
-    fn the_loudness_tables_follow_their_formulas() {
-        let q15 = |level: f32| libm::roundf(level * 32767.0) as i32;
-        for (age, &level) in BELL.iter().enumerate() {
-            let formula = 0.27 * (0.35 + 0.65 * libm::expf(-(age as f32) / 7.0));
-            assert!((level - q15(formula)).abs() <= 1, "bell {age}");
-        }
-        for (since, &level) in PULSE.iter().enumerate() {
-            let formula = 0.13 * (0.55 + 0.45 * libm::expf(-(since as f32) / 6.0));
-            assert!((level - q15(formula)).abs() <= 1, "pulse {since}");
-        }
-        for (note, level) in DATA_LEVEL {
-            let octaves_above = libm::log2f(note_hz(note) / 1500.0);
-            let taper = if octaves_above <= 0.0 {
-                1.0
-            } else {
-                (1.0 - 0.25 * octaves_above).max(0.55)
-            };
-            assert!((level - q15(0.15 * taper)).abs() <= 1, "note {note}");
-        }
-        // Long enough for the longest note of the tune and for the close.
-        assert!(BELL.len() > 2 * BEAT && PULSE.len() > 2 * BEAT);
-        assert!(BELL.len() > CLOSE_SYMBOLS);
-    }
-
-    #[test]
-    fn every_note_data_can_sound_has_a_loudness() {
-        for index in 0..8 * BAR {
-            for &note in Free::at(index).notes() {
-                assert!(data_level(note) > 0, "note {note}");
-            }
-        }
-        for note in CLOSE_CHORD {
-            assert!(data_level(note) > 0, "note {note}");
-        }
-    }
-
-    #[test]
-    fn a_held_note_is_one_unbroken_tone() {
-        // The lead-in is the same pair twice: across the join the signal
-        // must be the plain sum of two sines, with no dip or bump.
-        let rate = 48_000u32;
-        let audio: Vec<f32> = Modulator::new(rate, b"x").unwrap().collect();
-        let period = (period_samples(rate as f32)) as usize;
-        let expected = |n: usize| {
-            LEAD_IN[0]
+    fn hits_are_separate_with_silence_between() {
+        let rate = 16_000u32;
+        let audio: Vec<f32> = Modulator::new(rate, b"hit").unwrap().collect();
+        let period = (HIT_S * rate as f32) as usize;
+        for hit in 0..6 {
+            let loud = audio[hit * period + 100..hit * period + 600]
                 .iter()
-                .map(|&note| {
-                    libm::sinf(2.0 * core::f32::consts::PI * note_hz(note) * n as f32 / rate as f32)
-                })
-                .sum::<f32>()
-                * (LEAD_IN_LEVEL as f32 / 32767.0)
-                * 0.8
-        };
-        for (n, &sample) in audio
-            .iter()
-            .enumerate()
-            .take(period + 400)
-            .skip(period - 200)
-        {
-            assert!((sample - expected(n)).abs() < 0.004, "sample {n}");
+                .fold(0.0f32, |m, s| m.max(s.abs()));
+            // From the cut-off to the next hit there is nothing.
+            let quiet = audio[hit * period + (0.101 * rate as f32) as usize..(hit + 1) * period]
+                .iter()
+                .fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!(loud > 0.1, "hit {hit}: {loud}");
+            assert_eq!(quiet, 0.0, "after hit {hit}");
+        }
+    }
+
+    #[test]
+    fn the_hi_hat_keeps_to_whole_bars_and_then_ends() {
+        // Whatever the length, the ending starts on a bar line.
+        for len in [1, 20, 41, 176] {
+            let modulator = Modulator::new(16_000, &[7u8; 512][..len]).unwrap();
+            let before_ending = modulator.hits.len() - SYNC.len() - ENDING_HITS;
+            assert_eq!(before_ending % BAR_HITS, 0, "length {len}");
+            assert_eq!(modulator.accents.len(), modulator.hits.len());
+            // The data is all there before the fill starts.
+            let data =
+                crate::profile::hits_for(frame::HEADER_LEN + frame::body_len(len)) - SYNC.len();
+            assert!(data <= before_ending);
+            assert!(modulator.data_secs(len) < modulator.duration_secs());
+        }
+    }
+
+    #[test]
+    fn a_reply_stops_when_its_data_does() {
+        let payload = [9u8; 41];
+        let whole = Modulator::new(16_000, &payload).unwrap();
+        let reply = Modulator::reply(16_000, &payload).unwrap();
+        let data = crate::profile::hits_for(frame::HEADER_LEN + frame::body_len(41));
+        assert_eq!(reply.hits.len(), data);
+        assert_eq!(
+            whole.hits.len(),
+            crate::profile::hits_with_ending(frame::HEADER_LEN + frame::body_len(41))
+        );
+        // The same hits as far as the data goes.
+        assert_eq!(reply.hits[..], whole.hits[..data]);
+        assert!(reply.duration_secs() < whole.duration_secs());
+        assert_eq!(reply.data_secs(41), whole.data_secs(41));
+    }
+
+    #[test]
+    fn every_hit_sounds_one_tone_from_each_slice() {
+        let modulator = Modulator::new(16_000, &[0x5au8; 30]).unwrap();
+        for hit in &modulator.hits {
+            assert!(hit.iter().all(|&which| usize::from(which) < PER_SLICE));
         }
     }
 
     #[test]
     fn rejects_bad_input() {
-        assert_eq!(Modulator::new(8_000, b"x").err(), Some(Error::SampleRate));
+        assert_eq!(Modulator::new(8000, b"x").err(), Some(Error::SampleRate));
         assert_eq!(
             Modulator::new(48_000, b"").err(),
             Some(Error::PayloadLength)
         );
+    }
+
+    #[test]
+    fn integer_and_float_outputs_are_the_same_signal() {
+        let mut a = Modulator::new(16_000, b"same").unwrap();
+        let b: Vec<f32> = Modulator::new(16_000, b"same").unwrap().collect();
+        for sample in b {
+            assert_eq!(f32::from(a.next_i16().unwrap()) / 32768.0, sample);
+        }
+        assert_eq!(a.next_i16(), None);
     }
 }

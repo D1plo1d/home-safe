@@ -130,7 +130,7 @@ audit. That is a known gap to close before anything ships.
 
 The brief says the QR code carries the device public key and the audio channel
 is encrypted to it. A post-quantum ciphertext to that key is 1088 bytes. At
-the modem's current rate that is about 28 extra seconds of sound, and the
+the modem's current rate that is most of a minute of extra sound, and the
 1184-byte key would need a dense QR code.
 
 So the audio leg gets its post-quantum protection a different way:
@@ -510,7 +510,11 @@ Estimated device timings for every operation are in
 3. **The modem on real hardware.** It is validated against a simulated room
    only. Real speakers, microphones, AGC and noise suppression will need
    tuning, and browsers must be told to disable voice processing on the
-   microphone.
+   microphone. The data is the hi-hat of a song, all of it between 4.75 and
+   7 kHz and mixed quietly: pleasant to hear, but it leans on the top of
+   what small speakers and microphones do well, and in simulation it
+   tolerates about 18 dB less white noise than the sound before it
+   ([provisioning](protocols/provisioning.md#sound)).
 4. **An unaudited post-quantum crate** (decision 1).
 5. **Cloud storage without a backend.** Google Drive and iCloud both need an
    app registration to be used from a static page. That is a central

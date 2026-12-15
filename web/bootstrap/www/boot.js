@@ -240,8 +240,12 @@ const vault = {
 
 // ----------------------------------------------------------------- sound
 //
-// Says the request and listens for the answer. `heard` is given 16-bit
-// samples as they arrive and returns the device's status once it has one.
+// Plays the request and listens for the answer. The request is a short
+// piece of music: its hi-hat is the data and the rest is for the people in
+// the room. `makeRequest` gives the samples and how many of them the hi-hat
+// lasts; the device may answer as soon as that is over, while the last
+// chord is still ringing. `heard` is given 16-bit samples as they arrive
+// and returns the device's status once it has one.
 
 const pcmBytes = (samples) => new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
 
@@ -253,6 +257,7 @@ async function overTheAir(makeRequest, heard, progress) {
   const context = new AudioContext();
   const rate = context.sampleRate;
   progress("microphone");
+  let played = Promise.resolve();
   const microphone = await navigator.mediaDevices.getUserMedia({
     // The browser's voice processing would destroy the signal.
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
@@ -262,7 +267,7 @@ async function overTheAir(makeRequest, heard, progress) {
     const listener = new AudioWorkletNode(context, "listener");
     context.createMediaStreamSource(microphone).connect(listener);
 
-    const request = makeRequest(rate);
+    const { samples: request, hiHat } = makeRequest(rate);
     const buffer = context.createBuffer(1, request.length, rate);
     buffer.getChannelData(0).set(Float32Array.from(request, (s) => s / 32768));
     const speaker = context.createBufferSource();
@@ -273,21 +278,24 @@ async function overTheAir(makeRequest, heard, progress) {
     // play nothing and wait.
     if (context.state !== "running") await context.resume().catch(() => {});
     if (context.state !== "running") throw new Error("This browser held the sound back. Tap Send again.");
-    speaker.onended = () => progress("listening");
-    progress("sending", request.length / rate);
+    played = new Promise((resolve) => { speaker.onended = resolve; });
+    progress("sending", hiHat / rate);
 
     return await new Promise((resolve, reject) => {
+      const listening = setTimeout(() => progress("listening"), hiHat / rate * 1000);
       const giveUp = setTimeout(() => reject(new Error("The device did not answer")),
         request.length / rate * 1000 + 30000);
       listener.port.onmessage = ({ data }) => {
         const status = heard(Int16Array.from(data, (s) => Math.max(-1, Math.min(1, s)) * 32767));
-        if (status) { clearTimeout(giveUp); resolve(status); }
+        if (status) { clearTimeout(listening); clearTimeout(giveUp); resolve(status); }
       };
       speaker.start();
     });
   } finally {
     microphone.getTracks().forEach((track) => track.stop());
-    await context.close();
+    // An answer can come before the piece is over. Let it finish: music
+    // that stops dead is worse than music that takes two more seconds.
+    played.then(() => context.close());
   }
 }
 
@@ -296,7 +304,7 @@ async function overTheAir(makeRequest, heard, progress) {
 async function throughSimulatedRoom(room, makeRequest, heard, progress) {
   const rate = 48000;
   progress("sending");
-  const response = await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate)) });
+  const response = await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate).samples) });
   const bytes = new Uint8Array(await response.arrayBuffer());
   const status = heard(new Int16Array(bytes.buffer, 0, bytes.length >> 1));
   if (!status) throw new Error("The device did not answer");
@@ -314,7 +322,9 @@ async function provision(pairing, network, password, name, progress) {
     const bytes = call(OP.provision, u32(rate), u64(Math.floor(Date.now() / 1000)), random(32),
       vault.identity(), field(utf8.encode(pairing)), field(utf8.encode(network)),
       field(utf8.encode(password)), field(utf8.encode(name)));
-    return new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    // How many samples the hi-hat lasts, then the samples.
+    const hiHat = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
+    return { samples: new Int16Array(bytes.slice(4).buffer), hiHat };
   };
   const heard = (samples) => {
     const status = call(OP.provisionHear, pcmBytes(samples));
@@ -653,8 +663,8 @@ function recover(after, fromFile, why = "") {
 }
 
 const IN_THE_AIR = {
-  sending: ["Sending your Wi-Fi details", "Keep the phone close. The tune lasts about ten seconds."],
-  listening: ["Listening for your device", "It answers with a short tune of its own."],
+  sending: ["Sending your Wi-Fi details", "Keep the phone close while the music plays."],
+  listening: ["Listening for your device", "It answers with a few beats of its own."],
   done: ["Connected", ""],
 };
 
@@ -662,7 +672,7 @@ function add(pairing, step = 0) {
   say("");
   show(`<div id="asking">
       <h1>Connect your device</h1>
-      <p>Turn the volume up and hold this phone close to it. Your Wi-Fi details travel as a short tune, sealed so that only this device can read them.</p>
+      <p>Turn the volume up and hold this phone close to it. Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.</p>
       <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
       <label for="password">Wi-Fi password</label>${secret("password", "off")}
       <label for="name">Name for the device</label>

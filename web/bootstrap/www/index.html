@@ -96,9 +96,9 @@
   .stage { flex: 1; display: grid; place-items: center; min-height: 14rem; }
   .stage svg { width: min(15rem, 70vw); overflow: visible; }
   .stage circle, .stage path { fill: none; transform-box: fill-box; transform-origin: center; }
-  .stage .ring { stroke: var(--brass); stroke-width: 1.5; opacity: 0; animation: leave 2.4s cubic-bezier(.3, .6, .4, 1) infinite; }
-  .stage .ring:nth-of-type(2) { animation-delay: .8s; }
-  .stage .ring:nth-of-type(3) { animation-delay: 1.6s; }
+  .stage .ring { stroke: var(--brass); stroke-width: 1.5; opacity: 0; animation: leave 1.92s cubic-bezier(.3, .6, .4, 1) infinite; }
+  .stage .ring:nth-of-type(2) { animation-delay: .64s; }
+  .stage .ring:nth-of-type(3) { animation-delay: 1.28s; }
   @keyframes leave { from { transform: scale(1); opacity: .8; } to { transform: scale(2.5); opacity: 0; } }
   @keyframes come { from { transform: scale(2.5); opacity: 0; } 60% { opacity: .8; } to { transform: scale(1); opacity: 0; } }
   .stage .track { stroke: var(--line); stroke-width: 3; }

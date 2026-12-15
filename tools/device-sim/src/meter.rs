@@ -31,10 +31,10 @@ pub fn doing(hearing: Hearing, answering: bool) -> String {
             resemblance,
             needed,
         } => {
-            format!("listening · opening notes {resemblance}% (needs {needed}%)")
+            format!("listening · count-in {resemblance}% (needs {needed}%)")
         }
         Hearing::Receiving { expected: None, .. } => {
-            "opening notes heard · reading the header".into()
+            "count-in heard · reading the header".into()
         }
         Hearing::Receiving {
             received,
@@ -66,7 +66,7 @@ pub fn news(before: Heard, now: Heard) -> Vec<&'static str> {
     let mut lines = Vec::new();
     if now.false_starts != before.false_starts {
         lines.push(
-            "heard the opening notes, but could not read what came next (too faint, too noisy or cut off)",
+            "heard the count-in, but could not read what came next (too faint, too noisy or cut off)",
         );
     }
     if now.damaged != before.damaged {
@@ -100,7 +100,7 @@ mod tests {
             Hearing::Off,
             Hearing::Listening {
                 resemblance: 100,
-                needed: 15,
+                needed: 20,
             },
             Hearing::Receiving {
                 received: 7,
@@ -125,12 +125,12 @@ mod tests {
     fn the_line_says_how_loud_and_what_is_happening() {
         let listening = Hearing::Listening {
             resemblance: 4,
-            needed: 15,
+            needed: 20,
         };
         assert_eq!(
             line(-30.2, 0.1, listening, false),
             format!(
-                "mic ▕{}{}▏  -30 dB  listening · opening notes 4% (needs 15%)",
+                "mic ▕{}{}▏  -30 dB  listening · count-in 4% (needs 20%)",
                 "█".repeat(10),
                 "░".repeat(10)
             )

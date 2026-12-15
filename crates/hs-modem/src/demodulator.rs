@@ -2,17 +2,17 @@
 //!
 //! Two stages, both in integer arithmetic on 16-bit samples:
 //!
-//! * **Search.** Audio is cut into short blocks (a sixteenth of a symbol's
-//!   integration window). Each block is correlated once against the twelve
-//!   notes of the sync word. Because the oscillators run continuously, block
-//!   results add up coherently, so the correlation over any window is a
-//!   running sum of sixteen blocks. Scoring a candidate alignment then costs
-//!   a handful of operations instead of re-reading the audio.
-//! * **Receive.** Once aligned, the receiver knows where in the piece each
-//!   symbol falls: which chord is sounding and which note the tune is on.
-//!   Each symbol's window is correlated against the chord's notes that the
-//!   tune is not using, and the byte is the one whose four notes together
-//!   are loudest.
+//! * **Search.** Audio is high-passed (everything under the hi-hat is
+//!   somebody's song) and cut into short blocks, a sixteenth of the 64 ms a
+//!   hit is measured over. Each block is correlated once against the tones
+//!   the count-in sounds in half of the slices. Because the oscillators
+//!   run continuously, block results add up coherently, so the correlation
+//!   over any window is a running sum of sixteen blocks. Scoring a
+//!   candidate alignment then costs a handful of operations instead of
+//!   re-reading the audio.
+//! * **Receive.** Once aligned, each hit's window is correlated against all
+//!   forty-eight tones. In each slice the loudest of its four is the one
+//!   that was played, which is two bits; twelve slices are three bytes.
 
 use alloc::collections::VecDeque;
 use alloc::vec;
@@ -22,12 +22,12 @@ use crate::Error;
 use crate::dsp::{self, HighPass, POWER_SHIFT};
 use crate::frame::{self, HEADER_LEN};
 use crate::profile::{
-    CANDIDATES, Free, GUARD_S, INTEGRATION_S, MIN_SAMPLE_RATE, SYNC, TOP_NOTE, note_hz,
-    period_samples,
+    BYTES_PER_HIT, HIT_S, Hit, INTEGRATION_S, MIN_SAMPLE_RATE, OPEN_LENGTH_S, PER_SLICE, SLICES,
+    SYNC, TONES, WATCHED, bytes_of, hits_with_ending, period_samples, tone_hz,
 };
 
-/// Notes sounding together in each symbol of the sync word.
-const PAIR: usize = 2;
+/// Tones of each hit of the count-in that the search correlates against.
+const PAIR: usize = WATCHED.len();
 
 /// Blocks per integration window.
 const BLOCKS: usize = 16;
@@ -36,22 +36,20 @@ const SCORE_BITS: u32 = 15;
 const SCORE_ONE: u64 = 1 << SCORE_BITS;
 /// Minimum sync score to consider a frame present: about 1% of one for
 /// noise, one for a clean frame. See [`FrontEnd::score`].
-const SYNC_THRESHOLD: u64 = SCORE_ONE * 15 / 100;
-/// Candidates within this fraction of the best score count as the plateau.
-const PLATEAU_NUM: u64 = 9;
-const PLATEAU_DEN: u64 = 10;
+const SYNC_THRESHOLD: u64 = SCORE_ONE * 20 / 100;
 /// Scores remembered from before the threshold was crossed.
 const PRE_TRIGGER: usize = 8;
 /// Corner frequency of the input high-pass, below the lowest note that
 /// carries anything.
-const HIGH_PASS_HZ: f32 = 450.0;
+const HIGH_PASS_HZ: f32 = 4500.0;
 /// Bits dropped from a block's correlation sum so it fits 32 bits.
 const BLOCK_SHIFT: u32 = 8;
 
 /// What is remembered about the window ending at one block.
 #[derive(Clone, Copy, Default)]
 struct WindowStats {
-    /// For each sync symbol, the power on its two notes.
+    /// For each hit of the count-in, the power on its watched tones.
+    /// Between them the four hits use every tone of the watched slices.
     on_tones: [u64; SYNC.len()],
     /// The window's energy, scaled so that `on_tones / scale` is the share
     /// of energy on those tones as a `SCORE_BITS` fraction.
@@ -84,9 +82,10 @@ impl FrontEnd {
     fn new(sample_rate: f32, hop: usize, period: f32) -> Self {
         let mut steps = [[0; PAIR]; SYNC.len()];
         let mut lags = [0; SYNC.len()];
-        for (index, pair) in SYNC.iter().enumerate() {
-            for (voice, &note) in pair.iter().enumerate() {
-                steps[index][voice] = dsp::phase_step(note_hz(note), sample_rate);
+        for (index, hit) in SYNC.iter().enumerate() {
+            for (voice, &slice) in WATCHED.iter().enumerate() {
+                let tone = slice * PER_SLICE + usize::from(hit[slice]);
+                steps[index][voice] = dsp::phase_step(tone_hz(tone), sample_rate);
             }
             let symbols_back = (SYNC.len() - 1 - index) as f32;
             lags[index] = libm::roundf(symbols_back * period / hop as f32) as usize;
@@ -147,13 +146,14 @@ impl FrontEnd {
         self.count += 1;
     }
 
-    /// How well the audio matches a sync word whose last symbol's window is
-    /// the most recent `BLOCKS` blocks: zero to `SCORE_ONE`.
+    /// How well the audio matches a count-in whose last hit's window is the
+    /// most recent `BLOCKS` blocks: zero to `SCORE_ONE`.
     ///
-    /// For each sync symbol this is the share of signal energy sitting on its
-    /// two notes; the score is the *worst* symbol's share. Taking the minimum
-    /// means a steady whistle or hum, which can match one symbol perfectly,
-    /// scores zero: all six different pairs have to appear in order.
+    /// For each hit of the count-in this is the share of the energy in the
+    /// modem's band that sits on that hit's tones; the score is the *worst*
+    /// hit's share. Taking the minimum means a steady whistle, which can
+    /// match one hit perfectly, scores zero: all four have to appear, in
+    /// order.
     fn score(&self) -> u64 {
         let newest = self.count - 1;
         let len = self.history.len() as u64;
@@ -163,9 +163,35 @@ impl FrontEnd {
             if stats.scale == 0 {
                 return 0;
             }
-            score = score.min(stats.on_tones[symbol] / stats.scale);
+            // In each slice the count-in sounds one tone and leaves three
+            // silent. Hits that carry data, and anything that rings on every
+            // tone, put most of their power on the three; reverberation and
+            // noise put some there, but less than a hit puts on its own.
+            let own = stats.on_tones[symbol];
+            if own < stats.on_tones.iter().sum::<u64>() - own {
+                return 0;
+            }
+            // Only some of a hit's tones are watched; count them as their
+            // share of all of it.
+            let share = own / stats.scale * (SLICES / PAIR) as u64;
+            score = score.min(share.min(SCORE_ONE));
         }
         score
+    }
+
+    /// How much power, in all, sits on the watched tones of the count-in at
+    /// this alignment. A hit dies away, so this is greatest where the
+    /// windows start with the hits.
+    fn strength(&self) -> u64 {
+        let newest = self.count - 1;
+        let len = self.history.len() as u64;
+        self.lags
+            .iter()
+            .enumerate()
+            .map(|(symbol, &lag)| {
+                self.history[((newest - lag as u64) % len) as usize].on_tones[symbol] >> 4
+            })
+            .sum()
     }
 
     /// True once enough audio has been seen for [`score`](Self::score).
@@ -196,7 +222,7 @@ enum State {
 /// What a [`Demodulator`] is doing, for showing to a person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
-    /// Looking for the opening notes of a frame.
+    /// Looking for the count-in of a frame.
     Searching {
         /// How much the sound of the last moments resembled them, in
         /// percent: the share of its energy that was the right notes in the
@@ -223,10 +249,8 @@ pub struct Demodulator {
     window: usize,
     /// Samples per symbol.
     period: f32,
-    /// Samples of guard interval.
-    guard: f32,
-    /// Oscillator step for every note.
-    steps: [u32; TOP_NOTE as usize + 1],
+    /// Oscillator step for every tone.
+    steps: [u32; TONES],
     filter: HighPass,
     front: FrontEnd,
     /// Filtered samples not yet discarded.
@@ -240,10 +264,13 @@ pub struct Demodulator {
     resemblance: u64,
     /// Sync words after which no header could be read.
     false_starts: u32,
+    /// The sample at which the sender of the last frame heard falls silent,
+    /// if it played an ending.
+    sender_done: u64,
 }
 
 impl Demodulator {
-    /// The resemblance to the opening notes, in percent, at which a frame
+    /// The resemblance to the count-in, in percent, at which a frame
     /// is taken to have started.
     pub const RESEMBLANCE_NEEDED: u8 = ((SYNC_THRESHOLD * 100 + SCORE_ONE / 2) / SCORE_ONE) as u8;
 
@@ -255,14 +282,13 @@ impl Demodulator {
         let fs = sample_rate as f32;
         let hop = (libm::roundf(INTEGRATION_S * fs / BLOCKS as f32) as usize).max(1);
         let period = period_samples(fs);
-        let mut steps = [0; TOP_NOTE as usize + 1];
-        for (note, step) in steps.iter_mut().enumerate() {
-            *step = dsp::phase_step(note_hz(note as u8), fs);
+        let mut steps = [0; TONES];
+        for (tone, step) in steps.iter_mut().enumerate() {
+            *step = dsp::phase_step(tone_hz(tone), fs);
         }
         Ok(Self {
             window: BLOCKS * hop,
             period,
-            guard: GUARD_S * fs,
             steps,
             filter: HighPass::new(HIGH_PASS_HZ, fs),
             front: FrontEnd::new(fs, hop, period),
@@ -272,6 +298,7 @@ impl Demodulator {
             state: State::search(),
             resemblance: 0,
             false_starts: 0,
+            sender_done: 0,
         })
     }
 
@@ -307,7 +334,7 @@ impl Demodulator {
                     expected: None,
                 },
                 Some(len) => Progress::Receiving {
-                    received: HEADER_LEN + bytes.len(),
+                    received: bytes.len().min(HEADER_LEN + frame::body_len(*len)),
                     expected: Some(HEADER_LEN + frame::body_len(*len)),
                 },
             },
@@ -317,7 +344,7 @@ impl Demodulator {
         }
     }
 
-    /// How many times the opening notes were heard but the header after
+    /// How many times the count-in was heard but the header after
     /// them could not be read: the sound was too faint, too noisy or cut
     /// off, or it was something else that happened to resemble them. Only
     /// ever goes up (and wraps).
@@ -325,8 +352,20 @@ impl Demodulator {
         self.false_starts
     }
 
-    /// True while a frame is being received (a sync word has been found and
-    /// the frame has not ended). Useful for "hearing the device" feedback.
+    /// Samples still to come before the sender of the frame last received
+    /// falls silent, if it is playing the ending that
+    /// [`Modulator::new`](crate::Modulator::new) gives a frame. Zero once it
+    /// has, and before any frame.
+    ///
+    /// The ending carries nothing, but it is in the same band as the data.
+    /// An answer played over it would not be heard, so wait this long first.
+    pub fn sender_finishes_in(&self) -> usize {
+        let now = self.base + self.buf.len() as u64;
+        usize::try_from(self.sender_done.saturating_sub(now)).unwrap_or(usize::MAX)
+    }
+
+    /// True while a frame is being received (the count-in has been found
+    /// and the frame has not ended). Useful for "hearing the device" feedback.
     pub fn is_receiving(&self) -> bool {
         matches!(self.state, State::Receive { .. })
     }
@@ -375,7 +414,7 @@ impl Demodulator {
     /// Offset from a frame's origin to the integration window of symbol
     /// `index`, in samples.
     fn symbol_offset(&self, index: usize) -> u64 {
-        libm::roundf(index as f32 * self.period + self.guard) as u64
+        libm::roundf(index as f32 * self.period) as u64
     }
 
     fn search(&mut self) -> Step {
@@ -403,7 +442,12 @@ impl Demodulator {
         let State::Search { recent, countdown } = &mut self.state else {
             unreachable!("search called in search state");
         };
-        recent.push_back((origin, score));
+        let strength = if score >= SYNC_THRESHOLD {
+            self.front.strength()
+        } else {
+            0
+        };
+        recent.push_back((origin, strength));
         match countdown {
             None => {
                 if score >= SYNC_THRESHOLD {
@@ -418,25 +462,15 @@ impl Demodulator {
                 Step::Continue
             }
             Some(_) => {
-                // One full symbol period of candidates has been scored since
-                // the trigger, so the true alignment is among them. Scores
-                // are flat while the integration windows sit inside the
-                // symbols (a plateau one guard interval wide) and fall off on
-                // both sides; its centre leaves equal timing margin each way.
-                let (best_index, best) = recent.iter().enumerate().fold(
-                    (0, 0),
-                    |acc, (i, &(_, s))| if s > acc.1 { (i, s) } else { acc },
-                );
-                let floor = best * PLATEAU_NUM / PLATEAU_DEN;
-                let mut first = best_index;
-                while first > 0 && recent[first - 1].1 >= floor {
-                    first -= 1;
-                }
-                let mut last = best_index;
-                while last + 1 < recent.len() && recent[last + 1].1 >= floor {
-                    last += 1;
-                }
-                let origin = (recent[first].0 + recent[last].0) / 2;
+                // One full period of candidates has been scored since the
+                // trigger, so the true alignment is among them. A hit is
+                // loudest at its start and dies away, so of the alignments
+                // that look like the count-in, the one with the most power
+                // on its tones has the windows starting with the hits.
+                let origin = recent
+                    .iter()
+                    .max_by_key(|&&(_, strength)| strength)
+                    .map_or(origin, |&(origin, _)| origin);
                 self.state = State::Receive {
                     origin,
                     next: SYNC.len(),
@@ -464,26 +498,17 @@ impl Demodulator {
         let Some(x) = self.samples_at(start, self.window) else {
             return Step::NeedMore;
         };
-        // How loud each note that could be carrying data is.
-        let free = Free::at(index - SYNC.len());
-        let mut power = [0u64; CANDIDATES];
-        for (power, &note) in power.iter_mut().zip(free.notes()) {
-            let (re, im, _) = dsp::correlate(x, 0, self.steps[usize::from(note)]);
-            *power = dsp::power(re, im, POWER_SHIFT);
-        }
-        // The byte whose four notes are loudest together.
-        let mut byte = 0u8;
-        let mut best = 0u64;
-        for (value, &chosen) in free.choices().iter().enumerate() {
-            let mut sum = 0;
-            let mut left = chosen;
-            while left != 0 {
-                sum += power[left.trailing_zeros() as usize];
-                left &= left - 1;
-            }
-            if sum > best {
-                best = sum;
-                byte = value as u8;
+        // In each slice, the loudest of its four tones is the one sounding.
+        let mut hit: Hit = [0; SLICES];
+        for (slice, which) in hit.iter_mut().enumerate() {
+            let mut best = 0u64;
+            for candidate in 0..PER_SLICE {
+                let (re, im, _) = dsp::correlate(x, 0, self.steps[slice * PER_SLICE + candidate]);
+                let power = dsp::power(re, im, POWER_SHIFT);
+                if power > best {
+                    best = power;
+                    *which = candidate as u8;
+                }
             }
         }
         // Keep the sync correlator in step, so that searching can resume
@@ -503,17 +528,16 @@ impl Demodulator {
         else {
             unreachable!();
         };
-        bytes.push(byte);
+        bytes.extend_from_slice(&bytes_of(hit));
         *next += 1;
-        let received = *next - SYNC.len();
+        let hits = *next - SYNC.len();
 
         match payload_len {
-            None if received == HEADER_LEN => {
+            None if bytes.len() >= HEADER_LEN && bytes.len() < HEADER_LEN + BYTES_PER_HIT => {
                 let header: [u8; HEADER_LEN] = bytes[..HEADER_LEN].try_into().unwrap();
                 match frame::decode_header(&header) {
                     Ok(len) => {
                         *stored_len = Some(len);
-                        bytes.clear();
                     }
                     Err(_) => {
                         // Most likely a false trigger on speech or music.
@@ -525,9 +549,16 @@ impl Demodulator {
                 }
                 Step::Continue
             }
-            Some(len) if received == HEADER_LEN + frame::body_len(len) => {
-                let result = frame::decode_body(len, bytes);
-                let end = origin + self.symbol_offset(SYNC.len() + received);
+            Some(len) if bytes.len() >= HEADER_LEN + frame::body_len(len) => {
+                let result =
+                    frame::decode_body(len, &bytes[HEADER_LEN..HEADER_LEN + frame::body_len(len)]);
+                let end = origin + self.symbol_offset(SYNC.len() + hits);
+                if result.is_ok() {
+                    let ending = hits_with_ending(HEADER_LEN + frame::body_len(len));
+                    self.sender_done = origin
+                        + self.symbol_offset(ending)
+                        + libm::ceilf(OPEN_LENGTH_S / HIT_S * self.period) as u64;
+                }
                 self.resume_search(end);
                 Step::Done(result)
             }
@@ -580,13 +611,16 @@ enum Step {
 mod tests {
     use super::*;
     use crate::Modulator;
-    use crate::profile::{CLOSE_SYMBOLS, PREAMBLE_SYMBOLS};
+    use crate::profile::{BAR_HITS, ENDING_HITS, hits_for};
     use alloc::vec;
     use core::f32::consts::PI;
 
-    /// Number of symbols on air for a payload of `payload_len` bytes.
-    fn frame_symbols(payload_len: usize) -> usize {
-        PREAMBLE_SYMBOLS + HEADER_LEN + frame::body_len(payload_len) + CLOSE_SYMBOLS
+    /// Seconds a frame lasts: the count-in and data, on to the end of the
+    /// bar, the ending, and the open hit ringing out.
+    fn frame_seconds(payload_len: usize) -> f32 {
+        let data = hits_for(HEADER_LEN + frame::body_len(payload_len)) - SYNC.len();
+        let hits = SYNC.len() + data.next_multiple_of(BAR_HITS) + ENDING_HITS;
+        hits as f32 * HIT_S + OPEN_LENGTH_S
     }
 
     fn payload(len: usize) -> Vec<u8> {
@@ -605,7 +639,7 @@ mod tests {
                 let mut rx = Demodulator::new(rate).unwrap();
                 rx.push(&vec![0.0; 1234]);
                 let audio: Vec<f32> = Modulator::new(rate, &data).unwrap().collect();
-                assert!(audio.len() as f32 <= (frame_symbols(len) as f32 + 0.2) * rx.period);
+                assert!((audio.len() as f32 / rate as f32 - frame_seconds(len)).abs() < 0.01);
                 rx.push(&audio);
                 rx.push(&vec![0.0; rate as usize / 10]);
                 assert_eq!(drain(&mut rx), [Ok(data)], "rate {rate} len {len}");
@@ -662,9 +696,9 @@ mod tests {
         let mut rx = Demodulator::new(16_000).unwrap();
         rx.push(&vec![0.0; 32_000]);
         assert!(rx.poll().is_none());
-        // A steady whistle on one of the sync word's notes.
+        // A steady whistle on one of the count-in's tones.
         let whistle: Vec<f32> = (0..32_000)
-            .map(|n| libm::sinf(2.0 * PI * note_hz(SYNC[2][0]) * n as f32 / 16_000.0))
+            .map(|n| libm::sinf(2.0 * PI * tone_hz(usize::from(SYNC[2][0])) * n as f32 / 16_000.0))
             .collect();
         rx.push(&whistle);
         assert!(rx.poll().is_none());
@@ -719,27 +753,83 @@ mod tests {
                 }
             }
         }
-        // The opening notes were seen coming, the header was read before the
+        // The count-in was seen coming, the header was read before the
         // body, and nearly all the bytes were counted in.
         assert!(seen_resemblance >= Demodulator::RESEMBLANCE_NEEDED);
         assert!(seen_without_length);
-        assert!(last_received + 2 >= HEADER_LEN + frame::body_len(41));
+        assert!(last_received + 2 * BYTES_PER_HIT >= HEADER_LEN + frame::body_len(41));
         assert_eq!(result, Some(Ok(payload)));
         assert_eq!(rx.false_starts(), 0);
         assert!(matches!(rx.progress(), Progress::Searching { .. }));
     }
 
     #[test]
-    fn the_opening_notes_with_nothing_after_them_are_a_false_start() {
+    fn the_count_in_with_nothing_after_it_is_a_false_start() {
         let audio: Vec<f32> = Modulator::new(16_000, &payload(41)).unwrap().collect();
         let period = period_samples(16_000.0) as usize;
-        // The lead-in and sync word, then silence where the header would be.
-        let mut cut = audio[..PREAMBLE_SYMBOLS * period].to_vec();
+        // The count-in, then silence where the header would be.
+        let mut cut = audio[..SYNC.len() * period].to_vec();
         cut.extend(core::iter::repeat_n(0.0, 16_000));
         let mut rx = Demodulator::new(16_000).unwrap();
         rx.push(&cut);
         assert_eq!(rx.poll(), None);
         assert_eq!(rx.false_starts(), 1);
+    }
+
+    #[test]
+    fn nothing_after_the_data_looks_like_another_frame() {
+        // The fill, the ending and the ring of the last hit are all in the
+        // band the receiver listens in.
+        for len in [1usize, 41, 100, 176] {
+            for make in [Modulator::new, Modulator::reply] {
+                let mut rx = Demodulator::new(16_000).unwrap();
+                let mut receiving_after = false;
+                let mut done = false;
+                for s in make(16_000, &payload(len))
+                    .unwrap()
+                    .collect::<Vec<_>>()
+                    .chunks(160)
+                {
+                    rx.push(s);
+                    done |= rx.poll().is_some();
+                    receiving_after |= done && rx.is_receiving();
+                }
+                rx.push(&[0.0; 8000]);
+                assert_eq!(rx.poll(), None);
+                assert!(done && !receiving_after, "length {len}");
+                assert_eq!(rx.false_starts(), 0, "length {len}");
+            }
+        }
+    }
+
+    #[test]
+    fn knows_when_the_sender_will_have_finished() {
+        let payload = payload(41);
+        let audio: Vec<f32> = Modulator::new(16_000, &payload).unwrap().collect();
+        let mut rx = Demodulator::new(16_000).unwrap();
+        assert_eq!(rx.sender_finishes_in(), 0);
+        rx.push(&[0.0; 3000]);
+        let mut fed = 0;
+        let mut left = None;
+        for chunk in audio.chunks(160) {
+            rx.push(chunk);
+            fed += chunk.len();
+            if rx.poll().is_some() {
+                left = Some(rx.sender_finishes_in());
+                break;
+            }
+        }
+        // What it expects to come is what there is left, to within the few
+        // milliseconds by which it placed the start.
+        let left = left.expect("a frame") as i64;
+        assert!((left - (audio.len() - fed) as i64).abs() < 100, "{left}");
+        assert!(left > 16_000);
+        // Once that has gone by there is nothing to wait for.
+        rx.push(&audio[fed..]);
+        rx.push(&[0.0; 200]);
+        assert_eq!(rx.sender_finishes_in(), 0);
+        // A reply promises no more than it plays, but waiting is harmless.
+        assert_eq!(rx.poll(), None);
     }
 
     #[test]

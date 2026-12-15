@@ -5,6 +5,9 @@ use hs_provision::{DeviceSecrets, ProvisionRequest, ProvisionStatus, ReplySealer
 
 /// Sample rate of the device's microphone and speaker.
 pub const AUDIO_RATE: u32 = 16_000;
+/// Time allowed for a room to stop ringing after the asker has, before the
+/// device answers: a tenth of a second.
+const ROOM_SAMPLES: usize = AUDIO_RATE as usize / 10;
 
 /// What the device's ear is doing, for showing to a person: a light on a
 /// product, a line in the simulator's terminal.
@@ -54,6 +57,9 @@ pub(crate) struct Provisioning {
     /// The answer being played. Made a sample at a time as it is played:
     /// held whole it would be a hundred kilobytes.
     speaking: Option<Modulator>,
+    /// Samples of silence to play before the answer: the rest of the
+    /// asker's ending, which an answer must not be played over.
+    waiting: usize,
     damaged: u32,
     not_for_this_device: u32,
     requests: u32,
@@ -65,6 +71,7 @@ impl Provisioning {
             demodulator: Demodulator::new(AUDIO_RATE).expect("a supported sample rate"),
             pending: None,
             speaking: None,
+            waiting: 0,
             damaged: 0,
             not_for_this_device: 0,
             requests: 0,
@@ -127,7 +134,10 @@ impl Provisioning {
         let Ok(frame) = sealer.seal(status, &mut entropy) else {
             return;
         };
-        self.speaking = Some(Modulator::new(AUDIO_RATE, &frame).expect("a status frame fits"));
+        // The asker's piece has an ending, in the same band as the answer.
+        // Joining the network usually outlasts it; when it does not, wait.
+        self.waiting = self.demodulator.sender_finishes_in() + ROOM_SAMPLES;
+        self.speaking = Some(Modulator::reply(AUDIO_RATE, &frame).expect("a status frame fits"));
     }
 
     /// True while there is more of an answer to play.
@@ -142,6 +152,12 @@ impl Provisioning {
         };
         let mut written = 0;
         for slot in out.iter_mut() {
+            if self.waiting > 0 {
+                self.waiting -= 1;
+                *slot = 0;
+                written += 1;
+                continue;
+            }
             match modulator.next_i16() {
                 Some(sample) => {
                     *slot = sample;

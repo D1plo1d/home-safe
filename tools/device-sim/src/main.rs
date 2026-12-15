@@ -508,7 +508,8 @@ fn main() {
         qr: None,
         microphone: None,
         started: StdInstant::now(),
-        room: Channel::small_room().with_snr_db(20.0),
+        // A quiet room with a little echo.
+        room: Channel::small_room().with_noise_dbfs(-45.0),
         rng: SimRng::new(u64::from_le_bytes(
             root[..8].try_into().expect("eight bytes"),
         )),
@@ -723,7 +724,7 @@ fn main() {
         let hearing = sim.device.hearing();
         let receiving = matches!(hearing, hs_device::Hearing::Receiving { .. });
         if receiving && !was_receiving {
-            say!("device-sim: opening notes heard, a message is arriving");
+            say!("device-sim: count-in heard, a message is arriving");
         }
         was_receiving = receiving;
         for line in meter::news(heard, now_heard) {

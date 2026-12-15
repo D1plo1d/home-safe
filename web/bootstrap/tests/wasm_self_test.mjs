@@ -59,13 +59,21 @@ const a = call(2, Buffer.alloc(64, 1));
 const b = call(2, Buffer.alloc(64, 2));
 expect("identity fingerprints", a?.length === 32 && b?.length === 32 && !a.equals(b));
 
-// A provisioning request becomes about ten seconds of sound.
+// A provisioning request becomes a piece of music of about fifteen seconds,
+// with the hi-hat (the part that carries it) over a couple of seconds
+// before the end.
 const field = (s) => { const f = Buffer.alloc(2 + s.length); f.writeUInt16BE(s.length); f.set(Buffer.from(s), 2); return f; };
 const rate = Buffer.alloc(4);
 rate.writeUInt32BE(48000);
 const sound = call(4, Buffer.concat([rate, time, Buffer.alloc(32, 3), Buffer.alloc(64, 1),
   field(pairing), field("Attic Network"), field("correct horse battery"), field("greenhouse-1")]));
-expect("a provisioning request is turned into sound", sound && sound.length / 2 / 48000 > 8 && sound.length / 2 / 48000 < 12);
+const seconds = sound && (sound.length - 4) / 2 / 48000;
+const hiHat = sound && sound.readUInt32BE(0) / 48000;
+expect("a provisioning request is turned into sound", sound && seconds > 12 && seconds < 17);
+expect("the hi-hat ends before the piece does", sound && hiHat > 9 && hiHat < seconds - 1.5);
+const samples = sound && new Int16Array(sound.buffer.slice(sound.byteOffset + 4, sound.byteOffset + sound.length));
+const loudest = samples && samples.reduce((m, s) => Math.max(m, Math.abs(s)), 0);
+expect("at a sensible level, ending in silence", samples && loudest > 20000 && loudest < 27000 && samples.at(-1) === 0);
 expect("silence is not an answer", call(5, Buffer.alloc(9600))?.length === 0);
 
 // No session yet: nothing that needs one works.

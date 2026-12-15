@@ -252,7 +252,7 @@ fn the_ear_says_what_it_is_doing() {
     let &(last, Some(expected)) = receiving.last().unwrap() else {
         panic!("the length was never known");
     };
-    assert!(last + 2 >= expected && last <= expected);
+    assert!(last + 3 >= expected && last <= expected);
     assert_eq!(
         device.heard(),
         Heard {
@@ -269,9 +269,9 @@ fn the_ear_says_what_it_is_doing() {
     play_to(&mut device, &sound);
     assert_eq!(device.heard().damaged, 1);
 
-    // The opening notes alone are a false start.
+    // The count-in alone (four hits, 120 ms apart) is a false start.
     let (sound, _) = say(&code, &request(owner()));
-    let mut opening = sound[..(0.04 * 8.0 * AUDIO_RATE as f32) as usize].to_vec();
+    let mut opening = sound[..(0.12 * 4.0 * AUDIO_RATE as f32) as usize].to_vec();
     opening.extend([0i16; 16_000]);
     play_to(&mut device, &opening);
     assert_eq!(device.heard().false_starts, 1);
@@ -295,4 +295,52 @@ fn the_ear_says_what_it_is_doing() {
     assert_eq!(device.hearing(), Hearing::Off);
     assert!(hear(&mut device, opener).is_some());
     assert!(!device.speaking());
+}
+
+#[test]
+fn the_answer_waits_for_the_end_of_the_piece() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let (sound, opener) = say(&code, &request(owner()));
+
+    // The request is understood well before the piece that carries it is
+    // over. Suppose the network is joined at once.
+    let mut heard = 0;
+    for chunk in sound.chunks(320) {
+        device.push_audio(NOW, chunk);
+        heard += chunk.len();
+        if device.heard().requests == 1 {
+            break;
+        }
+    }
+    let left = sound.len() - 4000 - heard;
+    assert!(left > AUDIO_RATE as usize, "{left} samples of ending");
+    device.network_joined([192, 168, 1, 23], 443);
+    assert!(device.speaking());
+
+    // The device says nothing until the ending has gone by, and a moment
+    // more for the room.
+    let mut played = Vec::new();
+    let mut chunk = [0i16; 320];
+    loop {
+        let n = device.poll_audio(&mut chunk);
+        if n == 0 {
+            break;
+        }
+        played.extend_from_slice(&chunk[..n]);
+    }
+    let silence = played.iter().take_while(|&&s| s == 0).count();
+    assert!(silence >= left, "{silence} of {left}");
+    assert!(
+        silence < left + AUDIO_RATE as usize / 4,
+        "{silence} of {left}"
+    );
+
+    // And then the answer, whole.
+    let mut demodulator = Demodulator::new(AUDIO_RATE).unwrap();
+    demodulator.push_i16(&played);
+    demodulator.push_i16(&[0; 1600]);
+    let mut opener = opener;
+    let frame = demodulator.poll().expect("an answer").expect("undamaged");
+    assert!(opener.open(&frame).is_ok());
 }

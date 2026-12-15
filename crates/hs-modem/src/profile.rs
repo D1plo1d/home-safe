@@ -1,379 +1,204 @@
-//! The on-air signal: a short piece of music in the Dorian mode, with the
-//! data as its accompaniment. Both ends must agree on every value here;
-//! changing any of them is a protocol break.
+//! The on-air signal: the hi-hat of a song. Both ends must agree on every
+//! value here; changing any of them is a protocol break.
 //!
-//! Time is cut into symbols of 40 ms. The receiver listens to the last 32 ms
-//! of each, and every note is a whole number of cycles in 32 ms (a multiple
-//! of 31.25 Hz), which is what lets it tell notes sounding together apart
-//! exactly. A [`Note`] is that whole number.
-//!
-//! The piece alternates two chords, a bar (forty symbols) each: a minor
-//! seventh on the tonic and a major chord with a seventh on the fourth.
-//! Written as if the tonic were D (it is 937.5 Hz, close to B flat):
+//! The data is a hi-hat playing straight sixteenth notes at 125 beats a
+//! minute: a hit every 120 ms. Each hit is a short burst of twelve tones
+//! between 4.75 and 7 kHz, where the ear hears texture and not pitch. That
+//! band is cut into twelve slices of four tones; a hit sounds one tone from
+//! each slice, and which one is two bits. Twelve slices are three bytes.
 //!
 //! ```text
-//! tonic    D F A C     in the ratios 10 : 12 : 15 : 18
-//! fourth   G B D F     in the ratios 20 : 25 : 30 : 36
+//! tone t (0..48) is at (304 + 3 t) cycles in 64 ms: 4750 Hz + t * 46.875 Hz
+//! slice s holds tones 4 s .. 4 s + 3
+//! byte b of a hit sets slices 4 b .. 4 b + 3, two bits each, low bits first
 //! ```
 //!
-//! The B in the second chord is the raised sixth that makes this Dorian and
-//! not plain minor. Each chord's four notes, over about three octaves, are
-//! twelve candidates. In every symbol:
+//! Every hit has the same shape (one tone in every slice), so no hit sounds
+//! higher or lower than the next: there is no tune in them to hear.
 //!
-//! * a bass note sounds (the chord's root), carrying nothing;
-//! * the tune sounds its note, carrying nothing;
-//! * four of the candidates sound, and which four is one byte of data. If
-//!   the tune is on one of the twelve, that one is left to the tune and the
-//!   four are chosen from the other eleven.
-//!
-//! Four out of eleven can be chosen in 330 ways, so a byte always fits. The
-//! receiver knows the tune, so it knows which notes to ignore.
+//! A frame opens with a count-in of four hits that are always the same,
+//! which is what the receiver looks for. Everything below 4.4 kHz is left
+//! to the song, which carries nothing and which the receiver filters out.
 
-/// Part of each symbol the receiver integrates over.
-pub(crate) const INTEGRATION_S: f32 = 0.032;
-/// Start of each symbol that the receiver skips: the notes change here, the
-/// echo of the previous ones dies away here, and symbol timing only has to
-/// be right to within it.
-pub(crate) const GUARD_S: f32 = 0.008;
-/// How long one symbol's notes take to fade into the next's.
-pub(crate) const RAMP_S: f32 = 0.005;
-/// Lowest supported sample rate. The top note is 5000 Hz.
+/// Time from one hit to the next: a sixteenth note at 125 beats a minute.
+pub(crate) const HIT_S: f32 = 0.120;
+/// Part of each hit the receiver integrates over. Every tone is a whole
+/// number of cycles in this time, which is what lets the receiver tell
+/// tones sounding together apart.
+pub(crate) const INTEGRATION_S: f32 = 0.064;
+/// Lowest supported sample rate. The top tone is 6953 Hz.
 pub const MIN_SAMPLE_RATE: u32 = 16_000;
 
-/// A pitch, as its number of cycles in the integration time.
-pub(crate) type Note = u8;
-/// The highest note used.
-pub(crate) const TOP_NOTE: Note = 160;
+/// Slices the band is cut into: tones sounding in a hit.
+pub(crate) const SLICES: usize = 12;
+/// Tones in a slice: two bits.
+pub(crate) const PER_SLICE: usize = 4;
+/// Tones in all.
+pub(crate) const TONES: usize = SLICES * PER_SLICE;
+/// Bytes a hit carries.
+pub(crate) const BYTES_PER_HIT: usize = SLICES * 2 / 8;
 
-/// Frequency of a note in hertz.
-pub(crate) fn note_hz(note: Note) -> f32 {
-    f32::from(note) / INTEGRATION_S
+/// Cycles of the lowest tone in the integration time, and the step from one
+/// tone to the next.
+const FIRST_CYCLES: usize = 304;
+const CYCLES_APART: usize = 3;
+
+/// Frequency of a tone in hertz.
+pub(crate) fn tone_hz(tone: usize) -> f32 {
+    (FIRST_CYCLES + CYCLES_APART * tone) as f32 / INTEGRATION_S
 }
 
-/// Samples per symbol period (may be fractional).
+/// Samples from one hit to the next (may be fractional).
 pub(crate) fn period_samples(sample_rate: f32) -> f32 {
-    (INTEGRATION_S + GUARD_S) * sample_rate
+    HIT_S * sample_rate
 }
 
-/// Notes of a chord that data chooses among.
-pub(crate) const CANDIDATES: usize = 12;
-/// Notes the data sounds at once.
-pub(crate) const VOICES: usize = 4;
+/// One hit: which of its four tones each slice sounds.
+pub(crate) type Hit = [u8; SLICES];
 
-pub(crate) struct Chord {
-    /// The bass note sounded under it.
-    pub bass: Note,
-    /// Its notes over about three octaves, rising.
-    pub notes: [Note; CANDIDATES],
+/// The hit that carries three bytes.
+pub(crate) fn hit_of(bytes: [u8; BYTES_PER_HIT]) -> Hit {
+    let mut hit = [0; SLICES];
+    for (slice, which) in hit.iter_mut().enumerate() {
+        *which = (bytes[slice / 4] >> (2 * (slice % 4))) & 3;
+    }
+    hit
 }
 
-/// D F A C, with D in the bass.
-const TONIC: Chord = Chord {
-    bass: 15,
-    notes: [18, 27, 30, 36, 45, 54, 60, 72, 90, 108, 120, 144],
+/// The three bytes a hit carries.
+pub(crate) fn bytes_of(hit: Hit) -> [u8; BYTES_PER_HIT] {
+    let mut bytes = [0; BYTES_PER_HIT];
+    for (slice, which) in hit.iter().enumerate() {
+        bytes[slice / 4] |= which << (2 * (slice % 4));
+    }
+    bytes
+}
+
+/// The tones of a hit.
+pub(crate) fn tones_of(hit: Hit) -> [usize; SLICES] {
+    let mut tones = [0; SLICES];
+    for (slice, tone) in tones.iter_mut().enumerate() {
+        *tone = slice * PER_SLICE + usize::from(hit[slice]);
+    }
+    tones
+}
+
+/// The count-in: four hits before the data, always the same. Every slice
+/// sounds a different tone in each of them, so a receiver that is one hit
+/// or more out of step finds none of the tones it expects.
+pub(crate) const SYNC: [Hit; 4] = {
+    let mut sync = [[0; SLICES]; 4];
+    let mut hit = 0;
+    while hit < 4 {
+        let mut slice = 0;
+        while slice < SLICES {
+            // A different order in each slice, so that the count-in is not
+            // four parallel lines.
+            sync[hit][slice] = ((hit * (1 + 2 * (slice % 2)) + slice) % 4) as u8;
+            slice += 1;
+        }
+        hit += 1;
+    }
+    sync
 };
-/// G B D F, with G in the bass.
-const FOURTH: Chord = Chord {
-    bass: 20,
-    notes: [25, 30, 36, 40, 50, 60, 72, 80, 100, 120, 144, 160],
-};
 
-/// Symbols in a beat: 150 beats a minute.
-pub(crate) const BEAT: usize = 10;
-/// Symbols in a bar, which is also how long each chord lasts.
-pub(crate) const BAR: usize = 4 * BEAT;
-const PROGRESSION: [&Chord; 2] = [&TONIC, &FOURTH];
+/// The slices the receiver watches while it looks for the count-in. Half of
+/// them is enough to recognise it and half the work.
+pub(crate) const WATCHED: [usize; 6] = [0, 2, 4, 6, 8, 10];
 
-/// The chord sounding during data symbol `index`.
-pub(crate) fn chord_at(index: usize) -> &'static Chord {
-    PROGRESSION[(index / BAR) % PROGRESSION.len()]
+// What follows shapes the sound and is the sender's business: a receiver
+// works whatever it is.
+
+/// Hits in a beat and in a bar.
+pub(crate) const BEAT_HITS: usize = 4;
+pub(crate) const BAR_HITS: usize = 4 * BEAT_HITS;
+/// How hard each hit of a beat is played, in Q15: loudest on the beat, then
+/// the off-beat, softest between. The lilt a drummer gives sixteenths.
+pub(crate) const ACCENT: [i32; BEAT_HITS] = [32767, 18022, 26214, 18022];
+/// A hit swells for this long, rings with this time constant, and is cut
+/// off (over the last ten milliseconds) at this length.
+pub(crate) const ATTACK_S: f32 = 0.002;
+pub(crate) const RING_S: f32 = 0.045;
+pub(crate) const HIT_LENGTH_S: f32 = 0.100;
+/// After the data the hi-hat plays on to the end of the bar, then for two
+/// more beats, easing off, and ends on an open hit left to ring.
+pub(crate) const ENDING_HITS: usize = 2 * BEAT_HITS;
+pub(crate) const OPEN_RING_S: f32 = 0.5;
+pub(crate) const OPEN_LENGTH_S: f32 = 1.8;
+
+/// Hits from the first of the count-in to the last that carries any of
+/// `bytes` bytes.
+pub(crate) fn hits_for(bytes: usize) -> usize {
+    SYNC.len() + bytes.div_ceil(BYTES_PER_HIT)
 }
 
-/// The tune, as notes and how many symbols each lasts. Eight bars, then it
-/// starts again. D=60 F=72 G=80 A=90 B=100 C=108 D=120.
-const TUNE: [(Note, u8); 30] = [
-    (60, 10),
-    (72, 10),
-    (90, 10),
-    (80, 10),
-    //
-    (100, 15),
-    (90, 5),
-    (80, 20),
-    //
-    (90, 10),
-    (108, 10),
-    (90, 5),
-    (80, 5),
-    (72, 10),
-    //
-    (80, 10),
-    (100, 10),
-    (120, 20),
-    //
-    (108, 10),
-    (90, 10),
-    (72, 10),
-    (60, 10),
-    //
-    (50, 10),
-    (60, 10),
-    (80, 10),
-    (100, 10),
-    //
-    (90, 10),
-    (72, 5),
-    (80, 5),
-    (90, 10),
-    (108, 10),
-    //
-    (100, 20),
-    (80, 20),
-];
-const TUNE_SYMBOLS: usize = 8 * BAR;
-
-/// Where the tune is at one symbol.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TuneNote {
-    pub note: Note,
-    /// Symbols since this note was struck.
-    pub age: usize,
-}
-
-/// The tune during data symbol `index`.
-pub(crate) fn tune_at(index: usize) -> TuneNote {
-    let mut at = index % TUNE_SYMBOLS;
-    for (note, symbols) in TUNE {
-        if at < usize::from(symbols) {
-            return TuneNote { note, age: at };
-        }
-        at -= usize::from(symbols);
-    }
-    unreachable!("the tune is as long as its bars")
-}
-
-/// Two notes sounded together before the data.
-pub(crate) type Pair = [Note; 2];
-
-/// Sent first, to let speaker amplifiers and microphone gain settle, and
-/// because the first few milliseconds of a sound are often lost. The
-/// receiver does not look for it.
-pub(crate) const LEAD_IN: [Pair; 2] = [[30, 45], [30, 45]];
-/// The synchronisation word: the tonic chord climbing in two voices. No
-/// note is used twice, so a receiver that is a symbol or more out of step
-/// sees nothing where it expects each pair.
-pub(crate) const SYNC: [Pair; 6] = [
-    [18, 60],
-    [27, 72],
-    [30, 90],
-    [36, 108],
-    [45, 120],
-    [54, 144],
-];
-/// Symbols before the first data symbol.
-pub(crate) const PREAMBLE_SYMBOLS: usize = LEAD_IN.len() + SYNC.len();
-
-/// The close, after the last data symbol, for the listener alone: home, on
-/// the tonic chord with its sixth, held and then left to ring.
-pub(crate) const CLOSE_BASS: Note = 15;
-pub(crate) const CLOSE_TUNE: Note = 60;
-pub(crate) const CLOSE_CHORD: [Note; VOICES] = [30, 36, 45, 50];
-/// Symbols the closing chord is held for.
-pub(crate) const CLOSE_HELD: usize = 10;
-/// Symbols the close lasts in all.
-pub(crate) const CLOSE_SYMBOLS: usize = 14;
-
-/// For each byte, which four of `n` notes sound, as a set of bits. The ways
-/// of choosing four are taken in dictionary order and the 256 bytes spread
-/// evenly over them.
-const fn choices(n: usize) -> [u16; 256] {
-    let ways = n * (n - 1) * (n - 2) * (n - 3) / 24;
-    let mut table = [0u16; 256];
-    let mut way = 0;
-    let mut byte = 0;
-    let mut a = 0;
-    while a < n {
-        let mut b = a + 1;
-        while b < n {
-            let mut c = b + 1;
-            while c < n {
-                let mut d = c + 1;
-                while d < n {
-                    if byte < 256 && byte * ways / 256 == way {
-                        table[byte] = 1 << a | 1 << b | 1 << c | 1 << d;
-                        byte += 1;
-                    }
-                    way += 1;
-                    d += 1;
-                }
-                c += 1;
-            }
-            b += 1;
-        }
-        a += 1;
-    }
-    table
-}
-
-/// When the tune is on one of the chord's notes.
-const CHOICES_OF_11: [u16; 256] = choices(CANDIDATES - 1);
-/// When it is not.
-const CHOICES_OF_12: [u16; 256] = choices(CANDIDATES);
-
-/// The notes data can choose among during one symbol: the chord's, without
-/// the one the tune is on.
-pub(crate) struct Free {
-    notes: [Note; CANDIDATES],
-    len: usize,
-}
-
-impl Free {
-    pub(crate) fn at(index: usize) -> Self {
-        let tune = tune_at(index).note;
-        let mut notes = [0; CANDIDATES];
-        let mut len = 0;
-        for note in chord_at(index).notes {
-            if note != tune {
-                notes[len] = note;
-                len += 1;
-            }
-        }
-        Self { notes, len }
-    }
-
-    pub(crate) fn notes(&self) -> &[Note] {
-        &self.notes[..self.len]
-    }
-
-    /// Which of [`notes`](Self::notes) each byte sounds, as a set of bits.
-    pub(crate) fn choices(&self) -> &'static [u16; 256] {
-        if self.len == CANDIDATES {
-            &CHOICES_OF_12
-        } else {
-            &CHOICES_OF_11
-        }
-    }
-
-    /// The four notes that carry `byte`.
-    pub(crate) fn sounding(&self, byte: u8) -> [Note; VOICES] {
-        let chosen = self.choices()[usize::from(byte)];
-        let mut out = [0; VOICES];
-        let mut next = 0;
-        for (i, &note) in self.notes().iter().enumerate() {
-            if chosen & (1 << i) != 0 {
-                out[next] = note;
-                next += 1;
-            }
-        }
-        out
-    }
+/// Hits in a whole frame of `bytes` bytes played with its ending: the
+/// count-in, the data, on to the end of the bar, and the ending.
+///
+/// The sender's ending carries nothing, but a receiver that means to answer
+/// aloud has to know when it is over, so its length is agreed here.
+pub(crate) fn hits_with_ending(bytes: usize) -> usize {
+    let data = bytes.div_ceil(BYTES_PER_HIT);
+    SYNC.len() + data.next_multiple_of(BAR_HITS) + ENDING_HITS
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec::Vec;
 
     #[test]
-    fn notes_are_below_nyquist() {
-        assert!(note_hz(TOP_NOTE) < MIN_SAMPLE_RATE as f32 / 2.0);
-        for chord in PROGRESSION {
-            assert!(chord.notes.windows(2).all(|pair| pair[0] < pair[1]));
-            assert_eq!(*chord.notes.last().unwrap().max(&TOP_NOTE), TOP_NOTE);
-            // The bass is below every note data can sound.
-            assert!(chord.bass < chord.notes[0]);
+    fn tones_are_whole_cycles_in_band_and_below_nyquist() {
+        assert_eq!(tone_hz(0), 4750.0);
+        assert_eq!(tone_hz(1) - tone_hz(0), 46.875);
+        assert!(tone_hz(TONES - 1) < MIN_SAMPLE_RATE as f32 / 2.0 - 1000.0);
+        for tone in 0..TONES {
+            let cycles = tone_hz(tone) * INTEGRATION_S;
+            assert!((cycles - libm::roundf(cycles)).abs() < 1e-3);
+        }
+        assert_eq!(BYTES_PER_HIT, 3);
+    }
+
+    #[test]
+    fn a_hit_and_its_bytes_are_the_same_thing() {
+        for bytes in [[0, 0, 0], [0xff, 0xff, 0xff], [0x1b, 0xe4, 0x5a], [1, 2, 3]] {
+            let hit = hit_of(bytes);
+            assert!(hit.iter().all(|&which| usize::from(which) < PER_SLICE));
+            assert_eq!(bytes_of(hit), bytes);
+        }
+        // Low bits first, a byte to four slices.
+        assert_eq!(hit_of([0b11_10_01_00, 0, 0])[..4], [0, 1, 2, 3]);
+        // One tone in every slice.
+        let tones = tones_of(hit_of([0x1b, 0xe4, 0x5a]));
+        for (slice, tone) in tones.iter().enumerate() {
+            assert_eq!(tone / PER_SLICE, slice);
         }
     }
 
     #[test]
-    fn the_chords_are_in_tune() {
-        // A note's pitch, whatever its octave: what is left after halving.
-        fn pitch(note: Note) -> Note {
-            if note.is_multiple_of(2) {
-                pitch(note / 2)
-            } else {
-                note
+    fn no_slice_repeats_a_tone_in_the_count_in() {
+        for slice in 0..SLICES {
+            let mut seen = [false; PER_SLICE];
+            for hit in SYNC {
+                assert!(!seen[usize::from(hit[slice])], "slice {slice}");
+                seen[usize::from(hit[slice])] = true;
             }
         }
-        // Tonic: D F A C = 30 : 36 : 45 : 54, which is 10 : 12 : 15 : 18.
-        // Fourth: G B D F = 20 : 25 : 30 : 36.
-        for (chord, pitches) in [(&TONIC, [15, 9, 45, 27]), (&FOURTH, [5, 25, 15, 9])] {
-            // Every note is one of the four pitches, each in several octaves.
-            for note in chord.notes {
-                assert!(pitches.contains(&pitch(note)), "{note}");
-            }
-            for wanted in pitches {
-                let octaves = chord.notes.iter().filter(|&&n| pitch(n) == wanted).count();
-                assert!((2..=4).contains(&octaves), "pitch {wanted}");
-            }
-            assert!(pitches.contains(&pitch(chord.bass)));
-        }
+        // And the slices do not all move the same way.
+        assert_ne!(SYNC[1][0], SYNC[1][1]);
     }
 
     #[test]
-    fn the_tune_fills_its_bars() {
-        let total: usize = TUNE.iter().map(|&(_, n)| usize::from(n)).sum();
-        assert_eq!(total, TUNE_SYMBOLS);
-        // No note is held across a bar line.
-        let mut at = 0;
-        for (_, symbols) in TUNE {
-            assert_eq!(at / BAR, (at + usize::from(symbols) - 1) / BAR);
-            at += usize::from(symbols);
-        }
-        assert_eq!(tune_at(0), TuneNote { note: 60, age: 0 });
-        assert_eq!(tune_at(9), TuneNote { note: 60, age: 9 });
-        assert_eq!(tune_at(10), TuneNote { note: 72, age: 0 });
-        assert_eq!(tune_at(TUNE_SYMBOLS - 1), TuneNote { note: 80, age: 19 });
-        assert_eq!(tune_at(TUNE_SYMBOLS), tune_at(0));
-    }
-
-    #[test]
-    fn the_tune_and_bass_never_sit_on_a_note_data_is_using() {
-        for index in 0..TUNE_SYMBOLS {
-            let free = Free::at(index);
-            let tune = tune_at(index).note;
-            assert!(!free.notes().contains(&tune));
-            assert!(!free.notes().contains(&chord_at(index).bass));
-            assert!(free.notes().len() >= CANDIDATES - 1);
-        }
-    }
-
-    #[test]
-    fn every_byte_sounds_its_own_four_notes() {
-        for (n, table) in [(11, &CHOICES_OF_11), (12, &CHOICES_OF_12)] {
-            let mut seen = Vec::new();
-            for &chosen in table.iter() {
-                assert_eq!(chosen.count_ones(), VOICES as u32);
-                assert!(chosen < 1 << n);
-                assert!(!seen.contains(&chosen));
-                seen.push(chosen);
-            }
-        }
-        // Spread over all the ways, not bunched at the low notes.
-        assert_eq!(CHOICES_OF_11[0], 0b1111);
-        // The last byte takes the last way but one: notes 6, 8, 9 and 10.
-        assert_eq!(CHOICES_OF_11[255], 0b111_0100_0000);
-        let free = Free::at(0);
-        assert_eq!(free.sounding(0), [18, 27, 30, 36]);
-    }
-
-    #[test]
-    fn the_sync_word_uses_no_note_twice() {
-        let mut seen = Vec::new();
-        for pair in SYNC {
-            for note in pair {
-                assert!(!seen.contains(&note));
-                seen.push(note);
-            }
-        }
-        // And the lead-in does not sound like its first pair.
-        for pair in LEAD_IN {
-            assert!(pair.iter().all(|note| !SYNC[0].contains(note)));
-        }
-    }
-
-    #[test]
-    fn the_fade_is_over_before_listening_starts() {
-        const { assert!(RAMP_S < GUARD_S) };
+    fn the_hit_fits_between_hits() {
+        const { assert!(HIT_LENGTH_S < HIT_S) };
+        const { assert!(INTEGRATION_S + ATTACK_S < HIT_LENGTH_S) };
+        assert_eq!(hits_for(1), SYNC.len() + 1);
+        assert_eq!(hits_for(3), SYNC.len() + 1);
+        assert_eq!(hits_for(4), SYNC.len() + 2);
+        assert_eq!(hits_with_ending(4), SYNC.len() + BAR_HITS + ENDING_HITS);
+        assert_eq!(hits_with_ending(48), SYNC.len() + BAR_HITS + ENDING_HITS);
+        assert_eq!(
+            hits_with_ending(49),
+            SYNC.len() + 2 * BAR_HITS + ENDING_HITS
+        );
     }
 }
