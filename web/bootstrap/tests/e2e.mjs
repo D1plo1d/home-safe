@@ -160,7 +160,7 @@ try {
   const stranger = await browser.newContext();
   const other = await stranger.newPage();
   await other.goto(`${origin}/?room=${encodeURIComponent(room)}#${sim.pairing}`);
-  await other.waitForSelector("#usePassphrase");
+  await other.click("#withPassphrase");
   await other.fill("#passphrase", "a passphrase for the stranger");
   await other.click("#usePassphrase");
   await other.waitForSelector("#backupCode");

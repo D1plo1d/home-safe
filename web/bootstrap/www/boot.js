@@ -260,6 +260,7 @@ const LISTENER = `registerProcessor("listener", class extends AudioWorkletProces
 async function overTheAir(makeRequest, heard, progress) {
   const context = new AudioContext();
   const rate = context.sampleRate;
+  progress("microphone");
   const microphone = await navigator.mediaDevices.getUserMedia({
     // The browser's voice processing would destroy the signal.
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
@@ -280,7 +281,8 @@ async function overTheAir(makeRequest, heard, progress) {
     // play nothing and wait.
     if (context.state !== "running") await context.resume().catch(() => {});
     if (context.state !== "running") throw new Error("This browser held the sound back. Tap Send again.");
-    speaker.onended = () => progress("Sent. Listening for the device's answer.");
+    speaker.onended = () => progress("listening");
+    progress("sending", request.length / rate);
 
     return await new Promise((resolve, reject) => {
       const giveUp = setTimeout(() => reject(new Error("The device did not answer")),
@@ -299,8 +301,9 @@ async function overTheAir(makeRequest, heard, progress) {
 
 // For development and tests: a simulated room reached over HTTP stands in
 // for the speaker and microphone. The request is sealed either way.
-async function throughSimulatedRoom(room, makeRequest, heard) {
+async function throughSimulatedRoom(room, makeRequest, heard, progress) {
   const rate = 48000;
+  progress("sending");
   const response = await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate)) });
   const bytes = new Uint8Array(await response.arrayBuffer());
   const status = heard(new Int16Array(bytes.buffer, 0, bytes.length >> 1));
@@ -326,7 +329,7 @@ async function provision(pairing, network, password, name, progress) {
     return status.length ? status : null;
   };
   const room = new URLSearchParams(location.search).get("room");
-  const status = await (room ? throughSimulatedRoom(room, makeRequest, heard) : overTheAir(makeRequest, heard, progress));
+  const status = await (room ? throughSimulatedRoom(room, makeRequest, heard, progress) : overTheAir(makeRequest, heard, progress));
   if (status[0] !== 0) throw new Error(STATUS[status[0]] || "The device refused");
   return { pairing, name, ipv4: Array.from(status.slice(1, 5)).join("."), port: (status[5] << 8) | status[6] };
 }
@@ -498,54 +501,117 @@ async function open(device) {
 }
 
 // -------------------------------------------------------------------- UI
+//
+// One screen at a time: a heading, a sentence, what is asked for, and the
+// action at the bottom. Setting up for the first time is three of them
+// (lock, backup code, connect), counted off by the bars at the top.
 
 function say(message, isError = false) {
   $("status").textContent = message;
   $("status").classList.toggle("error", isError);
 }
 
-function show(html, handlers = {}) {
-  $("panel").innerHTML = html;
+// A field for something secret, with a way to see what was typed.
+const secret = (id, autocomplete) => `<div class="field">
+  <input id="${id}" type="password" autocomplete="${autocomplete}" autocapitalize="none" spellcheck="false">
+  <button type="button" data-reveal>Show</button></div>`;
+
+// Sound in the air: rings leaving the middle while the request plays and
+// the outer ring fills, rings coming back while the device answers, a tick
+// when it has. At rest it is the mark on the screens that open and close the
+// flow. The drawing is in the page's style sheet.
+const stage = (phase) => `<div class="stage" id="stage" data-phase="${phase}"><svg viewBox="0 0 200 200" aria-hidden="true">
+  <circle class="ring" cx="100" cy="100" r="38"/><circle class="ring" cx="100" cy="100" r="38"/><circle class="ring" cx="100" cy="100" r="38"/>
+  <circle class="track" cx="100" cy="100" r="60"/><circle class="played" cx="100" cy="100" r="60"/>
+  <circle class="middle" cx="100" cy="100" r="38"/><path class="tick" d="M83 101l12 12 23-25"/></svg></div>`;
+
+// Shows a screen. `handlers` are its buttons, by id; `step` is which of the
+// three steps of setting up it is, if it is one.
+function show(html, handlers = {}, step = 0) {
+  const screen = document.createElement("section");
+  screen.className = "step";
+  screen.innerHTML = html;
+  // The message sits just above the actions, where the eye is when they
+  // are used. It is one element, moved from screen to screen.
+  screen.insertBefore($("status"), screen.querySelector(".actions"));
+  $("panel").replaceChildren(screen);
+  $("steps").hidden = !step;
+  [...$("steps").children].forEach((bar, i) => bar.classList.toggle("done", i < step));
+
   for (const [id, handler] of Object.entries(handlers)) {
     $(id).addEventListener("click", async (event) => {
       event.preventDefault();
+      // One thing at a time: nothing else can be pressed until this is done.
+      const buttons = [...screen.querySelectorAll("button")];
+      buttons.forEach((button) => { button.disabled = true; });
       try { await handler(); } catch (error) { say(String(error.message || error), true); }
+      buttons.forEach((button) => { button.disabled = false; });
     });
   }
+  for (const reveal of screen.querySelectorAll("[data-reveal]")) {
+    reveal.addEventListener("click", () => {
+      const input = reveal.previousElementSibling;
+      input.type = input.type === "password" ? "text" : "password";
+      reveal.textContent = input.type === "password" ? "Show" : "Hide";
+    });
+  }
+  // Enter in a field does what the main button does.
+  screen.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.matches("input:not([type=checkbox])")) {
+      screen.querySelector(".actions button:not([hidden])")?.click();
+    }
+  });
 }
 
-const NEW_LOCK = `<button id="passkey">Create a passkey</button>
-  <label for="passphrase">Or a passphrase</label><input id="passphrase" type="password" autocomplete="new-password">
-  <button id="usePassphrase">Use passphrase</button>`;
-
-// The buttons of NEW_LOCK: make the lock, lock the vault with it (new, or
-// the one just recovered), and show the backup code that results.
-const newLockHandlers = (lockVault, after) => ({
-  passkey: async () => backup(await lockVault(await vault.newPasskey()), after),
-  usePassphrase: async () => backup(await lockVault(await vault.newPassphrase($("passphrase").value)), after),
-});
+// Choosing a lock, for a new vault or one just recovered: a passkey where
+// the browser has them, or a passphrase. `more` is further buttons.
+function chooseLock(title, text, lockVault, after, step, more = "", moreHandlers = {}) {
+  const passkeys = "PublicKeyCredential" in window;
+  const how = (passkey) => (passkey ? "A passkey locks them with your face, fingerprint or screen lock."
+    : "Choose a passphrase to lock them with. Make it long: it is all that stands between a thief and your home.");
+  show(`<h1>${title}</h1><p>${text} <span id="how">${how(passkeys)}</span></p>
+    <div id="phrase" ${passkeys ? "hidden" : ""}><label for="passphrase">Passphrase</label>${secret("passphrase", "new-password")}</div>
+    ${stage("still")}
+    <div class="actions">
+      <button id="passkey" ${passkeys ? "" : "hidden"}>Create a passkey</button>
+      <button id="usePassphrase" ${passkeys ? "hidden" : ""}>Use this passphrase</button>
+      <button id="withPassphrase" class="quiet" ${passkeys ? "" : "hidden"}>Use a passphrase instead</button>
+      ${more}
+    </div>`, {
+    passkey: async () => backup(await lockVault(await vault.newPasskey()), after, step && step + 1),
+    usePassphrase: async () => backup(await lockVault(await vault.newPassphrase($("passphrase").value)), after, step && step + 1),
+    withPassphrase: () => {
+      say("");
+      for (const id of ["passkey", "withPassphrase"]) $(id).hidden = true;
+      for (const id of ["phrase", "usePassphrase"]) $(id).hidden = false;
+      $("how").textContent = how(false);
+      $("passphrase").focus();
+    },
+    ...moreHandlers,
+  }, step);
+}
 
 function lock(pairing) {
-  const after = () => (pairing && !vault.data.devices.some((d) => d.pairing === pairing) ? add(pairing) : devices());
+  const adding = pairing && !vault.record();
+  const after = () => (pairing && !vault.data.devices.some((d) => d.pairing === pairing) ? add(pairing, adding ? 3 : 0) : devices());
   const record = vault.record();
-  if (record?.kind === "passkey") {
-    show(`<button id="unlock">Unlock with passkey</button><button id="useBackup">Use backup code</button>`, {
-      unlock: async () => { await vault.unlock(); after(); },
-      useBackup: () => recover(after, false),
-    });
-  } else if (record) {
-    show(`<label for="passphrase">Passphrase</label><input id="passphrase" type="password" autocomplete="current-password">
-          <button id="unlock">Unlock</button><button id="useBackup">Use backup code</button>`, {
-      unlock: async () => { await vault.unlock($("passphrase").value); after(); },
-      useBackup: () => recover(after, false),
-    });
-  } else {
-    show(`<p>Your devices and your identity are kept on this browser, encrypted. Choose how to lock them.</p>
-          ${NEW_LOCK}<p>Set up before?</p><button id="restore">Restore from a backup</button>`, {
-      ...newLockHandlers((lock) => vault.create(lock), after),
-      restore: () => recover(after, true),
-    });
+  if (!record) {
+    return chooseLock("Keep your keys on this phone",
+      "Your devices and your identity stay in this browser, encrypted.",
+      (lock) => vault.create(lock), after, pairing ? 1 : 0,
+      `<button id="restore" class="quiet">Restore from a backup</button>`, { restore: () => recover(after, true) });
   }
+  const passkey = record.kind === "passkey";
+  show(`<h1>Welcome back</h1><p>Unlock to reach your devices.</p>
+    ${passkey ? "" : `<label for="passphrase">Passphrase</label>${secret("passphrase", "current-password")}`}
+    ${stage("still")}
+    <div class="actions">
+      <button id="unlock">${passkey ? "Unlock with passkey" : "Unlock"}</button>
+      <button id="useBackup" class="quiet">Use backup code</button>
+    </div>`, {
+    unlock: async () => { await vault.unlock(passkey ? undefined : $("passphrase").value); after(); },
+    useBackup: () => recover(after, false),
+  });
 }
 
 function saveBackupFile() {
@@ -557,23 +623,31 @@ function saveBackupFile() {
 }
 
 // Shows a new backup code. There is no way on without saying it is saved.
-function backup(code, after) {
+function backup(code, after, step = 0) {
   say("");
-  show(`<p><strong>Save your backup code.</strong> It is the only way back in if you lose your passkey or
-        forget your passphrase, and it will not be shown again. Write it down or put it in a password manager.</p>
-        <p><output id="backupCode" style="font: 1.1rem/1.6 ui-monospace, monospace; user-select: all"></output></p>
-        <p>A backup file holds your devices and identity, still encrypted. With the file and the code you can
-        set up a new phone. Keep them in different places, and save a new file after adding a device.</p>
-        <button id="download">Save backup file</button>
-        <label><input type="checkbox" id="savedCode" style="width: auto"> I have saved the backup code</label>
-        <button id="saved">Continue</button>`, {
+  show(`<h1>Save your backup code</h1>
+    <p>It is the only way back in if you lose your passkey or forget your passphrase. It will not be shown again.</p>
+    <output id="backupCode" class="code"></output>
+    <div class="pair"><button id="copy">Copy code</button><button id="download">Save backup file</button></div>
+    <p class="note">The backup file holds your devices and identity, still encrypted. With the file and the code
+      you can set up a new phone, so keep them in different places.</p>
+    <label class="check"><input type="checkbox" id="savedCode"> I have saved the backup code</label>
+    <div class="actions"><button id="saved">Continue</button></div>`, {
+    copy: async () => { await navigator.clipboard.writeText(code); say("Copied."); },
     download: saveBackupFile,
     saved: () => {
       if (!$("savedCode").checked) throw new Error("Save the backup code first, then tick the box");
+      say("");
       after();
     },
-  });
-  $("backupCode").textContent = code;
+  }, step);
+  // Two lines of four groups. The hyphen between them is still there for
+  // whoever selects and copies the code; it is only not drawn.
+  const groups = code.split("-");
+  const half = Math.ceil(groups.length / 2);
+  const line = (part) => document.createTextNode(part.join("-"));
+  const join = Object.assign(document.createElement("span"), { className: "gone", textContent: "-" });
+  $("backupCode").replaceChildren(line(groups.slice(0, half)), join, document.createElement("br"), line(groups.slice(half)));
 }
 
 // Getting back in with the backup code: into the vault stored here, or
@@ -581,10 +655,13 @@ function backup(code, after) {
 // and a new backup code, and the old ones stop working here.
 function recover(after, fromFile) {
   say("");
-  show(`${fromFile ? `<label for="backupFile">Backup file</label><input id="backupFile" type="file" accept="application/json,.json">` : ""}
-        <label for="code">Backup code</label>
-        <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">
-        <button id="recover">Unlock</button>`, {
+  show(`<h1>${fromFile ? "Restore from a backup" : "Use your backup code"}</h1>
+    <p>${fromFile ? "Choose the backup file you saved, and enter the backup code that goes with it."
+      : "Enter the backup code you saved when you set up."}</p>
+    ${fromFile ? `<label for="backupFile">Backup file</label><input id="backupFile" type="file" accept="application/json,.json">` : ""}
+    <label for="code">Backup code</label>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <div class="actions"><button id="recover">Unlock</button></div>`, {
     recover: async () => {
       if (fromFile) {
         const file = $("backupFile").files[0];
@@ -593,35 +670,72 @@ function recover(after, fromFile) {
       }
       await vault.unlockWithBackupCode($("code").value);
       say("");
-      show(`<p>Unlocked. Now choose a new lock. You will get a new backup code; the old one stops working here.</p>${NEW_LOCK}`,
-        newLockHandlers((lock) => vault.lockWith(lock), after));
+      chooseLock("Choose a new lock", "You will get a new backup code. The old one stops working on this phone.",
+        (lock) => vault.lockWith(lock), after, 0);
     },
   });
 }
 
-function add(pairing) {
+const IN_THE_AIR = {
+  sending: ["Sending your Wi-Fi details", "Keep the phone close. The tune lasts about ten seconds."],
+  listening: ["Listening for your device", "It answers with a short tune of its own."],
+  done: ["Connected", ""],
+};
+
+function add(pairing, step = 0) {
   say("");
-  show(`<p>New device. Hold this phone near it.</p>
-        <label for="network">Wi-Fi network</label><input id="network" autocomplete="off">
-        <label for="password">Wi-Fi password</label><input id="password" type="password" autocomplete="off">
-        <label for="name">Name for the device</label><input id="name" autocomplete="off" placeholder="greenhouse-1">
-        <button id="send">Send by sound</button>`, {
+  show(`<div id="asking">
+      <h1>Connect your device</h1>
+      <p>Turn the volume up and hold this phone close to it. Your Wi-Fi details travel as a short tune, sealed so that only this device can read them.</p>
+      <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <label for="password">Wi-Fi password</label>${secret("password", "off")}
+      <label for="name">Name for the device</label>
+      <input id="name" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="greenhouse-1">
+    </div>
+    <div id="air" hidden><h1 id="airTitle"></h1><p id="airText"></p>${stage("sending")}</div>
+    <div class="actions"><button id="send">Send by sound</button></div>`, {
     send: async () => {
-      say("Sending by sound. It takes about ten seconds, then the device answers.");
-      const device = await provision(pairing, $("network").value, $("password").value, $("name").value.trim().toLowerCase(), say);
-      vault.data.devices.push(device);
-      await vault.save();
-      await open(device);
+      say("");
+      const name = $("name").value.trim().toLowerCase();
+      const inTheAir = (phase, seconds = 0) => {
+        if (phase === "microphone") {
+          return say("If asked, allow the microphone. The phone needs it to hear your device answer.");
+        }
+        say("");
+        $("asking").hidden = $("send").hidden = true;
+        $("air").hidden = false;
+        $("stage").dataset.phase = phase;
+        if (phase === "sending") $("stage").style.setProperty("--seconds", `${Math.max(seconds, 0.4)}s`);
+        [$("airTitle").textContent, $("airText").textContent] = IN_THE_AIR[phase];
+        if (phase === "done") $("airText").textContent = `${name} is on your network.`;
+      };
+      try {
+        const device = await provision(pairing, $("network").value, $("password").value, name, inTheAir);
+        inTheAir("done");
+        vault.data.devices.push(device);
+        await vault.save();
+        // Long enough to see that it worked.
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        await open(device);
+      } catch (error) {
+        // Back to the form, as it was, with what went wrong.
+        $("air").hidden = true;
+        $("asking").hidden = $("send").hidden = false;
+        throw error;
+      }
     },
-  });
+  }, step);
 }
 
 function devices(message = "") {
   say(message);
   const list = vault.data.devices;
-  if (!list.length) return show(`<p>No devices yet. Scan a device's QR code to add it.</p>`);
-  show(`${list.map((_, i) => `<button id="device${i}"></button>`).join("")}
-        <p><button id="download">Save backup file</button></p>`, {
+  if (!list.length) {
+    return show(`<h1>No devices yet</h1><p>Scan the QR code on a device with this phone's camera to add it.</p>${stage("still")}`);
+  }
+  show(`<h1>Your devices</h1>
+    <ul class="devices">${list.map((_, i) => `<li><button id="device${i}"></button></li>`).join("")}</ul>
+    <div class="actions"><button id="download" class="quiet">Save backup file</button></div>`, {
     ...Object.fromEntries(list.map((d, i) => [`device${i}`, () => open(d)])),
     download: saveBackupFile,
   });
