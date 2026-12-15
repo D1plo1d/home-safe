@@ -63,10 +63,11 @@ try {
   const page = await (await browser.newContext()).newPage();
   page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
   await page.goto(address);
-  await page.waitForSelector("#usePassphrase");
+  await page.waitForSelector("#withPassphrase");
   step("the simulator serves the app and prints the address to open");
 
   // 2. Onboarding, with a passphrase as on a laptop without a passkey.
+  await page.click("#withPassphrase");
   await page.fill("#passphrase", "a long passphrase");
   await page.click("#usePassphrase");
   await page.waitForSelector("#backupCode");
@@ -137,6 +138,7 @@ try {
   const lan = await (await onNetworkBrowser.newContext()).newPage();
   lan.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
   await lan.goto(`${here}/?room=${here}#${running.manifest.pairing}`);
+  await lan.click("#withPassphrase");
   await lan.fill("#passphrase", "another passphrase");
   await lan.click("#usePassphrase");
   await lan.waitForSelector("#backupCode");
