@@ -343,7 +343,7 @@ async fn main(spawner: Spawner) -> ! {
                     let _ = names
                         .send_to(&mdns::announcement(network.hostname.as_str(), ipv4), group)
                         .await;
-                    device.network_joined(ipv4, DEFAULT_PORT);
+                    device.network_joined(now(), ipv4, DEFAULT_PORT);
                     next_time_check = Clock::now();
                 }
                 Err(status) => {

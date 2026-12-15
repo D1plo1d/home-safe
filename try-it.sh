@@ -11,6 +11,11 @@
 #   ./try-it.sh phone speaker
 #                        the same, for a device that has a speaker: it also
 #                        answers through this computer's speakers
+#   ./try-it.sh phone camera
+#                        the same, and the phone is not told where the device
+#                        is: it has to read the address from the device's
+#                        light with its camera. The light is shown big on a
+#                        page to open on this computer
 #
 # The words combine: ./try-it.sh fresh phone
 #
@@ -28,12 +33,14 @@ state="${HS_STATE:-target/try-it-device.txt}"
 fresh=
 phone=
 speaker=
+camera=
 for word in "$@"; do
   case "$word" in
     fresh) fresh=1 ;;
     phone) phone=1 ;;
     speaker) speaker=1 ;;
-    *) echo "try-it.sh: unknown word '$word' (fresh, phone, speaker)" >&2; exit 2 ;;
+    camera) camera=1 ;;
+    *) echo "try-it.sh: unknown word '$word' (fresh, phone, speaker, camera)" >&2; exit 2 ;;
   esac
 done
 if [ -n "$fresh" ] && [ -f "$state" ]; then
@@ -64,6 +71,9 @@ if [ -n "$phone" ]; then
   set -- "$@" --lan --sound --app "$app"
   if [ -z "$speaker" ]; then
     set -- "$@" --no-speaker
+  fi
+  if [ -n "$camera" ]; then
+    set -- "$@" --no-hint
   fi
 fi
 

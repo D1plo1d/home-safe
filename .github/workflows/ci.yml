@@ -243,6 +243,18 @@ jobs:
         run: |
           node web/bootstrap/tests/light.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # A phone that cannot look the device's name up: the device's light
+      # tells its address. First the page's reader against a model of a
+      # phone camera, then a film of the simulated device's light played
+      # to Chrome as its camera.
+      - name: Read a blinking light with a model of a camera
+        run: |
+          node web/bootstrap/tests/blink_reader.mjs web/bootstrap/dist \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Find a device by its light in Chrome
+        run: |
+          node web/bootstrap/tests/blink.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # What the device shows of what it hears, through the path a real
       # microphone takes (the microphone itself is a pretend one).
       - name: Check what the device says it hears

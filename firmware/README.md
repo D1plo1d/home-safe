@@ -55,6 +55,9 @@ Set in `src/board.rs`. The defaults:
 
 The status light is how the device answers a person: what it shows is in
 [the provisioning protocol](../docs/protocols/provisioning.md#the-light-device-to-person).
+For a few minutes after it joins a network the light also blinks the
+device's address, for a phone's camera to read
+([how](../docs/protocols/provisioning.md#the-light-tells-a-camera-the-address-device-to-browser)).
 Each pin is only ever on or off. The addressable LED on Espressif's own
 development boards needs a driver this firmware does not have yet.
 

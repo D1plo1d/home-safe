@@ -142,6 +142,7 @@ light make by being on or off; nothing is dimmed.
 | waiting to be set up | blue | an 80 ms blip every 2 s |
 | hearing a request arrive | white | a flash on every beat of its music (every 480 ms, from the first hit of the count-in) |
 | joining the network | amber | on and off five times a second |
+| online, and telling a camera where it is | green | a long flash, then a flurry, over and over |
 | online | green | steady |
 | refused by the network (wrong password) | red | three short flashes, then a pause, every 2 s |
 | unable to find the network, or given no address | magenta | two half-second flashes, then a pause, every 2.4 s |
@@ -158,6 +159,75 @@ ending still to play.
 The patterns are defined in `crates/hs-device/src/light.rs`, and a test
 there checks that no two rhythms are alike with the colour taken away.
 
+## The light tells a camera the address (device to browser)
+
+A phone that cannot look the device's name up cannot learn its address
+over the network, and most devices have no speaker to say it. So the light
+says it, and the phone's camera reads it. This needs no network, no
+internet and nobody else's service: it is the way that always works.
+
+**When.** From the moment the device joins a network (every time: first
+setup, power on, a new address from the router) until a browser has been
+let in, or for five minutes, whichever comes first. So switching a device
+off and on makes it tell again. Then the light is steady green.
+
+**How.** The light is only switched on and off, so a light of one colour
+can do it; it is green, because the device is online. Time is cut into
+units of 100 ms:
+
+```text
+mark[on for 6 units, off for 2] ‖ bits, two units each ‖ (and round again)
+a one is on, then off; a zero is off, then on
+```
+
+Nothing but the mark stays on for more than two units, so it cannot be
+mistaken; and every bit holds a change, so a camera needs no idea of how
+bright "on" is, only which half of a bit was the brighter.
+
+**The bits**, the first sent first, numbers high bit first:
+
+| Address | Bits | In all, with the check | A turn takes |
+|---|---|---|---|
+| 192.168.c.d | `0`, c, d | 25 | 5.8 s |
+| 10.b.c.d | `10`, b, c, d | 34 | 7.6 s |
+| 172.16.c.d to 172.31.c.d | `110`, the low four bits of the second byte, c, d | 31 | 7.0 s |
+| any other | `1110`, all four bytes | 44 | 9.6 s |
+| any, on a port other than 443 | `1111`, all four bytes, the port | 60 | 12.8 s |
+
+then eight check bits: a CRC-8 (polynomial `07`, starting from `ff`, no
+reflection) of the four bytes of the address and the two of the port, high
+byte first. An address has one way of being written: a reader refuses the
+longer forms for an address or port that has a shorter one.
+
+**Reading it** (`web/bootstrap/www/blink.js`, fetched only when needed).
+The camera's picture is cut into overlapping squares, and each is watched
+two ways: its brightest point, and how much of it is bright. In each, the
+reader looks for a mark and then for bits. Because the pattern repeats, a
+bit that has not come round again since the mark is taken from one turn
+earlier, so one turn in front of the camera is enough wherever in the
+pattern the camera came in. A pattern is believed only if every lit unit
+was brighter than every dark one by a clear step (a window's edge in a
+shaking hand varies; it does not switch) and the check bits agree.
+
+Then the browser makes one connection attempt at that address. As always,
+only the device whose QR code was scanned can complete it, so a pattern
+misread, or shown by something that is not the device, costs a failed
+attempt and nothing else. The address is not a secret from anyone who can
+see the light: it is an address on the home network.
+
+**What has and has not been tested.** The device's encoder, the reader
+and a third encoder written from the table agree on a set of addresses
+(`web/bootstrap/tests/blink-vectors.json`). The reader is run against a
+model of a phone camera (`blink_reader.mjs`: frame rates from 15 to 60 a
+second, long exposures, late and lost frames, a shaking hand, a window in
+the picture, a camera adjusting its own brightness, small and large
+lights), and reads every case in about one turn; it reads nothing from
+lights that are doing something else. In Chrome, a film of the simulated
+device's light is played as the camera and the page connects at the
+address it reads (`blink.mjs`). No real light has been read by a real
+phone. The model's one known limit is a light fainter than what is behind
+it, which is not read.
+
 ## Finding the device afterwards
 
 The browser looks for `https://<name>.local/` (port 443) with the device's
@@ -168,17 +238,18 @@ certificate pinned by hash. Two things shape how:
   doubling with each (about five seconds after ten failures, a minute after
   fourteen). So the app does not poll. It makes one attempt when the hi-hat
   ends and one more four seconds later, then asks the person what the
-  device's light is doing; "steady green" or "still flickering" is the cue
-  for another two. For the same reason it tries a device's addresses one at
+  device's light is doing; "still flickering yellow" is the cue for another
+  two, and "green" for reading the address from the light. For the same reason it tries a device's addresses one at
   a time, the one that worked last first.
 - **`.local` is not universal.** It resolves on Apple systems and Windows,
   on Linux with Avahi, and on Android only since a 2021 system update and
   never over a VPN. A device with a speaker gives its address in the reply;
-  one without has only its name for the first connection. From then on the
-  device tells the browser where it is each time it connects, and the
-  browser keeps that ([the address book](app.md#addresses)). A first
-  connection from a phone that cannot use the name is an open design
-  question.
+  one without has its name, and its light: when the name does not work
+  the app offers to read the address through the camera
+  ([above](#the-light-tells-a-camera-the-address-device-to-browser)). From
+  then on the device tells the browser where it is each time it connects,
+  and the browser keeps that ([the address book](app.md#addresses)); and
+  the light is there again whenever the book is out of date.
 
 ## Sound
 

@@ -526,7 +526,7 @@ async function reach(device) {
       return transport;
     } catch {}
   }
-  throw new Error(`Could not reach ${device.name}. Is this phone on the same network?`);
+  throw Object.assign(new Error(`Could not reach ${device.name}. Is this phone on the same network?`), { unreachable: true });
 }
 
 // `transport` is a session that is already open, when finding the device
@@ -858,7 +858,7 @@ const IN_THE_AIR = {
   sending: ["Sending your Wi-Fi details", "hearing",
     "Keep the phone close while the music plays. The device's light flashes white in time with it."],
   listening: ["Looking for your device", "joining",
-    "Its light flickers yellow while it joins your Wi-Fi, then turns steady green."],
+    "Its light flickers yellow while it joins your Wi-Fi, then turns green."],
   done: ["Connected", "online", ""],
 };
 
@@ -900,10 +900,15 @@ function add(pairing, step = 0, details = {}, focus = "") {
     // Back to the form, at the field to put right.
     change: (field) => add(pairing, step, details, field),
     // The device may be there by now: look without playing anything.
-    look: async () => {
+    look: async (where) => {
       const { look } = add(pairing, step, details);
-      await look();
+      await look(where);
     },
+    // The device's light says where it is, and the camera can read it.
+    camera: () => readTheLight(step, {
+      read: ({ host, port }) => again.look({ ipv4: host, port }),
+      back: () => askTheLight(name, again, step),
+    }),
   };
 
   show(`<div id="asking">
@@ -940,8 +945,9 @@ function add(pairing, step = 0, details = {}, focus = "") {
   if (focus) { $(focus).focus(); $(focus).select(); }
 
   return {
-    look: async () => {
-      const device = { pairing, name, ...whereabouts() };
+    // `where` is the device's address when its light has just said it.
+    look: async (where = whereabouts()) => {
+      const device = { pairing, name, ...where };
       const seeker = seek(device);
       air("listening");
       const transport = await seeker.start();
@@ -975,9 +981,9 @@ const LIGHTS = [
   ["joining", "Yellow: flickering fast", "It is still joining your Wi-Fi",
     "That can take a little while on a busy network.",
     "Look again", "look"],
-  ["online", "Green: steady", "It is on your Wi-Fi, but this phone cannot find it",
-    "Check that this phone is on the same Wi-Fi network, switch off any VPN for a moment, and allow this page to connect to devices on your network if the browser asked.",
-    "Look again", "look"],
+  ["online", "Green: flickering or steady", "It is on your Wi-Fi, but this phone cannot find it by name",
+    "Some phones cannot. While its light flickers green, the device is telling its address, and this phone's camera can read it. First check that this phone is on the same Wi-Fi network, and allow this page to connect to devices on your network if the browser asked.",
+    "Use the camera", "camera", "Look again", "look"],
   ["off", "Nothing, or something else", "It may not be ready",
     "Check that it has power. To make it listen, hold its button for five seconds, until its light gives a short blue blink every two seconds.",
     "Play the music again", "play"],
@@ -989,12 +995,15 @@ function askTheLight(name, again, step) {
     <p>This phone could not find ${name ? "<b></b>" : "the device"} on your network. The device's light says why.</p>
     <ul class="devices lights">${LIGHTS.map(([showing, looks], i) =>
       `<li><button id="light${i}">${light(showing)}<span>${looks}</span></button></li>`).join("")}</ul>`,
-    Object.fromEntries(LIGHTS.map(([showing, looks, title, text, action, how], i) => [`light${i}`, () => {
+    Object.fromEntries(LIGHTS.map(([showing, looks, title, text, action, how, other, otherwise], i) => [`light${i}`, () => {
+      const act = (way) => (way === "play" ? again.play() : way === "look" ? again.look() : way === "camera" ? again.camera() : again.change(way));
       show(`<h1>${title}</h1>
         <p class="expect">${light(showing)}<span>${looks}</span></p>
         <p>${text}</p>
-        <div class="actions"><button id="act">${action}</button><button id="back" class="quiet">The light is doing something else</button></div>`, {
-        act: () => (how === "play" ? again.play() : how === "look" ? again.look() : again.change(how)),
+        <div class="actions"><button id="act">${action}</button>${other ? `<button id="other" class="quiet">${other}</button>` : ""}
+          <button id="back" class="quiet">The light is doing something else</button></div>`, {
+        act: () => act(how),
+        ...(other ? { other: () => act(otherwise) } : {}),
         back: () => askTheLight(name, again, step),
       }, step);
     }])), step);
@@ -1002,7 +1011,84 @@ function askTheLight(name, again, step) {
   if (bold) bold.textContent = name;
 }
 
-function devices(message = "") {
+// Reading a device's address from its light. For a few minutes after it
+// joins a network a device blinks where it is, and the camera can follow
+// that when the network gives this phone no way to ask. The reader is
+// fetched only now: most people never need it.
+function readTheLight(step, { read, back }) {
+  say("");
+  const stop = new AbortController();
+  show(`<h1>Point the camera at its light</h1>
+    <p class="expect">${light("address")}<span>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</span></p>
+    <div class="view"><video id="eye" playsinline muted></video></div>
+    <p id="eyeText">Hold the phone still, about a hand's length from the light. It takes around ten seconds.</p>
+    <div class="actions"><button id="stopEye" class="quiet">Cancel</button></div>`, {
+    stopEye: () => { stop.abort(); back(); },
+  }, step);
+  // Long enough for two turns of the longest pattern. After that the
+  // likeliest reason is that the device has stopped telling.
+  const late = setTimeout(() => {
+    $("eyeText").textContent = "Nothing yet. If its light is steady green, it has stopped telling its address: switch the device off and on again, wait for its light to flicker green, and point the camera at it.";
+  }, 30000);
+  (async () => {
+    try {
+      const { watch } = await import("./blink.js");
+      const address = await watch($("eye"), stop.signal, (reading) => {
+        clearTimeout(late);
+        $("eyeText").textContent = reading ? "Reading its address. Keep still." : "Looking for a flickering green light.";
+      });
+      counters.addressRead = `${address.host}:${address.port}`;
+      await read(address);
+    } catch (error) {
+      if (stop.signal.aborted) return;
+      back();
+      say(error.name === "NotAllowedError" ? "Allow the camera, so that this phone can read the light." : String(error.message || error), true);
+    } finally {
+      clearTimeout(late);
+    }
+  })();
+}
+
+// A device this phone knows and cannot reach. It may be off, or the phone
+// may be somewhere else, or its address may have changed while this phone
+// has no way to ask for the new one: then the light can say.
+function lost(device) {
+  say("");
+  show(`<h1>Could not reach <b></b></h1>
+    <p>Check that it has power and that this phone is on the same Wi-Fi network. If the phone uses a VPN, switch it off for a moment.</p>
+    <p class="expect">${light("address")}<span>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</span></p>
+    <div class="actions"><button id="retry">Try again</button><button id="camera" class="quiet">Use the camera</button>
+      <button id="others" class="quiet">Back</button></div>`, {
+    retry: () => visit(device),
+    camera: () => readTheLight(0, {
+      read: async (address) => {
+        // Look there first, and forget it again if the device is not there.
+        const book = addresses(device);
+        device.addresses = [address, ...book.filter((known) => !sameAddress(known, address))];
+        try {
+          await open(device);
+        } catch (error) {
+          device.addresses = book;
+          lost(device);
+          say(error.unreachable ? `Read ${address.host} from the light, and could not connect there.` : String(error.message || error), true);
+        }
+      },
+      back: () => lost(device),
+    }),
+    others: () => devices("", false),
+  });
+  document.querySelector("#panel b").textContent = device.name;
+}
+
+// Opens a device from the list.
+const visit = (device) => open(device).catch((error) => {
+  if (!error.unreachable) throw error;
+  lost(device);
+});
+
+// The list of devices. With only one, and nothing to say, it is opened
+// without being asked for, unless `enter` says not to.
+function devices(message = "", enter = true) {
   say(message);
   const list = vault.data.devices;
   if (!list.length) {
@@ -1011,11 +1097,11 @@ function devices(message = "") {
   show(`<h1>Your devices</h1>
     <ul class="devices">${list.map((_, i) => `<li><button id="device${i}"></button></li>`).join("")}</ul>
     <div class="actions"><button id="download" class="quiet">Save backup file</button></div>`, {
-    ...Object.fromEntries(list.map((d, i) => [`device${i}`, () => open(d)])),
+    ...Object.fromEntries(list.map((d, i) => [`device${i}`, () => visit(d)])),
     download: saveBackupFile,
   });
   list.forEach((d, i) => { $(`device${i}`).textContent = d.name; });
-  if (list.length === 1 && !message) open(list[0]).catch((error) => say(String(error.message || error), true));
+  if (list.length === 1 && !message && enter) visit(list[0]).catch((error) => say(String(error.message || error), true));
 }
 
 // What this browser lacks, in a sentence, or nothing. There is no lesser

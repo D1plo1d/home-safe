@@ -108,7 +108,7 @@ fn a_new_device_is_provisioned_over_sound() {
 
     // The platform reports success; the device enrols the owner, asks to
     // be saved, and says so over sound.
-    device.network_joined([192, 168, 1, 23], 443);
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
     assert_eq!(actions(&mut device), [Action::Persist]);
     assert_eq!(device.state().users, [owner()]);
     assert!(!device.is_listening());
@@ -148,7 +148,7 @@ fn a_failed_join_is_reported_and_can_be_retried() {
     let (sound, opener) = say(&code, &request(owner()));
     play_to(&mut device, &sound);
     assert!(matches!(actions(&mut device)[..], [Action::JoinNetwork(_)]));
-    device.network_joined([10, 0, 0, 2], 443);
+    device.network_joined(NOW, [10, 0, 0, 2], 443);
     assert!(matches!(
         hear(&mut device, opener),
         Some(ProvisionStatus::Joined { .. })
@@ -161,7 +161,7 @@ fn an_owned_device_refuses_a_second_owner() {
     let code = device.pairing_code().clone();
     let (sound, _) = say(&code, &request(owner()));
     play_to(&mut device, &sound);
-    device.network_joined([10, 0, 0, 2], 443);
+    device.network_joined(NOW, [10, 0, 0, 2], 443);
     actions(&mut device);
     let mut drain = [0i16; 1024];
     while device.poll_audio(&mut drain) > 0 {}
@@ -183,7 +183,7 @@ fn an_owned_device_refuses_a_second_owner() {
     let (sound, opener) = say(&code, &request(owner()));
     play_to(&mut device, &sound);
     assert!(matches!(actions(&mut device)[..], [Action::JoinNetwork(_)]));
-    device.network_joined([10, 0, 0, 9], 443);
+    device.network_joined(NOW, [10, 0, 0, 9], 443);
     assert!(matches!(
         hear(&mut device, opener),
         Some(ProvisionStatus::Joined { .. })
@@ -290,7 +290,7 @@ fn the_ear_says_what_it_is_doing() {
         }
     );
     assert!(!device.speaking());
-    device.network_joined([192, 168, 1, 23], 443);
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
     assert!(device.speaking());
     assert_eq!(device.hearing(), Hearing::Off);
     assert!(hear(&mut device, opener).is_some());
@@ -315,7 +315,7 @@ fn the_answer_waits_for_the_end_of_the_piece() {
     }
     let left = sound.len() - 4000 - heard;
     assert!(left > AUDIO_RATE as usize, "{left} samples of ending");
-    device.network_joined([192, 168, 1, 23], 443);
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
     assert!(device.speaking());
 
     // The device says nothing until the ending has gone by, and a moment
@@ -405,16 +405,24 @@ fn the_light_tells_the_story_of_being_set_up() {
         (Showing::Joining, Colour::Amber)
     );
 
-    // Joined: steady green, at once and for good. It has no speaker, so it
-    // says nothing.
-    device.network_joined([192, 168, 1, 23], 443);
+    // Joined: green at once. It has no speaker, so it says nothing; its
+    // light tells a camera where it is (it begins with the long flash of
+    // the start mark), and when nobody has come after a while it is steady
+    // green for good.
+    device.network_joined(now, [192, 168, 1, 23], 443);
     assert!(!device.speaking());
     let light = device.light(now);
     assert_eq!(
         (light.showing, light.colour, light.on()),
+        (Showing::Address, Colour::Green, true)
+    );
+    let later = now.add_us(hs_device::TELLING_MS * 1000);
+    let light = device.light(later);
+    assert_eq!(
+        (light.showing, light.colour, light.on()),
         (Showing::Online, Colour::Green, true)
     );
-    assert!(device.light(now.add_us(3_600_000_000)).on());
+    assert!(device.light(later.add_us(3_600_000_000)).on());
 }
 
 #[test]
@@ -488,7 +496,7 @@ fn the_light_says_when_it_heard_something_it_could_not_use() {
     let mut known = self::device(None);
     let (sound, _) = say(&known.pairing_code().clone(), &request(owner()));
     play_to(&mut known, &sound);
-    known.network_joined([10, 0, 0, 2], 443);
+    known.network_joined(NOW, [10, 0, 0, 2], 443);
     let stored = known.state().to_bytes();
     let restarted = self::device(Some(&stored));
     assert_eq!(restarted.light(NOW).showing, Showing::Joining);

@@ -47,6 +47,7 @@ pub fn light_in_words(showing: Showing) -> &'static str {
         Showing::Waiting => "blue, a blip every two seconds (waiting to be set up)",
         Showing::Hearing => "white, flashing on the beat (hearing the music)",
         Showing::Joining => "amber, flickering (joining the network)",
+        Showing::Address => "green, a long flash and a flurry (online, telling a camera where)",
         Showing::Online => "green, steady (online)",
         Showing::WrongPassword => "red, three short flashes (the network refused the password)",
         Showing::NetworkNotFound => "magenta, two long flashes (the network was not found)",

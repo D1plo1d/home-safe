@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The device's light</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; color: #9aa; font: 16px system-ui, sans-serif; }
+  body { display: grid; place-items: center; }
+  #lamp { width: min(34vmin, 16rem); aspect-ratio: 1; border-radius: 50%; background: #000; }
+  p { position: fixed; bottom: 1rem; left: 0; right: 0; text-align: center; margin: 0; padding: 0 1rem; }
+</style>
+<div id="lamp"></div>
+<p id="says">The simulated device's light. Point a phone's camera at it.</p>
+<script>
+  // The simulator says what its light will do for the next few seconds,
+  // every 10 ms of it, and this page shows that on time. Asked again every
+  // second, so that it follows whatever happens to the device.
+  const colours = { blue: "#2a6cff", white: "#fff", amber: "#ffb000", green: "#19e36b", red: "#ff2a1a", magenta: "#ff2ad0", cyan: "#19d9f0" };
+  let plan = { from: 0, on: "", colour: "green", showing: "" };
+  async function ask() {
+    try {
+      const asked = performance.now();
+      const answer = await (await fetch("light?ms=4000")).json();
+      plan = { ...answer, from: (asked + performance.now()) / 2 };
+      document.getElementById("says").textContent = `The simulated device's light (${answer.showing}). Point a phone's camera at it.`;
+    } catch {}
+  }
+  const lamp = document.getElementById("lamp");
+  function draw(now) {
+    const on = plan.on[Math.floor((now - plan.from) / 10)] === "1";
+    const colour = on ? colours[plan.colour] : "#000";
+    lamp.style.background = colour;
+    lamp.style.boxShadow = on ? `0 0 12vmin 3vmin ${colour}` : "none";
+    requestAnimationFrame(draw);
+  }
+  ask();
+  setInterval(ask, 1000);
+  requestAnimationFrame(draw);
+</script>

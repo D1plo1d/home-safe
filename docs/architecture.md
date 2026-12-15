@@ -524,11 +524,15 @@ Estimated device timings for every operation are in
    well timed ([provisioning](protocols/provisioning.md#finding-the-device-afterwards)).
    Once a browser has connected, the device tells it where it is and the
    browser keeps that as an [address book](protocols/app.md#addresses), so
-   a number that changes is learned the next time the name works. The first
-   connection, and a phone that can never use the name, are not helped by
-   that. An encrypted lookup record on a public DHT and the light blinking
-   the address to the phone's camera have been proposed for them; neither
-   is built.
+   a number that changes is learned the next time the name works. For the
+   first connection, and for a phone that can never use the name, the
+   device's light blinks its address for the phone's camera
+   ([provisioning](protocols/provisioning.md#the-light-tells-a-camera-the-address-device-to-browser)).
+   That works with no network and nobody else's service, and has been
+   tested against a model of a camera and a film in Chrome, not yet with a
+   real light and a real phone. The owner has decided the order: the name
+   where it works; then a record on a small server he runs, which is not
+   built and which nothing may depend on; then the light.
 5. **An unaudited post-quantum crate** (decision 1).
 6. **Cloud storage without a backend.** Google Drive and iCloud both need an
    app registration to be used from a static page. That is a central
