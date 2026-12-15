@@ -56,7 +56,7 @@ mod frame;
 mod modulator;
 mod profile;
 
-pub use demodulator::Demodulator;
+pub use demodulator::{Demodulator, Progress};
 pub use frame::MAX_PAYLOAD_LEN;
 pub use modulator::Modulator;
 pub use profile::MIN_SAMPLE_RATE;

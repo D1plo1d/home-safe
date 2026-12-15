@@ -1,7 +1,7 @@
 //! First contact, through the device core: sound in, actions and sound out.
 
 use hs_crypto::identity::{Fingerprint, IdentitySecret};
-use hs_device::{AUDIO_RATE, Action, Device, Instant, State};
+use hs_device::{AUDIO_RATE, Action, Device, Heard, Hearing, Instant, State};
 use hs_modem::{Demodulator, Modulator};
 use hs_provision::{
     Hostname, MAX_REQUEST_FRAME_LEN, PairingCode, ProvisionRequest, ProvisionStatus, ReplyOpener,
@@ -221,4 +221,78 @@ fn no_connections_without_the_time() {
     device.handle_udp(NOW, 1, &mut packet);
     assert_eq!(device.connections(), 0);
     assert_eq!(device.poll_timeout(), None);
+}
+
+#[test]
+fn the_ear_says_what_it_is_doing() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let quiet = Hearing::Listening {
+        resemblance: 0,
+        needed: Demodulator::RESEMBLANCE_NEEDED,
+    };
+    device.push_audio(NOW, &[0i16; 3200]);
+    assert_eq!(device.hearing(), quiet);
+    assert_eq!(device.heard(), Heard::default());
+    assert!(!device.speaking());
+
+    // A request made from another device's QR code arrives intact, and is
+    // not for this one.
+    let other = Device::<u8>::new(&[4; 32], None, b"", entropy, 2);
+    let (sound, _) = say(other.pairing_code(), &request(owner()));
+    let mut receiving = Vec::new();
+    for chunk in sound.chunks(320) {
+        device.push_audio(NOW, chunk);
+        if let Hearing::Receiving { received, expected } = device.hearing() {
+            receiving.push((received, expected));
+        }
+    }
+    // It was seen arriving: first without its length, then counting up to it.
+    assert!(matches!(receiving.first(), Some((_, None))));
+    let &(last, Some(expected)) = receiving.last().unwrap() else {
+        panic!("the length was never known");
+    };
+    assert!(last + 2 >= expected && last <= expected);
+    assert_eq!(
+        device.heard(),
+        Heard {
+            not_for_this_device: 1,
+            ..Heard::default()
+        }
+    );
+    assert!(actions(&mut device).is_empty());
+
+    // The same sound with a stretch wiped out arrives damaged.
+    let (mut sound, _) = say(&code, &request(owner()));
+    let middle = sound.len() / 2;
+    sound[middle - 16_000..middle + 16_000].fill(0);
+    play_to(&mut device, &sound);
+    assert_eq!(device.heard().damaged, 1);
+
+    // The opening notes alone are a false start.
+    let (sound, _) = say(&code, &request(owner()));
+    let mut opening = sound[..(0.04 * 8.0 * AUDIO_RATE as f32) as usize].to_vec();
+    opening.extend([0i16; 16_000]);
+    play_to(&mut device, &opening);
+    assert_eq!(device.heard().false_starts, 1);
+
+    // A good request counts, and the device speaks its answer once it has
+    // joined, until the answer is over.
+    let (sound, opener) = say(&code, &request(owner()));
+    play_to(&mut device, &sound);
+    assert_eq!(
+        device.heard(),
+        Heard {
+            false_starts: 1,
+            damaged: 1,
+            not_for_this_device: 1,
+            requests: 1
+        }
+    );
+    assert!(!device.speaking());
+    device.network_joined([192, 168, 1, 23], 443);
+    assert!(device.speaking());
+    assert_eq!(device.hearing(), Hearing::Off);
+    assert!(hear(&mut device, opener).is_some());
+    assert!(!device.speaking());
 }

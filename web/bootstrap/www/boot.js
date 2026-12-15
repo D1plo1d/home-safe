@@ -257,7 +257,7 @@ const LISTENER = `registerProcessor("listener", class extends AudioWorkletProces
   process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
 });`;
 
-async function overTheAir(makeRequest, heard) {
+async function overTheAir(makeRequest, heard, progress) {
   const context = new AudioContext();
   const rate = context.sampleRate;
   const microphone = await navigator.mediaDevices.getUserMedia({
@@ -275,6 +275,12 @@ async function overTheAir(makeRequest, heard) {
     const speaker = context.createBufferSource();
     speaker.buffer = buffer;
     speaker.connect(context.destination);
+    // Asking for the microphone can outlast the tap that started this, and
+    // a browser may then hold the sound back. Better to say so than to
+    // play nothing and wait.
+    if (context.state !== "running") await context.resume().catch(() => {});
+    if (context.state !== "running") throw new Error("This browser held the sound back. Tap Send again.");
+    speaker.onended = () => progress("Sent. Listening for the device's answer.");
 
     return await new Promise((resolve, reject) => {
       const giveUp = setTimeout(() => reject(new Error("The device did not answer")),
@@ -305,7 +311,7 @@ async function throughSimulatedRoom(room, makeRequest, heard) {
 const STATUS = ["joined", "The device could not find that network", "The network refused the password",
   "The device joined the network but got no address", "This device already belongs to someone else"];
 
-async function provision(pairing, network, password, name) {
+async function provision(pairing, network, password, name, progress) {
   if (!network || utf8.encode(network).length > 32) throw new Error("Enter the network's name (up to 32 characters)");
   if (password && (password.length < 8 || password.length > 63)) throw new Error("Wi-Fi passwords are 8 to 63 characters");
   if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) throw new Error("Name the device with letters, digits and hyphens");
@@ -320,7 +326,7 @@ async function provision(pairing, network, password, name) {
     return status.length ? status : null;
   };
   const room = new URLSearchParams(location.search).get("room");
-  const status = await (room ? throughSimulatedRoom(room, makeRequest, heard) : overTheAir(makeRequest, heard));
+  const status = await (room ? throughSimulatedRoom(room, makeRequest, heard) : overTheAir(makeRequest, heard, progress));
   if (status[0] !== 0) throw new Error(STATUS[status[0]] || "The device refused");
   return { pairing, name, ipv4: Array.from(status.slice(1, 5)).join("."), port: (status[5] << 8) | status[6] };
 }
@@ -602,7 +608,7 @@ function add(pairing) {
         <button id="send">Send by sound</button>`, {
     send: async () => {
       say("Sending by sound. It takes about ten seconds, then the device answers.");
-      const device = await provision(pairing, $("network").value, $("password").value, $("name").value.trim().toLowerCase());
+      const device = await provision(pairing, $("network").value, $("password").value, $("name").value.trim().toLowerCase(), say);
       vault.data.devices.push(device);
       await vault.save();
       await open(device);

@@ -193,6 +193,26 @@ enum State {
     },
 }
 
+/// What a [`Demodulator`] is doing, for showing to a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Looking for the opening notes of a frame.
+    Searching {
+        /// How much the sound of the last moments resembled them, in
+        /// percent: the share of its energy that was the right notes in the
+        /// right order. Noise, speech and other music stay in single
+        /// figures; a frame starts at [`Demodulator::RESEMBLANCE_NEEDED`].
+        resemblance: u8,
+    },
+    /// Reading a frame.
+    Receiving {
+        /// Bytes read so far, header included.
+        received: usize,
+        /// Bytes the frame has in all, once its header has been read.
+        expected: Option<usize>,
+    },
+}
+
 /// Recovers frames from a stream of audio samples.
 ///
 /// Feed samples with [`push`](Self::push) or [`push_i16`](Self::push_i16) in
@@ -216,9 +236,17 @@ pub struct Demodulator {
     /// Sync words starting before this sample are ignored.
     earliest_origin: u64,
     state: State,
+    /// The best recent sync score, fading. See [`Progress::Searching`].
+    resemblance: u64,
+    /// Sync words after which no header could be read.
+    false_starts: u32,
 }
 
 impl Demodulator {
+    /// The resemblance to the opening notes, in percent, at which a frame
+    /// is taken to have started.
+    pub const RESEMBLANCE_NEEDED: u8 = ((SYNC_THRESHOLD * 100 + SCORE_ONE / 2) / SCORE_ONE) as u8;
+
     /// Creates a demodulator for audio at `sample_rate` hertz.
     pub fn new(sample_rate: u32) -> Result<Self, Error> {
         if sample_rate < MIN_SAMPLE_RATE {
@@ -242,6 +270,8 @@ impl Demodulator {
             base: 0,
             earliest_origin: 0,
             state: State::search(),
+            resemblance: 0,
+            false_starts: 0,
         })
     }
 
@@ -264,6 +294,35 @@ impl Demodulator {
             let y = self.filter.process(s);
             self.buf.push(y);
         }
+    }
+
+    /// What the receiver is doing right now.
+    pub fn progress(&self) -> Progress {
+        match &self.state {
+            State::Receive {
+                bytes, payload_len, ..
+            } => match payload_len {
+                None => Progress::Receiving {
+                    received: bytes.len(),
+                    expected: None,
+                },
+                Some(len) => Progress::Receiving {
+                    received: HEADER_LEN + bytes.len(),
+                    expected: Some(HEADER_LEN + frame::body_len(*len)),
+                },
+            },
+            State::Search { .. } => Progress::Searching {
+                resemblance: (self.resemblance * 100 / SCORE_ONE).min(100) as u8,
+            },
+        }
+    }
+
+    /// How many times the opening notes were heard but the header after
+    /// them could not be read: the sound was too faint, too noisy or cut
+    /// off, or it was something else that happened to resemble them. Only
+    /// ever goes up (and wraps).
+    pub fn false_starts(&self) -> u32 {
+        self.false_starts
     }
 
     /// True while a frame is being received (a sync word has been found and
@@ -336,6 +395,9 @@ impl Demodulator {
             return Step::Continue;
         }
         let score = self.front.score();
+        // Held at its peak and let fade over about an eighth of a second,
+        // so that a display can show it.
+        self.resemblance = score.max(self.resemblance - self.resemblance / 64);
 
         let candidates_per_period = libm::ceilf(self.period / self.front.hop as f32) as usize;
         let State::Search { recent, countdown } = &mut self.state else {
@@ -455,7 +517,9 @@ impl Demodulator {
                     }
                     Err(_) => {
                         // Most likely a false trigger on speech or music.
-                        // Resume searching one symbol later, silently.
+                        // Resume searching one symbol later, without
+                        // reporting a frame.
+                        self.false_starts = self.false_starts.wrapping_add(1);
                         self.resume_search(origin + self.period as u64);
                     }
                 }
@@ -616,6 +680,66 @@ mod tests {
         }
         // Idle listening keeps well under a tenth of a second of audio.
         assert!(rx.buf.len() < 1600, "buffered {}", rx.buf.len());
+    }
+
+    #[test]
+    fn progress_follows_a_frame() {
+        let payload = payload(41);
+        let audio: Vec<f32> = Modulator::new(16_000, &payload).unwrap().collect();
+        let mut rx = Demodulator::new(16_000).unwrap();
+        // Silence resembles nothing.
+        rx.push(&[0.0; 4000]);
+        assert_eq!(rx.poll(), None);
+        assert_eq!(rx.progress(), Progress::Searching { resemblance: 0 });
+
+        let mut seen_resemblance = 0;
+        let mut seen_without_length = false;
+        let mut last_received = 0;
+        let mut result = None;
+        for chunk in audio.chunks(160) {
+            rx.push(chunk);
+            if let Some(r) = rx.poll() {
+                result = Some(r);
+            }
+            match rx.progress() {
+                Progress::Searching { resemblance } => {
+                    seen_resemblance = seen_resemblance.max(resemblance)
+                }
+                Progress::Receiving { received, expected } => {
+                    // Bytes only ever arrive, and never more than expected.
+                    assert!(received >= last_received);
+                    last_received = received;
+                    match expected {
+                        None => seen_without_length = true,
+                        Some(expected) => {
+                            assert_eq!(expected, HEADER_LEN + frame::body_len(41));
+                            assert!(received <= expected);
+                        }
+                    }
+                }
+            }
+        }
+        // The opening notes were seen coming, the header was read before the
+        // body, and nearly all the bytes were counted in.
+        assert!(seen_resemblance >= Demodulator::RESEMBLANCE_NEEDED);
+        assert!(seen_without_length);
+        assert!(last_received + 2 >= HEADER_LEN + frame::body_len(41));
+        assert_eq!(result, Some(Ok(payload)));
+        assert_eq!(rx.false_starts(), 0);
+        assert!(matches!(rx.progress(), Progress::Searching { .. }));
+    }
+
+    #[test]
+    fn the_opening_notes_with_nothing_after_them_are_a_false_start() {
+        let audio: Vec<f32> = Modulator::new(16_000, &payload(41)).unwrap().collect();
+        let period = period_samples(16_000.0) as usize;
+        // The lead-in and sync word, then silence where the header would be.
+        let mut cut = audio[..PREAMBLE_SYMBOLS * period].to_vec();
+        cut.extend(core::iter::repeat_n(0.0, 16_000));
+        let mut rx = Demodulator::new(16_000).unwrap();
+        rx.push(&cut);
+        assert_eq!(rx.poll(), None);
+        assert_eq!(rx.false_starts(), 1);
     }
 
     #[test]

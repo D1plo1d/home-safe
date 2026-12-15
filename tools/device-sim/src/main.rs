@@ -47,24 +47,47 @@
 //! a phone scans to set the device up from there. `--sound` makes the device
 //! listen through this computer's microphone and answer through its
 //! speakers, which is how a phone reaches a device that is not on the
-//! network yet; it needs the `audio` feature.
+//! network yet; it needs the `audio` feature. While it listens it keeps a
+//! line at the bottom of the terminal showing how loud the microphone is
+//! and what the device makes of what it hears.
+//!
+//! `--pretend-sound` is the same with a microphone and speakers that are
+//! not there, for tests: 16-bit mono sound at 48 kHz sent with
+//! `POST /microphone` is heard as it would be through a microphone, at the
+//! pace it would arrive.
 
+mod meter;
 mod qr;
-// The conversion is used only with the microphone and speakers, but is
-// always built so that it is always tested.
-#[cfg_attr(not(feature = "audio"), allow(dead_code))]
 mod sound;
 
-use std::io::{BufRead, ErrorKind, Read, Write};
+use std::collections::VecDeque;
+use std::io::{BufRead, ErrorKind, IsTerminal, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
 use hs_device::{AUDIO_RATE, Action, Device, Instant};
 use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
 use hs_sim::rng::SimRng;
+
+/// Whether the live line is on screen. It has no line ending, so that it
+/// can be redrawn in place; anything else printed has to clear it first.
+static LIVE_LINE_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Prints a line to the terminal, clearing the live line first if it is
+/// there.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        if LIVE_LINE_SHOWN.swap(false, Ordering::Relaxed) {
+            eprint!("\r\x1b[K");
+        }
+        eprintln!($($arg)*);
+    }};
+}
 
 static WEB_APP: &[u8] = include_bytes!("../../../web/device-app/index.html");
 
@@ -102,6 +125,8 @@ struct Options {
     app: Option<String>,
     /// Use this computer's microphone and speakers.
     sound: bool,
+    /// Use a microphone and speakers that are not there.
+    pretend_sound: bool,
 }
 
 fn options() -> Options {
@@ -122,6 +147,7 @@ fn options() -> Options {
             }
             "--lan" => options.lan = true,
             "--sound" => options.sound = true,
+            "--pretend-sound" => options.pretend_sound = true,
             "--address" => {
                 options.address = Some(
                     value()
@@ -145,9 +171,10 @@ fn options() -> Options {
 }
 
 fn usage(problem: &str) -> ! {
-    eprintln!("device-sim: {problem}");
-    eprintln!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
-    eprintln!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
+    say!("device-sim: {problem}");
+    say!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
+    say!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
+    say!("                  [--pretend-sound]");
     std::process::exit(2)
 }
 
@@ -197,6 +224,8 @@ struct Sim {
     address: Ipv4Addr,
     /// The QR code a phone scans to set the device up, while it is new.
     qr: Option<qr::Code>,
+    /// Where sound for the pretend microphone goes.
+    microphone: Option<Arc<Mutex<VecDeque<f32>>>>,
     started: StdInstant,
     room: Channel,
     rng: SimRng,
@@ -212,7 +241,7 @@ impl Sim {
         while let Some(action) = self.device.poll_action() {
             match action {
                 Action::JoinNetwork(network) => {
-                    eprintln!(
+                    say!(
                         "device-sim: joining {:?} as {}.local",
                         String::from_utf8_lossy(network.ssid.as_bytes()),
                         network.hostname.as_str()
@@ -222,14 +251,14 @@ impl Sim {
                 }
                 Action::Persist => {
                     self.save();
-                    eprintln!("device-sim: state saved")
+                    say!("device-sim: state saved")
                 }
                 Action::SetOutput(on) => {
-                    eprintln!("device-sim: output {}", if on { "on" } else { "off" })
+                    say!("device-sim: output {}", if on { "on" } else { "off" })
                 }
                 Action::StoreProgram(channel) => {
                     self.save();
-                    eprintln!("device-sim: program stored ({channel:?})")
+                    say!("device-sim: program stored ({channel:?})")
                 }
             }
         }
@@ -255,7 +284,7 @@ impl Sim {
             }
         }
         if let Err(e) = std::fs::write(path, text) {
-            eprintln!("device-sim: could not save state: {e}");
+            say!("device-sim: could not save state: {e}");
         }
     }
 
@@ -372,6 +401,21 @@ impl Sim {
                 ("200 OK", "application/json", self.state_json().into_bytes())
             }
             ("GET", "/state") => ("200 OK", "application/json", self.state_json().into_bytes()),
+            ("POST", "/microphone") => match &self.microphone {
+                Some(microphone) => {
+                    microphone.lock().expect("microphone queue").extend(
+                        body.chunks_exact(2).map(|pair| {
+                            f32::from(i16::from_le_bytes([pair[0], pair[1]])) / 32768.0
+                        }),
+                    );
+                    ("204 No Content", "text/plain", Vec::new())
+                }
+                None => (
+                    "404 Not Found",
+                    "text/plain",
+                    b"no pretend microphone".to_vec(),
+                ),
+            },
             ("GET", "/qr.svg") => match &self.qr {
                 Some(code) => ("200 OK", "image/svg+xml", code.svg().into_bytes()),
                 None => ("404 Not Found", "text/plain", b"no QR code".to_vec()),
@@ -402,6 +446,20 @@ fn lan_address() -> Option<Ipv4Addr> {
         IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip),
         _ => None,
     }
+}
+
+/// This computer's microphone and speakers.
+#[cfg(feature = "audio")]
+fn real_air() -> sound::Air {
+    sound::Air::open().unwrap_or_else(|problem| {
+        say!("device-sim: {problem}");
+        std::process::exit(1)
+    })
+}
+
+#[cfg(not(feature = "audio"))]
+fn real_air() -> sound::Air {
+    usage("--sound needs the program built with --features audio")
 }
 
 fn main() {
@@ -448,6 +506,7 @@ fn main() {
         udp_port,
         address,
         qr: None,
+        microphone: None,
         started: StdInstant::now(),
         room: Channel::small_room().with_snr_db(20.0),
         rng: SimRng::new(u64::from_le_bytes(
@@ -470,48 +529,46 @@ fn main() {
         r#"{{"udp_port":{udp_port},"control_port":{http_port},"address":"{address}","pairing":"{pairing}"}}"#
     );
 
-    #[cfg(feature = "audio")]
-    let mut air = options.sound.then(|| {
-        sound::Air::open().unwrap_or_else(|problem| {
-            eprintln!("device-sim: {problem}");
-            std::process::exit(1)
-        })
-    });
-    #[cfg(not(feature = "audio"))]
-    if options.sound {
-        usage("--sound needs the program built with --features audio");
-    }
+    let mut air = if options.pretend_sound {
+        let (air, microphone) = sound::Air::pretend();
+        sim.microphone = Some(microphone);
+        Some(air)
+    } else if options.sound {
+        Some(real_air())
+    } else {
+        None
+    };
 
     if sim.site.is_some() {
         let here = format!("http://localhost:{http_port}");
-        eprintln!();
-        eprintln!("A Home Secure device is running on this computer.");
-        eprintln!();
+        say!();
+        say!("A Home Secure device is running on this computer.");
+        say!();
         match &sim.device.state().network {
             None => {
-                eprintln!("It is new. To set it up, open this in Chrome (it stands in for");
-                eprintln!("scanning the device's QR code):");
-                eprintln!();
-                eprintln!("  {here}/?room={here}#{pairing}");
+                say!("It is new. To set it up, open this in Chrome (it stands in for");
+                say!("scanning the device's QR code):");
+                say!();
+                say!("  {here}/?room={here}#{pairing}");
             }
             Some(network) => {
-                eprintln!(
+                say!(
                     "It is set up as {}. Open this in the",
                     network.hostname.as_str()
                 );
-                eprintln!("browser you set it up with:");
-                eprintln!();
-                eprintln!("  {here}/?room={here}");
+                say!("browser you set it up with:");
+                say!();
+                say!("  {here}/?room={here}");
             }
         }
-        eprintln!();
-        eprintln!("Any Wi-Fi name and password will do: this device always joins.");
-        eprintln!("From that address, sound goes to the device directly; nothing will");
-        eprintln!("play from the speakers.");
-        eprintln!();
-        eprintln!("Type b and Enter to press the device's button, l and Enter to hold");
-        eprintln!("it down (listen for a new network). Ctrl-C stops the device.");
-        eprintln!();
+        say!();
+        say!("Any Wi-Fi name and password will do: this device always joins.");
+        say!("From that address, sound goes to the device directly; nothing will");
+        say!("play from the speakers.");
+        say!();
+        say!("Type b and Enter to press the device's button, l and Enter to hold");
+        say!("it down (listen for a new network). Ctrl-C stops the device.");
+        say!();
     }
 
     if let Some(app) = &options.app {
@@ -519,55 +576,53 @@ fn main() {
         match &sim.device.state().network {
             None => {
                 let link = format!("{app}/#{pairing}");
-                eprintln!("To set it up from a phone instead, scan this with the phone's camera");
-                eprintln!("(it is the QR code a real device would have on it):");
-                eprintln!();
+                say!("To set it up from a phone instead, scan this with the phone's camera");
+                say!("(it is the QR code a real device would have on it):");
+                say!();
                 match qr::Code::new(&link) {
                     Some(code) => {
                         eprint!("{}", code.terminal());
                         sim.qr = Some(code);
                     }
-                    None => eprintln!("  (too long to draw as a QR code)"),
+                    None => say!("  (too long to draw as a QR code)"),
                 }
-                eprintln!();
-                eprintln!("  {link}");
+                say!();
+                say!("  {link}");
                 if sim.qr.is_some() {
-                    eprintln!();
-                    eprintln!(
-                        "If the phone will not read the code from the terminal (some draw it"
-                    );
-                    eprintln!("with stripes), open this on this computer and scan it from there:");
-                    eprintln!();
-                    eprintln!("  http://localhost:{http_port}/qr.svg");
+                    say!();
+                    say!("If the phone will not read the code from the terminal (some draw it");
+                    say!("with stripes), open this on this computer and scan it from there:");
+                    say!();
+                    say!("  http://localhost:{http_port}/qr.svg");
                 }
             }
             Some(_) => {
-                eprintln!("On the phone that set it up, open:");
-                eprintln!();
-                eprintln!("  {app}/");
+                say!("On the phone that set it up, open:");
+                say!();
+                say!("  {app}/");
             }
         }
-        eprintln!();
+        say!();
         if options.lan {
-            eprintln!("The phone must be on the same network as this computer. The device");
-            eprintln!("is at {address}, port {udp_port}.");
+            say!("The phone must be on the same network as this computer. The device");
+            say!("is at {address}, port {udp_port}.");
         } else {
-            eprintln!("Without --lan the device is only reachable from this computer, so a");
-            eprintln!("phone will not be able to connect to it.");
+            say!("Without --lan the device is only reachable from this computer, so a");
+            say!("phone will not be able to connect to it.");
         }
         if options.sound {
-            eprintln!("It is listening through this computer's microphone and will answer");
-            eprintln!("through its speakers: turn the volume up on both, and hold the phone");
-            eprintln!("close. Type m and Enter to see how loud the microphone is hearing.");
+            say!("It is listening through this computer's microphone and will answer");
+            say!("through its speakers: turn the volume up on both, and hold the phone");
+            say!("close. The line at the bottom shows how loud the microphone is hearing");
+            say!("and what the device makes of it.");
         } else {
-            eprintln!("Without --sound the device cannot hear a phone, so a phone cannot set");
-            eprintln!("it up, only connect once it is.");
+            say!("Without --sound the device cannot hear a phone, so a phone cannot set");
+            say!("it up, only connect once it is.");
         }
-        eprintln!();
+        say!();
     }
-    #[cfg(feature = "audio")]
     if let Some(air) = &air {
-        eprintln!("device-sim: {}", air.description);
+        say!("device-sim: {}", air.description);
     }
 
     // Key presses from the terminal.
@@ -579,6 +634,18 @@ fn main() {
             }
         }
     });
+
+    // What has been heard so far, to say what is new; and whether the
+    // device was in the middle of something, to say when that changes.
+    let mut heard = sim.device.heard();
+    let mut was_receiving = false;
+    let mut was_answering = false;
+    // The live line needs a terminal to redraw itself in (or to be told to
+    // draw anyway, which is for tests).
+    let live = air.is_some()
+        && (std::io::stderr().is_terminal() || std::env::var_os("HS_LIVE_LINE").is_some());
+    let mut drawn = StdInstant::now();
+    let mut silent_since = Some(StdInstant::now());
 
     let mut packet = [0u8; 1500];
     loop {
@@ -613,19 +680,18 @@ fn main() {
                 }
                 "l" => {
                     sim.device.set_listening(true);
-                    eprintln!("device-sim: listening for a new network");
+                    say!("device-sim: listening for a new network");
                 }
-                #[cfg(feature = "audio")]
                 "m" => match &mut air {
                     Some(air) => {
                         let level = std::mem::take(&mut air.level);
-                        eprintln!(
+                        say!(
                             "device-sim: microphone since last asked: {:.0} dB, peak {:.0}% of full scale",
                             level.db(),
                             level.peak * 100.0
                         );
                     }
-                    None => eprintln!("device-sim: not using the microphone (start with --sound)"),
+                    None => say!("device-sim: not using the microphone (start with --sound)"),
                 },
                 _ => {}
             }
@@ -633,10 +699,9 @@ fn main() {
         if let Ok((stream, _)) = control.accept() {
             idle = false;
             if let Err(e) = sim.control(stream) {
-                eprintln!("device-sim: control request failed: {e}");
+                say!("device-sim: control request failed: {e}");
             }
         }
-        #[cfg(feature = "audio")]
         if let Some(air) = &mut air {
             let heard = air.hear();
             for chunk in heard.chunks(320) {
@@ -651,6 +716,55 @@ fn main() {
                 if n == 0 {
                     break;
                 }
+            }
+        }
+        // Say what the ear has made of what it heard.
+        let now_heard = sim.device.heard();
+        let hearing = sim.device.hearing();
+        let receiving = matches!(hearing, hs_device::Hearing::Receiving { .. });
+        if receiving && !was_receiving {
+            say!("device-sim: opening notes heard, a message is arriving");
+        }
+        was_receiving = receiving;
+        for line in meter::news(heard, now_heard) {
+            say!("device-sim: {line}");
+        }
+        heard = now_heard;
+        let answering = match &air {
+            Some(air) => air.playing(),
+            None => sim.device.speaking(),
+        };
+        if answering != was_answering {
+            say!(
+                "device-sim: {}",
+                if answering {
+                    "answering through the speakers"
+                } else {
+                    "finished answering"
+                }
+            );
+        }
+        was_answering = answering;
+        if let Some(air) = &mut air
+            && drawn.elapsed() >= Duration::from_millis(100)
+        {
+            drawn = StdInstant::now();
+            let level = std::mem::take(&mut air.recent);
+            // A microphone that gives nothing at all is muted or missing,
+            // which is worth saying once.
+            if level.peak > 0.0 {
+                silent_since = None;
+            } else if silent_since.is_some_and(|since| since.elapsed() > Duration::from_secs(3)) {
+                silent_since = None;
+                say!("device-sim: the microphone is giving pure silence. Is it muted, or is");
+                say!("device-sim: another input chosen in the system's sound settings?");
+            }
+            if live {
+                eprint!(
+                    "\r{}\x1b[K",
+                    meter::line(level.db(), level.peak, hearing, answering)
+                );
+                LIVE_LINE_SHOWN.store(true, Ordering::Relaxed);
             }
         }
         let now = sim.now();
