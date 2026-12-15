@@ -173,16 +173,24 @@ try {
   await other.fill("#network", "Evil Network");
   await other.fill("#password", "password123");
   await other.fill("#name", "mine-now");
-  // An owned device is not listening at all.
+  // An owned device is not listening at all: it says nothing, and nothing
+  // by the name the stranger chose appears on the network. The app asks
+  // what the device's light is doing, and the honest answer (steady green:
+  // it is somebody's, and online) leads nowhere.
   await other.click("#send");
-  await other.waitForSelector("#status.error", { timeout: 30000 });
-  let refusal = await other.textContent("#status");
-  check(refusal.includes("did not answer"), `an owned device ignores requests (got ${JSON.stringify(refusal)})`);
+  await other.waitForSelector("#light0", { timeout: 30000 });
+  check((await other.textContent("h1")).includes("What is its light doing?"), "the app asks about the light");
+  check((await deviceState()).light === "online", "the owned device's light is steady");
+  await other.locator(".lights button", { hasText: "Green: steady" }).click();
+  await other.waitForSelector("#act");
+  check((await other.textContent("h1")).includes("cannot find it"), "advice for a steady green light");
   // Even put back into listening mode by its button, it refuses a new owner.
   await fetch(`${room}/listen`, { method: "POST" });
-  await other.click("#send");
+  await other.click("#back");
+  await other.click("#light0");
+  await other.click("#act");
   await other.waitForFunction(() => document.getElementById("status").textContent.includes("belongs"), null, { timeout: 30000 });
-  refusal = await other.textContent("#status");
+  const refusal = await other.textContent("#status");
   check(refusal.includes("already belongs"), `the stranger is told the device is owned (got ${JSON.stringify(refusal)})`);
   state = await deviceState();
   check(state.users === 1 && state.hostname === "greenhouse-1", "the device is unchanged");

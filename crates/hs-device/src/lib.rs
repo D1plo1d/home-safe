@@ -27,6 +27,7 @@
 extern crate alloc;
 
 pub mod app;
+mod light;
 pub mod mdns;
 mod provision;
 pub mod sntp;
@@ -45,6 +46,7 @@ use hs_provision::{DeviceSecrets, PairingCode};
 
 pub use embedded_quic::Instant;
 pub use hs_provision::ProvisionStatus;
+pub use light::{Colour, Light, Showing};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 
@@ -59,6 +61,25 @@ pub const DEFAULT_PORT: u16 = 443;
 const AUTHENTICATION_DEADLINE_MICROS: u64 = 10_000_000;
 
 static ALPN: [&[u8]; 1] = [b"h3"];
+
+/// Where the device stands with its network.
+#[derive(Clone, Copy)]
+enum Link {
+    /// It knows of none.
+    Down,
+    /// It is trying one.
+    Joining,
+    /// It is on one.
+    Up,
+    /// The last one it tried did not work.
+    Refused(ProvisionStatus),
+}
+
+/// A beat of the provisioning music, which the light keeps time with:
+/// four hits of the hi-hat.
+const BEAT_MS: u64 = (hs_modem::score::HIT_S * hs_modem::score::BEAT_HITS as f32 * 1000.0) as u64;
+/// How long the light says that something unusable was heard.
+const STUMBLE_MS: u64 = 30_000;
 
 /// Something the device needs its platform to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +143,13 @@ pub struct Device<A> {
     listening: bool,
     /// A moment at which the time of day was known.
     clock: Option<(Instant, u64)>,
+    link: Link,
+    /// The music the light keeps time with: when its first beat was, and
+    /// when it will be over.
+    music: Option<(Instant, Instant)>,
+    /// When something unusable was last heard, and which kind. The light
+    /// says so for a while afterwards.
+    stumbled: Option<(Instant, Showing)>,
 }
 
 impl<A: Copy + PartialEq> Device<A> {
@@ -146,6 +174,14 @@ impl<A: Copy + PartialEq> Device<A> {
         let state = stored.and_then(State::from_bytes).unwrap_or_default();
         Self {
             listening: state.users.is_empty(),
+            // A device that knows a network is on its way back to it.
+            link: if state.network.is_some() {
+                Link::Joining
+            } else {
+                Link::Down
+            },
+            music: None,
+            stumbled: None,
             shared: Shared {
                 fingerprint: public.fingerprint(),
                 identity_public: Box::new(public.to_bytes()),
@@ -256,12 +292,69 @@ impl<A: Copy + PartialEq> Device<A> {
         self.announce_output();
     }
 
-    /// Feeds microphone samples at [`AUDIO_RATE`].
+    /// Says whether the device has a speaker. One that has answers a
+    /// request aloud as well as with its light; one that has not (the
+    /// usual case) is found by the browser on the network.
+    pub fn set_speaker(&mut self, speaker: bool) {
+        self.provisioning.speaker = speaker;
+    }
+
+    /// What the status light should show now. Ask often (every 20 ms is
+    /// plenty): the patterns are made of time.
+    pub fn light(&self, now: Instant) -> Light {
+        let ms = now.as_micros() / 1000;
+        if let Some((since, showing)) = self.stumbled
+            && now.since(since) < STUMBLE_MS * 1000
+        {
+            return Light::at(showing, now.since(since) / 1000);
+        }
+        if let Some((first_beat, over)) = self.music
+            && now < over
+        {
+            return Light::at(Showing::Hearing, now.since(first_beat) / 1000 % BEAT_MS);
+        }
+        let showing = match self.link {
+            Link::Joining => Showing::Joining,
+            Link::Refused(ProvisionStatus::AuthenticationFailed) => Showing::WrongPassword,
+            Link::Refused(_) => Showing::NetworkNotFound,
+            Link::Up if !self.listening => Showing::Online,
+            Link::Up | Link::Down => Showing::Waiting,
+        };
+        Light::at(showing, ms)
+    }
+
+    /// Feeds microphone samples at [`AUDIO_RATE`]. `now` is when the last
+    /// of them was heard.
     pub fn push_audio(&mut self, now: Instant, samples: &[i16]) {
         if !self.listening {
             return;
         }
-        let Some((request, mut sealer)) = self.provisioning.hear(&self.secrets, samples) else {
+        let before = self.provisioning.heard();
+        let heard = self.provisioning.hear(&self.secrets, samples);
+        let micros = |samples: usize| samples as u64 * 1_000_000 / u64::from(AUDIO_RATE);
+
+        // Keep time with a request while it is arriving: its first hit was
+        // this long ago, and a beat is four hits. Once it has arrived the
+        // light has something else to say (joining, or what was wrong),
+        // and says it at once, though the music has an ending still to play.
+        self.music = self.provisioning.frame_position().map(|position| {
+            let first_beat = Instant::from_micros(now.as_micros().saturating_sub(micros(position)));
+            (first_beat, now.add_us(BEAT_MS * 1000))
+        });
+        if self.music.is_some() {
+            // A new attempt: whatever the light was saying about the last
+            // one is over.
+            self.stumbled = None;
+        }
+        // Something that could not be used: say so, and stop keeping time.
+        let after = self.provisioning.heard();
+        if after.not_for_this_device != before.not_for_this_device {
+            self.stumble(now, Showing::NotForThisDevice);
+        } else if (after.false_starts, after.damaged) != (before.false_starts, before.damaged) {
+            self.stumble(now, Showing::Garbled);
+        }
+
+        let Some((request, mut sealer)) = heard else {
             return;
         };
         // A device belongs to its first owner until it is reset.
@@ -275,6 +368,7 @@ impl<A: Copy + PartialEq> Device<A> {
             let status = ProvisionStatus::AlreadyOwned;
             self.provisioning
                 .answer(&mut sealer, &status, self.shared.entropy);
+            self.stumble(now, Showing::NotForThisDevice);
             return;
         }
         // The request carries the time. Never move the clock backwards on
@@ -291,6 +385,13 @@ impl<A: Copy + PartialEq> Device<A> {
             hostname: request.hostname,
         }));
         self.provisioning.pending = Some((request, sealer));
+        self.link = Link::Joining;
+    }
+
+    /// Something was heard that could not be used.
+    fn stumble(&mut self, now: Instant, showing: Showing) {
+        self.music = None;
+        self.stumbled = Some((now, showing));
     }
 
     /// Takes speaker samples at [`AUDIO_RATE`]. Returns how many were
@@ -321,6 +422,7 @@ impl<A: Copy + PartialEq> Device<A> {
     /// Reports that the network asked for by [`Action::JoinNetwork`] was
     /// joined, with the address and UDP port the device can be reached at.
     pub fn network_joined(&mut self, ipv4: [u8; 4], port: u16) {
+        self.link = Link::Up;
         let Some((request, mut sealer)) = self.provisioning.pending.take() else {
             return;
         };
@@ -341,8 +443,10 @@ impl<A: Copy + PartialEq> Device<A> {
     }
 
     /// Reports that the network could not be joined, and why. The device
-    /// says so over sound and keeps listening.
+    /// says so with its light (and over sound, if it has a speaker) and
+    /// keeps listening.
     pub fn network_failed(&mut self, status: ProvisionStatus) {
+        self.link = Link::Refused(status);
         if let Some((_, mut sealer)) = self.provisioning.pending.take() {
             self.provisioning
                 .answer(&mut sealer, &status, self.shared.entropy);

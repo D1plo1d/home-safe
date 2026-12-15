@@ -243,9 +243,12 @@ const vault = {
 // Plays the request and listens for the answer. The request is a short
 // piece of music: its hi-hat is the data and the rest is for the people in
 // the room. `makeRequest` gives the samples and how many of them the hi-hat
-// lasts; the device may answer as soon as that is over, while the last
-// chord is still ringing. `heard` is given 16-bit samples as they arrive
-// and returns the device's status once it has one.
+// lasts. Once that is over the device may answer: most have no speaker and
+// simply appear on the network, which `seeker` watches for; one that has a
+// speaker also says how it went, while the last chord is still ringing.
+// `heard` is given 16-bit samples as they arrive and returns the device's
+// status once it has one. Resolves to { status }, { transport } or, when
+// the device is neither heard nor found, {}.
 
 const pcmBytes = (samples) => new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
 
@@ -253,7 +256,7 @@ const LISTENER = `registerProcessor("listener", class extends AudioWorkletProces
   process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
 });`;
 
-async function overTheAir(makeRequest, heard, progress) {
+async function overTheAir(makeRequest, heard, progress, seeker) {
   const context = new AudioContext();
   const rate = context.sampleRate;
   progress("microphone");
@@ -281,13 +284,15 @@ async function overTheAir(makeRequest, heard, progress) {
     played = new Promise((resolve) => { speaker.onended = resolve; });
     progress("sending", hiHat / rate);
 
-    return await new Promise((resolve, reject) => {
-      const listening = setTimeout(() => progress("listening"), hiHat / rate * 1000);
-      const giveUp = setTimeout(() => reject(new Error("The device did not answer")),
-        request.length / rate * 1000 + 30000);
+    return await new Promise((resolve) => {
+      const done = (outcome) => { clearTimeout(listening); resolve(outcome); };
+      const listening = setTimeout(() => {
+        progress("listening");
+        seeker.start().then((transport) => done(transport ? { transport } : {}));
+      }, hiHat / rate * 1000);
       listener.port.onmessage = ({ data }) => {
         const status = heard(Int16Array.from(data, (s) => Math.max(-1, Math.min(1, s)) * 32767));
-        if (status) { clearTimeout(listening); clearTimeout(giveUp); resolve(status); }
+        if (status) done({ status });
       };
       speaker.start();
     });
@@ -301,14 +306,17 @@ async function overTheAir(makeRequest, heard, progress) {
 
 // For development and tests: a simulated room reached over HTTP stands in
 // for the speaker and microphone. The request is sealed either way.
-async function throughSimulatedRoom(room, makeRequest, heard, progress) {
+async function throughSimulatedRoom(room, makeRequest, heard, progress, seeker) {
   const rate = 48000;
   progress("sending");
   const response = await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate).samples) });
   const bytes = new Uint8Array(await response.arrayBuffer());
   const status = heard(new Int16Array(bytes.buffer, 0, bytes.length >> 1));
-  if (!status) throw new Error("The device did not answer");
-  return status;
+  if (status) return { status };
+  // Nothing was said: a device with no speaker. Look for it.
+  progress("listening");
+  const transport = await seeker.start();
+  return transport ? { transport } : {};
 }
 
 const STATUS = ["joined", "The device could not find that network", "The network refused the password",
@@ -330,10 +338,81 @@ async function provision(pairing, network, password, name, progress) {
     const status = call(OP.provisionHear, pcmBytes(samples));
     return status.length ? status : null;
   };
+  const device = { pairing, name, ...whereabouts() };
+  const seeker = seek(device);
   const room = new URLSearchParams(location.search).get("room");
-  const status = await (room ? throughSimulatedRoom(room, makeRequest, heard, progress) : overTheAir(makeRequest, heard, progress));
-  if (status[0] !== 0) throw new Error(STATUS[status[0]] || "The device refused");
-  return { pairing, name, ipv4: Array.from(status.slice(1, 5)).join("."), port: (status[5] << 8) | status[6] };
+  let outcome;
+  try {
+    outcome = await (room
+      ? throughSimulatedRoom(room, makeRequest, heard, progress, seeker)
+      : overTheAir(makeRequest, heard, progress, seeker));
+  } finally {
+    seeker.stop();
+  }
+  const { status, transport } = outcome;
+  // It said how it went.
+  if (status && status[0] !== 0) throw new Error(STATUS[status[0]] || "The device refused");
+  if (status) {
+    return { device: { ...device, ipv4: Array.from(status.slice(1, 5)).join("."), port: (status[5] << 8) | status[6] } };
+  }
+  // It said nothing and is there: the usual way.
+  if (transport) return { device: { ...device, via: addresses(device)[0] }, transport };
+  // It said nothing and is not there. Its light knows why.
+  throw Object.assign(new Error("Could not find the device on your network"), { askTheLight: true });
+}
+
+// Where a device will be once it is on the network: at its name, on the
+// port every device uses. The simulator cannot take that port or answer to
+// a name, so its link says where it is (`at=address:port`).
+function whereabouts() {
+  const at = new URLSearchParams(location.search).get("at");
+  const [, ipv4, port] = /^(\d+\.\d+\.\d+\.\d+):(\d+)$/.exec(at || "") || [];
+  return ipv4 ? { ipv4, port: Number(port) } : { port: 443 };
+}
+
+// Looks for a device on the network: a few well-timed attempts, not a
+// poll. Chrome counts every WebTransport connection that fails against the
+// page for minutes afterwards, and makes the next one wait, doubling each
+// time (ten failures cost five seconds, fourteen a minute). So an attempt
+// is made only when there is reason to think the device is there: when the
+// music ends, once more a few seconds later, and after that when the
+// person says its light has turned green.
+//
+// An attempt at a numbered address waits about four seconds for an answer,
+// so two of them cover the time a device usually takes to join a network.
+// Only the device whose QR code was scanned can answer: its certificate is
+// pinned by hash. Resolves to the open session, or to nothing.
+const LOOKS = 2;
+const LOOK_MS = 4000;
+
+function seek(device) {
+  let over = false;
+  let current;
+  let timer;
+  const looking = async () => {
+    for (let look = 0; look < LOOKS && !over; look++) {
+      const started = Date.now();
+      try {
+        current = dial(device, addresses(device)[0]);
+        await current.ready;
+        if (!over) return current;
+        current.close();
+      } catch {
+        // Not there yet. A name that is not on the network fails at once:
+        // give the device the rest of the four seconds before asking again.
+        const left = LOOK_MS - (Date.now() - started);
+        if (left > 0 && !over) await new Promise((resolve) => { timer = setTimeout(resolve, left); });
+      }
+    }
+    return undefined;
+  };
+  return {
+    start: looking,
+    stop() {
+      over = true;
+      clearTimeout(timer);
+    },
+  };
 }
 
 // ------------------------------------------------------------ connection
@@ -351,22 +430,42 @@ async function readExactly(reader, length) {
   return out;
 }
 
-// Opens a WebTransport session to whichever of the device's addresses
-// answers first, with the device's certificate pinned by hash.
-async function reach(device) {
-  const hashes = call(OP.certificateHashes, u64(Math.floor(Date.now() / 1000)), utf8.encode(device.pairing));
-  const serverCertificateHashes = [0, 32, 64].map((at) => ({ algorithm: "sha-256", value: hashes.slice(at, at + 32) }));
-  const urls = [`https://${device.name}.local:${device.port}/`, `https://${device.ipv4}:${device.port}/`];
-  const attempts = urls.map((url) => new WebTransport(url, { serverCertificateHashes }));
-  const winner = await Promise.any(attempts.map((attempt) => attempt.ready.then(() => attempt)));
-  for (const attempt of attempts) {
-    if (attempt !== winner) { attempt.ready.catch(() => {}); try { attempt.close(); } catch {} }
-  }
-  return winner;
+// Where a device might be, best guess first: wherever it was reached last,
+// its number on the network when that is known, and its name.
+function addresses(device) {
+  const known = [device.ipv4, `${device.name}.local`].filter(Boolean);
+  return [...new Set([device.via, ...known].filter((host) => known.includes(host)))];
 }
 
-async function connect(device, onEvent) {
-  const transport = await reach(device);
+// Starts a WebTransport session to one address, with the device's
+// certificate pinned by hash.
+function dial(device, host) {
+  const hashes = call(OP.certificateHashes, u64(Math.floor(Date.now() / 1000)), utf8.encode(device.pairing));
+  const serverCertificateHashes = [0, 32, 64].map((at) => ({ algorithm: "sha-256", value: hashes.slice(at, at + 32) }));
+  const transport = new WebTransport(`https://${host}:${device.port}/`, { serverCertificateHashes });
+  transport.closed.catch(() => {});
+  return transport;
+}
+
+// Opens a WebTransport session to the device: one address at a time, the
+// likeliest first. (Trying them all at once would be quicker, and every
+// one that lost the race would count against the page as a failure.)
+async function reach(device) {
+  for (const host of addresses(device)) {
+    try {
+      const transport = dial(device, host);
+      await transport.ready;
+      device.via = host;
+      return transport;
+    } catch {}
+  }
+  throw new Error(`Could not reach ${device.name}. Is this phone on the same network?`);
+}
+
+// `transport` is a session that is already open, when finding the device
+// was how its setup was confirmed.
+async function connect(device, onEvent, transport) {
+  transport ||= await reach(device);
   const pairing = utf8.encode(device.pairing);
 
   // The device's identity key: fetched once, checked against the pairing
@@ -384,14 +483,21 @@ async function connect(device, onEvent) {
 
   // The handshake. After it, the device knows who this is and this page
   // knows the device is the one whose QR code was scanned.
-  const stream = await transport.createBidirectionalStream();
-  const writer = stream.writable.getWriter();
-  const reader = stream.readable.getReader();
-  await writer.write(concat(new Uint8Array([0]), call(OP.hello, random(32), vault.identity(), base64.decode(device.key))));
-  await writer.write(call(OP.finish, await readExactly(reader, DEVICE_REPLY_LEN)));
-  await writer.close();
-  // The device closes its side once it has checked the finish.
-  if (!(await reader.read()).done) throw new Error("Unexpected data after the handshake");
+  try {
+    const stream = await transport.createBidirectionalStream();
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+    await writer.write(concat(new Uint8Array([0]), call(OP.hello, random(32), vault.identity(), base64.decode(device.key))));
+    await writer.write(call(OP.finish, await readExactly(reader, DEVICE_REPLY_LEN)));
+    await writer.close();
+    // The device closes its side once it has checked the finish.
+    if (!(await reader.read()).done) throw new Error("Unexpected data after the handshake");
+  } catch {
+    // The device is there and will not talk to this phone: it has an
+    // owner, and this is not one of the people it knows.
+    try { transport.close(); } catch {}
+    throw new Error(`${device.name} is on the network, but did not let this phone in. It may already belong to someone else.`);
+  }
 
   // Events from the device arrive as datagrams.
   (async () => {
@@ -476,11 +582,14 @@ async function deviceApp(connection) {
   return { html: text.decode(app), name: text.decode(info.slice(38)) };
 }
 
-async function open(device) {
+// `connected` runs once the device has let this phone in and before its
+// app takes the screen.
+async function open(device, transport, connected = async () => {}) {
   say(`Connecting to ${device.name}…`);
   const frame = $("app");
   const toApp = (message) => frame.contentWindow?.postMessage({ homeSecure: 1, ...message }, "*");
-  const connection = await connect(device, (event) => toApp({ event }));
+  const connection = await connect(device, (event) => toApp({ event }), transport);
+  await connected();
   const { html, name } = await deviceApp(connection);
 
   addEventListener("message", async (e) => {
@@ -662,55 +771,158 @@ function recover(after, fromFile, why = "") {
   });
 }
 
+// A device's light, drawn: the colour and the rhythm it shows for each
+// thing it can say. The same patterns are in `crates/hs-device/src/light.rs`.
+const light = (showing) => `<span class="light" data-light="${showing}" aria-hidden="true"></span>`;
+
+// What is on screen while the music plays and afterwards, and the light
+// the device should be showing meanwhile.
 const IN_THE_AIR = {
-  sending: ["Sending your Wi-Fi details", "Keep the phone close while the music plays."],
-  listening: ["Listening for your device", "It answers with a few beats of its own."],
-  done: ["Connected", ""],
+  sending: ["Sending your Wi-Fi details", "hearing",
+    "Keep the phone close while the music plays. The device's light flashes white in time with it."],
+  listening: ["Looking for your device", "joining",
+    "Its light flickers yellow while it joins your Wi-Fi, then turns steady green."],
+  done: ["Connected", "online", ""],
 };
 
-function add(pairing, step = 0) {
+// Setting a device up. `details` fills the form in again after an attempt
+// that did not work, and `focus` is the field to put right.
+function add(pairing, step = 0, details = {}, focus = "") {
   say("");
+  let name = details.name || "";
+  const air = (phase, seconds = 0) => {
+    if (phase === "microphone") {
+      return say("If asked, allow the microphone and access to devices on your network.");
+    }
+    say("");
+    $("asking").hidden = $("send").hidden = true;
+    $("air").hidden = false;
+    $("stage").dataset.phase = phase;
+    if (phase === "sending") $("stage").style.setProperty("--seconds", `${Math.max(seconds, 0.4)}s`);
+    const [title, showing, text] = IN_THE_AIR[phase];
+    $("airTitle").textContent = title;
+    $("airLight").dataset.light = showing;
+    $("airText").textContent = phase === "done" ? `${name} is on your network. Its light is steady green.` : text;
+  };
+  const form = () => {
+    $("air").hidden = true;
+    $("asking").hidden = $("send").hidden = false;
+  };
+  // Being found is not being let in. The device is only this phone's once
+  // the handshake has gone through, and only then is it kept.
+  const finish = (device, transport) => open(device, transport, async () => {
+    air("done");
+    vault.data.devices.push(device);
+    await vault.save();
+    // Long enough to see that it worked.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+  });
+  const again = {
+    // The same details, sent again.
+    play: () => { add(pairing, step, details); $("send").click(); },
+    // Back to the form, at the field to put right.
+    change: (field) => add(pairing, step, details, field),
+    // The device may be there by now: look without playing anything.
+    look: async () => {
+      const { look } = add(pairing, step, details);
+      await look();
+    },
+  };
+
   show(`<div id="asking">
       <h1>Connect your device</h1>
       <p>Turn the volume up and hold this phone close to it. Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.</p>
+      <p class="expect">${light("waiting")}<span>When it is ready to listen, its light gives a short blue blink every two seconds.</span></p>
       <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
       <label for="password">Wi-Fi password</label>${secret("password", "off")}
       <label for="name">Name for the device</label>
       <input id="name" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="greenhouse-1">
     </div>
-    <div id="air" hidden><h1 id="airTitle"></h1><p id="airText"></p>${stage("sending")}</div>
+    <div id="air" hidden><h1 id="airTitle"></h1>
+      <p class="expect"><span id="airLight" class="light" aria-hidden="true"></span><span id="airText"></span></p>${stage("sending")}</div>
     <div class="actions"><button id="send">Send by sound</button></div>`, {
     send: async () => {
       say("");
-      const name = $("name").value.trim().toLowerCase();
-      const inTheAir = (phase, seconds = 0) => {
-        if (phase === "microphone") {
-          return say("If asked, allow the microphone. The phone needs it to hear your device answer.");
-        }
-        say("");
-        $("asking").hidden = $("send").hidden = true;
-        $("air").hidden = false;
-        $("stage").dataset.phase = phase;
-        if (phase === "sending") $("stage").style.setProperty("--seconds", `${Math.max(seconds, 0.4)}s`);
-        [$("airTitle").textContent, $("airText").textContent] = IN_THE_AIR[phase];
-        if (phase === "done") $("airText").textContent = `${name} is on your network.`;
-      };
+      name = $("name").value.trim().toLowerCase();
+      details = { network: $("network").value, password: $("password").value, name };
       try {
-        const device = await provision(pairing, $("network").value, $("password").value, name, inTheAir);
-        inTheAir("done");
-        vault.data.devices.push(device);
-        await vault.save();
-        // Long enough to see that it worked.
-        await new Promise((resolve) => setTimeout(resolve, 900));
-        await open(device);
+        const { device, transport } = await provision(pairing, details.network, details.password, name, air);
+        await finish(device, transport);
       } catch (error) {
+        // The device said nothing and cannot be found: its light knows why.
+        if (error.askTheLight) return askTheLight(name, again, step);
         // Back to the form, as it was, with what went wrong.
-        $("air").hidden = true;
-        $("asking").hidden = $("send").hidden = false;
+        form();
         throw error;
       }
     },
   }, step);
+  $("network").value = details.network || "";
+  $("password").value = details.password || "";
+  $("name").value = name;
+  if (focus) { $(focus).focus(); $(focus).select(); }
+
+  return {
+    look: async () => {
+      const device = { pairing, name, ...whereabouts() };
+      const seeker = seek(device);
+      air("listening");
+      const transport = await seeker.start();
+      seeker.stop();
+      if (!transport) return askTheLight(name, again, step);
+      try {
+        await finish(device, transport);
+      } catch (error) {
+        form();
+        throw error;
+      }
+    },
+  };
+}
+
+// What each thing the light can be doing means, and what to do about it.
+// The descriptions give the colour and the rhythm: either is enough.
+const LIGHTS = [
+  ["waiting", "Blue: a short blink every two seconds", "It did not hear the music",
+    "Hold the phone within a hand's width of the device, turn the volume all the way up and keep the room quiet. When the device can hear the music, its light flashes white in time with it.",
+    "Play the music again", "play"],
+  ["wrong-password", "Red: three quick flashes, then a pause", "The Wi-Fi password was wrong",
+    "The device found your network and was turned away. Check the password and send it again.",
+    "Change the password", "password"],
+  ["network-not-found", "Pink: two long flashes, then a pause", "It could not find that network",
+    "Check the network's name, exactly as it is written, capitals included, and that the device is within reach of it.",
+    "Change the network name", "network"],
+  ["garbled", "Light blue: long flashes with pauses", "It heard the music, but not all of it",
+    "Hold the phone closer and keep it still until the music ends. If the light gives one long flash and then two short ones, the code you scanned belongs to another device: scan this one's.",
+    "Play the music again", "play"],
+  ["joining", "Yellow: flickering fast", "It is still joining your Wi-Fi",
+    "That can take a little while on a busy network.",
+    "Look again", "look"],
+  ["online", "Green: steady", "It is on your Wi-Fi, but this phone cannot find it",
+    "Check that this phone is on the same Wi-Fi network, switch off any VPN for a moment, and allow this page to connect to devices on your network if the browser asked.",
+    "Look again", "look"],
+  ["off", "Nothing, or something else", "It may not be ready",
+    "Check that it has power. To make it listen, hold its button for five seconds, until its light gives a short blue blink every two seconds.",
+    "Play the music again", "play"],
+];
+
+function askTheLight(name, again, step) {
+  say("");
+  show(`<h1>What is its light doing?</h1>
+    <p>This phone could not find ${name ? "<b></b>" : "the device"} on your network. The device's light says why.</p>
+    <ul class="devices lights">${LIGHTS.map(([showing, looks], i) =>
+      `<li><button id="light${i}">${light(showing)}<span>${looks}</span></button></li>`).join("")}</ul>`,
+    Object.fromEntries(LIGHTS.map(([showing, looks, title, text, action, how], i) => [`light${i}`, () => {
+      show(`<h1>${title}</h1>
+        <p class="expect">${light(showing)}<span>${looks}</span></p>
+        <p>${text}</p>
+        <div class="actions"><button id="act">${action}</button><button id="back" class="quiet">The light is doing something else</button></div>`, {
+        act: () => (how === "play" ? again.play() : how === "look" ? again.look() : again.change(how)),
+        back: () => askTheLight(name, again, step),
+      }, step);
+    }])), step);
+  const bold = document.querySelector("#panel b");
+  if (bold) bold.textContent = name;
 }
 
 function devices(message = "") {
@@ -758,5 +970,5 @@ async function boot() {
 }
 
 // For tests.
-window.homeSecure = { counters };
+window.homeSecure = { counters, devices: () => vault.data?.devices.length ?? 0 };
 boot().catch((error) => say(String(error.message || error), true));

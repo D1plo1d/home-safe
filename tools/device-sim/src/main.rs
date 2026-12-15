@@ -69,7 +69,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
-use hs_device::{AUDIO_RATE, Action, Device, Instant};
+use hs_device::{AUDIO_RATE, Action, Device, Instant, ProvisionStatus};
 use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
 use hs_sim::rng::SimRng;
@@ -127,6 +127,8 @@ struct Options {
     sound: bool,
     /// Use a microphone and speakers that are not there.
     pretend_sound: bool,
+    /// The device has no speaker: it answers with its light alone.
+    no_speaker: bool,
 }
 
 fn options() -> Options {
@@ -148,6 +150,7 @@ fn options() -> Options {
             "--lan" => options.lan = true,
             "--sound" => options.sound = true,
             "--pretend-sound" => options.pretend_sound = true,
+            "--no-speaker" => options.no_speaker = true,
             "--address" => {
                 options.address = Some(
                     value()
@@ -174,6 +177,7 @@ fn usage(problem: &str) -> ! {
     say!("device-sim: {problem}");
     say!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
     say!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
+    say!("                  [--no-speaker]");
     say!("                  [--pretend-sound]");
     std::process::exit(2)
 }
@@ -220,6 +224,9 @@ struct Sim {
     site: Option<PathBuf>,
     state_file: Option<PathBuf>,
     udp_port: u16,
+    /// Whether the device is on its network. Until it is, nothing sent to
+    /// it arrives: a device that has not joined cannot be reached.
+    online: bool,
     /// Where the device says it can be reached.
     address: Ipv4Addr,
     /// The QR code a phone scans to set the device up, while it is new.
@@ -246,8 +253,19 @@ impl Sim {
                         String::from_utf8_lossy(network.ssid.as_bytes()),
                         network.hostname.as_str()
                     );
-                    self.device
-                        .network_joined(self.address.octets(), self.udp_port);
+                    // Two things a real network can say, to try by hand.
+                    if network.secret.expose() == b"wrong-password" {
+                        say!("device-sim: (pretending the network refused that password)");
+                        self.device
+                            .network_failed(ProvisionStatus::AuthenticationFailed);
+                    } else if network.ssid.as_bytes() == b"nowhere" {
+                        say!("device-sim: (pretending there is no such network)");
+                        self.device.network_failed(ProvisionStatus::NetworkNotFound);
+                    } else {
+                        self.online = true;
+                        self.device
+                            .network_joined(self.address.octets(), self.udp_port);
+                    }
                 }
                 Action::Persist => {
                     self.save();
@@ -338,7 +356,7 @@ impl Sim {
     fn state_json(&self) -> String {
         let state = self.device.state();
         format!(
-            r#"{{"owned":{},"users":{},"output":{},"connections":{},"hostname":{}}}"#,
+            r#"{{"owned":{},"users":{},"output":{},"connections":{},"hostname":{},"light":"{}","colour":"{}"}}"#,
             !state.users.is_empty(),
             state.users.len(),
             state.output,
@@ -347,6 +365,8 @@ impl Sim {
                 .network
                 .as_ref()
                 .map_or("null".to_string(), |n| format!("{:?}", n.hostname.as_str())),
+            self.device.light(self.now()).showing.name(),
+            self.device.light(self.now()).colour.name(),
         )
     }
 
@@ -495,6 +515,7 @@ fn main() {
     let http_port = control.local_addr().expect("address").port();
 
     let mut device = Device::new(&root, stored.state.as_deref(), WEB_APP, random, 4);
+    device.set_speaker(!options.no_speaker);
     for (channel, wasm) in &stored.programs {
         device.restore_program(*channel, wasm);
     }
@@ -504,6 +525,7 @@ fn main() {
         site: options.site,
         state_file: options.state,
         udp_port,
+        online: false,
         address,
         qr: None,
         microphone: None,
@@ -518,6 +540,10 @@ fn main() {
     // A device that was set up before knows the time, as one with a
     // network would from a time server.
     if sim.device.state().network.is_some() {
+        // And it is back on that network.
+        sim.online = true;
+        sim.device
+            .network_joined(sim.address.octets(), sim.udp_port);
         let unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock is after 1970")
@@ -550,7 +576,7 @@ fn main() {
                 say!("It is new. To set it up, open this in Chrome (it stands in for");
                 say!("scanning the device's QR code):");
                 say!();
-                say!("  {here}/?room={here}#{pairing}");
+                say!("  {here}/?room={here}&at=127.0.0.1:{udp_port}#{pairing}");
             }
             Some(network) => {
                 say!(
@@ -563,7 +589,8 @@ fn main() {
             }
         }
         say!();
-        say!("Any Wi-Fi name and password will do: this device always joins.");
+        say!("Any Wi-Fi name and password will do: this device always joins, unless");
+        say!("the password is wrong-password or the network's name is nowhere.");
         say!("From that address, sound goes to the device directly; nothing will");
         say!("play from the speakers.");
         say!();
@@ -576,7 +603,10 @@ fn main() {
         let app = app.trim_end_matches('/');
         match &sim.device.state().network {
             None => {
-                let link = format!("{app}/#{pairing}");
+                // A real device is found by its name on the network, on
+                // port 443. This one cannot take that port or that name,
+                // so the link says where it is.
+                let link = format!("{app}/?at={address}:{udp_port}#{pairing}");
                 say!("To set it up from a phone instead, scan this with the phone's camera");
                 say!("(it is the QR code a real device would have on it):");
                 say!();
@@ -612,10 +642,20 @@ fn main() {
             say!("phone will not be able to connect to it.");
         }
         if options.sound {
-            say!("It is listening through this computer's microphone and will answer");
-            say!("through its speakers: turn the volume up on both, and hold the phone");
-            say!("close. The line at the bottom shows how loud the microphone is hearing");
-            say!("and what the device makes of it.");
+            if options.no_speaker {
+                say!("It is listening through this computer's microphone and, like most");
+                say!("devices, has no speaker: it answers with its light, which is the dot");
+                say!("at the start of the line at the bottom. Hold the phone close and turn");
+                say!("its volume up. The line also shows how loud the microphone is hearing");
+                say!("and what the device makes of it.");
+            } else {
+                say!("It is listening through this computer's microphone and will answer");
+                say!("through its speakers: turn the volume up on both, and hold the phone");
+                say!("close. The line at the bottom shows the device's light, how loud the");
+                say!("microphone is hearing and what the device makes of it.");
+            }
+            say!("To see what a failure looks like, give the Wi-Fi password wrong-password");
+            say!("or the network name nowhere.");
         } else {
             say!("Without --sound the device cannot hear a phone, so a phone cannot set");
             say!("it up, only connect once it is.");
@@ -646,6 +686,9 @@ fn main() {
     let live = air.is_some()
         && (std::io::stderr().is_terminal() || std::env::var_os("HS_LIVE_LINE").is_some());
     let mut drawn = StdInstant::now();
+    let mut measured = StdInstant::now();
+    let mut shown = sound::Level::default();
+    let mut showing = None;
     let mut silent_since = Some(StdInstant::now());
 
     let mut packet = [0u8; 1500];
@@ -667,7 +710,9 @@ fn main() {
             match socket.recv_from(&mut packet) {
                 Ok((n, from)) => {
                     idle = false;
-                    sim.device.handle_udp(sim.now(), from, &mut packet[..n]);
+                    if sim.online {
+                        sim.device.handle_udp(sim.now(), from, &mut packet[..n]);
+                    }
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => panic!("UDP receive: {e}"),
@@ -719,6 +764,15 @@ fn main() {
                 }
             }
         }
+        // Say what the light is showing when that changes.
+        let light = sim.device.light(sim.now());
+        if showing != Some(light.showing) {
+            showing = Some(light.showing);
+            say!(
+                "device-sim: light: {}",
+                meter::light_in_words(light.showing)
+            );
+        }
         // Say what the ear has made of what it heard.
         let now_heard = sim.device.heard();
         let hearing = sim.device.hearing();
@@ -747,10 +801,16 @@ fn main() {
         }
         was_answering = answering;
         if let Some(air) = &mut air
-            && drawn.elapsed() >= Duration::from_millis(100)
+            && drawn.elapsed() >= Duration::from_millis(40)
         {
             drawn = StdInstant::now();
-            let level = std::mem::take(&mut air.recent);
+            // The light is redrawn often enough to flash on the beat; the
+            // loudness is a tenth of a second's worth.
+            let level = air.recent;
+            if measured.elapsed() >= Duration::from_millis(100) {
+                measured = StdInstant::now();
+                shown = std::mem::take(&mut air.recent);
+            }
             // A microphone that gives nothing at all is muted or missing,
             // which is worth saying once.
             if level.peak > 0.0 {
@@ -763,7 +823,7 @@ fn main() {
             if live {
                 eprint!(
                     "\r{}\x1b[K",
-                    meter::line(level.db(), level.peak, hearing, answering)
+                    meter::line(light, shown.db(), shown.peak, hearing, answering)
                 );
                 LIVE_LINE_SHOWN.store(true, Ordering::Relaxed);
             }

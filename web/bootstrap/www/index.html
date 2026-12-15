@@ -117,10 +117,42 @@
   .stage[data-phase=still] .ring:nth-of-type(2) { opacity: .3; transform: scale(2.5); }
   .stage[data-phase=still] .ring:nth-of-type(3), .stage[data-phase=still] .track, .stage[data-phase=still] .played { display: none; }
 
+  /* A device's status light, drawn as it looks: its own colours, whatever
+     the theme, on a dark lens so that white and yellow show on paper. Each
+     state has its own rhythm as well as its own colour; the words beside a
+     light always give both. */
+  .light {
+    --glow: #4f8dff; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%;
+    background: #121614; border: 1px solid #0006; position: relative;
+  }
+  .light::after {
+    content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--glow);
+    box-shadow: 0 0 .45rem var(--glow); animation: 2s steps(1) infinite;
+  }
+  .light[data-light=waiting]::after { animation-name: blink-once; }
+  .light[data-light=hearing]::after { --glow: #fff; animation-name: on-the-beat; animation-duration: .48s; }
+  .light[data-light=joining]::after { --glow: #ffc21a; animation-name: flicker; animation-duration: .2s; }
+  .light[data-light=online]::after { --glow: #35d07f; animation: none; }
+  .light[data-light=wrong-password]::after { --glow: #ff4b3e; animation-name: three-short; }
+  .light[data-light=network-not-found]::after { --glow: #ff4fd8; animation-name: two-long; animation-duration: 2.4s; }
+  .light[data-light=garbled]::after { --glow: #2fd9f0; animation-name: one-long; animation-duration: 3s; }
+  .light[data-light=off]::after { opacity: 0; animation: none; }
+  @keyframes blink-once { 0% { opacity: 1; } 5% { opacity: 0; } }
+  @keyframes on-the-beat { 0% { opacity: 1; } 33% { opacity: 0; } }
+  @keyframes flicker { 0% { opacity: 1; } 50% { opacity: 0; } }
+  @keyframes three-short { 0%, 12%, 24% { opacity: 1; } 6%, 18%, 30% { opacity: 0; } }
+  @keyframes two-long { 0%, 33.3% { opacity: 1; } 20.8%, 54.2% { opacity: 0; } }
+  @keyframes one-long { 0% { opacity: 1; } 33.3% { opacity: 0; } }
+  .expect { display: flex; align-items: center; gap: .7rem; }
+  .lights button { display: flex; align-items: center; gap: .8rem; height: auto; min-height: 3.4rem; padding: .6rem 1rem; font-size: 1rem; line-height: 1.3; }
+
   iframe { flex: 1; border: 0; width: 100%; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
+    /* A light that may not blink is shown lit, in its colour; the words say how it blinks. */
+    .light::after { animation: none !important; opacity: 1; }
+    .light[data-light=off]::after { opacity: 0; }
   }
 </style>
 <main id="shell">

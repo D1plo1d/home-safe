@@ -51,7 +51,8 @@ Consequences that shape the design:
  |                                      |  QR    |                           |
  |  camera  <---------------------------+--------+  pairing code             |
  |  speaker ====== sealed request =====>|  sound |  microphone               |
- |  mic     <===== sealed status =======|        |  speaker                  |
+ |  eyes    <----- status light --------+--------+  red, green, blue light   |
+ |  mic     <===== sealed status =======|        |  speaker (if it has one)  |
  |                                      |        |                           |
  |  WebTransport (self-signed, pinned   | mDNS / |  WebTransport endpoint    |
  |  by certificate hash)   <----------->| LAN /  |                           |
@@ -515,11 +516,20 @@ Estimated device timings for every operation are in
    what small speakers and microphones do well, and in simulation it
    tolerates about 18 dB less white noise than the sound before it
    ([provisioning](protocols/provisioning.md#sound)).
-4. **An unaudited post-quantum crate** (decision 1).
-5. **Cloud storage without a backend.** Google Drive and iCloud both need an
+4. **Finding a device that cannot say where it is.** Most devices have no
+   speaker, so the browser has only the device's `.local` name, which not
+   every phone resolves (Android only since 2021, never over a VPN). And
+   the browser cannot simply keep trying: Chrome penalises every failed
+   WebTransport connection for minutes, so attempts have to be few and
+   well timed ([provisioning](protocols/provisioning.md#finding-the-device-afterwards)).
+   An address book kept by the device, an encrypted lookup record on a
+   public DHT, and the light blinking the address to the phone's camera
+   have been proposed; none is built.
+5. **An unaudited post-quantum crate** (decision 1).
+6. **Cloud storage without a backend.** Google Drive and iCloud both need an
    app registration to be used from a static page. That is a central
    dependency, though not a server.
-6. **A device that does not know the time.** Its certificate is chosen by
+7. **A device that does not know the time.** Its certificate is chosen by
    date and checked against the browser's clock (decision 6). A device that
    loses power, has no battery-backed clock and cannot reach a time server
    is unreachable until something tells it the time. Nothing does yet;
@@ -544,15 +554,16 @@ and microphone, scanning the QR code with the camera from inside the page
 
 ## Open questions
 
-1. **Hardware.** The chips are settled (decision 11). Does the device have
-   both a microphone and a speaker, and how is the QR code presented?
+1. **Hardware.** The chips are settled (decision 11), and the owner expects
+   most devices to have a microphone and a multi-colour status light but no
+   speaker. How is the QR code presented?
 2. **Pairing secret in the QR code** (decision 2): acceptable?
 3. **iPhone support**: required at launch?
 4. **Resale.** The pairing secret is static. Should factory reset rotate it,
    which needs a display or a reprinted code?
 5. **More than one user.** Who may enrol a second user, and how?
-6. **Cloud drive registration** (risk 5): acceptable?
-7. **Keeping time** (risk 6). Is internet time (SNTP) acceptable when the
+6. **Cloud drive registration** (risk 6): acceptable?
+7. **Keeping time** (risk 7). Is internet time (SNTP) acceptable when the
    network has it, and what should an offline device fall back to?
 8. **One transport key for the device's life** (decision 6): acceptable, or
    is weekly key rotation worth 25 kB in the bootstrap app?

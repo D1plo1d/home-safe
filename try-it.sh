@@ -5,7 +5,12 @@
 #   ./try-it.sh fresh    start a brand-new device
 #   ./try-it.sh phone    start it so that a phone can set it up and use it:
 #                        on your network, listening through this computer's
-#                        microphone, with a QR code to scan
+#                        microphone, with a QR code to scan. Like most
+#                        devices it has no speaker: it answers with its
+#                        light, drawn at the bottom of the terminal
+#   ./try-it.sh phone speaker
+#                        the same, for a device that has a speaker: it also
+#                        answers through this computer's speakers
 #
 # The words combine: ./try-it.sh fresh phone
 #
@@ -15,18 +20,20 @@
 # For a phone, the app has to come from an https address (browsers allow a
 # page to use the microphone and reach devices only from one). By default
 # that is this repository's GitHub Pages site; set HS_APP to use another.
-# On Linux, the microphone and speakers need the ALSA headers
+# On Linux, the microphone (and speakers) need the ALSA headers
 # (libasound2-dev on Debian and Ubuntu).
 set -eu
 cd "$(dirname "$0")"
 state="${HS_STATE:-target/try-it-device.txt}"
 fresh=
 phone=
+speaker=
 for word in "$@"; do
   case "$word" in
     fresh) fresh=1 ;;
     phone) phone=1 ;;
-    *) echo "try-it.sh: unknown word '$word' (fresh, phone)" >&2; exit 2 ;;
+    speaker) speaker=1 ;;
+    *) echo "try-it.sh: unknown word '$word' (fresh, phone, speaker)" >&2; exit 2 ;;
   esac
 done
 if [ -n "$fresh" ] && [ -f "$state" ]; then
@@ -55,6 +62,9 @@ if [ -n "$phone" ]; then
   fi
   features="--features audio"
   set -- "$@" --lan --sound --app "$app"
+  if [ -z "$speaker" ]; then
+    set -- "$@" --no-speaker
+  fi
 fi
 
 echo "Building the app and the device (the first time takes a few minutes)..."
