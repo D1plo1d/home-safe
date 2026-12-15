@@ -45,7 +45,7 @@ use hs_provision::{DeviceSecrets, PairingCode};
 
 pub use embedded_quic::Instant;
 pub use hs_provision::ProvisionStatus;
-pub use provision::AUDIO_RATE;
+pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 
 use provision::Provisioning;
@@ -297,6 +297,25 @@ impl<A: Copy + PartialEq> Device<A> {
     /// written; zero means silence.
     pub fn poll_audio(&mut self, out: &mut [i16]) -> usize {
         self.provisioning.play(out)
+    }
+
+    /// What the device's ear is doing right now.
+    pub fn hearing(&self) -> Hearing {
+        if self.listening {
+            self.provisioning.hearing()
+        } else {
+            Hearing::Off
+        }
+    }
+
+    /// What has been heard since the device started, as counts.
+    pub fn heard(&self) -> Heard {
+        self.provisioning.heard()
+    }
+
+    /// True while the device has more of an answer to play.
+    pub fn speaking(&self) -> bool {
+        self.provisioning.speaking()
     }
 
     /// Reports that the network asked for by [`Action::JoinNetwork`] was

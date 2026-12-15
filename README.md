@@ -86,7 +86,20 @@ to be on the same network.
 - Some terminals draw the QR code with stripes through it. If the phone
   will not read it, open the `qr.svg` address printed under it and scan
   that.
-- Typing `m` and Enter shows how loud the microphone is hearing.
+- While it listens, the bottom line of the terminal shows how loud the
+  microphone is hearing and what the device makes of it:
+
+  ```text
+  mic ▕██████████░░░░░░░░░░▏  -30 dB  listening · opening notes 4% (needs 15%)
+  mic ▕█████████████░░░░░░░▏  -21 dB  receiving a message · 57 of 194 bytes
+  ```
+
+  The percentage is how closely the sound of the last moments matched the
+  opening notes of a request; speech, noise and other music stay in single
+  figures. Above it the terminal says in words what arrived: a request
+  decrypted, one too damaged to read, one made from another device's QR
+  code, or opening notes with nothing readable after them. If the bar does
+  not move when the phone plays, the microphone is the place to look.
 - On Linux this needs the ALSA headers (`libasound2-dev` on Debian and
   Ubuntu).
 - The app is published to GitHub Pages from `main` once Pages is switched on
