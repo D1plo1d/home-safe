@@ -6,7 +6,8 @@ use std::net::SocketAddr;
 
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
-    ADDRESS_IPV4, OP_FORGET, OP_INTRODUCE, OP_PEERS, STATUS_NOT_OWNER, STATUS_OK,
+    ADDRESS_IPV4, OP_DELETE, OP_FORGET, OP_GET, OP_INTRODUCE, OP_LIST, OP_PEERS, OP_SET,
+    STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_OK, STATUS_TOO_LARGE,
 };
 use hs_device::{Action, Device, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
@@ -92,6 +93,9 @@ fn introduction(other: &Device<SocketAddr>, at: SocketAddr) -> Vec<u8> {
     request
 }
 
+/// Decides, for each packet (sender, bytes), whether it is lost.
+type Loss = Box<dyn FnMut(usize, &[u8]) -> bool>;
+
 /// Devices on one network. Packets arrive the instant they are sent,
 /// unless a device is unplugged.
 struct Network2 {
@@ -100,6 +104,8 @@ struct Network2 {
     unplugged: Vec<SocketAddr>,
     /// Packets each device has sent so far.
     sent: Vec<usize>,
+    /// Decides, for each packet (sender, bytes), whether it is lost.
+    lose: Loss,
 }
 
 impl Network2 {
@@ -109,6 +115,7 @@ impl Network2 {
             sent: vec![0; devices.len()],
             devices,
             unplugged: Vec::new(),
+            lose: Box::new(|_, _| false),
         }
     }
 
@@ -145,7 +152,10 @@ impl Network2 {
                     moved = true;
                     self.sent[index] += 1;
                     let from = self.devices[index].0;
-                    if self.unplugged.contains(&from) || self.unplugged.contains(&to) {
+                    if self.unplugged.contains(&from)
+                        || self.unplugged.contains(&to)
+                        || (self.lose)(index, &buf[..n])
+                    {
                         continue;
                     }
                     if let Some((_, target)) =
@@ -317,4 +327,202 @@ fn a_forgotten_peer_is_not_spoken_to() {
     assert!(network.device(0).state().peers.is_empty());
     network.run(200);
     assert_eq!(network.up(1), [false], "b no longer hears from a");
+}
+
+fn set(key: &[u8], value: &[u8]) -> Vec<u8> {
+    let mut request = vec![OP_SET, key.len() as u8];
+    request.extend_from_slice(key);
+    request.extend_from_slice(value);
+    request
+}
+
+fn get(network: &mut Network2, index: usize, key: &[u8]) -> Option<Vec<u8>> {
+    let mut request = vec![OP_GET];
+    request.extend_from_slice(key);
+    let response = network.device(index).request(&request);
+    match response[0] {
+        STATUS_OK => Some(response[1..].to_vec()),
+        STATUS_NOT_FOUND => None,
+        other => panic!("status {other}"),
+    }
+}
+
+#[test]
+fn a_value_set_on_one_device_is_on_the_other_within_a_moment() {
+    let mut network = pair();
+    network.run(3);
+    assert_eq!(
+        network
+            .device(0)
+            .request(&set(b"porch/light", b"on at dusk")),
+        [STATUS_OK]
+    );
+    assert!(
+        std::iter::from_fn(|| network.device(0).poll_action())
+            .any(|a| matches!(a, Action::PersistStore)),
+        "the store is kept"
+    );
+    network.run(1);
+    assert_eq!(
+        get(&mut network, 1, b"porch/light"),
+        Some(b"on at dusk".to_vec())
+    );
+    // And back the other way, and a deletion too.
+    let mut delete = vec![OP_DELETE];
+    delete.extend_from_slice(b"porch/light");
+    assert_eq!(network.device(1).request(&delete), [STATUS_OK]);
+    network.run(1);
+    assert_eq!(get(&mut network, 0, b"porch/light"), None);
+}
+
+#[test]
+fn changes_made_apart_agree_once_together() {
+    let mut network = pair();
+    network.run(3);
+    network.unplugged.push(addr(22));
+    // Both change the same key while apart, the second one later; and each
+    // sets a key of its own.
+    network.device(0).request(&set(b"mode", b"eco"));
+    network.device(0).request(&set(b"only-a", b"1"));
+    network.run(5);
+    network.device(1).request(&set(b"mode", b"boost"));
+    network.device(1).request(&set(b"only-b", b"2"));
+    network.run(60);
+    network.unplugged.clear();
+    network.run(120);
+    for index in 0..2 {
+        assert_eq!(
+            get(&mut network, index, b"mode"),
+            Some(b"boost".to_vec()),
+            "device {index}"
+        );
+        assert_eq!(get(&mut network, index, b"only-a"), Some(b"1".to_vec()));
+        assert_eq!(get(&mut network, index, b"only-b"), Some(b"2".to_vec()));
+    }
+}
+
+#[test]
+fn a_batch_of_several_packets_arrives_whole_even_when_one_is_lost() {
+    let mut network = pair();
+    network.run(3);
+    // B is away while A gathers more than one packet's worth.
+    network.unplugged.push(addr(22));
+    for i in 0..6u8 {
+        assert_eq!(
+            network
+                .device(0)
+                .request(&set(&[b'k', b'0' + i], &[i; 400])),
+            [STATUS_OK]
+        );
+    }
+    network.run(5);
+    // The first time A sends its batch, the first packet of it is lost.
+    let lost = std::rc::Rc::new(Cell::new(false));
+    let losing = lost.clone();
+    network.lose = Box::new(move |sender, packet| {
+        // A sealed packet from A this large is part of a batch.
+        let part = sender == 0 && packet[0] == 0 && packet.len() > 500;
+        part && !losing.replace(true)
+    });
+    network.unplugged.clear();
+    // B's next hello (within thirty seconds) shows A what B lacks. The
+    // batch without its lost part is dropped; the hello after brings it
+    // again, whole.
+    network.run(35);
+    assert!(lost.get(), "a part was lost");
+    network.run(35);
+    for i in 0..6u8 {
+        assert_eq!(
+            get(&mut network, 1, &[b'k', b'0' + i]),
+            Some(vec![i; 400]),
+            "key {i}"
+        );
+    }
+}
+
+#[test]
+fn a_device_keeps_the_store_across_a_restart_and_catches_up() {
+    let mut network = pair();
+    network.run(3);
+    network.device(0).request(&set(b"kept", b"yes"));
+    network.run(1);
+    let stored = network.device(1).state().to_bytes();
+    let store = network.device(1).store_bytes();
+    // B goes away; meanwhile A changes something else.
+    network.unplugged.push(addr(22));
+    network.device(0).request(&set(b"missed", b"while away"));
+    network.run(30);
+    let now = network.now;
+    let mut b = restart(2, &stored, addr(22), now, 1);
+    assert!(b.restore_store(&store));
+    network.devices[1].1 = b;
+    assert_eq!(get(&mut network, 1, b"kept"), Some(b"yes".to_vec()));
+    network.unplugged.clear();
+    network.run(10);
+    assert_eq!(
+        get(&mut network, 1, b"missed"),
+        Some(b"while away".to_vec())
+    );
+}
+
+#[test]
+fn the_store_lists_by_prefix_and_refuses_what_does_not_fit() {
+    let mut network = pair();
+    network.device(0).request(&set(b"lights/porch", b"on"));
+    network.device(0).request(&set(b"lights/path", b"off"));
+    network.device(0).request(&set(b"heating", b"19"));
+    let mut list = vec![OP_LIST];
+    list.extend_from_slice(b"lights/");
+    let response = network.device(0).request(&list);
+    let mut expected = vec![STATUS_OK];
+    for (key, value) in [(&b"lights/path"[..], &b"off"[..]), (b"lights/porch", b"on")] {
+        expected.push(key.len() as u8);
+        expected.extend_from_slice(key);
+        expected.extend_from_slice(&(value.len() as u16).to_be_bytes());
+        expected.extend_from_slice(value);
+    }
+    assert_eq!(response, expected);
+
+    // A key or value over the limits, or more than fits in a sector.
+    assert_eq!(
+        network.device(0).request(&set(&[b'k'; 65], b"v")),
+        [STATUS_TOO_LARGE]
+    );
+    assert_eq!(
+        network.device(0).request(&set(b"k", &[0; 513])),
+        [STATUS_TOO_LARGE]
+    );
+    let mut refused = false;
+    for i in 0..20u8 {
+        match network.device(0).request(&set(&[b'f', i], &[0; 500]))[..] {
+            [STATUS_OK] => {}
+            [STATUS_TOO_LARGE] => {
+                refused = true;
+                break;
+            }
+            ref other => panic!("{other:?}"),
+        }
+    }
+    assert!(refused);
+    assert!(network.device(0).store_bytes().len() <= hs_device::MAX_STORE_BYTES);
+}
+
+#[test]
+fn data_passes_through_a_device_between_two_that_were_not_introduced() {
+    // A knows B, B knows C, A and C know nothing of each other.
+    let now = Instant::from_micros(START);
+    let mut a = device(1, "greenhouse-1", addr(21), now);
+    let mut b = device(2, "greenhouse-2", addr(22), now);
+    let mut c = device(3, "greenhouse-3", addr(23), now);
+    assert_eq!(a.request(&introduction(&b, addr(22))), [STATUS_OK]);
+    assert_eq!(b.request(&introduction(&a, addr(21))), [STATUS_OK]);
+    assert_eq!(b.request(&introduction(&c, addr(23))), [STATUS_OK]);
+    assert_eq!(c.request(&introduction(&b, addr(22))), [STATUS_OK]);
+    let mut network = Network2::new(vec![(addr(21), a), (addr(22), b), (addr(23), c)]);
+    network.run(3);
+    network.device(0).request(&set(b"from-a", b"hello c"));
+    network.device(2).request(&set(b"from-c", b"hello a"));
+    network.run(3);
+    assert_eq!(get(&mut network, 2, b"from-a"), Some(b"hello c".to_vec()));
+    assert_eq!(get(&mut network, 0, b"from-c"), Some(b"hello a".to_vec()));
 }

@@ -4,8 +4,8 @@ How devices of one owner find each other and keep in touch. Implemented in
 `crates/hs-device/src/cluster.rs`; tested over a simulated network in
 `crates/hs-device/tests/cluster.rs`.
 
-So far devices only establish keys and say hello. Replicating the shared
-store and the leader election will travel over the same links.
+Devices establish keys, say hello, and keep their copies of the shared
+store the same. The leader election will travel over the same links.
 
 ## Who is in a cluster
 
@@ -118,18 +118,61 @@ new address.
 The first byte of a sealed packet's content says what it is. A device
 ignores kinds it does not know.
 
-| Kind | Meaning |
-|---|---|
-| `01` | hello: "I am here". Sent every thirty seconds, and at once as the first word under new keys (the dialler first; the other answers when it hears it) |
+| Kind | Content | Meaning |
+|---|---|---|
+| `01` | summary | hello: "I am here, and this is what I have seen" |
+| `02` | batch[4] ‖ index[1] ‖ total[1] ‖ part | part of a batch of store changes |
+
+A hello is sent every thirty seconds; at once as the first word under new
+keys (the dialler first; the other answers when it hears it); and at once
+to every peer when the store has changed on this device, whether by a
+browser's write or by changes from another peer.
 
 A peer heard from in the last ninety seconds is up.
+
+## The shared store
+
+Every device holds a full copy of a key-value store and writes to its own
+(`crates/hs-cluster`: the later change to a key wins, by a clock that never
+runs backwards; deletions are remembered). Keys are at most 64 bytes and
+values at most 512. A device refuses a write that would make its copy, in
+its stored form, larger than 3584 bytes, so that it fits a 4 kB sector of
+flash.
+
+```text
+summary = count[1] ‖ (replica[8] ‖ changes seen[8])*
+change  = time[8] ‖ replica[8] ‖ sequence[8] ‖ key length[1] ‖ key
+          ‖ 00 (deleted), or 01 ‖ value length[2] ‖ value
+```
+
+A replica is the first eight bytes of a device's identity fingerprint.
+
+When a device hears a hello whose summary is behind its own for any
+replica, it sends that peer every change the summary has not seen, with its
+own summary in front, as a batch: one or more parts (at most sixteen), each
+in its own sealed packet, the summary and the changes packed in order. The
+receiver applies a batch only once every part has arrived, because the
+summary vouches that the batch holds everything beyond what the receiver
+had seen. A batch that loses a part is dropped after ten seconds or when
+the next one starts, and is sent again after the next hello.
+
+When the summary is ahead of its own, the device says hello back at once (at
+most once a second per peer), which has the same effect the other way.
+
+Changes travel through devices: a device passes on what it received to its
+other peers at once, so two devices that were never introduced to each
+other still share everything through one that knows both.
+
+Browsers read and write the store through the
+[app protocol](app.md#shared-data), and are told when it has changed.
 
 ## Costs
 
 On the device, a handshake is a QUIC client handshake and the client side
 of a session handshake: about the same work as a browser connecting (about
 a quarter of a second of a C6-class core, estimated, not measured on a
-chip). For each peer, a hello is 34 bytes each way every thirty seconds.
+chip). For each peer, a hello is about 50 bytes each way every thirty seconds,
+plus 16 for each device whose changes the store holds.
 
 While a device is dialling, its connection is taken; a browser that tries
 to connect in that second is not answered and tries again. A device with
@@ -138,8 +181,8 @@ dial.
 
 ## Not yet
 
-- Replicating the shared store, the leader election, and queries across
-  devices.
+- The leader election, read replicas per collection (every device holds
+  everything today), and queries across devices.
 - Introducing devices from the app (the request exists; the app does not
   send it yet).
 - Peers on IPv6, or reached by name: the dialler needs an IPv4 address.

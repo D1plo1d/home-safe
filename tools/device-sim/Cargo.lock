@@ -576,6 +576,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-cluster"
+version = "0.0.0"
+
+[[package]]
 name = "hs-crypto"
 version = "0.0.0"
 dependencies = [
@@ -594,6 +598,7 @@ version = "0.0.0"
 dependencies = [
  "embedded-quic",
  "hs-cert",
+ "hs-cluster",
  "hs-crypto",
  "hs-modem",
  "hs-programs",

@@ -1,12 +1,14 @@
 //! What the device keeps in flash.
 //!
-//! Three 4 kB sectors at the start of the `nvs` partition:
+//! Five 4 kB sectors at the start of the `nvs` partition (which, in the
+//! default partition table, has six):
 //!
 //! - Sector 0 holds the root secret. It is written once, on first boot,
 //!   and never again, because losing it loses the device's identity.
 //! - Sectors 1 and 2 hold the device's state, written alternately, each
 //!   with a counter and a checksum. A power cut during a write spoils at
 //!   most the copy being written; the other is still good.
+//! - Sectors 3 and 4 hold the cluster's shared data the same way.
 //!
 //! The Wi-Fi password and the root secret are stored here as given. A
 //! product has to turn on the chip's flash encryption and secure boot;
@@ -24,13 +26,26 @@ use hs_device::State;
 const SECTOR: u32 = 4096;
 const ROOT_MAGIC: [u8; 4] = *b"HSR1";
 const STATE_MAGIC: [u8; 4] = *b"HSS1";
-/// Magic, counter, time, length; then the state; then the checksum.
-const STATE_HEADER: usize = 4 + 4 + 8 + 2;
+const STORE_MAGIC: [u8; 4] = *b"HSD1";
+/// Magic, counter, time, length; then the contents; then the checksum.
+const RECORD_HEADER: usize = 4 + 4 + 8 + 2;
+const STATE_SECTORS: [u32; 2] = [1, 2];
+const STORE_SECTORS: [u32; 2] = [3, 4];
+
+/// A record read back from flash.
+struct Record {
+    counter: u32,
+    sector: u32,
+    time: u64,
+    contents: Vec<u8>,
+}
 
 /// What was found in flash at start-up.
 pub struct Saved {
     pub root: [u8; 32],
     pub state: Option<Vec<u8>>,
+    /// The cluster's shared data.
+    pub store: Option<Vec<u8>>,
     /// The time of day when the state was last saved.
     pub last_known_time: Option<u64>,
 }
@@ -39,6 +54,8 @@ pub struct Storage {
     flash: FlashStorage<'static>,
     /// The counter of the newest state record, and the sector it is in.
     newest: Option<(u32, u32)>,
+    /// The same for the shared data.
+    newest_store: Option<(u32, u32)>,
 }
 
 /// CRC-32 (the common reflected one), a bit at a time: it runs rarely.
@@ -58,6 +75,7 @@ impl Storage {
         Self {
             flash: FlashStorage::new(flash, Default::default()).expect("flash is usable"),
             newest: None,
+            newest_store: None,
         }
     }
 
@@ -120,19 +138,32 @@ impl Storage {
             );
         }
 
-        let mut saved = Saved {
+        let state = self.newest_record(STATE_MAGIC, STATE_SECTORS);
+        let store = self.newest_record(STORE_MAGIC, STORE_SECTORS);
+        self.newest = state.as_ref().map(|record| (record.counter, record.sector));
+        self.newest_store = store.as_ref().map(|record| (record.counter, record.sector));
+        Saved {
             root,
-            state: None,
-            last_known_time: None,
-        };
-        for index in [1, 2] {
-            if !self.read(index, &mut sector) || sector[..4] != STATE_MAGIC {
+            last_known_time: state
+                .as_ref()
+                .and_then(|record| (record.time != 0).then_some(record.time)),
+            state: state.map(|record| record.contents),
+            store: store.map(|record| record.contents),
+        }
+    }
+
+    /// The newer good record of a pair of sectors.
+    fn newest_record(&mut self, magic: [u8; 4], sectors: [u32; 2]) -> Option<Record> {
+        let mut sector = [0u8; SECTOR as usize];
+        let mut newest: Option<Record> = None;
+        for index in sectors {
+            if !self.read(index, &mut sector) || sector[..4] != magic {
                 continue;
             }
             let counter = u32::from_le_bytes(sector[4..8].try_into().expect("four bytes"));
             let time = u64::from_le_bytes(sector[8..16].try_into().expect("eight bytes"));
             let len = usize::from(u16::from_le_bytes([sector[16], sector[17]]));
-            let Some(end) = STATE_HEADER
+            let Some(end) = RECORD_HEADER
                 .checked_add(len)
                 .filter(|end| end + 4 <= sector.len())
             else {
@@ -141,33 +172,62 @@ impl Storage {
             if sector[end..end + 4] != checksum(&sector[..end]).to_le_bytes() {
                 continue;
             }
-            if self.newest.is_none_or(|(newest, _)| counter > newest) {
-                self.newest = Some((counter, index));
-                saved.state = Some(sector[STATE_HEADER..end].to_vec());
-                saved.last_known_time = (time != 0).then_some(time);
+            if newest.as_ref().is_none_or(|newest| counter > newest.counter) {
+                newest = Some(Record {
+                    counter,
+                    sector: index,
+                    time,
+                    contents: sector[RECORD_HEADER..end].to_vec(),
+                });
             }
         }
-        saved
+        newest
+    }
+
+    /// Writes a record to whichever of a pair of sectors does not hold the
+    /// newest one. Returns the new newest, or the old one if the write
+    /// failed.
+    fn write_record(
+        &mut self,
+        magic: [u8; 4],
+        sectors: [u32; 2],
+        newest: Option<(u32, u32)>,
+        contents: &[u8],
+        time: Option<u64>,
+    ) -> Option<(u32, u32)> {
+        let (counter, sector) = match newest {
+            Some((counter, sector)) => (
+                counter.wrapping_add(1),
+                if sector == sectors[0] { sectors[1] } else { sectors[0] },
+            ),
+            None => (1, sectors[0]),
+        };
+        let mut record = Vec::with_capacity(RECORD_HEADER + contents.len() + 4);
+        record.extend_from_slice(&magic);
+        record.extend_from_slice(&counter.to_le_bytes());
+        record.extend_from_slice(&time.unwrap_or(0).to_le_bytes());
+        record.extend_from_slice(&(contents.len() as u16).to_le_bytes());
+        record.extend_from_slice(contents);
+        let sum = checksum(&record);
+        record.extend_from_slice(&sum.to_le_bytes());
+        if record.len() <= SECTOR as usize && self.write(sector, &record) {
+            Some((counter, sector))
+        } else {
+            newest
+        }
+    }
+
+    /// Stores the cluster's shared data. A failure is not reported, as for
+    /// the state.
+    pub fn save_store(&mut self, store: &[u8]) {
+        self.newest_store =
+            self.write_record(STORE_MAGIC, STORE_SECTORS, self.newest_store, store, None);
     }
 
     /// Stores the device's state and the time. A failure is not reported:
     /// the previous copy stays in place and the next save tries again.
     pub fn save(&mut self, state: &State, time: Option<u64>) {
         let state = state.to_bytes();
-        let (counter, sector) = match self.newest {
-            Some((counter, sector)) => (counter.wrapping_add(1), 3 - sector),
-            None => (1, 1),
-        };
-        let mut record = Vec::with_capacity(STATE_HEADER + state.len() + 4);
-        record.extend_from_slice(&STATE_MAGIC);
-        record.extend_from_slice(&counter.to_le_bytes());
-        record.extend_from_slice(&time.unwrap_or(0).to_le_bytes());
-        record.extend_from_slice(&(state.len() as u16).to_le_bytes());
-        record.extend_from_slice(&state);
-        let sum = checksum(&record);
-        record.extend_from_slice(&sum.to_le_bytes());
-        if record.len() <= SECTOR as usize && self.write(sector, &record) {
-            self.newest = Some((counter, sector));
-        }
+        self.newest = self.write_record(STATE_MAGIC, STATE_SECTORS, self.newest, &state, time);
     }
 }

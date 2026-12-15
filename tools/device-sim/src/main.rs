@@ -202,6 +202,8 @@ struct Stored {
     root: Option<[u8; 32]>,
     udp_port: u16,
     state: Option<Vec<u8>>,
+    /// The cluster's shared data, as the device last asked to keep it.
+    store: Option<Vec<u8>>,
     programs: Vec<(ProgramChannel, Vec<u8>)>,
 }
 
@@ -216,6 +218,7 @@ impl Stored {
                 ["root", hex] => stored.root = from_hex(hex).and_then(|b| b.try_into().ok()),
                 ["port", port] => stored.udp_port = port.parse().unwrap_or(0),
                 ["state", hex] => stored.state = from_hex(hex),
+                ["store", hex] => stored.store = from_hex(hex),
                 ["program", channel, hex] => {
                     let channel = match channel {
                         "beta" => ProgramChannel::Beta,
@@ -290,6 +293,10 @@ impl Sim {
                     self.save();
                     say!("device-sim: state saved")
                 }
+                Action::PersistStore => {
+                    self.save();
+                    say!("device-sim: shared data saved")
+                }
                 Action::SetOutput(on) => {
                     say!("device-sim: output {}", if on { "on" } else { "off" })
                 }
@@ -346,6 +353,7 @@ impl Sim {
             self.udp_port,
             to_hex(&self.device.state().to_bytes())
         );
+        text += &format!("store {}\n", to_hex(&self.device.store_bytes()));
         for (name, channel) in [
             ("stable", ProgramChannel::Stable),
             ("beta", ProgramChannel::Beta),
@@ -606,6 +614,9 @@ fn main() {
 
     let mut device = Device::new(&root, stored.state.as_deref(), WEB_APP, random, 4);
     device.set_speaker(!options.no_speaker);
+    if let Some(store) = &stored.store {
+        device.restore_store(store);
+    }
     for (channel, wasm) in &stored.programs {
         device.restore_program(*channel, wasm);
     }

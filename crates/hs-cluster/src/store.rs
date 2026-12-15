@@ -17,6 +17,8 @@ use alloc::vec::Vec;
 
 use crate::Replica;
 
+const STORED_VERSION: u8 = 1;
+
 /// When a change happened, in an order all devices agree on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Stamp {
@@ -160,6 +162,93 @@ impl Store {
             let mine = self.seen.entry(replica).or_insert(0);
             *mine = (*mine).max(count);
         }
+    }
+
+    /// Bytes this copy takes in its stored form ([`Store::to_bytes`]):
+    /// what a device limits, so that a copy fits where it is kept.
+    pub fn stored_len(&self) -> usize {
+        1 + 8
+            + crate::wire::summary_len(&self.seen)
+            + 2
+            + self
+                .entries
+                .iter()
+                .map(|(key, entry)| {
+                    crate::wire::change_len(key.len(), entry.value.as_ref().map(Vec::len))
+                })
+                .sum::<usize>()
+    }
+
+    /// Bytes the stored form would take with `key` set to a value of
+    /// `value` bytes (or deleted, for `None`).
+    pub fn stored_len_with(&self, key: &[u8], value: Option<usize>) -> usize {
+        let now = self.stored_len();
+        let before = self.entries.get(key).map_or(0, |entry| {
+            crate::wire::change_len(key.len(), entry.value.as_ref().map(Vec::len))
+        });
+        // A first write by this device adds it to the summary.
+        let new_replica = if self.seen.contains_key(&self.replica) {
+            0
+        } else {
+            16
+        };
+        now - before + crate::wire::change_len(key.len(), value) + new_replica
+    }
+
+    /// The copy as bytes, to keep in flash:
+    /// `01 ‖ clock[8] ‖ summary ‖ entry count[2] ‖ changes`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.stored_len());
+        out.push(STORED_VERSION);
+        out.extend_from_slice(&self.clock.to_be_bytes());
+        crate::wire::write_summary(&self.seen, &mut out);
+        out.extend_from_slice(&(self.entries.len() as u16).to_be_bytes());
+        for (key, entry) in &self.entries {
+            crate::wire::write_change(
+                &Change {
+                    key: key.clone(),
+                    value: entry.value.clone(),
+                    stamp: entry.stamp,
+                    sequence: entry.sequence,
+                },
+                &mut out,
+            );
+        }
+        out
+    }
+
+    /// The copy for the device named `replica` that [`Store::to_bytes`]
+    /// made, or `None` if these bytes are not one.
+    pub fn from_bytes(replica: Replica, bytes: &[u8]) -> Option<Self> {
+        let (&version, rest) = bytes.split_first()?;
+        if version != STORED_VERSION {
+            return None;
+        }
+        let (clock, rest) = rest.split_at_checked(8)?;
+        let clock = u64::from_be_bytes(clock.try_into().ok()?);
+        let (seen, taken) = crate::wire::read_summary(rest)?;
+        let rest = &rest[taken..];
+        let (count, mut rest) = rest.split_at_checked(2)?;
+        let count = u16::from_be_bytes([count[0], count[1]]);
+        let mut entries = BTreeMap::new();
+        for _ in 0..count {
+            let (change, taken) = crate::wire::read_change(rest)?;
+            rest = &rest[taken..];
+            entries.insert(
+                change.key,
+                Entry {
+                    value: change.value,
+                    stamp: change.stamp,
+                    sequence: change.sequence,
+                },
+            );
+        }
+        rest.is_empty().then_some(Self {
+            replica,
+            entries,
+            seen,
+            clock,
+        })
     }
 
     /// Brings this copy up to date with `other`, one way.

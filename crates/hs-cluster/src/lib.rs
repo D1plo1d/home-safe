@@ -10,9 +10,8 @@
 //!   any time; a majority that can still reach one another always ends up
 //!   with exactly one leader.
 //!
-//! Neither is connected to the network yet. Devices do not open
-//! connections to one another, so nothing here runs between real devices.
-//! What is here is the logic, tested with simulated devices and networks.
+//! The device core (`hs-device`) carries them between devices; [`wire`]
+//! is how the store's changes look as bytes.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -20,6 +19,7 @@ extern crate alloc;
 
 pub mod election;
 pub mod store;
+pub mod wire;
 
 /// The name of a device within a cluster. Any eight bytes that differ
 /// between devices, such as the start of its identity fingerprint.

@@ -30,6 +30,7 @@ hs-crypto.workspace = true
 hs-modem.workspace = true
 hs-provision = { workspace = true, features = ["device"] }
 hs-session.workspace = true
+hs-cluster.workspace = true
 hs-webtransport.workspace = true
 
 [dev-dependencies]

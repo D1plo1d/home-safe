@@ -144,11 +144,30 @@ port[2].
 Introduce and Forget are the owner's alone: the first user enrolled on the
 device. Introducing a device to itself is not understood (`01`).
 
+## Shared data
+
+The data the devices of a cluster share ([cluster protocol](cluster.md#the-shared-store)).
+Any user of the device may read and write it. A device that is not in a
+cluster has a store of its own all the same.
+
+| Operation | Request | Result |
+|---|---|---|
+| Get | `30` ‖ key | value |
+| Set | `31` ‖ key length[1] ‖ key ‖ value | none |
+| Delete | `32` ‖ key | none |
+| List | `33` ‖ prefix | for each key starting with the prefix, in order: key length[1] ‖ key ‖ value length[2] ‖ value |
+
+| Status | Meaning |
+|---|---|
+| `08` | the key has no value |
+| `09` | the key is empty or longer than 64 bytes, the value longer than 512, or the store has no room |
+
 ## Datagrams
 
 | First byte | Direction | Meaning |
 |---|---|---|
 | `E` | device to client | the output changed; followed by output[1] |
+| `S` | device to client | the shared data changed, here or on another device of the cluster |
 | `P` | client to device | ping; the device answers with `p` and the same bytes |
 | `p` | device to client | answer to a ping |
 

@@ -86,7 +86,7 @@ Consequences that shape the design:
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
-| `crates/hs-cluster` | Shared data that merges without conflict; leader election | Logic built and tested with simulated devices; not connected to the network |
+| `crates/hs-cluster` | Shared data that merges without conflict; leader election | The store is carried between devices by `hs-device`; the election is logic only |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every
@@ -308,9 +308,16 @@ devices and networks:
   refuse a device they were not introduced to, find each other again after
   a restart or an outage, and follow a device that changes address.
 
-Not built: replicating the store over those links; which data is
-replicated where (read replicas per collection); queries across devices;
-the election over the links; the app introducing devices; the browser
+- **The store over those links.** Hellos carry what each copy has seen; a
+  device that finds a peer behind sends what it lacks as a batch, applied
+  only when whole. Changes pass on through devices. Browsers read and write
+  it, and devices keep it in flash. Tested over a simulated network:
+  changes spread within a second, writes made apart agree once together, a
+  batch that loses a packet is sent again, and data reaches a device
+  through one between.
+
+Not built: which data is replicated where (read replicas per collection);
+queries across devices; the election over the links; the app introducing devices; the browser
 spreading its connections across a cluster; and the rest of Raft (an agreed
 log) for data that needs more than "one device at a time". Deleted keys are
 remembered for ever, which will need pruning.
@@ -564,7 +571,7 @@ Estimated device timings for every operation are in
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
 | **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
 | **M5** | On-device wasm programs with hot reload and update channels | Runtime and requests done and tested on a host. Not in the firmware: needs external RAM, and storage for programs |
-| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices link to the peers the owner introduced (sealed packets after a short handshake), tested over a simulated network. The store and the election exist as tested logic and do not use the links yet; round-robin, read replicas and queries are not built |
+| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices link to the peers the owner introduced and keep a shared store in step, tested over a simulated network. The election exists as tested logic and does not use the links yet; round-robin, read replicas and queries are not built |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
 
 Not done anywhere: anything on a real chip, sound through a real speaker
