@@ -312,9 +312,11 @@ browser's storage: the vault.
 - The vault is encrypted with a random **vault key** (AES-256-GCM, through
   WebCrypto).
 - The vault key is stored wrapped twice. Once under a key from the
-  **passkey**, through the WebAuthn PRF extension, for everyday unlocking;
-  where a browser cannot do that, under a passphrase instead (PBKDF2,
-  600,000 rounds).
+  **passkey**, through the WebAuthn PRF extension, for everyday unlocking.
+  There is no passphrase: a lock a person makes up would be the weakest
+  thing in the design, and the one a hurried user picks. A browser whose
+  passkeys cannot do this is refused, like one that cannot open the
+  connection (the owner's decision).
 - And once under a **backup code**: 160 random bits, shown once as 32
   characters when the vault is made. The page does not go on until the
   user says the code is saved. The code is not stored anywhere.

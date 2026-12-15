@@ -59,6 +59,20 @@ const site = http.createServer((request, response) => {
 await new Promise((r) => site.once("listening", r));
 const origin = `http://localhost:${site.address().port}`;
 
+// A passkey that can derive keys, as phones have, for one page. Chrome's
+// virtual authenticator only speaks to the page's own CDP session, and has
+// to exist before the page asks for a passkey.
+async function passkeys(context, page) {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true,
+    },
+  });
+}
+
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
   args: ["--no-sandbox", ...(process.env.NETLOG ? [`--log-net-log=${process.env.NETLOG}`] : [])],
@@ -71,17 +85,7 @@ try {
   page.on("console", (m) => { if (m.type() === "error") console.log(`    page error: ${m.text()}`); });
   page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
 
-  // A passkey authenticator that can derive keys, as phones have.
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("WebAuthn.enable");
-  // Chrome's virtual authenticator only speaks to the page's own CDP
-  // session, and has to exist before the page asks for a passkey.
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true,
-    },
-  });
+  await passkeys(context, page);
   console.log(`Chrome ${browser.version()}\n`);
 
   // 1. Scan the QR code: the page opens with the pairing code in the fragment.
@@ -159,10 +163,9 @@ try {
   // 9. Someone else with the QR code, but not enrolled, gets nowhere.
   const stranger = await browser.newContext();
   const other = await stranger.newPage();
+  await passkeys(stranger, other);
   await other.goto(`${origin}/?room=${encodeURIComponent(room)}#${sim.pairing}`);
-  await other.click("#withPassphrase");
-  await other.fill("#passphrase", "a passphrase for the stranger");
-  await other.click("#usePassphrase");
+  await other.click("#passkey");
   await other.waitForSelector("#backupCode");
   await other.check("#savedCode");
   await other.click("#saved");
@@ -191,14 +194,7 @@ try {
   const backupFile = await page.evaluate(() => localStorage.getItem("home-secure/vault/v1"));
   const replacement = await browser.newContext();
   const phone = await replacement.newPage();
-  const phoneCdp = await replacement.newCDPSession(phone);
-  await phoneCdp.send("WebAuthn.enable");
-  await phoneCdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true,
-    },
-  });
+  await passkeys(replacement, phone);
   await phone.goto(`${origin}/`);
   await phone.click("#restore");
   const asFile = (contents) => ({ name: "home-secure-backup.json", mimeType: "application/json", buffer: Buffer.from(contents) });
@@ -283,6 +279,28 @@ try {
   check(raw.unknown === "reset after 0 bytes", `an unknown stream gets nothing (${raw.unknown})`);
   check((await deviceState()).output === false, "the device's output is untouched");
   step("without the handshake, a connection gets the public key and nothing else");
+
+  // 13. There is no lesser mode. A browser without passkeys is turned
+  // away, and nothing asks anyone to make up a passphrase.
+  const old = await (await browser.newContext()).newPage();
+  await old.addInitScript(() => { delete window.PublicKeyCredential; });
+  await old.goto(`${origin}/#${sim.pairing}`);
+  await old.waitForSelector("h1");
+  check((await old.textContent("h1")) === "This browser can't be used", "a browser without passkeys is told it cannot be used");
+  check((await old.locator("button, input").count()) === 0, "and is offered nothing to do");
+  const fresh = await (await browser.newContext()).newPage();
+  await fresh.goto(`${origin}/#${sim.pairing}`);
+  await fresh.waitForSelector("#passkey");
+  check((await fresh.locator("input").count()) === 0 && !(await fresh.textContent("#panel")).toLowerCase().includes("passphrase"),
+    "setting up offers a passkey and no passphrase");
+  // A vault from when there were passphrases opens with its backup code.
+  const before = await (await browser.newContext()).newPage();
+  await before.addInitScript(() => localStorage.setItem("home-secure/vault/v1",
+    JSON.stringify({ kind: "passphrase", salt: "", wrapped: {}, backup: { salt: "" }, iv: "", data: "" })));
+  await before.goto(`${origin}/`);
+  await before.waitForSelector("#code");
+  check((await before.textContent("#panel")).includes("no longer supported"), "an old passphrase vault is sent to its backup code");
+  step("no passphrase anywhere: passkeys or nothing, and old passphrase vaults open with their backup code");
 } catch (error) {
   failed = true;
   console.error(`\nFAILED after ${steps.length} steps: ${error.message}`);

@@ -60,7 +60,7 @@ function call(op, ...parts) {
 //
 // Everything the page keeps (the user's identity and the list of devices)
 // is encrypted with a random vault key. That key is stored twice, wrapped
-// two ways: under the passkey (or a passphrase) for everyday use, and under
+// two ways: under the passkey for everyday use, and under
 // a backup code that is shown once, when the vault is made. Whoever has the
 // stored vault and either of those can open it. Nobody else can, and that
 // includes the user who has lost both.
@@ -96,6 +96,9 @@ const backupCode = {
   },
 };
 
+// Said when a passkey cannot do the one thing the vault needs of it.
+const NO_KEYS = "That passkey cannot protect stored data. Use the one built into this phone or computer.";
+
 const vault = {
   key: null,
   data: null,
@@ -104,12 +107,12 @@ const vault = {
   imported: null,
   record() { return this.imported || JSON.parse(localStorage.getItem(VAULT) || "null"); },
 
-  async keyFromSecret(secret, salt, slow, info = vaultAad) {
-    const raw = await crypto.subtle.importKey("raw", secret, slow ? "PBKDF2" : "HKDF", false, ["deriveKey"]);
-    const how = slow
-      ? { name: "PBKDF2", hash: "SHA-256", salt, iterations: 600000 }
-      : { name: "HKDF", hash: "SHA-256", salt, info };
-    return crypto.subtle.deriveKey(how, raw, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  // Only ever from a secret with all its randomness already in it: a
+  // passkey's output or a backup code. Nothing a person chose.
+  async keyFromSecret(secret, salt, info = vaultAad) {
+    const raw = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info }, raw,
+      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   },
 
   async seal(key, plain, additionalData) {
@@ -134,12 +137,12 @@ const vault = {
       },
     });
     const output = assertion.getClientExtensionResults().prf?.results?.first;
-    if (!output) throw new Error("This passkey cannot derive keys");
+    if (!output) throw new Error(NO_KEYS);
     return new Uint8Array(output);
   },
 
-  // The two everyday locks. Each returns what to store about the lock and
-  // the key it yields.
+  // The everyday lock: a passkey. Returns what to store about it and the
+  // key it yields.
   async newPasskey() {
     const salt = random(32);
     const created = await navigator.credentials.create({
@@ -153,21 +156,12 @@ const vault = {
       },
     });
     const prf = created.getClientExtensionResults().prf;
-    if (!prf?.enabled && !prf?.results) throw new Error("This passkey cannot derive keys");
+    if (!prf?.enabled && !prf?.results) throw new Error(NO_KEYS);
     const credential = new Uint8Array(created.rawId);
     const output = prf.results?.first ? new Uint8Array(prf.results.first) : await this.prf(credential, salt);
     return {
       about: { kind: "passkey", credential: base64.encode(credential), salt: base64.encode(salt) },
-      key: await this.keyFromSecret(output, salt, false),
-    };
-  },
-
-  async newPassphrase(passphrase) {
-    if (passphrase.length < 8) throw new Error("Use at least 8 characters");
-    const salt = random(32);
-    return {
-      about: { kind: "passphrase", salt: base64.encode(salt) },
-      key: await this.keyFromSecret(utf8.encode(passphrase), salt, true),
+      key: await this.keyFromSecret(output, salt),
     };
   },
 
@@ -178,7 +172,7 @@ const vault = {
     const vaultKey = random(32);
     const code = random(CODE_BYTES);
     const backupSalt = random(32);
-    const backupKey = await this.keyFromSecret(code, backupSalt, false, backupAad);
+    const backupKey = await this.keyFromSecret(code, backupSalt, backupAad);
     this.header = {
       ...lock.about,
       wrapped: await this.seal(lock.key, vaultKey, vaultAad),
@@ -208,20 +202,18 @@ const vault = {
     this.header = header;
   },
 
-  async unlock(passphrase) {
+  async unlock() {
     const record = this.record();
     const salt = base64.decode(record.salt);
-    const key = record.kind === "passkey"
-      ? await this.keyFromSecret(await this.prf(base64.decode(record.credential), salt), salt, false)
-      : await this.keyFromSecret(utf8.encode(passphrase), salt, true);
+    const key = await this.keyFromSecret(await this.prf(base64.decode(record.credential), salt), salt);
     await this.openWith(key, record.wrapped, vaultAad).catch(() => { throw new Error("That did not unlock the vault"); });
   },
 
-  // The way back in without the passkey or passphrase.
+  // The way back in without the passkey.
   async unlockWithBackupCode(typed) {
     const record = this.record();
     if (!record) throw new Error("There is nothing here to unlock");
-    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), false, backupAad);
+    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), backupAad);
     await this.openWith(key, record.backup, backupAad).catch(() => { throw new Error("That is not this vault's backup code"); });
   },
 
@@ -563,30 +555,14 @@ function show(html, handlers = {}, step = 0) {
   });
 }
 
-// Choosing a lock, for a new vault or one just recovered: a passkey where
-// the browser has them, or a passphrase. `more` is further buttons.
+// Making the lock, for a new vault or one just recovered. It is a passkey
+// and nothing else: a lock a person makes up is the weakest thing that
+// could stand between a thief and a home. `more` is further buttons.
 function chooseLock(title, text, lockVault, after, step, more = "", moreHandlers = {}) {
-  const passkeys = "PublicKeyCredential" in window;
-  const how = (passkey) => (passkey ? "A passkey locks them with your face, fingerprint or screen lock."
-    : "Choose a passphrase to lock them with. Make it long: it is all that stands between a thief and your home.");
-  show(`<h1>${title}</h1><p>${text} <span id="how">${how(passkeys)}</span></p>
-    <div id="phrase" ${passkeys ? "hidden" : ""}><label for="passphrase">Passphrase</label>${secret("passphrase", "new-password")}</div>
+  show(`<h1>${title}</h1><p>${text} A passkey locks them with your face, fingerprint or screen lock.</p>
     ${stage("still")}
-    <div class="actions">
-      <button id="passkey" ${passkeys ? "" : "hidden"}>Create a passkey</button>
-      <button id="usePassphrase" ${passkeys ? "hidden" : ""}>Use this passphrase</button>
-      <button id="withPassphrase" class="quiet" ${passkeys ? "" : "hidden"}>Use a passphrase instead</button>
-      ${more}
-    </div>`, {
+    <div class="actions"><button id="passkey">Create a passkey</button>${more}</div>`, {
     passkey: async () => backup(await lockVault(await vault.newPasskey()), after, step && step + 1),
-    usePassphrase: async () => backup(await lockVault(await vault.newPassphrase($("passphrase").value)), after, step && step + 1),
-    withPassphrase: () => {
-      say("");
-      for (const id of ["passkey", "withPassphrase"]) $(id).hidden = true;
-      for (const id of ["phrase", "usePassphrase"]) $(id).hidden = false;
-      $("how").textContent = how(false);
-      $("passphrase").focus();
-    },
     ...moreHandlers,
   }, step);
 }
@@ -596,20 +572,20 @@ function lock(pairing) {
   const after = () => (pairing && !vault.data.devices.some((d) => d.pairing === pairing) ? add(pairing, adding ? 3 : 0) : devices());
   const record = vault.record();
   if (!record) {
-    return chooseLock("Keep your keys on this phone",
-      "Your devices and your identity stay in this browser, encrypted.",
+    return chooseLock("Keep your keys on this phone", "Your devices and your identity stay in this browser, encrypted.",
       (lock) => vault.create(lock), after, pairing ? 1 : 0,
       `<button id="restore" class="quiet">Restore from a backup</button>`, { restore: () => recover(after, true) });
   }
-  const passkey = record.kind === "passkey";
+  // A vault from before passphrases were dropped opens with its backup
+  // code, and gets a passkey then.
+  if (record.kind !== "passkey") return recover(after, false, "This vault was locked with a passphrase, which is no longer supported.");
   show(`<h1>Welcome back</h1><p>Unlock to reach your devices.</p>
-    ${passkey ? "" : `<label for="passphrase">Passphrase</label>${secret("passphrase", "current-password")}`}
     ${stage("still")}
     <div class="actions">
-      <button id="unlock">${passkey ? "Unlock with passkey" : "Unlock"}</button>
+      <button id="unlock">Unlock with passkey</button>
       <button id="useBackup" class="quiet">Use backup code</button>
     </div>`, {
-    unlock: async () => { await vault.unlock(passkey ? undefined : $("passphrase").value); after(); },
+    unlock: async () => { await vault.unlock(); after(); },
     useBackup: () => recover(after, false),
   });
 }
@@ -626,7 +602,7 @@ function saveBackupFile() {
 function backup(code, after, step = 0) {
   say("");
   show(`<h1>Save your backup code</h1>
-    <p>It is the only way back in if you lose your passkey or forget your passphrase. It will not be shown again.</p>
+    <p>It is the only way back in if you lose your passkey. It will not be shown again.</p>
     <output id="backupCode" class="code"></output>
     <div class="pair"><button id="copy">Copy code</button><button id="download">Save backup file</button></div>
     <p class="note">The backup file holds your devices and identity, still encrypted. With the file and the code
@@ -653,10 +629,10 @@ function backup(code, after, step = 0) {
 // Getting back in with the backup code: into the vault stored here, or
 // into one from a backup file. Either way the vault then gets a new lock
 // and a new backup code, and the old ones stop working here.
-function recover(after, fromFile) {
+function recover(after, fromFile, why = "") {
   say("");
   show(`<h1>${fromFile ? "Restore from a backup" : "Use your backup code"}</h1>
-    <p>${fromFile ? "Choose the backup file you saved, and enter the backup code that goes with it."
+    <p>${why} ${fromFile ? "Choose the backup file you saved, and enter the backup code that goes with it."
       : "Enter the backup code you saved when you set up."}</p>
     ${fromFile ? `<label for="backupFile">Backup file</label><input id="backupFile" type="file" accept="application/json,.json">` : ""}
     <label for="code">Backup code</label>
@@ -743,6 +719,16 @@ function devices(message = "") {
   if (list.length === 1 && !message) open(list[0]).catch((error) => say(String(error.message || error), true));
 }
 
+// What this browser lacks, in a sentence, or nothing. There is no lesser
+// mode for a browser that cannot do it all.
+async function unsupported() {
+  if (!("WebTransport" in window)) return "This one cannot open the kind of connection devices need.";
+  if (!window.PublicKeyCredential) return "This one has no passkeys.";
+  const can = await PublicKeyCredential.getClientCapabilities?.().catch(() => null);
+  if (can && can["extension:prf"] === false) return "This one's passkeys cannot protect stored data.";
+  return "";
+}
+
 async function boot() {
   await loadModule();
   // The pairing code arrives in the URL fragment, which is never sent to
@@ -752,7 +738,12 @@ async function boot() {
     history.replaceState(null, "", location.pathname + location.search);
     try { call(OP.pairingCheck, utf8.encode(pairing)); } catch { pairing = ""; say("That is not a Home Secure code.", true); }
   }
-  if (!("WebTransport" in window)) return say("This browser cannot connect to devices (no WebTransport).", true);
+  const missing = await unsupported();
+  if (missing) {
+    return show(`<h1>This browser can't be used</h1>
+      <p>Home Secure only runs where it can connect to your devices securely and keep your keys safe. ${missing}</p>
+      <p>The current Chrome on Android and Safari on an up-to-date iPhone both can.</p>${stage("still")}`);
+  }
   lock(pairing);
 }
 
