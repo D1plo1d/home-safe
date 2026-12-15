@@ -51,11 +51,14 @@ rustup target add wasm32-unknown-unknown   # once
 ```
 
 It prints an address. Open it in Chrome: that stands in for scanning the
-device's QR code. Then go through it as a user would: choose a passkey or a
-passphrase, save the backup code, type a Wi-Fi name and password (any will
+device's QR code. Then go through it as a user would: create a passkey,
+save the backup code, type a Wi-Fi name and password (any will
 do; this device always joins) and a name for the device. Its app appears,
 with one switch.
 
+- The app needs a browser whose passkeys can protect stored data (it says
+  so if yours cannot). Phones do; on a computer it depends on the browser
+  and how it keeps passkeys.
 - Typing `b` and Enter in the terminal presses the device's button.
 - Stop it with Ctrl-C and run `./try-it.sh` again: it is the same device,
   still set up, and the browser reconnects. `./try-it.sh fresh` starts a

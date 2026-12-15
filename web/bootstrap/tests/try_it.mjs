@@ -44,6 +44,20 @@ async function start(port, more = [], state = stateFile) {
   return { device, manifest, said: () => said };
 }
 
+// A passkey that can derive keys, as phones have, for one page. Chrome's
+// virtual authenticator only speaks to the page's own CDP session, and has
+// to exist before the page asks for a passkey.
+async function passkeys(context, page) {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true, hasPrf: true,
+    },
+  });
+}
+
 const browser = await chromium.launch({
   executablePath: process.env.CHROME || "/usr/bin/google-chrome",
   args: ["--no-sandbox"],
@@ -60,16 +74,16 @@ try {
   // 1. The address the simulator tells the person to open works as given.
   const address = running.said().match(/^\s+(http:\/\/localhost:\S+)$/m)?.[1];
   check(address === `${here}/?room=${here}#${running.manifest.pairing}`, `the simulator prints the address to open (${address})`);
-  const page = await (await browser.newContext()).newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await passkeys(context, page);
   page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
   await page.goto(address);
-  await page.waitForSelector("#withPassphrase");
+  await page.waitForSelector("#passkey");
   step("the simulator serves the app and prints the address to open");
 
-  // 2. Onboarding, with a passphrase as on a laptop without a passkey.
-  await page.click("#withPassphrase");
-  await page.fill("#passphrase", "a long passphrase");
-  await page.click("#usePassphrase");
+  // 2. Onboarding.
+  await page.click("#passkey");
   await page.waitForSelector("#backupCode");
   await page.check("#savedCode");
   await page.click("#saved");
@@ -82,7 +96,7 @@ try {
   await app.locator("#switch").click();
   await app.locator("#switch", { hasText: "On" }).waitFor();
   check((await state()).output === true, "the device's output is on");
-  step("onboarding by hand: passphrase, backup code, Wi-Fi details, and the app switches the device");
+  step("onboarding by hand: passkey, backup code, Wi-Fi details, and the app switches the device");
 
   // 3. The device's button, from the terminal.
   running.device.stdin.write("b\n");
@@ -97,7 +111,6 @@ try {
   check(running.manifest.pairing !== undefined && (await state()).hostname === "desk-lamp", "it kept its name");
   const again = running.said().match(/^\s+(http:\/\/localhost:\S+)$/m)?.[1];
   await page.goto(again);
-  await page.fill("#passphrase", "a long passphrase");
   await page.click("#unlock");
   await app.locator("#switch", { hasText: "Off" }).waitFor({ timeout: 30000 });
   await app.locator("#switch").click();
@@ -135,12 +148,12 @@ try {
     executablePath: process.env.CHROME || "/usr/bin/google-chrome",
     args: ["--no-sandbox", "--no-proxy-server"],
   });
-  const lan = await (await onNetworkBrowser.newContext()).newPage();
+  const lanContext = await onNetworkBrowser.newContext();
+  const lan = await lanContext.newPage();
+  await passkeys(lanContext, lan);
   lan.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
   await lan.goto(`${here}/?room=${here}#${running.manifest.pairing}`);
-  await lan.click("#withPassphrase");
-  await lan.fill("#passphrase", "another passphrase");
-  await lan.click("#usePassphrase");
+  await lan.click("#passkey");
   await lan.waitForSelector("#backupCode");
   await lan.check("#savedCode");
   await lan.click("#saved");
