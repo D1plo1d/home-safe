@@ -26,3 +26,6 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 web/bootstrap/dist/
+
+# What a browser test photographs when it fails
+*-failure.png
