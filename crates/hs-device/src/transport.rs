@@ -116,6 +116,9 @@ enum Stream {
     Ignore,
     /// An HTTP request whose HEADERS frame is still arriving.
     Request(Vec<u8>),
+    /// The CONNECT request the WebTransport session lives on. It stays
+    /// open for as long as the session does.
+    Session,
     /// A WebTransport stream.
     Inner(Box<(Inner, Outgoing)>),
 }
@@ -128,6 +131,9 @@ pub(crate) struct Wt {
     session: Option<Session>,
     /// The user this connection has proved to be.
     pub(crate) user: Option<Fingerprint>,
+    /// The browser has ended the WebTransport session. Nothing more can
+    /// come of the connection, and it is holding memory another could use.
+    pub(crate) over: bool,
 }
 
 impl Wt {
@@ -138,6 +144,7 @@ impl Wt {
             connect_stream: None,
             session: None,
             user: None,
+            over: false,
         }
     }
 
@@ -155,6 +162,7 @@ impl Wt {
                 }
             }
             Event::StreamReset { id, .. } | Event::StopSending { id, .. } => {
+                self.over |= self.connect_stream == Some(id.0);
                 self.streams.insert(id.0, Stream::Ignore);
             }
             Event::DatagramReceived => self.on_datagrams(conn),
@@ -195,6 +203,9 @@ impl Wt {
             .or_insert_with(|| Stream::Unknown(Vec::new()));
         match stream {
             Stream::Ignore => {}
+            // Whatever the browser says here (a reason for closing, at
+            // most), the end of this stream is the end of the session.
+            Stream::Session => self.over |= fin,
             Stream::Unknown(buf) => {
                 buf.extend_from_slice(data);
                 let (next, skip) = if unidirectional {
@@ -238,12 +249,12 @@ impl Wt {
                 if accepted {
                     let _ = conn.stream_write(StreamId(id), &qpack::response_ok(), false);
                     self.connect_stream = Some(id);
+                    self.over |= fin;
+                    self.streams.insert(id, Stream::Session);
                 } else {
                     let _ = conn.stream_write(StreamId(id), &qpack::response_not_found(), true);
+                    self.streams.insert(id, Stream::Ignore);
                 }
-                // The CONNECT stream stays open for the life of the session;
-                // nothing further on it is needed.
-                self.streams.insert(id, Stream::Ignore);
             }
             Stream::Inner(stream) => {
                 let (inner, out) = &mut **stream;

@@ -33,6 +33,13 @@ const { chromium } = loadPlaywright();
 const steps = [];
 const step = (name) => { steps.push(name); console.log(`ok  ${name}`); };
 const check = (condition, what) => { if (!condition) throw new Error(`failed: ${what}`); };
+// Waits a few seconds for something that takes a moment to become true.
+const soon = async (condition, what) => {
+  for (let tries = 0; !(await condition()); tries += 1) {
+    check(tries < 50, what);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+};
 
 // The device.
 const device = spawn(simulator, { stdio: ["ignore", "pipe", "inherit"] });
@@ -152,13 +159,17 @@ try {
 
   // 8. Come back later: unlock, reconnect, and run the app from the cache.
   await page.goto(`${origin}/`);
+  // The page that was open has gone, and Chrome keeps the connection under
+  // it for a while. The device does not wait for that: it may have room
+  // for one connection only, and the person is about to want it back.
+  await soon(async () => (await deviceState()).connections === 0, "the device lets go of a connection whose page has left");
   await page.click("#unlock");
   await app.locator("#switch", { hasText: "Off" }).waitFor({ timeout: 30000 });
   check(await page.evaluate(() => window.homeSecure.counters.appDownloads) === 0, "the app came from the cache");
   await app.locator("#switch").click();
   await app.locator("#switch", { hasText: "On" }).waitFor();
   check((await deviceState()).output === true, "the device's output is on again");
-  step("after a reload the passkey unlocks the vault and the cached app runs");
+  step("leaving the page frees the device's connection; after a reload the passkey unlocks the vault and the cached app runs");
 
   // 9. Someone else with the QR code, but not enrolled, gets nowhere.
   const stranger = await browser.newContext();
