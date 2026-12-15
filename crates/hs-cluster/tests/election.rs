@@ -290,3 +290,109 @@ fn strangers_and_old_terms_are_ignored() {
     );
     assert_eq!(device.leader(), None);
 }
+
+#[test]
+fn a_device_cut_off_does_not_raise_its_term_or_unseat_the_leader() {
+    for seed in 1..20 {
+        let mut world = World::new(3, seed);
+        world.run(5_000);
+        let leader = world.leaders_now()[0];
+        let term = world.devices[leader].term();
+        let alone = (leader + 1) % 3;
+        let alone_term = world.devices[alone].term();
+        // Cut off for ten minutes: it asks again and again whether it
+        // would win, and never stands.
+        world.side[alone] = 1;
+        world.run(600_000);
+        assert_eq!(world.devices[alone].term(), alone_term, "seed {seed}");
+        assert!(!world.devices[alone].is_leader());
+        // Back: the leader carries on in the same term.
+        world.side[alone] = 0;
+        world.run(5_000);
+        assert_eq!(world.leaders_now(), [leader], "seed {seed}");
+        assert_eq!(world.devices[leader].term(), term, "seed {seed}");
+    }
+}
+
+#[test]
+fn a_device_restarted_from_its_ceiling_never_votes_in_a_term_it_may_have_voted_in() {
+    use hs_cluster::election::CEILING_STEP;
+
+    let members: Vec<Replica> = (0..3).map(name).collect();
+    let mut device = Election::new(name(0), &members, None, 0, 7);
+    // It keeps a ceiling, stored whenever its term reaches it.
+    let mut stored = 0;
+    let store = |device: &Election, stored: &mut u64| {
+        if let Some(ceiling) = device.ceiling_to_store(*stored) {
+            *stored = ceiling;
+        }
+    };
+    store(&device, &mut stored);
+    assert_eq!(stored, CEILING_STEP);
+    // It votes for device 1 in term 5, then for device 2 in term 9.
+    for (term, candidate) in [(5, 1), (9, 2)] {
+        let out = device.receive(10, name(candidate), Message::RequestVote { term });
+        store(&device, &mut stored);
+        assert_eq!(
+            out,
+            [(
+                name(candidate),
+                Message::Vote {
+                    term,
+                    granted: true
+                }
+            )]
+        );
+    }
+    assert_eq!(stored, CEILING_STEP, "under the ceiling: nothing to store");
+    // Power is lost and it comes back from the ceiling. Asked for a vote in
+    // term 9 by the other candidate, it does not give one.
+    let mut device = Election::resume(name(0), &members, stored, 0, 8);
+    let out = device.receive(10, name(1), Message::RequestVote { term: 9 });
+    assert_eq!(
+        out,
+        [(
+            name(1),
+            Message::Vote {
+                term: stored,
+                granted: false
+            }
+        )]
+    );
+    // Its term reaching the ceiling raises the ceiling.
+    let out = device.receive(20, name(1), Message::RequestVote { term: stored + 1 });
+    assert!(matches!(out[0].1, Message::Vote { granted: true, .. }));
+    assert_eq!(
+        device.ceiling_to_store(stored),
+        Some(stored + 1 + CEILING_STEP)
+    );
+}
+
+#[test]
+fn a_slower_pace_still_elects_one_leader() {
+    use hs_cluster::election::Timing;
+
+    let pace = Timing {
+        heartbeat_millis: 1_000,
+        timeout_millis: 3_000,
+    };
+    for seed in 1..20 {
+        let mut world = World::new(3, seed);
+        world.devices = std::mem::take(&mut world.devices)
+            .into_iter()
+            .map(|device| device.with_timing(pace, 0))
+            .collect();
+        world.run(30_000);
+        assert_eq!(world.leaders_now().len(), 1, "seed {seed}");
+        // The leader drops off; another takes over within a dozen seconds.
+        let leader = world.leaders_now()[0];
+        world.side[leader] = 1;
+        world.run(15_000);
+        let rest: Vec<usize> = world
+            .leaders_now()
+            .into_iter()
+            .filter(|&i| i != leader)
+            .collect();
+        assert_eq!(rest.len(), 1, "seed {seed}");
+    }
+}

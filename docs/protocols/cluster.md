@@ -4,8 +4,8 @@ How devices of one owner find each other and keep in touch. Implemented in
 `crates/hs-device/src/cluster.rs`; tested over a simulated network in
 `crates/hs-device/tests/cluster.rs`.
 
-Devices establish keys, say hello, and keep their copies of the shared
-store the same. The leader election will travel over the same links.
+Devices establish keys, say hello, keep their copies of the shared store
+the same, and agree on a leader.
 
 ## Who is in a cluster
 
@@ -122,6 +122,7 @@ ignores kinds it does not know.
 |---|---|---|
 | `01` | summary | hello: "I am here, and this is what I have seen" |
 | `02` | batch[4] ‖ index[1] ‖ total[1] ‖ part | part of a batch of store changes |
+| `03` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
 
 A hello is sent every thirty seconds; at once as the first word under new
 keys (the dialler first; the other answers when it hears it); and at once
@@ -163,6 +164,48 @@ Changes travel through devices: a device passes on what it received to its
 other peers at once, so two devices that were never introduced to each
 other still share everything through one that knows both.
 
+## The leader
+
+For the few things that cannot be merged, the cluster agrees on one
+device that decides: Raft's leader election (`crates/hs-cluster`), with
+its pre-vote extension, over the sealed links. A device's members are
+itself and its peers, so the election is only sound when every device has
+been introduced to every other, which is how the app introduces them.
+
+| Kind | Message | |
+|---|---|---|
+| `01` | pre-vote | "would you vote for me in term `term`?" Changes nobody's term |
+| `02` | pre-vote reply | `granted`: yes; `term`: the answering device's term |
+| `03` | request vote | "vote for me in term `term`" |
+| `04` | vote | `granted`: given; `term`: the answering device's term |
+| `05` | heartbeat | "I lead term `term`" |
+| `06` | heartbeat seen | the answer to a heartbeat |
+
+A leader sends a heartbeat every second. A device that hears none for three
+to six seconds (chosen at random) asks the others whether it would win; a
+device that has heard from a leader within three seconds says no. With a
+majority of yeses it raises its term, votes for itself and asks for votes;
+with a majority of votes it leads. No term has two leaders. A leader that
+stops hearing from a majority stands down.
+
+The pre-vote means a device that is cut off from the rest asks and asks
+without raising its term, so it does not unseat a working leader when it
+comes back, and does not write to flash while it is away.
+
+A device must never vote twice in a term, including across a restart. It
+keeps a *ceiling* in its stored state: a term it has not reached. Whenever
+its term reaches the ceiling, it raises it by sixteen and stores it before
+sending anything (platforms carry out the store before they send). After a
+restart it starts at the ceiling, above every term it may have voted in.
+So the term is written to flash once in sixteen elections, not on every
+one. A device that restarts at a term above the cluster's unseats the
+leader once, and the cluster elects again in the higher term.
+
+A device that has no peers leads itself.
+
+Browsers can ask a device who leads ([app protocol](app.md#cluster)). Nothing
+uses the leader yet.
+
 Browsers read and write the store through the
 [app protocol](app.md#shared-data), and are told when it has changed.
 
@@ -172,7 +215,8 @@ On the device, a handshake is a QUIC client handshake and the client side
 of a session handshake: about the same work as a browser connecting (about
 a quarter of a second of a C6-class core, estimated, not measured on a
 chip). For each peer, a hello is about 50 bytes each way every thirty seconds,
-plus 16 for each device whose changes the store holds.
+plus 16 for each device whose changes the store holds. The leader's
+heartbeat and its answer are 44 bytes each way every second.
 
 While a device is dialling, its connection is taken; a browser that tries
 to connect in that second is not answered and tries again. A device with
@@ -181,8 +225,10 @@ dial.
 
 ## Not yet
 
-- The leader election, read replicas per collection (every device holds
-  everything today), and queries across devices.
+- Anything that uses the leader; an agreed log (the rest of Raft) for data
+  that must be decided once, in order.
+- Read replicas per collection (every device holds everything today), and
+  queries across devices.
 - Introducing devices from the app (the request exists; the app does not
   send it yet).
 - Peers on IPv6, or reached by name: the dialler needs an IPv4 address.

@@ -69,6 +69,12 @@ pub const DEFAULT_PORT: u16 = 443;
 /// How long a connection may take to authenticate before it is dropped.
 const AUTHENTICATION_DEADLINE_MICROS: u64 = 10_000_000;
 
+/// A device's name in the store and the election: the start of its
+/// identity fingerprint.
+fn replica(fingerprint: &Fingerprint) -> hs_cluster::Replica {
+    hs_cluster::Replica(fingerprint.0[..8].try_into().expect("eight bytes"))
+}
+
 /// What a device speaks over QUIC: HTTP/3 (WebTransport) to browsers, and
 /// its own short handshake to other devices of its cluster.
 static ALPN: [&[u8]; 2] = [b"h3", cluster::PEER_ALPN];
@@ -132,6 +138,10 @@ pub(crate) struct Shared {
     reachable: Option<([u8; 4], u16)>,
     /// The peers heard from recently, as of the last look.
     peers_up: Vec<Fingerprint>,
+    /// The leader of the cluster as far as this device knows, and the
+    /// election's term.
+    leader: Option<Fingerprint>,
+    term: u64,
     /// This device's copy of the data its cluster shares.
     store: hs_cluster::store::Store,
     /// The store changed here: peers are to be told at once.
@@ -192,6 +202,9 @@ pub struct Device<A> {
     telling: Option<Instant>,
     /// The other devices of its cluster, while it runs.
     cluster: Cluster<A>,
+    /// Its part in choosing the cluster's leader, and the members it was
+    /// made for.
+    election: Option<(hs_cluster::election::Election, Vec<Fingerprint>)>,
 }
 
 impl<A: Address> Device<A> {
@@ -241,6 +254,8 @@ impl<A: Address> Device<A> {
                     public.fingerprint().0[..8].try_into().expect("eight bytes"),
                 )),
                 store_written: false,
+                leader: None,
+                term: 0,
                 store_changed: false,
                 wall_millis: 0,
                 #[cfg(feature = "programs")]
@@ -252,6 +267,7 @@ impl<A: Address> Device<A> {
             slots: Vec::new(),
             max_connections,
             cluster: Cluster::new(),
+            election: None,
             provisioning: Provisioning::new(),
             clock: None,
         }
@@ -609,6 +625,9 @@ impl<A: Address> Device<A> {
                 self.shared.actions.push_back(Action::PersistStore);
                 self.announce_store();
             }
+            if let Some((peer, vote)) = received.election {
+                self.vote(now, peer, vote);
+            }
             if let Some((peer, ip, port)) = received.moved
                 && let Some(known) = self
                     .shared
@@ -767,6 +786,11 @@ impl<A: Address> Device<A> {
             .chain(cluster)
             // A change to the store is told to peers at once.
             .chain(self.shared.store_written.then_some(Instant::from_micros(0)))
+            .chain(self.shared.reachable.map(|_| match &self.election {
+                Some((election, _)) => Instant::from_micros(election.next_due() * 1000),
+                // Not made yet: make it at the next chance.
+                None => Instant::from_micros(0),
+            }))
             .min_by_key(|instant| instant.as_micros())
     }
 
@@ -796,6 +820,7 @@ impl<A: Address> Device<A> {
     /// network, and only with a connection free: a browser comes first.
     fn tend_cluster(&mut self, now: Instant) {
         self.shared.peers_up = self.cluster.up(now);
+        self.tend_election(now);
         if core::mem::take(&mut self.shared.store_written) {
             self.cluster.announce(now);
         }
@@ -824,6 +849,101 @@ impl<A: Address> Device<A> {
             link: Some(cluster::Handshake::dialler(dial.peer)),
             deadline: Instant::from_micros(now.as_micros() + AUTHENTICATION_DEADLINE_MICROS),
         });
+    }
+
+    /// The election: made for the cluster's members as they are now, and
+    /// ticked when due.
+    fn tend_election(&mut self, now: Instant) {
+        use hs_cluster::election::{Election, Timing};
+
+        if self.shared.reachable.is_none() {
+            return;
+        }
+        let millis = now.as_micros() / 1000;
+        let members: Vec<Fingerprint> = core::iter::once(self.shared.fingerprint)
+            .chain(self.shared.state.peers.iter().map(|peer| peer.identity))
+            .collect();
+        let current = self.election.as_ref().map(|(election, made_for)| {
+            (*made_for == members)
+                .then_some(())
+                .ok_or(election.to_store())
+        });
+        match current {
+            Some(Ok(())) => {}
+            // New members: a new election, carrying on from the term and
+            // vote of the old one, or from the stored ceiling.
+            other => {
+                let stored = match other {
+                    Some(Err((term, vote))) => (term.max(self.shared.state.election_ceiling), vote),
+                    _ => (self.shared.state.election_ceiling, None),
+                };
+                let seed =
+                    u64::from_be_bytes(self.shared.fingerprint.0[8..16].try_into().expect("8"));
+                let replicas: Vec<_> = members.iter().map(replica).collect();
+                let election = Election::new(
+                    replica(&self.shared.fingerprint),
+                    &replicas,
+                    Some(stored),
+                    millis,
+                    seed,
+                )
+                .with_timing(
+                    Timing {
+                        heartbeat_millis: 1000,
+                        timeout_millis: 3000,
+                    },
+                    millis,
+                );
+                self.election = Some((election, members));
+            }
+        }
+        let Some((election, _)) = &mut self.election else {
+            return;
+        };
+        if election.next_due() <= millis {
+            let out = election.tick(millis);
+            self.election_sent(out);
+        }
+    }
+
+    /// A peer said something about the election.
+    fn vote(&mut self, now: Instant, peer: Fingerprint, vote: hs_cluster::election::Message) {
+        let Some((election, _)) = &mut self.election else {
+            return;
+        };
+        let out = election.receive(now.as_micros() / 1000, replica(&peer), vote);
+        self.election_sent(out);
+    }
+
+    /// Keeps the ceiling ahead of the term, and sends what the election
+    /// has to say. The ceiling is stored ([`Action::Persist`]) before the
+    /// messages go out, because platforms carry out actions before they
+    /// send.
+    fn election_sent(&mut self, out: Vec<(hs_cluster::Replica, hs_cluster::election::Message)>) {
+        let Some((election, members)) = &self.election else {
+            return;
+        };
+        if let Some(ceiling) = election.ceiling_to_store(self.shared.state.election_ceiling) {
+            self.shared.state.election_ceiling = ceiling;
+            self.shared.actions.push_back(Action::Persist);
+        }
+        self.shared.term = election.term();
+        self.shared.leader = election
+            .leader()
+            .and_then(|leader| members.iter().find(|member| replica(member) == leader))
+            .copied();
+        for (to, vote) in out {
+            if let Some(peer) = members.iter().find(|member| replica(member) == to) {
+                self.cluster.send(peer, &cluster::encode_vote(vote));
+            }
+        }
+    }
+
+    /// The leader of this device's cluster, as far as it knows: the one
+    /// device that may decide what cannot be merged. A device in no cluster
+    /// leads itself.
+    pub fn leader(&self) -> Option<Fingerprint> {
+        self.shared.leader
     }
 
     /// How each device of this one's cluster is doing.

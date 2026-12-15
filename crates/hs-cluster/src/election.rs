@@ -15,25 +15,70 @@
 //! cluster who may decide, not what was decided. Data that needs more than
 //! "one device at a time may do this" needs the rest of Raft on top.
 //!
-//! A device must store its term and its vote ([`Election::to_store`]) before
-//! acting on them, and hand them back after a restart, or it could vote
-//! twice in a term.
+//! **Pre-vote.** Before standing, a device asks whether it would win
+//! ([`Message::PreVote`]), without raising its term. A device that has heard
+//! from a leader recently says no. Only with a majority of yeses does it
+//! raise its term and stand. So a device cut off from the rest asks and
+//! asks, but its term stays where it was: it does not wear out flash
+//! storing ever higher terms, and when it comes back it does not unseat a
+//! leader that was doing fine.
+//!
+//! **Restarts.** A device must not vote twice in a term. It can either
+//! store its term and its vote ([`Election::to_store`]) before acting on
+//! them and hand them back to [`Election::new`], or, to write less often,
+//! keep a *ceiling*: a term it has not reached yet, raised well ahead
+//! whenever its term reaches it ([`Election::ceiling_to_store`]). After a
+//! restart it starts at the ceiling ([`Election::resume`]), above every
+//! term it may have voted in.
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use crate::Replica;
 
-/// How often a leader makes itself heard, in milliseconds.
+/// How often a leader makes itself heard, in milliseconds, unless told
+/// otherwise ([`Timing`]).
 pub const HEARTBEAT_MILLIS: u64 = 100;
-/// The shortest silence after which a device calls an election. Each
-/// device waits between one and two of these, chosen at random, so that
-/// they rarely all call one at once.
+/// The shortest silence after which a device calls an election, unless told
+/// otherwise. Each device waits between one and two of these, chosen at
+/// random, so that they rarely all call one at once.
 pub const ELECTION_TIMEOUT_MILLIS: u64 = 500;
+/// How far ahead of its term a device keeps its stored ceiling.
+pub const CEILING_STEP: u64 = 16;
+
+/// How quickly an election reacts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timing {
+    /// How often a leader makes itself heard.
+    pub heartbeat_millis: u64,
+    /// The shortest silence after which a device stands. Each waits between
+    /// one and two of these.
+    pub timeout_millis: u64,
+}
+
+impl Timing {
+    /// Ten heartbeats a second; a new leader within about a second.
+    pub const FAST: Self = Self {
+        heartbeat_millis: HEARTBEAT_MILLIS,
+        timeout_millis: ELECTION_TIMEOUT_MILLIS,
+    };
+}
 
 /// What devices say to one another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
+    /// "Would you vote for me in this term?" Changes nobody's term.
+    PreVote {
+        /// The term the sender would stand in: one above its own.
+        term: u64,
+    },
+    /// The answer to a pre-vote.
+    PreVoteReply {
+        /// The answering device's term.
+        term: u64,
+        /// Whether it would vote for the sender.
+        granted: bool,
+    },
     /// "Vote for me in this term."
     RequestVote {
         /// The term the sender wants to lead.
@@ -61,6 +106,8 @@ pub enum Message {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Role {
     Follower,
+    /// Asking whether it would win, before standing.
+    PreCandidate,
     Candidate,
     Leader,
 }
@@ -81,6 +128,9 @@ pub struct Election {
     deadline: u64,
     next_heartbeat: u64,
     random: u64,
+    timing: Timing,
+    /// When this device last heard from a leader of the current term.
+    leader_heard: Option<u64>,
 }
 
 impl Election {
@@ -107,9 +157,46 @@ impl Election {
             deadline: 0,
             next_heartbeat: 0,
             random: seed | 1,
+            timing: Timing::FAST,
+            leader_heard: None,
         };
         election.deadline = now_millis + election.timeout();
         election
+    }
+
+    /// A device that keeps a ceiling instead of its term and vote, after a
+    /// restart: it starts at the ceiling, above every term it may have
+    /// voted in, with no vote given.
+    pub fn resume(
+        me: Replica,
+        members: &[Replica],
+        ceiling: u64,
+        now_millis: u64,
+        seed: u64,
+    ) -> Self {
+        Self::new(me, members, Some((ceiling, None)), now_millis, seed)
+    }
+
+    /// Reacts at this pace instead of [`Timing::FAST`].
+    pub fn with_timing(mut self, timing: Timing, now_millis: u64) -> Self {
+        self.timing = timing;
+        self.deadline = now_millis + self.timeout();
+        self
+    }
+
+    /// For a device that keeps a ceiling: the new ceiling to store, when
+    /// its term has reached the one it stored. Store it before sending the
+    /// messages that came with the change.
+    pub fn ceiling_to_store(&self, stored: u64) -> Option<u64> {
+        (self.term >= stored).then_some(self.term + CEILING_STEP)
+    }
+
+    /// When [`Election::tick`] next has something to do.
+    pub fn next_due(&self) -> u64 {
+        match self.role {
+            Role::Leader => self.deadline.min(self.next_heartbeat),
+            _ => self.deadline,
+        }
     }
 
     /// The term and vote to keep across restarts. Store them whenever they
@@ -138,7 +225,7 @@ impl Election {
         self.random ^= self.random << 13;
         self.random ^= self.random >> 7;
         self.random ^= self.random << 17;
-        ELECTION_TIMEOUT_MILLIS + self.random % ELECTION_TIMEOUT_MILLIS
+        self.timing.timeout_millis + self.random % self.timing.timeout_millis
     }
 
     fn majority(&self) -> usize {
@@ -158,6 +245,7 @@ impl Election {
             self.term = term;
             self.voted_for = None;
             self.leader = None;
+            self.leader_heard = None;
         }
         if self.role == Role::Leader {
             self.leader = None;
@@ -170,9 +258,24 @@ impl Election {
         self.role = Role::Leader;
         self.leader = Some(self.me);
         self.heard.clear();
-        self.deadline = now_millis + ELECTION_TIMEOUT_MILLIS;
-        self.next_heartbeat = now_millis + HEARTBEAT_MILLIS;
+        self.deadline = now_millis + self.timing.timeout_millis;
+        self.next_heartbeat = now_millis + self.timing.heartbeat_millis;
         self.to_others(Message::Heartbeat { term: self.term })
+    }
+
+    /// Stands for the next term in earnest.
+    fn stand(&mut self, now_millis: u64) -> Vec<(Replica, Message)> {
+        self.term += 1;
+        self.role = Role::Candidate;
+        self.voted_for = Some(self.me);
+        self.leader = None;
+        self.leader_heard = None;
+        self.heard.clear();
+        self.deadline = now_millis + self.timeout();
+        if self.majority() == 1 {
+            return self.become_leader(now_millis);
+        }
+        self.to_others(Message::RequestVote { term: self.term })
     }
 
     /// Call regularly (every few tens of milliseconds). Returns messages
@@ -187,29 +290,29 @@ impl Election {
                         return Vec::new();
                     }
                     self.heard.clear();
-                    self.deadline = now_millis + ELECTION_TIMEOUT_MILLIS;
+                    self.deadline = now_millis + self.timing.timeout_millis;
                 }
                 if now_millis >= self.next_heartbeat {
-                    self.next_heartbeat = now_millis + HEARTBEAT_MILLIS;
+                    self.next_heartbeat = now_millis + self.timing.heartbeat_millis;
                     return self.to_others(Message::Heartbeat { term: self.term });
                 }
                 Vec::new()
             }
-            Role::Follower | Role::Candidate => {
+            Role::Follower | Role::PreCandidate | Role::Candidate => {
                 if now_millis < self.deadline {
                     return Vec::new();
                 }
-                // Nothing from a leader: stand for the next term.
-                self.term += 1;
-                self.role = Role::Candidate;
-                self.voted_for = Some(self.me);
+                if self.majority() == 1 {
+                    return self.stand(now_millis);
+                }
+                // Nothing from a leader: ask whether standing would work.
+                self.role = Role::PreCandidate;
                 self.leader = None;
                 self.heard.clear();
                 self.deadline = now_millis + self.timeout();
-                if self.majority() == 1 {
-                    return self.become_leader(now_millis);
-                }
-                self.to_others(Message::RequestVote { term: self.term })
+                self.to_others(Message::PreVote {
+                    term: self.term + 1,
+                })
             }
         }
     }
@@ -224,8 +327,25 @@ impl Election {
         if !self.members.contains(&from) || from == self.me {
             return Vec::new();
         }
+        // A pre-vote is a question about a term nobody has reached. It
+        // changes nothing here.
+        if let Message::PreVote { term } = message {
+            let leader_recent = self.role == Role::Leader
+                || self
+                    .leader_heard
+                    .is_some_and(|heard| now_millis < heard + self.timing.timeout_millis);
+            return alloc::vec![(
+                from,
+                Message::PreVoteReply {
+                    term: self.term,
+                    granted: term > self.term && !leader_recent,
+                },
+            )];
+        }
         let term = match message {
-            Message::RequestVote { term }
+            Message::PreVote { term }
+            | Message::PreVoteReply { term, .. }
+            | Message::RequestVote { term }
             | Message::Vote { term, .. }
             | Message::Heartbeat { term }
             | Message::HeartbeatSeen { term } => term,
@@ -235,6 +355,16 @@ impl Election {
         }
         let stale = term < self.term;
         match message {
+            Message::PreVote { .. } => Vec::new(),
+            Message::PreVoteReply { granted, .. } => {
+                if !stale && granted && self.role == Role::PreCandidate {
+                    self.heard.insert(from);
+                    if self.heard.len() + 1 >= self.majority() {
+                        return self.stand(now_millis);
+                    }
+                }
+                Vec::new()
+            }
             Message::RequestVote { .. } => {
                 let granted = !stale && self.voted_for.is_none_or(|candidate| candidate == from);
                 if granted {
@@ -271,6 +401,7 @@ impl Election {
                 }
                 self.become_follower(term, now_millis);
                 self.leader = Some(from);
+                self.leader_heard = Some(now_millis);
                 alloc::vec![(from, Message::HeartbeatSeen { term })]
             }
             Message::HeartbeatSeen { .. } => {

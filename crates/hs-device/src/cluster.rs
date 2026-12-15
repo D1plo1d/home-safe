@@ -64,6 +64,7 @@ use alloc::vec::Vec;
 
 use embedded_quic::{Config, Event, Instant, PeerAuth, StreamId};
 use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
+use hs_cluster::election::Message as Vote;
 use hs_cluster::store::{Store, Summary};
 use hs_cluster::wire;
 use hs_crypto::identity::{Fingerprint, IdentityPublic, PUBLIC_LEN};
@@ -96,6 +97,8 @@ const MESSAGE_HELLO: u8 = 1;
 /// the sender's summary and then the changes.
 const MESSAGE_CHANGES: u8 = 2;
 const CHANGES_HEADER: usize = 1 + 4 + 1 + 1;
+/// Message: the election: `03 ‖ kind[1] ‖ term[8] ‖ granted[1]`.
+const MESSAGE_ELECTION: u8 = 3;
 /// The most packets a batch may take.
 const MAX_PARTS: usize = 16;
 /// A device answers a peer that is ahead of it at most this often.
@@ -530,6 +533,9 @@ impl<A: Address> Cluster<A> {
                 let part = part.to_vec();
                 received.store_changed = self.part(now, index, store, &part);
             }
+            [MESSAGE_ELECTION, vote @ ..] => {
+                received.election = decode_vote(vote).map(|vote| (peer, vote));
+            }
             // Kinds from later versions are ignored.
             _ => {}
         }
@@ -683,7 +689,7 @@ impl<A: Address> Cluster<A> {
     }
 
     /// Seals a message to a peer, if there are keys for it.
-    fn send(&mut self, peer: &Fingerprint, message: &[u8]) {
+    pub(crate) fn send(&mut self, peer: &Fingerprint, message: &[u8]) {
         let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer) else {
             return;
         };
@@ -833,6 +839,47 @@ pub(crate) struct Received {
     pub(crate) moved: Option<(Fingerprint, [u8; 4], u16)>,
     /// A batch of changes from it changed the store.
     pub(crate) store_changed: bool,
+    /// Something it said about the election.
+    pub(crate) election: Option<(Fingerprint, Vote)>,
+}
+
+/// An election message as bytes, after its kind byte.
+pub(crate) fn encode_vote(vote: Vote) -> [u8; 11] {
+    let (kind, term, granted) = match vote {
+        Vote::PreVote { term } => (1, term, false),
+        Vote::PreVoteReply { term, granted } => (2, term, granted),
+        Vote::RequestVote { term } => (3, term, false),
+        Vote::Vote { term, granted } => (4, term, granted),
+        Vote::Heartbeat { term } => (5, term, false),
+        Vote::HeartbeatSeen { term } => (6, term, false),
+    };
+    let mut out = [0u8; 11];
+    out[0] = MESSAGE_ELECTION;
+    out[1] = kind;
+    out[2..10].copy_from_slice(&term.to_be_bytes());
+    out[10] = u8::from(granted);
+    out
+}
+
+fn decode_vote(bytes: &[u8]) -> Option<Vote> {
+    let [kind, t0, t1, t2, t3, t4, t5, t6, t7, granted] = bytes else {
+        return None;
+    };
+    let term = u64::from_be_bytes([*t0, *t1, *t2, *t3, *t4, *t5, *t6, *t7]);
+    let granted = match granted {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    Some(match kind {
+        1 => Vote::PreVote { term },
+        2 => Vote::PreVoteReply { term, granted },
+        3 => Vote::RequestVote { term },
+        4 => Vote::Vote { term, granted },
+        5 => Vote::Heartbeat { term },
+        6 => Vote::HeartbeatSeen { term },
+        _ => return None,
+    })
 }
 
 /// The outcome of a handshake that worked.

@@ -10,7 +10,7 @@
 //!   any time; a majority that can still reach one another always ends up
 //!   with exactly one leader.
 //!
-//! The device core (`hs-device`) carries them between devices; [`wire`]
+//! The device core (`hs-device`) carries both between devices; [`wire`]
 //! is how the store's changes look as bytes.
 #![no_std]
 #![forbid(unsafe_code)]

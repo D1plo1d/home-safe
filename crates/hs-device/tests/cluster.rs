@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
-    ADDRESS_IPV4, OP_DELETE, OP_FORGET, OP_GET, OP_INTRODUCE, OP_LIST, OP_PEERS, OP_SET,
+    ADDRESS_IPV4, OP_DELETE, OP_FORGET, OP_GET, OP_INTRODUCE, OP_LEADER, OP_LIST, OP_PEERS, OP_SET,
     STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_OK, STATUS_TOO_LARGE,
 };
 use hs_device::{Action, Device, Instant, Network, State};
@@ -207,15 +207,16 @@ fn introduced_devices_link_up_and_stay_up() {
     assert_eq!(network.device(0).connections(), 0);
     assert_eq!(network.device(1).connections(), 0);
 
-    // Ten minutes on, they are still up, and saying hello costs a packet
-    // each way every thirty seconds, with no new handshake.
+    // Ten minutes on, they are still up. Staying in touch costs a hello
+    // each way every thirty seconds and the election's heartbeat, one
+    // packet each way every second, with no new handshake.
     let before = network.sent.clone();
     network.run(600);
     assert_eq!((network.up(0), network.up(1)), (vec![true], vec![true]));
     for (index, sent) in network.sent.iter().enumerate() {
         let packets = sent - before[index];
         assert!(
-            (18..=22).contains(&packets),
+            (600..=640).contains(&packets),
             "device {index} sent {packets}"
         );
     }
@@ -525,4 +526,97 @@ fn data_passes_through_a_device_between_two_that_were_not_introduced() {
     network.run(3);
     assert_eq!(get(&mut network, 2, b"from-a"), Some(b"hello c".to_vec()));
     assert_eq!(get(&mut network, 0, b"from-c"), Some(b"hello a".to_vec()));
+}
+
+/// `n` devices, each introduced to every other: a cluster as the app makes
+/// one.
+fn mesh(n: u8) -> Network2 {
+    let now = Instant::from_micros(START);
+    let mut devices: Vec<(SocketAddr, Device<SocketAddr>)> = (0..n)
+        .map(|i| {
+            let at = addr(21 + i);
+            (at, device(1 + i, &format!("greenhouse-{i}"), at, now))
+        })
+        .collect();
+    for i in 0..devices.len() {
+        for j in 0..devices.len() {
+            if i != j {
+                let request = introduction(&devices[j].1, devices[j].0);
+                assert_eq!(devices[i].1.request(&request), [STATUS_OK]);
+            }
+        }
+    }
+    Network2::new(devices)
+}
+
+/// Who each device thinks leads: its index, or `None`.
+fn leaders(network: &mut Network2) -> Vec<Option<usize>> {
+    let identities: Vec<Fingerprint> = network
+        .devices
+        .iter()
+        .map(|(_, device)| device.pairing_code().identity)
+        .collect();
+    (0..network.devices.len())
+        .map(|i| {
+            let response = network.device(i).request(&[OP_LEADER]);
+            assert_eq!(response[0], STATUS_OK);
+            match response[9] {
+                0 => None,
+                1 => Some(i),
+                _ => identities
+                    .iter()
+                    .position(|id| id.0[..] == response[10..42]),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_cluster_agrees_on_one_leader_and_replaces_it_when_it_goes() {
+    let mut network = mesh(3);
+    network.run(20);
+    let agreed = leaders(&mut network);
+    let leader = agreed[0].expect("a leader");
+    assert_eq!(agreed, [Some(leader); 3], "everyone agrees");
+
+    // The leader drops off. The other two choose one of themselves within
+    // a few heartbeats; the old leader, cut off, stops leading.
+    network.unplugged.push(network.devices[leader].0);
+    network.run(20);
+    let after = leaders(&mut network);
+    let rest: Vec<usize> = (0..3).filter(|&i| i != leader).collect();
+    let new_leader = after[rest[0]].expect("a new leader");
+    assert_ne!(new_leader, leader);
+    assert_eq!(after[rest[1]], Some(new_leader));
+    assert_ne!(after[leader], Some(leader), "the old leader stood down");
+
+    // It comes back and follows.
+    network.unplugged.clear();
+    network.run(10);
+    assert_eq!(leaders(&mut network), [Some(new_leader); 3]);
+}
+
+#[test]
+fn a_device_cut_off_does_not_keep_writing_to_flash() {
+    let mut network = mesh(3);
+    network.run(20);
+    for i in 0..3 {
+        while network.device(i).poll_action().is_some() {}
+    }
+    // One device is cut off for an hour. It keeps asking whether it could
+    // win, which changes nothing it stores.
+    network.unplugged.push(addr(23));
+    network.run(3600);
+    let writes = std::iter::from_fn(|| network.device(2).poll_action())
+        .filter(|action| matches!(action, Action::Persist))
+        .count();
+    assert_eq!(writes, 0);
+}
+
+#[test]
+fn a_device_alone_leads_itself() {
+    let now = Instant::from_micros(START);
+    let mut network = Network2::new(vec![(addr(21), device(1, "greenhouse-1", addr(21), now))]);
+    network.run(10);
+    assert_eq!(leaders(&mut network), [Some(0)]);
 }
