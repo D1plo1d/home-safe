@@ -56,7 +56,21 @@ as that device's *address book*:
   connection against the page
   ([provisioning](provisioning.md#finding-the-device-afterwards)), and one
   to a number nothing answers at takes about four seconds to fail.
-- To connect, the browser tries the entries one at a time, from the top.
+- To connect, the browser tries the entries one at a time. In what order
+  depends on whether the phone can look names up at all, which some cannot
+  (an Android phone with a VPN on never can) and which each browser learns
+  for itself:
+  - **Names work here:** names first, then numbers. A name is right when a
+    number has gone stale.
+  - **Names do not work here:** numbers first, and names last, as a last
+    resort that costs one attempt.
+  - **Not known yet:** the book's own order, whatever worked last first.
+
+  "Names work" is learned when a device answers to its name, and is kept
+  for good. "Names do not work" is learned when a name fails and a number
+  then reaches the same device, and is kept for a week, so that switching
+  a VPN off is noticed. It is a fact about the browser, so it is stored
+  beside the vault, not in it.
 - A device from before this request answers `01`. The browser then keeps
   the book it has. One it has no book for yet is looked for at the address
   it gave when it was set up, if it gave one, and at its name.

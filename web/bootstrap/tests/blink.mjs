@@ -37,13 +37,22 @@ const steps = [];
 const step = (name) => { steps.push(name); console.log(`ok  ${name}`); };
 const check = (condition, what) => { if (!condition) throw new Error(`failed: ${what}`); };
 
-// The device.
-const device = spawn(simulator, ["--no-speaker"], { stdio: ["ignore", "pipe", "inherit"] });
-const sim = await new Promise((resolve, reject) => {
-  createInterface({ input: device.stdout }).once("line", (line) => resolve(JSON.parse(line)));
-  device.once("exit", (code) => reject(new Error(`simulator exited early (${code})`)));
-});
-const room = `http://127.0.0.1:${sim.control_port}`;
+// A device. There are two in this test, one after the other: `sim`, `room`
+// and `device` are whichever is running.
+let device;
+let sim;
+let room;
+async function startDevice() {
+  device?.kill();
+  device = spawn(simulator, ["--no-speaker"], { stdio: ["ignore", "pipe", "inherit"] });
+  const running = device;
+  sim = await new Promise((resolve, reject) => {
+    createInterface({ input: running.stdout }).once("line", (line) => resolve(JSON.parse(line)));
+    running.once("exit", (code) => reject(new Error(`simulator exited early (${code})`)));
+  });
+  room = `http://127.0.0.1:${sim.control_port}`;
+}
+await startDevice();
 const deviceState = async () => (await fetch(`${room}/state`)).json();
 
 // The static site.
@@ -120,20 +129,13 @@ const browser = await chromium.launch({
 let failed = false;
 let page;
 // No `at=`: this page has to find the device as a phone would.
-const link = `${origin}/?room=${encodeURIComponent(room)}#${sim.pairing}`;
+const link = () => `${origin}/?room=${encodeURIComponent(room)}#${sim.pairing}`;
 const counters = () => page.evaluate(() => window.homeSecure.counters);
-try {
-  const context = await browser.newContext();
-  page = await context.newPage();
-  page.on("console", (m) => { if (m.type() === "error" && !/ERR_NAME_NOT_RESOLVED|ERR_TUNNEL|WebTransport|404/.test(m.text())) console.log(`    page error: ${m.text()}`); });
-  page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
-  console.log(`Chrome ${browser.version()}\n`);
-
-  // 1. Set up by sound. The device joins its network and says nothing (it
-  // has no speaker). The page looks for it by name, which nothing here
-  // answers to, and asks what its light is doing.
+const names = () => page.evaluate(() => window.homeSecure.names());
+// A new vault, and the Wi-Fi details sent by sound.
+async function setUp(context) {
   await passkeys(context, page);
-  await page.goto(link);
+  await page.goto(link());
   await page.click("#passkey");
   await page.waitForSelector("#backupCode");
   await page.check("#savedCode");
@@ -144,8 +146,22 @@ try {
   await page.fill("#name", "greenhouse-1");
   await page.click("#send");
   await page.waitForSelector("#light0", { timeout: 40000 });
+}
+try {
+  const context = await browser.newContext();
+  page = await context.newPage();
+  page.on("console", (m) => { if (m.type() === "error" && !/ERR_NAME_NOT_RESOLVED|ERR_TUNNEL|WebTransport|404/.test(m.text())) console.log(`    page error: ${m.text()}`); });
+  page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
+  console.log(`Chrome ${browser.version()}\n`);
+
+  // 1. Set up by sound. The device joins its network and says nothing (it
+  // has no speaker). The page looks for it by name, which nothing here
+  // answers to, and asks what its light is doing.
+  await setUp(context);
   let state = await deviceState();
   check(state.owned && state.connections === 0, "the device is set up, and nobody has reached it");
+  check((await counters()).dials === 2, `the page looked for it twice, by name (${(await counters()).dials})`);
+  check(await names() === undefined, "whether names work on this phone is not known yet");
   check(state.light === "address" && state.colour === "green", `its light is green and telling its address (${state.light})`);
   step("a device that joins its network tells its address with its light, and the page, unable to find it by name, asks about the light");
 
@@ -156,7 +172,9 @@ try {
   check((await page.textContent("#act")) === "Use the camera", "green leads to the camera");
   const started = Date.now();
   await page.click("#act");
-  await page.waitForSelector("#eye");
+  // Green means the device is there, so its name gets one more try first.
+  await page.waitForSelector("#eye", { timeout: 20000 });
+  check((await counters()).dials === 3, `one more look by name, now that the device is known to be there (${(await counters()).dials})`);
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 60000 });
   const took = (Date.now() - started) / 1000;
   check((await counters()).addressRead === `127.0.0.1:${sim.udp_port}`, `the camera read the device's address (${(await counters()).addressRead})`);
@@ -166,6 +184,7 @@ try {
   await page.waitForFunction(() => window.homeSecure.counters.reachedAt);
   check((await counters()).reachedAt === `127.0.0.1:${sim.udp_port}`, "the address is in its book");
   check((await deviceState()).light === "online", "the device, having let a browser in, stops telling: steady green");
+  check(await names() === false, "a name that failed where a number then worked: names do not work on this phone");
   console.log(`    (a turn of this pattern is ${turn / 1000} s; from pressing the button to the device's page took ${took.toFixed(1)} s)`);
   step("the camera reads the address from the light, and the page connects to it");
 
@@ -179,6 +198,7 @@ try {
   await page.click("#unlock");
   await page.waitForSelector("#camera", { timeout: 60000 });
   check((await page.textContent("#panel h1")).includes("Could not reach greenhouse-1"), "the page says it could not reach the device");
+  check((await counters()).tried.join(" ") === "127.0.0.1 greenhouse-1.local", `numbers first and the name last, on a phone where names do not work (${(await counters()).tried})`);
   await page.click("#camera");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 60000 });
   check((await counters()).addressRead === `127.0.0.2:${sim.udp_port}`, `the camera read the new address (${(await counters()).addressRead})`);
@@ -187,6 +207,38 @@ try {
   check(book.reachedAt === `127.0.0.2:${sim.udp_port}`, "the page is connected at the new address");
   check(book.addresses === 2, `and its book holds the new address and the name, not the old address (${book.addresses})`);
   step("a device whose address has changed is found again by its light");
+
+  // 4. Where names do work, the name comes first: it is right when a
+  // number has gone stale. (Nothing here answers to a name, so this phone
+  // is only told that they do. It finds out otherwise, and says so.)
+  await page.evaluate(() => localStorage.setItem("home-secure/names/v1", JSON.stringify({ works: true, at: Date.now() })));
+  await page.goto(`${origin}/`);
+  await page.click("#unlock");
+  await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
+  check((await counters()).tried.join(" ") === "greenhouse-1.local 127.0.0.2", `the name first, where names work (${(await counters()).tried})`);
+  check(await names() === false, "and a name that fails where a number works is learned from");
+  step("the name is tried first where names work, and last where they do not");
+
+  // 5. A second device, on a phone that already knows it cannot use
+  // names. It makes no attempt that is bound to fail: after the music it
+  // waits for the device to join and asks about the light, and green
+  // goes straight to the camera.
+  await startDevice();
+  const second = await browser.newContext();
+  page = await second.newPage();
+  page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
+  // (The device's own page is in a frame that has no storage: hence the try.)
+  await page.addInitScript(() => { try { localStorage.setItem("home-secure/names/v1", JSON.stringify({ works: false, at: Date.now() })); } catch {} });
+  await setUp(second);
+  check((await counters()).dials === undefined, `no attempt was made by name (${(await counters()).dials})`);
+  check((await deviceState()).light === "address", "the device is telling its address");
+  await filmTheLight();
+  await page.locator(".lights button", { hasText: "Green: flickering or steady" }).click();
+  await page.click("#act");
+  await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 60000 });
+  check((await counters()).dials === 1, `the only attempt was at the address the camera read (${(await counters()).dials})`);
+  check((await counters()).addressRead === `127.0.0.1:${sim.udp_port}`, "which was the device's");
+  step("a phone that knows it cannot use names does not try them: after the music, the light and the camera");
 } catch (error) {
   failed = true;
   console.error(`\nFAILED after ${steps.length} steps: ${error.message}`);
