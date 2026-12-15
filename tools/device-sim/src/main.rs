@@ -22,6 +22,12 @@
 //! - `POST /listen`: someone holds the button down, putting the device
 //!   back into listening for a provisioning request.
 //! - `GET /state`: what the device would store, summarised as JSON.
+//! - `GET /light?ms=<milliseconds>`: what the light will do from now for
+//!   that long if nothing happens to the device, as JSON: `on` has a `1`
+//!   or a `0` for every 10 ms. While the light is telling a camera the
+//!   device's address, `turn_ms` is how long that pattern takes to come
+//!   round. A test films this for the page's camera.
+//! - `GET /lamp`: a page that shows the light, big, for a phone's camera.
 //! - `POST /address?ipv4=<loopback address>`: the network gives the device
 //!   a further address. It listens there as well and reports that one as
 //!   its own from then on. `POST /address?drop=<IPv4>` takes an address
@@ -74,7 +80,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
-use hs_device::{AUDIO_RATE, Action, Device, Instant, ProvisionStatus};
+use hs_device::{AUDIO_RATE, Action, AddressCode, Device, Instant, ProvisionStatus, Showing};
 use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
 use hs_sim::rng::SimRng;
@@ -134,6 +140,8 @@ struct Options {
     pretend_sound: bool,
     /// The device has no speaker: it answers with its light alone.
     no_speaker: bool,
+    /// The link for a phone does not say where the device is.
+    no_hint: bool,
 }
 
 fn options() -> Options {
@@ -156,6 +164,7 @@ fn options() -> Options {
             "--sound" => options.sound = true,
             "--pretend-sound" => options.pretend_sound = true,
             "--no-speaker" => options.no_speaker = true,
+            "--no-hint" => options.no_hint = true,
             "--address" => {
                 options.address = Some(
                     value()
@@ -182,7 +191,7 @@ fn usage(problem: &str) -> ! {
     say!("device-sim: {problem}");
     say!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
     say!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
-    say!("                  [--no-speaker]");
+    say!("                  [--no-speaker] [--no-hint]");
     say!("                  [--pretend-sound]");
     std::process::exit(2)
 }
@@ -272,8 +281,9 @@ impl Sim {
                         self.device.network_failed(ProvisionStatus::NetworkNotFound);
                     } else {
                         self.online = true;
+                        let now = self.now();
                         self.device
-                            .network_joined(self.address.octets(), self.udp_port);
+                            .network_joined(now, self.address.octets(), self.udp_port);
                     }
                 }
                 Action::Persist => {
@@ -313,7 +323,9 @@ impl Sim {
                 self.sockets.push((further, socket));
             }
             self.address = further;
-            self.device.network_joined(further.octets(), self.udp_port);
+            let now = self.now();
+            self.device
+                .network_joined(now, further.octets(), self.udp_port);
             say!("device-sim: now at {further} as well");
         }
         if let Some(gone) = gone {
@@ -352,6 +364,7 @@ impl Sim {
         let (name, kind) = match path {
             "/" | "/index.html" => ("index.html", "text/html"),
             "/boot.js" => ("boot.js", "text/javascript"),
+            "/blink.js" => ("blink.js", "text/javascript"),
             "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
             _ => return None,
         };
@@ -462,6 +475,35 @@ impl Sim {
                 ("200 OK", "application/json", self.state_json().into_bytes())
             }
             ("GET", "/state") => ("200 OK", "application/json", self.state_json().into_bytes()),
+            ("GET", "/light") => {
+                let ms = query
+                    .strip_prefix("ms=")
+                    .and_then(|ms| ms.parse::<u64>().ok())
+                    .unwrap_or(1000)
+                    .min(60_000);
+                let now = self.now();
+                let light = self.device.light(now);
+                let on: String = (0..ms / 10)
+                    .map(
+                        |step| match self.device.light(now.add_us(step * 10_000)).on() {
+                            true => '1',
+                            false => '0',
+                        },
+                    )
+                    .collect();
+                let turn = match light.showing {
+                    Showing::Address => {
+                        AddressCode::new(self.address.octets(), self.udp_port).period_ms()
+                    }
+                    _ => 0,
+                };
+                let json = format!(
+                    r#"{{"showing":"{}","colour":"{}","turn_ms":{turn},"on":"{on}"}}"#,
+                    light.showing.name(),
+                    light.colour.name(),
+                );
+                ("200 OK", "application/json", json.into_bytes())
+            }
             ("POST", "/address") => match self.readdress(query) {
                 Ok(()) => ("204 No Content", "text/plain", Vec::new()),
                 Err(problem) => ("400 Bad Request", "text/plain", problem.into_bytes()),
@@ -481,6 +523,9 @@ impl Sim {
                     b"no pretend microphone".to_vec(),
                 ),
             },
+            // The light, big, for a phone's camera: the nearest thing here
+            // to a real device's light.
+            ("GET", "/lamp") => ("200 OK", "text/html", include_bytes!("lamp.html").to_vec()),
             ("GET", "/qr.svg") => match &self.qr {
                 Some(code) => ("200 OK", "image/svg+xml", code.svg().into_bytes()),
                 None => ("404 Not Found", "text/plain", b"no QR code".to_vec()),
@@ -589,8 +634,9 @@ fn main() {
     if sim.device.state().network.is_some() {
         // And it is back on that network.
         sim.online = true;
+        let now = sim.now();
         sim.device
-            .network_joined(sim.address.octets(), sim.udp_port);
+            .network_joined(now, sim.address.octets(), sim.udp_port);
         let unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock is after 1970")
@@ -653,7 +699,14 @@ fn main() {
                 // A real device is found by its name on the network, on
                 // port 443. This one cannot take that port or that name,
                 // so the link says where it is.
-                let link = format!("{app}/?at={address}:{udp_port}#{pairing}");
+                // Unless asked not to: then the phone has to read the
+                // address from the light, as it would have to from a real
+                // device whose name it cannot look up.
+                let link = if options.no_hint {
+                    format!("{app}/#{pairing}")
+                } else {
+                    format!("{app}/?at={address}:{udp_port}#{pairing}")
+                };
                 say!("To set it up from a phone instead, scan this with the phone's camera");
                 say!("(it is the QR code a real device would have on it):");
                 say!();
@@ -703,6 +756,15 @@ fn main() {
             }
             say!("To see what a failure looks like, give the Wi-Fi password wrong-password");
             say!("or the network name nowhere.");
+            if options.no_hint {
+                say!();
+                say!("The phone is not told where this device is. After the music it will");
+                say!("fail to find it by name and ask what its light is doing: answer green,");
+                say!("choose the camera, and point the phone at the light. For a light a");
+                say!("camera can read, open this on this computer:");
+                say!();
+                say!("  http://localhost:{http_port}/lamp");
+            }
         } else {
             say!("Without --sound the device cannot hear a phone, so a phone cannot set");
             say!("it up, only connect once it is.");

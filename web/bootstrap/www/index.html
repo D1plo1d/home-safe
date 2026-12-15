@@ -133,6 +133,7 @@
   .light[data-light=hearing]::after { --glow: #fff; animation-name: on-the-beat; animation-duration: .48s; }
   .light[data-light=joining]::after { --glow: #ffc21a; animation-name: flicker; animation-duration: .2s; }
   .light[data-light=online]::after { --glow: #35d07f; animation: none; }
+  .light[data-light=address]::after { --glow: #35d07f; animation-name: telling; animation-duration: 2.6s; }
   .light[data-light=wrong-password]::after { --glow: #ff4b3e; animation-name: three-short; }
   .light[data-light=network-not-found]::after { --glow: #ff4fd8; animation-name: two-long; animation-duration: 2.4s; }
   .light[data-light=garbled]::after { --glow: #2fd9f0; animation-name: one-long; animation-duration: 3s; }
@@ -143,6 +144,10 @@
   @keyframes three-short { 0%, 12%, 24% { opacity: 1; } 6%, 18%, 30% { opacity: 0; } }
   @keyframes two-long { 0%, 33.3% { opacity: 1; } 20.8%, 54.2% { opacity: 0; } }
   @keyframes one-long { 0% { opacity: 1; } 33.3% { opacity: 0; } }
+  @keyframes telling { 0%, 31%, 42%, 50%, 62%, 73%, 85%, 92% { opacity: 1; } 23%, 35%, 46%, 58%, 65%, 81%, 88%, 96% { opacity: 0; } }
+  /* What the camera sees while it reads a device's light. */
+  .view { aspect-ratio: 4 / 3; border-radius: 1rem; overflow: hidden; background: #121614; margin: .25rem 0 1rem; }
+  .view video { width: 100%; height: 100%; object-fit: cover; display: block; }
   .expect { display: flex; align-items: center; gap: .7rem; }
   .lights button { display: flex; align-items: center; gap: .8rem; height: auto; min-height: 3.4rem; padding: .6rem 1rem; font-size: 1rem; line-height: 1.3; }
 

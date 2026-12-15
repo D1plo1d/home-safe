@@ -46,7 +46,7 @@ use hs_provision::{DeviceSecrets, PairingCode};
 
 pub use embedded_quic::Instant;
 pub use hs_provision::ProvisionStatus;
-pub use light::{Colour, Light, Showing};
+pub use light::{AddressCode, Colour, Light, Showing};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 
@@ -74,6 +74,12 @@ enum Link {
     /// The last one it tried did not work.
     Refused(ProvisionStatus),
 }
+
+/// How long after joining a network the light goes on telling a camera
+/// the device's address, if no browser is let in sooner. Long enough for
+/// somebody who has just set the device up, or just switched it on, to be
+/// told to point a phone at it and to do so.
+pub const TELLING_MS: u64 = 5 * 60 * 1000;
 
 /// A beat of the provisioning music, which the light keeps time with:
 /// four hits of the hi-hat.
@@ -153,6 +159,9 @@ pub struct Device<A> {
     /// When something unusable was last heard, and which kind. The light
     /// says so for a while afterwards.
     stumbled: Option<(Instant, Showing)>,
+    /// Since when the light has been telling a camera the device's address,
+    /// while it is.
+    telling: Option<Instant>,
 }
 
 impl<A: Copy + PartialEq> Device<A> {
@@ -185,6 +194,7 @@ impl<A: Copy + PartialEq> Device<A> {
             },
             music: None,
             stumbled: None,
+            telling: None,
             shared: Shared {
                 fingerprint: public.fingerprint(),
                 identity_public: Box::new(public.to_bytes()),
@@ -321,7 +331,13 @@ impl<A: Copy + PartialEq> Device<A> {
             Link::Joining => Showing::Joining,
             Link::Refused(ProvisionStatus::AuthenticationFailed) => Showing::WrongPassword,
             Link::Refused(_) => Showing::NetworkNotFound,
-            Link::Up if !self.listening => Showing::Online,
+            Link::Up if !self.listening => match (self.telling, self.shared.reachable) {
+                (Some(since), Some((ipv4, port))) if now.since(since) < TELLING_MS * 1000 => {
+                    let code = AddressCode::new(ipv4, port);
+                    return Light::address(&code, now.since(since) / 1000);
+                }
+                _ => Showing::Online,
+            },
             Link::Up | Link::Down => Showing::Waiting,
         };
         Light::at(showing, ms)
@@ -432,9 +448,13 @@ impl<A: Copy + PartialEq> Device<A> {
     /// its address changes. Browsers that connect are told the latest
     /// ([`app::OP_ADDRESSES`]), which is how they find the device next
     /// time.
-    pub fn network_joined(&mut self, ipv4: [u8; 4], port: u16) {
+    ///
+    /// From `now` the light tells a camera the address, until a browser has
+    /// been let in or [`TELLING_MS`] have passed.
+    pub fn network_joined(&mut self, now: Instant, ipv4: [u8; 4], port: u16) {
         self.link = Link::Up;
         self.shared.reachable = Some((ipv4, port));
+        self.telling = Some(now);
         let Some((request, mut sealer)) = self.provisioning.pending.take() else {
             return;
         };
@@ -542,6 +562,11 @@ impl<A: Copy + PartialEq> Device<A> {
         // so it closes one that can no longer be used.
         if core::mem::take(&mut slot.wt.over) {
             slot.conn.close(now, 0, "the session ended");
+        }
+        // A browser that has been let in knows where the device is. The
+        // light can stop saying so.
+        if slot.wt.user.is_some() {
+            self.telling = None;
         }
         self.announce_output();
     }

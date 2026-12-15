@@ -192,9 +192,9 @@ try {
   await other.waitForSelector("#light0", { timeout: 30000 });
   check((await other.textContent("h1")).includes("What is its light doing?"), "the app asks about the light");
   check((await deviceState()).light === "online", "the owned device's light is steady");
-  await other.locator(".lights button", { hasText: "Green: steady" }).click();
+  await other.locator(".lights button", { hasText: "Green: flickering or steady" }).click();
   await other.waitForSelector("#act");
-  check((await other.textContent("h1")).includes("cannot find it"), "advice for a steady green light");
+  check((await other.textContent("h1")).includes("cannot find it"), "advice for a green light");
   // Even put back into listening mode by its button, it refuses a new owner.
   await fetch(`${room}/listen`, { method: "POST" });
   await other.click("#back");
