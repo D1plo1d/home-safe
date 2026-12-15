@@ -94,3 +94,14 @@ A connection that has not completed the handshake can open the handshake
 stream and the identity stream, and nothing else. A record stream opened
 before then is reset. A connection that has not authenticated within ten
 seconds is closed.
+
+## When the browser leaves
+
+A page that is closed or reloaded ends its WebTransport session: the
+CONNECT stream finishes or is reset. Chrome keeps the QUIC connection
+underneath for some time afterwards. The device does not: when the session
+ends it closes the connection, because it has memory for very few (one, on
+the smallest chip) and the next thing that page's owner does is likely to
+be connecting again. A browser that disappears without a word, as a phone
+leaving the network does, is noticed by the connection's idle timeout (30
+seconds).

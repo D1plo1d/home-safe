@@ -516,14 +516,20 @@ impl<A: Copy + PartialEq> Device<A> {
                 self.slots.len() - 1
             }
         };
-        self.pump(index);
+        self.pump(now, index);
     }
 
     /// Lets one connection react to what has happened to it.
-    fn pump(&mut self, index: usize) {
+    fn pump(&mut self, now: Instant, index: usize) {
         let slot = &mut self.slots[index];
         while let Some(event) = slot.conn.poll_event() {
             slot.wt.on_event(&mut slot.conn, &mut self.shared, event);
+        }
+        // A browser that leaves ends its session and may keep the
+        // connection underneath for a while. The device has few to give,
+        // so it closes one that can no longer be used.
+        if core::mem::take(&mut slot.wt.over) {
+            slot.conn.close(now, 0, "the session ended");
         }
         self.announce_output();
     }
@@ -586,7 +592,7 @@ impl<A: Copy + PartialEq> Device<A> {
             {
                 slot.conn.handle_timeout(now);
             }
-            self.pump(index);
+            self.pump(now, index);
         }
     }
 }
