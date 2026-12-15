@@ -33,6 +33,9 @@ pub struct State {
     pub beta: bool,
     /// Devices this one has been introduced to: its cluster.
     pub peers: Vec<Peer>,
+    /// An election term this device has not reached: after a restart it
+    /// starts there, above any term it may have voted in.
+    pub election_ceiling: u64,
 }
 
 impl State {
@@ -61,12 +64,15 @@ impl State {
             }
         }
         // Added after the first devices were made. State written before it
-        // ends here, and reads back with no peers.
-        if !self.peers.is_empty() {
+        // ends here, and reads back with no peers and no ceiling.
+        if !self.peers.is_empty() || self.election_ceiling != 0 {
             out.push(self.peers.len() as u8);
             for peer in &self.peers {
                 peer.write(&mut out);
             }
+        }
+        if self.election_ceiling != 0 {
+            out.extend_from_slice(&self.election_ceiling.to_be_bytes());
         }
         out
     }
@@ -115,19 +121,24 @@ impl State {
         // Nothing more is state from before peers existed.
         if let Some(count) = take(1) {
             let count = usize::from(count[0]);
-            if count == 0 || count > MAX_PEERS {
+            if count > MAX_PEERS {
                 return None;
             }
             for _ in 0..count {
                 peers.push(Peer::read(take(Peer::LEN)?.try_into().ok()?)?);
             }
         }
+        let election_ceiling = match take(8) {
+            Some(ceiling) => u64::from_be_bytes(ceiling.try_into().ok()?),
+            None => 0,
+        };
         rest.is_empty().then_some(Self {
             network,
             users,
             output,
             beta,
             peers,
+            election_ceiling,
         })
     }
 }
@@ -151,13 +162,24 @@ mod tests {
                 transport: hs_cert::TransportPublic([6; hs_cert::TRANSPORT_PUBLIC_LEN]),
                 address: Some(([10, 0, 0, 7], 443)),
             }],
+            election_ceiling: 48,
         }
+    }
+
+    #[test]
+    fn a_ceiling_without_peers_reads_back() {
+        let state = State {
+            election_ceiling: 16,
+            ..State::default()
+        };
+        assert_eq!(State::from_bytes(&state.to_bytes()), Some(state));
     }
 
     #[test]
     fn state_saved_before_peers_existed_still_reads() {
         let mut old = sample();
         old.peers.clear();
+        old.election_ceiling = 0;
         let bytes = old.to_bytes();
         // Exactly what the first version wrote: nothing after the network.
         assert_eq!(bytes.last(), Some(&b'1'));
@@ -175,9 +197,11 @@ mod tests {
     fn anything_else_is_refused() {
         let bytes = sample().to_bytes();
         assert_eq!(State::from_bytes(&[]), None);
-        // Cut just before the peers, it is state from before peers existed.
-        let before_peers = bytes.len() - 1 - Peer::LEN;
-        for cut in (0..bytes.len()).filter(|&cut| cut != before_peers) {
+        // Cut just before the peers, it is state from before peers existed;
+        // cut before the ceiling, it is state from before elections.
+        let before_ceiling = bytes.len() - 8;
+        let before_peers = before_ceiling - 1 - Peer::LEN;
+        for cut in (0..bytes.len()).filter(|&cut| cut != before_peers && cut != before_ceiling) {
             assert_eq!(State::from_bytes(&bytes[..cut]), None, "cut at {cut}");
         }
         let mut longer = bytes.clone();

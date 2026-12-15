@@ -127,6 +127,7 @@ one another ([cluster protocol](cluster.md)).
 | Introduce | `20` ‖ identity[32] ‖ transport key[64] ‖ addresses | none |
 | Forget | `21` ‖ identity[32] | none |
 | Peers | `22` | for each peer: identity[32] ‖ up[1] ‖ address |
+| Leader | `23` | term[8] ‖ `00` (none known), `01` (this device), or `02` ‖ identity[32] |
 
 The identity and transport key are those in the other device's pairing
 code. `addresses` is a list in the form [Addresses](#addresses) answers

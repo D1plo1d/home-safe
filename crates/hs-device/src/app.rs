@@ -33,6 +33,8 @@ pub const OP_INTRODUCE: u8 = 0x20;
 pub const OP_FORGET: u8 = 0x21;
 /// List the devices this one was introduced to, and which are up.
 pub const OP_PEERS: u8 = 0x22;
+/// Who leads the cluster, as far as this device knows.
+pub const OP_LEADER: u8 = 0x23;
 
 /// Read a key of the data the cluster shares.
 pub const OP_GET: u8 = 0x30;
@@ -253,6 +255,19 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 shared.actions.push_back(Action::Persist);
             }
             status(STATUS_OK)
+        }
+        [OP_LEADER] => {
+            let mut out = alloc::vec![STATUS_OK];
+            out.extend_from_slice(&shared.term.to_be_bytes());
+            match shared.leader {
+                None => out.push(0),
+                Some(leader) if leader == shared.fingerprint => out.push(1),
+                Some(leader) => {
+                    out.push(2);
+                    out.extend_from_slice(&leader.0);
+                }
+            }
+            Some(out)
         }
         [OP_PEERS] => {
             let mut out = alloc::vec![STATUS_OK];
