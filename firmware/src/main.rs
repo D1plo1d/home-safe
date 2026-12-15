@@ -91,7 +91,9 @@ async fn main(spawner: Spawner) -> ! {
     // its state.
     let mut storage = Storage::new(peripherals.FLASH);
     let saved = storage.load(entropy);
-    let mut device: Device<IpEndpoint> = Device::new(
+    // The device core keeps addresses as standard socket addresses, which
+    // it knows how to dial; they are converted at the socket.
+    let mut device: Device<core::net::SocketAddr> = Device::new(
         &saved.root,
         saved.state.as_deref(),
         WEB_APP,
@@ -218,7 +220,7 @@ async fn main(spawner: Spawner) -> ! {
         .await;
         match event {
             Either3::First(Ok((n, from))) => {
-                device.handle_udp(now(), from.endpoint, &mut packet[..n])
+                device.handle_udp(now(), from.endpoint.into(), &mut packet[..n])
             }
             Either3::Second(Ok((n, _))) => {
                 if let (Some(ipv4), Some(network)) = (address, &device.state().network) {
@@ -376,7 +378,11 @@ async fn main(spawner: Spawner) -> ! {
 
         // Send what the device core has to send.
         while let Some((n, to)) = device.poll_udp(now(), &mut packet) {
-            if socket.send_to(&packet[..n], to).await.is_err() {
+            // The network stack here speaks IPv4 only.
+            let core::net::SocketAddr::V4(to) = to else {
+                continue;
+            };
+            if socket.send_to(&packet[..n], IpEndpoint::from(to)).await.is_err() {
                 break;
             }
         }

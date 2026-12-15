@@ -297,12 +297,23 @@ devices and networks:
   the smaller side of a split has none, and a leader emerges when the
   network settles.
 
-Not built: devices connecting to one another (a device is only ever a
-server today), so nothing replicates between real devices; which data is
+- **Links between devices** ([cluster protocol](protocols/cluster.md)).
+  The owner introduces devices to one another. Two devices do not keep a
+  connection: one short QUIC handshake carrying the session handshake
+  (device identity in the browser's place) leaves them keys, and from then
+  on they exchange sealed packets over plain UDP on the same port. Only the
+  device with the lower fingerprint dials, so that two dials never collide;
+  the other asks to be dialled with an unauthenticated nudge when it has no
+  keys. Tested over a simulated network: devices link within seconds,
+  refuse a device they were not introduced to, find each other again after
+  a restart or an outage, and follow a device that changes address.
+
+Not built: replicating the store over those links; which data is
 replicated where (read replicas per collection); queries across devices;
-the browser spreading its connections across a cluster; and the rest of
-Raft (an agreed log) for data that needs more than "one device at a time".
-Deleted keys are remembered for ever, which will need pruning.
+the election over the links; the app introducing devices; the browser
+spreading its connections across a cluster; and the rest of Raft (an agreed
+log) for data that needs more than "one device at a time". Deleted keys are
+remembered for ever, which will need pruning.
 
 ### 8. Vault and connection info — Built in the browser; cloud storage not started
 
@@ -553,7 +564,7 @@ Estimated device timings for every operation are in
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
 | **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
 | **M5** | On-device wasm programs with hot reload and update channels | Runtime and requests done and tested on a host. Not in the firmware: needs external RAM, and storage for programs |
-| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | The store and the election exist as tested logic. Devices do not connect to one another yet, so nothing replicates; round-robin, replica policy and queries are not started |
+| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices link to the peers the owner introduced (sealed packets after a short handshake), tested over a simulated network. The store and the election exist as tested logic and do not use the links yet; round-robin, read replicas and queries are not built |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
 
 Not done anywhere: anything on a real chip, sound through a real speaker

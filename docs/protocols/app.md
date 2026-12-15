@@ -117,6 +117,33 @@ replacement cannot start or will not take the state, nothing changes.
 Any enrolled user may install a program. A program can read and switch the
 device's output and can do nothing else to the device.
 
+## Cluster
+
+The owner's browser makes devices into a cluster by introducing them to
+one another ([cluster protocol](cluster.md)).
+
+| Operation | Request | Result |
+|---|---|---|
+| Introduce | `20` ‖ identity[32] ‖ transport key[64] ‖ addresses | none |
+| Forget | `21` ‖ identity[32] | none |
+| Peers | `22` | for each peer: identity[32] ‖ up[1] ‖ address |
+
+The identity and transport key are those in the other device's pairing
+code. `addresses` is a list in the form [Addresses](#addresses) answers
+with; the device keeps the first IPv4 address, and keeps what it knew if
+there is none. Introducing a device again updates what is kept. In the
+answer to Peers, `up` is `01` if the peer was heard from in the last ninety
+seconds, and `address` is `00` and six zero bytes, or `01` ‖ IPv4[4] ‖
+port[2].
+
+| Status | Meaning |
+|---|---|
+| `06` | only the device's owner may ask that |
+| `07` | the device already has as many peers as it can keep (eight) |
+
+Introduce and Forget are the owner's alone: the first user enrolled on the
+device. Introducing a device to itself is not understood (`01`).
+
 ## Datagrams
 
 | First byte | Direction | Meaning |

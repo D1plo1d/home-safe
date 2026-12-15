@@ -5,6 +5,8 @@
 
 use alloc::vec::Vec;
 
+use hs_crypto::identity::Fingerprint;
+
 use crate::Shared;
 
 /// Describe the device and the web app it serves.
@@ -23,6 +25,14 @@ pub const ADDRESS_NAME: u8 = 1;
 pub const ADDRESS_IPV4: u8 = 2;
 /// An address that is sixteen bytes of IPv6. No device reports one yet.
 pub const ADDRESS_IPV6: u8 = 3;
+
+/// Introduce another device to this one, so that the two form a cluster.
+/// The owner only.
+pub const OP_INTRODUCE: u8 = 0x20;
+/// Forget a device this one was introduced to. The owner only.
+pub const OP_FORGET: u8 = 0x21;
+/// List the devices this one was introduced to, and which are up.
+pub const OP_PEERS: u8 = 0x22;
 
 /// List the programs on the device.
 pub const OP_PROGRAMS: u8 = 0x10;
@@ -50,6 +60,10 @@ pub const STATUS_STATE_REFUSED: u8 = 3;
 pub const STATUS_PROGRAM_FAILED: u8 = 4;
 /// There is no program there.
 pub const STATUS_NO_PROGRAM: u8 = 5;
+/// Only the device's owner may ask that.
+pub const STATUS_NOT_OWNER: u8 = 6;
+/// The device already has as many peers as it can keep.
+pub const STATUS_TOO_MANY: u8 = 7;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -153,7 +167,100 @@ fn programs(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-pub(crate) fn handle(shared: &mut Shared, request: &[u8]) -> Reply {
+/// The first IPv4 address and port in a list of addresses in the form
+/// [`OP_ADDRESSES`] answers with, or `None` if there is none. `Err` if the
+/// list is malformed.
+fn first_ipv4(mut list: &[u8]) -> Result<Option<([u8; 4], u16)>, ()> {
+    let mut found = None;
+    while let [kind, p, q, len, rest @ ..] = list {
+        let (host, tail) = rest.split_at_checked(usize::from(*len)).ok_or(())?;
+        if *kind == ADDRESS_IPV4 && found.is_none() {
+            found = Some((
+                host.try_into().map_err(|_| ())?,
+                u16::from_be_bytes([*p, *q]),
+            ));
+        }
+        list = tail;
+    }
+    if list.is_empty() { Ok(found) } else { Err(()) }
+}
+
+fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Option<Vec<u8>> {
+    use crate::{Action, MAX_PEERS, Peer};
+    use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
+
+    let owner = user.is_some() && shared.state.users.first() == user;
+    let status = |status: u8| Some(alloc::vec![status]);
+    match request {
+        [OP_INTRODUCE, rest @ ..] => {
+            let (identity, rest) = rest.split_at_checked(32)?;
+            let (transport, addresses) = rest.split_at_checked(TRANSPORT_PUBLIC_LEN)?;
+            let identity = Fingerprint(identity.try_into().ok()?);
+            let Ok(address) = first_ipv4(addresses) else {
+                return status(STATUS_BAD_REQUEST);
+            };
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            if identity == shared.fingerprint {
+                return status(STATUS_BAD_REQUEST);
+            }
+            let peer = Peer {
+                identity,
+                transport: TransportPublic(transport.try_into().ok()?),
+                address,
+            };
+            let peers = &mut shared.state.peers;
+            match peers.iter().position(|known| known.identity == identity) {
+                Some(index) => {
+                    let known = &mut peers[index];
+                    known.transport = peer.transport;
+                    if peer.address.is_some() {
+                        known.address = peer.address;
+                    }
+                }
+                None if peers.len() >= MAX_PEERS => return status(STATUS_TOO_MANY),
+                None => peers.push(peer),
+            }
+            shared.actions.push_back(Action::Persist);
+            status(STATUS_OK)
+        }
+        [OP_FORGET, identity @ ..] => {
+            let identity = Fingerprint(identity.try_into().ok()?);
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            let before = shared.state.peers.len();
+            shared.state.peers.retain(|peer| peer.identity != identity);
+            if shared.state.peers.len() != before {
+                shared.actions.push_back(Action::Persist);
+            }
+            status(STATUS_OK)
+        }
+        [OP_PEERS] => {
+            let mut out = alloc::vec![STATUS_OK];
+            for peer in &shared.state.peers {
+                out.extend_from_slice(&peer.identity.0);
+                out.push(u8::from(shared.peers_up.contains(&peer.identity)));
+                match peer.address {
+                    None => out.extend_from_slice(&[0; 7]),
+                    Some((ip, port)) => {
+                        out.push(1);
+                        out.extend_from_slice(&ip);
+                        out.extend_from_slice(&port.to_be_bytes());
+                    }
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Reply {
+    if let Some(reply) = cluster(shared, user, request) {
+        return Reply::Bytes(reply);
+    }
     #[cfg(feature = "programs")]
     if let Some(reply) = programs(shared, request) {
         return Reply::Bytes(reply);
