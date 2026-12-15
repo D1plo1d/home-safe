@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 use hs_crypto::identity::Fingerprint;
 use hs_provision::{Hostname, Ssid, WifiSecret};
 
+use crate::cluster::{MAX_PEERS, Peer};
+
 const VERSION: u8 = 1;
 
 /// The network a device was told to join, and the name to announce there.
@@ -29,6 +31,8 @@ pub struct State {
     pub output: bool,
     /// Whether the device follows the beta channel for its programs.
     pub beta: bool,
+    /// Devices this one has been introduced to: its cluster.
+    pub peers: Vec<Peer>,
 }
 
 impl State {
@@ -54,6 +58,14 @@ impl State {
                     out.push(field.len() as u8);
                     out.extend_from_slice(field);
                 }
+            }
+        }
+        // Added after the first devices were made. State written before it
+        // ends here, and reads back with no peers.
+        if !self.peers.is_empty() {
+            out.push(self.peers.len() as u8);
+            for peer in &self.peers {
+                peer.write(&mut out);
             }
         }
         out
@@ -99,11 +111,23 @@ impl State {
             }
             _ => return None,
         };
+        let mut peers = Vec::new();
+        // Nothing more is state from before peers existed.
+        if let Some(count) = take(1) {
+            let count = usize::from(count[0]);
+            if count == 0 || count > MAX_PEERS {
+                return None;
+            }
+            for _ in 0..count {
+                peers.push(Peer::read(take(Peer::LEN)?.try_into().ok()?)?);
+            }
+        }
         rest.is_empty().then_some(Self {
             network,
             users,
             output,
             beta,
+            peers,
         })
     }
 }
@@ -122,7 +146,22 @@ mod tests {
             users: alloc::vec![Fingerprint([7; 32]), Fingerprint([9; 32])],
             output: true,
             beta: true,
+            peers: alloc::vec![Peer {
+                identity: Fingerprint([4; 32]),
+                transport: hs_cert::TransportPublic([6; hs_cert::TRANSPORT_PUBLIC_LEN]),
+                address: Some(([10, 0, 0, 7], 443)),
+            }],
         }
+    }
+
+    #[test]
+    fn state_saved_before_peers_existed_still_reads() {
+        let mut old = sample();
+        old.peers.clear();
+        let bytes = old.to_bytes();
+        // Exactly what the first version wrote: nothing after the network.
+        assert_eq!(bytes.last(), Some(&b'1'));
+        assert_eq!(State::from_bytes(&bytes), Some(old));
     }
 
     #[test]
@@ -136,7 +175,9 @@ mod tests {
     fn anything_else_is_refused() {
         let bytes = sample().to_bytes();
         assert_eq!(State::from_bytes(&[]), None);
-        for cut in 0..bytes.len() {
+        // Cut just before the peers, it is state from before peers existed.
+        let before_peers = bytes.len() - 1 - Peer::LEN;
+        for cut in (0..bytes.len()).filter(|&cut| cut != before_peers) {
             assert_eq!(State::from_bytes(&bytes[..cut]), None, "cut at {cut}");
         }
         let mut longer = bytes.clone();

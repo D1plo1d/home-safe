@@ -378,13 +378,14 @@ impl Wt {
                     records.received.drain(..consumed);
                     if last {
                         records.answered = true;
-                        records.response = Some(match app::handle(shared, &records.request) {
-                            Reply::Bytes(data) => Source::Bytes { data, at: 0 },
-                            Reply::App => Source::App {
-                                status_sent: false,
-                                at: 0,
-                            },
-                        });
+                        records.response =
+                            Some(match app::handle(shared, user.as_ref(), &records.request) {
+                                Reply::Bytes(data) => Source::Bytes { data, at: 0 },
+                                Reply::App => Source::App {
+                                    status_sent: false,
+                                    at: 0,
+                                },
+                            });
                         records.request = Vec::new();
                     }
                 }

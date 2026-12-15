@@ -27,6 +27,7 @@
 extern crate alloc;
 
 pub mod app;
+mod cluster;
 mod light;
 pub mod mdns;
 mod provision;
@@ -38,18 +39,20 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use embedded_quic::{Config, Identity};
+use embedded_quic::{Config, Event, Identity};
 use hs_cert::{Period, TransportSecret};
 use hs_crypto::identity::{Fingerprint, IdentitySecret, PUBLIC_LEN};
 use hs_crypto::kdf::sha256;
 use hs_provision::{DeviceSecrets, PairingCode};
 
+pub use cluster::{Address, MAX_PEERS, PEER_ALPN, Peer, PeerStatus};
 pub use embedded_quic::Instant;
 pub use hs_provision::ProvisionStatus;
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 
+use cluster::Cluster;
 use provision::Provisioning;
 use transport::{Conn, MAX_REMOTE_BIDI_STREAMS, MAX_REMOTE_UNI_STREAMS, Wt};
 
@@ -60,7 +63,9 @@ pub const DEFAULT_PORT: u16 = 443;
 /// How long a connection may take to authenticate before it is dropped.
 const AUTHENTICATION_DEADLINE_MICROS: u64 = 10_000_000;
 
-static ALPN: [&[u8]; 1] = [b"h3"];
+/// What a device speaks over QUIC: HTTP/3 (WebTransport) to browsers, and
+/// its own short handshake to other devices of its cluster.
+static ALPN: [&[u8]; 2] = [b"h3", cluster::PEER_ALPN];
 
 /// Where the device stands with its network.
 #[derive(Clone, Copy)]
@@ -117,6 +122,8 @@ pub(crate) struct Shared {
     /// The address and UDP port the device has on its network, once the
     /// platform has reported them.
     reachable: Option<([u8; 4], u16)>,
+    /// The peers heard from recently, as of the last look.
+    peers_up: Vec<Fingerprint>,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
 }
@@ -136,6 +143,9 @@ struct Slot<A> {
     peer: A,
     conn: Box<Conn>,
     wt: Wt,
+    /// The handshake with another device of the cluster, when that is what
+    /// this connection is for.
+    link: Option<cluster::Handshake>,
     /// When an unauthenticated connection is given up on.
     deadline: Instant,
 }
@@ -162,9 +172,11 @@ pub struct Device<A> {
     /// Since when the light has been telling a camera the device's address,
     /// while it is.
     telling: Option<Instant>,
+    /// The other devices of its cluster, while it runs.
+    cluster: Cluster<A>,
 }
 
-impl<A: Copy + PartialEq> Device<A> {
+impl<A: Address> Device<A> {
     /// Brings a device up.
     ///
     /// - `root` is the device's root secret, generated once and kept in
@@ -206,6 +218,7 @@ impl<A: Copy + PartialEq> Device<A> {
                 actions: VecDeque::new(),
                 output_changed: false,
                 reachable: None,
+                peers_up: Vec::new(),
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
             },
@@ -214,6 +227,7 @@ impl<A: Copy + PartialEq> Device<A> {
             tls: None,
             slots: Vec::new(),
             max_connections,
+            cluster: Cluster::new(),
             provisioning: Provisioning::new(),
             clock: None,
         }
@@ -255,9 +269,10 @@ impl<A: Copy + PartialEq> Device<A> {
     /// it is. It is public so that a platform can offer the same requests
     /// over something it trusts by other means, such as a serial console,
     /// and so that tests can reach the handler without a network. It does
-    /// no authentication of its own.
+    /// no authentication of its own, and acts for the owner.
     pub fn request(&mut self, request: &[u8]) -> Vec<u8> {
-        let reply = match app::handle(&mut self.shared, request) {
+        let owner = self.shared.state.users.first().copied();
+        let reply = match app::handle(&mut self.shared, owner.as_ref(), request) {
             app::Reply::Bytes(bytes) => bytes,
             app::Reply::App => {
                 let mut bytes = alloc::vec![app::STATUS_OK];
@@ -520,6 +535,27 @@ impl<A: Copy + PartialEq> Device<A> {
     /// Handles a UDP packet that arrived on the device's port. The packet
     /// is decrypted in place.
     pub fn handle_udp(&mut self, now: Instant, from: A, packet: &mut [u8]) {
+        // A sealed message from another device of the cluster.
+        if packet.first() == Some(&0) {
+            let me = self.shared.fingerprint;
+            if let Some((peer, ip, port)) =
+                self.cluster
+                    .receive(now, &me, &self.shared.state.peers, from, packet)
+                && let Some(known) = self
+                    .shared
+                    .state
+                    .peers
+                    .iter_mut()
+                    .find(|known| known.identity == peer)
+                && known.address != Some((ip, port))
+            {
+                // It has moved. Keep where it went.
+                known.address = Some((ip, port));
+                self.shared.actions.push_back(Action::Persist);
+            }
+            self.shared.peers_up = self.cluster.up(now);
+            return;
+        }
         let index = match self.slots.iter().position(|slot| slot.peer == from) {
             Some(index) => {
                 self.slots[index].conn.handle_datagram(now, packet);
@@ -541,6 +577,7 @@ impl<A: Copy + PartialEq> Device<A> {
                     peer: from,
                     conn,
                     wt: Wt::new(),
+                    link: None,
                     deadline: Instant::from_micros(
                         now.as_micros() + AUTHENTICATION_DEADLINE_MICROS,
                     ),
@@ -555,7 +592,33 @@ impl<A: Copy + PartialEq> Device<A> {
     fn pump(&mut self, now: Instant, index: usize) {
         let slot = &mut self.slots[index];
         while let Some(event) = slot.conn.poll_event() {
-            slot.wt.on_event(&mut slot.conn, &mut self.shared, event);
+            // Another device, dialling this one: the connection is for the
+            // cluster's handshake, not for a browser.
+            if slot.link.is_none()
+                && matches!(event, Event::Connected)
+                && slot.conn.alpn() == cluster::PEER_ALPN
+            {
+                slot.link = Some(cluster::Handshake::responder());
+            }
+            match &mut slot.link {
+                Some(link) => link.on_event(&mut slot.conn, &mut self.shared, event),
+                None => slot.wt.on_event(&mut slot.conn, &mut self.shared, event),
+            }
+        }
+        if let Some(link) = &mut slot.link {
+            if let Some(linked) = link.linked.take() {
+                self.cluster
+                    .established(&self.shared.fingerprint, linked, slot.peer, now);
+            }
+            if core::mem::take(&mut link.over) {
+                if let Some(peer) = link.dialled()
+                    && !link.succeeded
+                {
+                    self.cluster.dial_failed(&peer, now);
+                }
+                slot.conn.close(now, 0, "the handshake is over");
+            }
+            return;
         }
         // A browser that leaves ends its session and may keep the
         // connection underneath for a while. The device has few to give,
@@ -585,6 +648,12 @@ impl<A: Copy + PartialEq> Device<A> {
 
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        if let Some((to, packet)) = self.cluster.poll_send()
+            && let Some(slot) = out.get_mut(..packet.len())
+        {
+            slot.copy_from_slice(&packet);
+            return Some((packet.len(), to));
+        }
         let mut index = 0;
         while index < self.slots.len() {
             let slot = &mut self.slots[index];
@@ -603,6 +672,10 @@ impl<A: Copy + PartialEq> Device<A> {
 
     /// When [`Device::handle_timeout`] next needs calling, if at all.
     pub fn poll_timeout(&self) -> Option<Instant> {
+        let cluster = self
+            .shared
+            .reachable
+            .and_then(|_| self.cluster.next_due(&self.shared.state.peers));
         self.slots
             .iter()
             .flat_map(|slot| {
@@ -610,6 +683,7 @@ impl<A: Copy + PartialEq> Device<A> {
                 [slot.conn.poll_timeout(), unauthenticated]
             })
             .flatten()
+            .chain(cluster)
             .min_by_key(|instant| instant.as_micros())
     }
 
@@ -631,5 +705,41 @@ impl<A: Copy + PartialEq> Device<A> {
             }
             self.pump(now, index);
         }
+        self.tend_cluster(now);
+    }
+
+    /// Says hello to peers and dials one when it is time to. Only on a
+    /// network, and only with a connection free: a browser comes first.
+    fn tend_cluster(&mut self, now: Instant) {
+        self.shared.peers_up = self.cluster.up(now);
+        if self.shared.reachable.is_none() {
+            return;
+        }
+        let free = self.slots.len() < self.max_connections;
+        let Some(dial) = self.cluster.tick(
+            now,
+            &self.shared.fingerprint,
+            &self.shared.state.peers,
+            free,
+        ) else {
+            return;
+        };
+        let mut conn = Conn::new_boxed();
+        if conn.connect(dial.config, now, self.shared.entropy).is_err() {
+            self.cluster.dial_failed(&dial.peer, now);
+            return;
+        }
+        self.slots.push(Slot {
+            peer: dial.to,
+            conn,
+            wt: Wt::new(),
+            link: Some(cluster::Handshake::dialler(dial.peer)),
+            deadline: Instant::from_micros(now.as_micros() + AUTHENTICATION_DEADLINE_MICROS),
+        });
+    }
+
+    /// How each device of this one's cluster is doing.
+    pub fn peers(&self, now: Instant) -> Vec<PeerStatus> {
+        self.cluster.status(&self.shared.state.peers, now)
     }
 }
