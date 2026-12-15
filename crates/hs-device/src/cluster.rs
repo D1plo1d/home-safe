@@ -47,9 +47,16 @@
 //! A peer whose sealed packet arrives from a new address has moved, and is
 //! answered there from then on.
 //!
-//! The only message so far is a hello, every thirty seconds, which is what
-//! "up" means: heard from in the last ninety. Replicating the store and the
-//! election come next and travel the same way.
+//! Every thirty seconds each device says hello, which is what "up" means:
+//! heard from in the last ninety. A hello carries the summary of the
+//! device's copy of the shared store: how many changes from each device it
+//! has seen. A device that finds its peer behind sends what it is missing,
+//! in a batch of one or more packets; one that finds itself behind says
+//! hello back at once, which has the same effect the other way. A batch is
+//! applied only once all of it has arrived, because the summary it carries
+//! vouches for everything in it; a batch that loses a packet is dropped and
+//! sent again after the next hello. The election comes next and travels
+//! the same way.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -57,6 +64,8 @@ use alloc::vec::Vec;
 
 use embedded_quic::{Config, Event, Instant, PeerAuth, StreamId};
 use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
+use hs_cluster::store::{Store, Summary};
+use hs_cluster::wire;
 use hs_crypto::identity::{Fingerprint, IdentityPublic, PUBLIC_LEN};
 use hs_crypto::kdf::sha256;
 use hs_session::{
@@ -80,8 +89,19 @@ const LINK_ID_LEN: usize = 8;
 /// unfragmented UDP packet on any network.
 pub(crate) const MAX_MESSAGE_LEN: usize = 1200 - 1 - LINK_ID_LEN - DATAGRAM_OVERHEAD;
 
-/// Message: "I am here".
+/// Message: "I am here, and this is what I have seen": `01 ‖ summary`.
 const MESSAGE_HELLO: u8 = 1;
+/// Message: part of a batch of store changes:
+/// `02 ‖ batch[4] ‖ index[1] ‖ total[1] ‖ part`. The parts, in order, are
+/// the sender's summary and then the changes.
+const MESSAGE_CHANGES: u8 = 2;
+const CHANGES_HEADER: usize = 1 + 4 + 1 + 1;
+/// The most packets a batch may take.
+const MAX_PARTS: usize = 16;
+/// A device answers a peer that is ahead of it at most this often.
+const ASK_EVERY: u64 = SECOND;
+/// A batch not complete by then is dropped.
+const BATCH_FOR: u64 = 10 * SECOND;
 
 const SECOND: u64 = 1_000_000;
 /// How often a device says hello to each peer it has keys for.
@@ -227,6 +247,9 @@ fn dials(me: &Fingerprint, them: &Fingerprint) -> bool {
     me.0 < them.0
 }
 
+/// The parts of a batch received so far, in order.
+type Parts = Vec<Option<Vec<u8>>>;
+
 /// The keys one handshake left.
 struct Keys {
     sealer: DatagramSealer,
@@ -256,6 +279,13 @@ struct Link<A> {
     nudged: Option<Instant>,
     /// Dial at the next chance, whatever the keys' age: it has none.
     wanted: bool,
+    /// When this device last said hello because the peer was ahead.
+    asked: Option<Instant>,
+    /// A batch of changes arriving from the peer: its number, when it
+    /// started, and the parts so far.
+    batch: Option<(u32, Instant, Parts)>,
+    /// The number of the next batch to send it.
+    next_batch: u32,
 }
 
 impl<A> Link<A> {
@@ -270,6 +300,9 @@ impl<A> Link<A> {
             failures: 0,
             nudged: None,
             wanted: false,
+            asked: None,
+            batch: None,
+            next_batch: 0,
         }
     }
 
@@ -438,28 +471,43 @@ impl<A: Address> Cluster<A> {
         now: Instant,
         me: &Fingerprint,
         peers: &[Peer],
+        store: &mut Store,
         from: A,
         packet: &mut [u8],
-    ) -> Option<(Fingerprint, [u8; 4], u16)> {
-        let (head, sealed) = packet.split_at_mut_checked(1 + LINK_ID_LEN)?;
+    ) -> Received {
+        let mut received = Received::default();
+        let Some((head, sealed)) = packet.split_at_mut_checked(1 + LINK_ID_LEN) else {
+            return received;
+        };
         if head[0] != SEALED {
-            return None;
+            return received;
         }
-        let id: [u8; 8] = head[1..].try_into().ok()?;
+        let Ok(id) = <[u8; 8]>::try_from(&head[1..]) else {
+            return received;
+        };
         if sealed.is_empty() {
             self.nudged(now, me, peers, from, &id);
-            return None;
+            return received;
         }
-        let link = self
+        let Some(index) = self
             .links
-            .iter_mut()
-            .find(|link| link.keys.iter().flatten().any(|keys| keys.receive_id == id))?;
-        let keys = link
+            .iter()
+            .position(|link| link.keys.iter().flatten().any(|keys| keys.receive_id == id))
+        else {
+            return received;
+        };
+        let link = &mut self.links[index];
+        let Some(keys) = link
             .keys
             .iter_mut()
             .flatten()
-            .find(|keys| keys.receive_id == id)?;
-        let message = keys.opener.open_datagram(sealed).ok()?;
+            .find(|keys| keys.receive_id == id)
+        else {
+            return received;
+        };
+        let Ok(message) = keys.opener.open_datagram(sealed) else {
+            return received;
+        };
         // The first word under new keys gets an answer at once.
         if !core::mem::replace(&mut keys.heard, true) {
             link.next_hello = now;
@@ -467,16 +515,146 @@ impl<A: Address> Cluster<A> {
         // Authentic. Whatever it says, the peer is up and is where it was
         // heard from.
         link.heard = Some(now);
-        let moved = link.at != Some(from);
-        link.at = Some(from);
-        // A hello needs nothing more than having arrived. Kinds from later
-        // versions are ignored.
-        let _hello = message.first() == Some(&MESSAGE_HELLO);
-        if moved {
-            let (ip, port) = from.ipv4()?;
-            return Some((link.peer, ip, port));
+        if link.at != Some(from) {
+            link.at = Some(from);
+            received.moved = from.ipv4().map(|(ip, port)| (link.peer, ip, port));
         }
-        None
+        let peer = link.peer;
+        match message {
+            [MESSAGE_HELLO, summary @ ..] => {
+                if let Some((theirs, _)) = wire::read_summary(summary) {
+                    self.compare(now, &peer, store, &theirs);
+                }
+            }
+            [MESSAGE_CHANGES, part @ ..] => {
+                let part = part.to_vec();
+                received.store_changed = self.part(now, index, store, &part);
+            }
+            // Kinds from later versions are ignored.
+            _ => {}
+        }
+        received
+    }
+
+    /// A peer has said what it has seen. Sends what it lacks, and asks for
+    /// what this device lacks by saying hello back.
+    fn compare(&mut self, now: Instant, peer: &Fingerprint, store: &Store, theirs: &Summary) {
+        let mine = store.summary();
+        let behind = |a: &Summary, b: &Summary| {
+            b.iter()
+                .any(|(replica, &count)| a.get(replica).copied().unwrap_or(0) < count)
+        };
+        if behind(theirs, mine) {
+            self.send_changes(peer, store, theirs);
+        }
+        if behind(mine, theirs)
+            && let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer)
+            && link
+                .asked
+                .is_none_or(|asked| now.as_micros() >= asked.as_micros() + ASK_EVERY)
+        {
+            link.asked = Some(now);
+            link.next_hello = now;
+        }
+    }
+
+    /// Sends a peer the changes it has not seen, with this device's
+    /// summary, as one batch.
+    fn send_changes(&mut self, peer: &Fingerprint, store: &Store, theirs: &Summary) {
+        let room = MAX_MESSAGE_LEN - CHANGES_HEADER;
+        let mut parts = alloc::vec![Vec::new()];
+        wire::write_summary(store.summary(), &mut parts[0]);
+        for change in store.changes_since(theirs) {
+            let len = wire::change_len(change.key.len(), change.value.as_ref().map(Vec::len));
+            if parts.last().is_some_and(|part| part.len() + len > room) {
+                parts.push(Vec::new());
+            }
+            wire::write_change(&change, parts.last_mut().expect("one part at least"));
+        }
+        // More than a batch can carry: send nothing rather than a part.
+        // (A device's own writes are limited to well under this.)
+        if parts.len() > MAX_PARTS {
+            return;
+        }
+        let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer) else {
+            return;
+        };
+        let batch = link.next_batch;
+        link.next_batch = link.next_batch.wrapping_add(1);
+        let total = parts.len() as u8;
+        for (index, part) in parts.iter().enumerate() {
+            let mut message = alloc::vec![MESSAGE_CHANGES];
+            message.extend_from_slice(&batch.to_be_bytes());
+            message.extend_from_slice(&[index as u8, total]);
+            message.extend_from_slice(part);
+            self.send(peer, &message);
+        }
+    }
+
+    /// Part of a batch has arrived. Applies the batch once it is whole;
+    /// returns whether that changed the store.
+    fn part(&mut self, now: Instant, index: usize, store: &mut Store, part: &[u8]) -> bool {
+        let [b0, b1, b2, b3, at, total, body @ ..] = part else {
+            return false;
+        };
+        let (batch, at, total) = (
+            u32::from_be_bytes([*b0, *b1, *b2, *b3]),
+            usize::from(*at),
+            usize::from(*total),
+        );
+        if total == 0 || total > MAX_PARTS || at >= total {
+            return false;
+        }
+        let link = &mut self.links[index];
+        let fresh = match &link.batch {
+            Some((number, started, parts)) => {
+                *number != batch
+                    || parts.len() != total
+                    || now.as_micros() >= started.as_micros() + BATCH_FOR
+            }
+            None => true,
+        };
+        if fresh {
+            link.batch = Some((batch, now, alloc::vec![None; total]));
+        }
+        let Some((_, _, parts)) = &mut link.batch else {
+            return false;
+        };
+        parts[at] = Some(body.to_vec());
+        if parts.iter().any(Option::is_none) {
+            return false;
+        }
+        let Some((_, _, parts)) = link.batch.take() else {
+            return false;
+        };
+        let mut parts = parts.into_iter().flatten();
+        let Some(first) = parts.next() else {
+            return false;
+        };
+        let Some((theirs, taken)) = wire::read_summary(&first) else {
+            return false;
+        };
+        let mut changes = Vec::new();
+        for body in core::iter::once(first[taken..].to_vec()).chain(parts) {
+            let mut rest = &body[..];
+            while !rest.is_empty() {
+                let Some((change, taken)) = wire::read_change(rest) else {
+                    return false;
+                };
+                changes.push(change);
+                rest = &rest[taken..];
+            }
+        }
+        let before = store.summary().clone();
+        store.merge(changes, &theirs);
+        *store.summary() != before
+    }
+
+    /// Says hello to every peer now: the store has changed here.
+    pub(crate) fn announce(&mut self, now: Instant) {
+        for link in &mut self.links {
+            link.next_hello = now;
+        }
     }
 
     /// A peer with no keys asks to be dialled.
@@ -561,6 +739,7 @@ impl<A: Address> Cluster<A> {
         now: Instant,
         me: &Fingerprint,
         peers: &[Peer],
+        store: &Store,
         free: bool,
     ) -> Option<Dial<A>> {
         // Peers forgotten since: nothing more to say to them.
@@ -582,8 +761,10 @@ impl<A: Address> Cluster<A> {
             })
             .map(|link| link.peer)
             .collect();
+        let mut hello = alloc::vec![MESSAGE_HELLO];
+        wire::write_summary(store.summary(), &mut hello);
         for peer in due {
-            self.send(&peer, &[MESSAGE_HELLO]);
+            self.send(&peer, &hello);
             let link = self.link(&peer, now);
             link.next_hello = Instant::from_micros(now.as_micros() + HELLO_EVERY);
         }
@@ -643,6 +824,15 @@ impl<A: Address> Cluster<A> {
         self.configs.push((pin, config));
         config
     }
+}
+
+/// What a sealed packet did.
+#[derive(Default)]
+pub(crate) struct Received {
+    /// The peer was heard from a new address: who, and where.
+    pub(crate) moved: Option<(Fingerprint, [u8; 4], u16)>,
+    /// A batch of changes from it changed the store.
+    pub(crate) store_changed: bool,
 }
 
 /// The outcome of a handshake that worked.

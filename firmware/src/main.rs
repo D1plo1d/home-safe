@@ -100,6 +100,9 @@ async fn main(spawner: Spawner) -> ! {
         entropy,
         board::MAX_CONNECTIONS,
     );
+    if let Some(store) = &saved.store {
+        device.restore_store(store);
+    }
     if let Some(unix) = saved.last_known_time {
         // Better than nothing after a power cut: right if the device was
         // off for less than the certificate's three days of tolerance.
@@ -308,6 +311,7 @@ async fn main(spawner: Spawner) -> ! {
                     next_join = Clock::now();
                 }
                 Action::Persist => storage.save(device.state(), device.unix_time(now())),
+                Action::PersistStore => storage.save_store(&device.store_bytes()),
                 Action::SetOutput(on) => output.set_level(on.into()),
                 // Not kept yet: a program has to be installed again after
                 // a restart.

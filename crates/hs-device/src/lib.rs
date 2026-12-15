@@ -46,6 +46,12 @@ use hs_crypto::kdf::sha256;
 use hs_provision::{DeviceSecrets, PairingCode};
 
 pub use cluster::{Address, MAX_PEERS, PEER_ALPN, Peer, PeerStatus};
+pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
+
+/// The most bytes the shared store may take in its stored form
+/// ([`Device::store_bytes`]), so that it fits a 4 kB sector of flash with
+/// room to spare. A write that would pass it is refused.
+pub const MAX_STORE_BYTES: usize = 3584;
 pub use embedded_quic::Instant;
 pub use hs_provision::ProvisionStatus;
 pub use light::{AddressCode, Colour, Light, Showing};
@@ -102,6 +108,8 @@ pub enum Action {
     Persist,
     /// Drive the switched output.
     SetOutput(bool),
+    /// Store [`Device::store_bytes`]: the shared store has changed.
+    PersistStore,
     /// Store the program on this channel ([`Device::program`]); it is new.
     #[cfg(feature = "programs")]
     StoreProgram(hs_programs::Channel),
@@ -124,6 +132,16 @@ pub(crate) struct Shared {
     reachable: Option<([u8; 4], u16)>,
     /// The peers heard from recently, as of the last look.
     peers_up: Vec<Fingerprint>,
+    /// This device's copy of the data its cluster shares.
+    store: hs_cluster::store::Store,
+    /// The store changed here: peers are to be told at once.
+    store_written: bool,
+    /// The store changed: browsers are to be told.
+    store_changed: bool,
+    /// The wall clock in milliseconds as of the last event, or zero if the
+    /// device does not know the time. What changes to the store are
+    /// stamped with.
+    wall_millis: u64,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
 }
@@ -219,6 +237,12 @@ impl<A: Address> Device<A> {
                 output_changed: false,
                 reachable: None,
                 peers_up: Vec::new(),
+                store: hs_cluster::store::Store::new(hs_cluster::Replica(
+                    public.fingerprint().0[..8].try_into().expect("eight bytes"),
+                )),
+                store_written: false,
+                store_changed: false,
+                wall_millis: 0,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
             },
@@ -300,6 +324,36 @@ impl<A: Address> Device<A> {
     pub fn unix_time(&self, now: Instant) -> Option<u64> {
         let (then, unix) = self.clock?;
         Some(unix + now.as_micros().saturating_sub(then.as_micros()) / 1_000_000)
+    }
+
+    /// The wall clock in milliseconds, or zero if the time is not known.
+    fn wall_millis(&self, now: Instant) -> u64 {
+        self.clock.map_or(0, |(then, unix)| {
+            unix * 1000 + now.as_micros().saturating_sub(then.as_micros()) / 1000
+        })
+    }
+
+    /// The shared store as bytes, to keep in flash when
+    /// [`Action::PersistStore`] asks. At most [`MAX_STORE_BYTES`].
+    pub fn store_bytes(&self) -> Vec<u8> {
+        self.shared.store.to_bytes()
+    }
+
+    /// Puts back the shared store [`Device::store_bytes`] gave. Returns
+    /// whether the bytes were a store.
+    pub fn restore_store(&mut self, bytes: &[u8]) -> bool {
+        let replica = hs_cluster::Replica(
+            self.shared.fingerprint.0[..8]
+                .try_into()
+                .expect("eight bytes"),
+        );
+        match hs_cluster::store::Store::from_bytes(replica, bytes) {
+            Some(store) => {
+                self.shared.store = store;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether the device is listening for a provisioning request. It does
@@ -535,12 +589,27 @@ impl<A: Address> Device<A> {
     /// Handles a UDP packet that arrived on the device's port. The packet
     /// is decrypted in place.
     pub fn handle_udp(&mut self, now: Instant, from: A, packet: &mut [u8]) {
+        self.shared.wall_millis = self.wall_millis(now);
         // A sealed message from another device of the cluster.
         if packet.first() == Some(&0) {
             let me = self.shared.fingerprint;
-            if let Some((peer, ip, port)) =
-                self.cluster
-                    .receive(now, &me, &self.shared.state.peers, from, packet)
+            self.shared.wall_millis = self.wall_millis(now);
+            let received = self.cluster.receive(
+                now,
+                &me,
+                &self.shared.state.peers,
+                &mut self.shared.store,
+                from,
+                packet,
+            );
+            if received.store_changed {
+                // Passed on at once, to peers that may not have it.
+                self.shared.store_written = true;
+                self.shared.store_changed = true;
+                self.shared.actions.push_back(Action::PersistStore);
+                self.announce_store();
+            }
+            if let Some((peer, ip, port)) = received.moved
                 && let Some(known) = self
                     .shared
                     .state
@@ -632,6 +701,18 @@ impl<A: Address> Device<A> {
             self.telling = None;
         }
         self.announce_output();
+        self.announce_store();
+    }
+
+    /// Tells every authenticated connection that the shared store has
+    /// changed, if it has since they were last told.
+    fn announce_store(&mut self) {
+        if !core::mem::take(&mut self.shared.store_changed) {
+            return;
+        }
+        for slot in &mut self.slots {
+            slot.wt.send_datagram(&mut slot.conn, &[app::EVENT_STORE]);
+        }
     }
 
     /// Tells every authenticated connection the output's state, if it has
@@ -684,11 +765,14 @@ impl<A: Address> Device<A> {
             })
             .flatten()
             .chain(cluster)
+            // A change to the store is told to peers at once.
+            .chain(self.shared.store_written.then_some(Instant::from_micros(0)))
             .min_by_key(|instant| instant.as_micros())
     }
 
     /// Runs whatever timers are due.
     pub fn handle_timeout(&mut self, now: Instant) {
+        self.shared.wall_millis = self.wall_millis(now);
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             if slot.wt.user.is_none() && slot.deadline.as_micros() <= now.as_micros() {
@@ -712,6 +796,9 @@ impl<A: Address> Device<A> {
     /// network, and only with a connection free: a browser comes first.
     fn tend_cluster(&mut self, now: Instant) {
         self.shared.peers_up = self.cluster.up(now);
+        if core::mem::take(&mut self.shared.store_written) {
+            self.cluster.announce(now);
+        }
         if self.shared.reachable.is_none() {
             return;
         }
@@ -720,6 +807,7 @@ impl<A: Address> Device<A> {
             now,
             &self.shared.fingerprint,
             &self.shared.state.peers,
+            &self.shared.store,
             free,
         ) else {
             return;

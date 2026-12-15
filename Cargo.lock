@@ -548,6 +548,7 @@ version = "0.0.0"
 dependencies = [
  "embedded-quic",
  "hs-cert",
+ "hs-cluster",
  "hs-crypto",
  "hs-device",
  "hs-modem",

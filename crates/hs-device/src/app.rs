@@ -34,6 +34,16 @@ pub const OP_FORGET: u8 = 0x21;
 /// List the devices this one was introduced to, and which are up.
 pub const OP_PEERS: u8 = 0x22;
 
+/// Read a key of the data the cluster shares.
+pub const OP_GET: u8 = 0x30;
+/// Set a key of the data the cluster shares.
+pub const OP_SET: u8 = 0x31;
+/// Delete a key of the data the cluster shares.
+pub const OP_DELETE: u8 = 0x32;
+/// List the keys of the data the cluster shares that start with a prefix,
+/// with their values.
+pub const OP_LIST: u8 = 0x33;
+
 /// List the programs on the device.
 pub const OP_PROGRAMS: u8 = 0x10;
 /// Install a program on a channel.
@@ -64,6 +74,10 @@ pub const STATUS_NO_PROGRAM: u8 = 5;
 pub const STATUS_NOT_OWNER: u8 = 6;
 /// The device already has as many peers as it can keep.
 pub const STATUS_TOO_MANY: u8 = 7;
+/// The key has no value.
+pub const STATUS_NOT_FOUND: u8 = 8;
+/// The key or value is too long, or the store has no room for it.
+pub const STATUS_TOO_LARGE: u8 = 9;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -77,6 +91,9 @@ pub const SWITCH_TOGGLE: u8 = 3;
 /// First byte of the datagram a device sends when its output changes,
 /// followed by the new state.
 pub const EVENT_OUTPUT: u8 = b'E';
+/// The datagram a device sends when the data the cluster shares has
+/// changed, here or on another device: this byte alone.
+pub const EVENT_STORE: u8 = b'S';
 /// First byte of a datagram the device answers with the same content
 /// behind [`DATAGRAM_PONG`].
 pub const DATAGRAM_PING: u8 = b'P';
@@ -257,8 +274,75 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
     }
 }
 
+/// The data the cluster shares: any user of the device may read and write
+/// it. Every device of the cluster holds a copy.
+fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
+    use crate::{Action, MAX_KEY_LEN, MAX_STORE_BYTES, MAX_VALUE_LEN};
+
+    let status = |status: u8| Some(alloc::vec![status]);
+    match request {
+        [OP_GET, key @ ..] => Some(match shared.store.get(key) {
+            Some(value) => {
+                let mut out = alloc::vec![STATUS_OK];
+                out.extend_from_slice(value);
+                out
+            }
+            None => alloc::vec![STATUS_NOT_FOUND],
+        }),
+        [OP_SET, key_len, rest @ ..] => {
+            let (key, value) = rest.split_at_checked(usize::from(*key_len))?;
+            if key.is_empty()
+                || key.len() > MAX_KEY_LEN
+                || value.len() > MAX_VALUE_LEN
+                || shared.store.stored_len_with(key, Some(value.len())) > MAX_STORE_BYTES
+            {
+                return status(STATUS_TOO_LARGE);
+            }
+            shared.store.set(shared.wall_millis, key, value);
+            shared.store_written = true;
+            shared.store_changed = true;
+            shared.actions.push_back(Action::PersistStore);
+            status(STATUS_OK)
+        }
+        [OP_DELETE, key @ ..] => {
+            if key.is_empty() || key.len() > MAX_KEY_LEN {
+                return status(STATUS_TOO_LARGE);
+            }
+            if shared.store.get(key).is_some() {
+                // A deletion is remembered, so it takes room too.
+                if shared.store.stored_len_with(key, None) > MAX_STORE_BYTES {
+                    return status(STATUS_TOO_LARGE);
+                }
+                shared.store.delete(shared.wall_millis, key);
+                shared.store_written = true;
+                shared.store_changed = true;
+                shared.actions.push_back(Action::PersistStore);
+            }
+            status(STATUS_OK)
+        }
+        [OP_LIST, prefix @ ..] => {
+            let mut out = alloc::vec![STATUS_OK];
+            for (key, value) in shared
+                .store
+                .iter()
+                .filter(|(key, _)| key.starts_with(prefix))
+            {
+                out.push(key.len() as u8);
+                out.extend_from_slice(key);
+                out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+                out.extend_from_slice(value);
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Reply {
     if let Some(reply) = cluster(shared, user, request) {
+        return Reply::Bytes(reply);
+    }
+    if let Some(reply) = store(shared, request) {
         return Reply::Bytes(reply);
     }
     #[cfg(feature = "programs")]

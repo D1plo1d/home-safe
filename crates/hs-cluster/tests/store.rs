@@ -159,3 +159,54 @@ fn copies_converge_whatever_the_order() {
         assert_eq!(stores[0].summary(), stores[2].summary(), "round {round}");
     }
 }
+
+#[test]
+fn a_copy_kept_in_flash_comes_back_the_same() {
+    let mut a = Store::new(Replica([1; 8]));
+    let mut b = Store::new(Replica([2; 8]));
+    a.set(1000, b"porch", b"on at dusk");
+    a.set(1001, b"path", b"off");
+    b.set(900, b"porch", b"older");
+    b.delete(1002, b"path");
+    a.pull_from(&b);
+
+    let bytes = a.to_bytes();
+    assert_eq!(bytes.len(), a.stored_len());
+    let back = Store::from_bytes(Replica([1; 8]), &bytes).expect("reads back");
+    assert_eq!(back.to_bytes(), bytes);
+    assert_eq!(back.get(b"porch"), Some(&b"on at dusk"[..]));
+    assert_eq!(back.get(b"path"), None);
+    assert_eq!(back.summary(), a.summary());
+
+    // It carries on where it left off: its next change is later than any
+    // it had seen, and numbered after its last.
+    let mut back = back;
+    back.set(0, b"porch", b"newer");
+    b.pull_from(&back);
+    assert_eq!(b.get(b"porch"), Some(&b"newer"[..]));
+
+    for cut in 0..bytes.len() {
+        assert!(
+            Store::from_bytes(Replica([1; 8]), &bytes[..cut]).is_none(),
+            "cut at {cut}"
+        );
+    }
+}
+
+#[test]
+fn the_size_of_a_change_is_known_before_it_is_made() {
+    let mut store = Store::new(Replica([1; 8]));
+    for (key, value) in [
+        (&b"a"[..], Some(10)),
+        (b"a", Some(3)),
+        (b"b", None),
+        (b"a", None),
+    ] {
+        let predicted = store.stored_len_with(key, value);
+        match value {
+            Some(len) => store.set(5, key, &vec![0; len]),
+            None => store.delete(5, key),
+        }
+        assert_eq!(store.stored_len(), predicted);
+    }
+}
