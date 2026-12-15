@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use hs_crypto::Entropy;
 use hs_crypto::identity::{IdentityPublic, IdentitySecret, PUBLIC_LEN, SEED_LEN};
 use hs_crypto::kdf::Prk;
-use hs_modem::{Demodulator, Modulator};
+use hs_modem::Demodulator;
 use hs_provision::{
     Hostname, MAX_REQUEST_FRAME_LEN, PairingCode, ProvisionRequest, ProvisionStatus, ReplyOpener,
     Ssid, WifiSecret, seal_request,
@@ -215,13 +215,18 @@ impl Core {
                 let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
                 let (len, opener) =
                     seal_request(&code, &request, &mut entropy, &mut frame).map_err(|_| Refused)?;
-                let mut modulator = Modulator::new(rate, &frame[..len]).map_err(|_| Refused)?;
+                // The request is the hi-hat of a short piece of music; the
+                // rest of the piece is there for whoever is in the room.
+                let piece = hs_song::render(rate, &frame[..len]).map_err(|_| Refused)?;
                 self.listening = Some(Listening {
                     demodulator: Demodulator::new(rate).map_err(|_| Refused)?,
                     opener,
                 });
-                let mut sound = Vec::with_capacity(modulator.total_samples() * 2);
-                while let Some(sample) = modulator.next_i16() {
+                // How many samples the hi-hat lasts, then the samples. Once
+                // the hi-hat is over the device may answer.
+                let mut sound = Vec::with_capacity(4 + piece.samples.len() * 2);
+                sound.extend_from_slice(&(piece.hi_hat_samples as u32).to_be_bytes());
+                for sample in piece.samples {
                     sound.extend_from_slice(&sample.to_le_bytes());
                 }
                 Ok(sound)

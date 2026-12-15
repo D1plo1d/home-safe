@@ -101,10 +101,11 @@ pub(crate) fn to_i16(sample: f32) -> i16 {
 /// Fourth-order Butterworth high-pass, in fixed point: two second-order
 /// sections (direct form I) one after the other.
 ///
-/// Removes mains hum, handling noise and room rumble before energy is
-/// measured, so that loud low-frequency interference cannot hide a signal.
-/// It has to be steep: the lowest note that carries data is not far above
-/// the hum it must remove.
+/// Removes everything under the modem's band before energy is measured:
+/// mains hum, handling noise, room rumble, speech, and the song the sender
+/// plays under the hi-hat, any of which can be far louder than the hi-hat
+/// itself. It has to be steep: the lowest tone that carries data is not far
+/// above the top of the song.
 pub(crate) struct HighPass {
     sections: [Section; 2],
 }
@@ -253,38 +254,41 @@ mod tests {
     }
 
     #[test]
-    fn high_pass_blocks_hum_and_passes_tones() {
-        let rate = 16_000.0;
+    fn high_pass_blocks_the_song_and_passes_the_hi_hat() {
         let rms = |x: &[i16]| {
             libm::sqrt(x.iter().map(|&s| f64::from(s) * f64::from(s)).sum::<f64>() / x.len() as f64)
         };
-        let gain = |hz: f32, amplitude: f32| {
-            let x = tone(hz, rate, amplitude, 8000);
-            let mut f = HighPass::new(450.0, rate);
-            let y: Vec<i16> = x.iter().map(|&s| f.process(s)).collect();
-            rms(&y[4000..]) / rms(&x[4000..])
-        };
-        let run = |hz: f32| gain(hz, 10_000.0);
-        assert!(run(50.0) < 0.001, "50 Hz gain {}", run(50.0));
-        assert!(run(120.0) < 0.01, "120 Hz gain {}", run(120.0));
-        // The lowest note that carries data, and the highest.
-        assert!(
-            (0.9..1.02).contains(&run(562.5)),
-            "562.5 Hz gain {}",
-            run(562.5)
-        );
-        assert!(
-            (0.98..1.02).contains(&run(5000.0)),
-            "5000 Hz gain {}",
-            run(5000.0)
-        );
-        // A signal of a few steps of the converter comes through as well as
-        // a loud one.
-        assert!(
-            (0.9..1.1).contains(&gain(1875.0, 4.0)),
-            "quiet gain {}",
-            gain(1875.0, 4.0)
-        );
+        for rate in [16_000.0, 48_000.0] {
+            let gain = |hz: f32, amplitude: f32| {
+                let x = tone(hz, rate, amplitude, 8000);
+                let mut f = HighPass::new(4500.0, rate);
+                let y: Vec<i16> = x.iter().map(|&s| f.process(s)).collect();
+                rms(&y[4000..]) / rms(&x[4000..])
+            };
+            let run = |hz: f32| gain(hz, 10_000.0);
+            // Hum, and the notes a song is made of.
+            assert!(run(50.0) < 0.001, "50 Hz gain {}", run(50.0));
+            assert!(run(440.0) < 0.001, "440 Hz gain {}", run(440.0));
+            assert!(run(1760.0) < 0.05, "1760 Hz gain {}", run(1760.0));
+            // The lowest tone that carries data, and the highest.
+            assert!(
+                (0.7..1.02).contains(&run(4750.0)),
+                "4750 Hz gain {}",
+                run(4750.0)
+            );
+            assert!(
+                (0.95..1.02).contains(&run(6953.0)),
+                "6953 Hz gain {}",
+                run(6953.0)
+            );
+            // A signal of a few steps of the converter comes through as
+            // well as a loud one.
+            assert!(
+                (0.9..1.1).contains(&gain(6000.0, 4.0)),
+                "quiet gain {}",
+                gain(6000.0, 4.0)
+            );
+        }
     }
 
     #[test]

@@ -236,7 +236,7 @@ fn modem(p: &mut impl Platform, rng: &mut Stream, device: &DeviceSecrets, frame:
     // Sending the reply, as 16-bit samples for the amplifier.
     let reply = [0x5au8; hs_provision::REPLY_FRAME_LEN];
     let samples = measure(p, "modem_transmit_reply", || {
-        let mut tx = Modulator::new(AUDIO_RATE, &reply).expect("fits");
+        let mut tx = Modulator::reply(AUDIO_RATE, &reply).expect("fits");
         let mut sink = 0i32;
         let mut count = 0u64;
         while let Some(sample) = tx.next_i16() {

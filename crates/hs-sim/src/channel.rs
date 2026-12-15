@@ -39,6 +39,11 @@ pub struct Channel {
     /// power, with white noise across the receiver's whole band. `None` for
     /// a noiseless channel.
     pub snr_db: Option<f32>,
+    /// White noise across the receiver's whole band at this level, in dB
+    /// against full scale, however loud the signal is. This is the measure
+    /// to compare two kinds of sound by: a room is as noisy as it is,
+    /// whatever is played in it.
+    pub noise_dbfs: Option<f32>,
     /// Hum added at the receiver.
     pub hum: Option<Hum>,
     /// Hard-clip level of the receiver's converter, if it saturates.
@@ -56,6 +61,7 @@ impl Default for Channel {
             clock_ppm: 0.0,
             gain: 1.0,
             snr_db: None,
+            noise_dbfs: None,
             hum: None,
             clip: None,
             lead_s: 0.25,
@@ -92,6 +98,12 @@ impl Channel {
         self
     }
 
+    /// Sets the noise to a level against full scale.
+    pub fn with_noise_dbfs(mut self, noise_dbfs: f32) -> Self {
+        self.noise_dbfs = Some(noise_dbfs);
+        self
+    }
+
     /// Passes `tx` (sampled at `tx_rate`) through the channel and returns
     /// what a receiver sampling at `rx_rate` records.
     pub fn transmit(&self, tx: &[f32], tx_rate: u32, rx_rate: u32, rng: &mut SimRng) -> Vec<f32> {
@@ -124,6 +136,12 @@ impl Channel {
 
         if let Some(snr_db) = self.snr_db {
             let sigma = (signal_power / 10f64.powf(f64::from(snr_db) / 10.0)).sqrt();
+            for s in &mut out {
+                *s += (sigma * rng.gaussian()) as f32;
+            }
+        }
+        if let Some(noise_dbfs) = self.noise_dbfs {
+            let sigma = 10f64.powf(f64::from(noise_dbfs) / 20.0);
             for s in &mut out {
                 *s += (sigma * rng.gaussian()) as f32;
             }

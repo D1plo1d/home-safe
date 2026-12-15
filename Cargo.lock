@@ -511,6 +511,7 @@ dependencies = [
  "hs-modem",
  "hs-provision",
  "hs-session",
+ "hs-song",
 ]
 
 [[package]]
@@ -598,6 +599,15 @@ dependencies = [
  "hs-crypto",
  "hs-modem",
  "hs-provision",
+ "hs-song",
+]
+
+[[package]]
+name = "hs-song"
+version = "0.0.0"
+dependencies = [
+ "hs-modem",
+ "libm",
 ]
 
 [[package]]

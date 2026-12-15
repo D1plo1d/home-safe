@@ -93,15 +93,15 @@ to be on the same network.
   microphone is hearing and what the device makes of it:
 
   ```text
-  mic ▕██████████░░░░░░░░░░▏  -30 dB  listening · opening notes 4% (needs 15%)
+  mic ▕██████████░░░░░░░░░░▏  -30 dB  listening · count-in 4% (needs 20%)
   mic ▕█████████████░░░░░░░▏  -21 dB  receiving a message · 57 of 194 bytes
   ```
 
   The percentage is how closely the sound of the last moments matched the
-  opening notes of a request; speech, noise and other music stay in single
-  figures. Above it the terminal says in words what arrived: a request
+  count-in of a request (the four hi-hat hits it opens with); speech, noise
+  and other music stay in single figures. Above it the terminal says in words what arrived: a request
   decrypted, one too damaged to read, one made from another device's QR
-  code, or opening notes with nothing readable after them. If the bar does
+  code, or a count-in with nothing readable after it. If the bar does
   not move when the phone plays, the microphone is the place to look.
 - On Linux this needs the ALSA headers (`libasound2-dev` on Debian and
   Ubuntu).
@@ -111,10 +111,12 @@ to be on the same network.
   new and has not been tuned on real hardware. Everything else in this mode
   is tested.
 
-The sound on its own, with the room's echoes and noise written to WAV files:
+The sound on its own, with the room's echoes and noise written to WAV files,
+and the piece the app plays as one file to listen to:
 
 ```sh
 cargo run -p hs-sim --example provision
+cargo run --release -p hs-sim --example song -- piece.wav
 ```
 
 ## Layout
@@ -130,7 +132,8 @@ cargo run -p hs-sim --example provision
 | [`crates/hs-cluster`](crates/hs-cluster) | For clusters: data that merges without conflict, and leader election (logic only, not yet on the network) |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
-| [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: a short tune whose accompaniment is the data, with Reed-Solomon |
+| [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: the data is the hi-hat of a song, with Reed-Solomon |
+| [`crates/hs-song`](crates/hs-song) | The song the app plays under that hi-hat: plucked strings, carrying nothing |
 | [`crates/hs-cert`](crates/hs-cert) | Weekly WebTransport certificates a paired browser can compute but not use ([spec](docs/protocols/certificates.md)) |
 | [`crates/hs-session`](crates/hs-session) | End-to-end session: ML-KEM handshake, records, wire format ([spec](docs/protocols/session.md)) |
 | [`crates/hs-webtransport`](crates/hs-webtransport) | HTTP/3 and WebTransport codecs for the device-side server |
