@@ -155,8 +155,8 @@ impl Modulator {
 
         let mut hits: Vec<Hit> = SYNC.to_vec();
         let mut accents: Vec<i32> = COUNT_IN.to_vec();
-        for three in bytes.chunks_exact(BYTES_PER_HIT) {
-            hits.push(hit_of([three[0], three[1], three[2]]));
+        for &three in bytes.as_chunks::<BYTES_PER_HIT>().0 {
+            hits.push(hit_of(three));
         }
         // Play on to the end of the bar, so that the ending starts on one.
         let mut filler = 0;
