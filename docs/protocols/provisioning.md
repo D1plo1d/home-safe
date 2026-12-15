@@ -174,8 +174,11 @@ certificate pinned by hash. Two things shape how:
 - **`.local` is not universal.** It resolves on Apple systems and Windows,
   on Linux with Avahi, and on Android only since a 2021 system update and
   never over a VPN. A device with a speaker gives its address in the reply;
-  one without has only its name until the browser has some other way to
-  learn where it is. That is an open design question.
+  one without has only its name for the first connection. From then on the
+  device tells the browser where it is each time it connects, and the
+  browser keeps that ([the address book](app.md#addresses)). A first
+  connection from a phone that cannot use the name is an open design
+  question.
 
 ## Sound
 

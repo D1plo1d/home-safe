@@ -103,6 +103,8 @@ const vault = {
   key: null,
   data: null,
   header: null,
+  // The save in progress, if any.
+  saving: null,
   // A backup file that has been chosen but not yet opened.
   imported: null,
   record() { return this.imported || JSON.parse(localStorage.getItem(VAULT) || "null"); },
@@ -230,9 +232,15 @@ const vault = {
   // What a backup file holds: the stored vault, as encrypted as it is here.
   exportFile() { return localStorage.getItem(VAULT); },
 
-  async save() {
-    localStorage.setItem(VAULT, JSON.stringify({ ...this.header, ...(await this.seal(this.key, utf8.encode(JSON.stringify(this.data)), vaultAad)) }));
-    this.imported = null;
+  // One at a time, in the order asked for, so that an earlier save can
+  // never land on top of a later one.
+  save() {
+    const store = async () => {
+      localStorage.setItem(VAULT, JSON.stringify({ ...this.header, ...(await this.seal(this.key, utf8.encode(JSON.stringify(this.data)), vaultAad)) }));
+      this.imported = null;
+    };
+    this.saving = (this.saving || Promise.resolve()).catch(() => {}).then(store);
+    return this.saving;
   },
 
   identity() { return base64.decode(this.data.identity); },
@@ -356,7 +364,7 @@ async function provision(pairing, network, password, name, progress) {
     return { device: { ...device, ipv4: Array.from(status.slice(1, 5)).join("."), port: (status[5] << 8) | status[6] } };
   }
   // It said nothing and is there: the usual way.
-  if (transport) return { device: { ...device, via: addresses(device)[0] }, transport };
+  if (transport) return { device, transport };
   // It said nothing and is not there. Its light knows why.
   throw Object.assign(new Error("Could not find the device on your network"), { askTheLight: true });
 }
@@ -430,19 +438,78 @@ async function readExactly(reader, length) {
   return out;
 }
 
-// Where a device might be, best guess first: wherever it was reached last,
-// its number on the network when that is known, and its name.
+// The address book: the ways this page knows to reach a device, the one
+// to try first first. That is wherever it was reached last, and after it
+// wherever the device itself says it is, which it is asked every time it
+// is connected to. A device has a number on its network that the router
+// may change and a name that some phones cannot look up; in time it will
+// have others. The book lives in the vault with everything else.
+//
+// An address is only somewhere to try: nothing but the device whose QR
+// code was scanned can complete a connection there. But trying is not
+// free (see `seek`), so the book holds nothing the device has stopped
+// saying, and its entries are tried one at a time.
+
+const MAX_ADDRESSES = 8;
+const sameAddress = (a, b) => a.host === b.host && a.port === b.port;
+
 function addresses(device) {
+  if (device.addresses) return device.addresses;
+  // Before it has a book: a device being set up, or one from before there
+  // were books. Its number on the network when that is known, and its name.
   const known = [device.ipv4, `${device.name}.local`].filter(Boolean);
-  return [...new Set([device.via, ...known].filter((host) => known.includes(host)))];
+  return [...new Set([device.via, ...known].filter((host) => known.includes(host)))]
+    .map((host) => ({ host, port: device.port }));
+}
+
+// Puts the address a device was just reached at first in its book.
+function reachedAt(device, address) {
+  device.addresses = [address, ...addresses(device).filter((known) => !sameAddress(known, address))];
+  for (const old of ["ipv4", "port", "via"]) delete device[old];
+}
+
+// What a device says its addresses are (docs/protocols/app.md), leaving
+// out any kind this page does not know and anything that is not what its
+// kind says it is.
+function reportedAddresses(response) {
+  const out = [];
+  if (response[0] !== 0) return out;
+  for (let at = 1; at + 4 <= response.length;) {
+    const [kind, high, low, length] = response.subarray(at);
+    const host = response.subarray(at + 4, at + 4 + length);
+    at += 4 + length;
+    const port = (high << 8) | low;
+    if (host.length < length || !port) continue;
+    if (kind === 1 && /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(text.decode(host))) out.push({ host: text.decode(host), port });
+    if (kind === 2 && length === 4) out.push({ host: host.join("."), port });
+    if (kind === 3 && length === 16) {
+      const groups = Array.from({ length: 8 }, (_, i) => ((host[2 * i] << 8) | host[2 * i + 1]).toString(16));
+      out.push({ host: `[${groups.join(":")}]`, port });
+    }
+  }
+  return out;
+}
+
+// After a connection the book is the address that worked, then what the
+// device said. What it no longer says is forgotten: it knows where it is,
+// and every address that fails costs time. A device that says nothing (one
+// too old to be asked) keeps the book it has. Returns whether the book
+// changed.
+function rememberAddresses(device, told) {
+  const before = JSON.stringify(device.addresses);
+  if (told.length) {
+    const [worked] = device.addresses;
+    device.addresses = [worked, ...told.filter((address) => !sameAddress(address, worked))].slice(0, MAX_ADDRESSES);
+  }
+  return JSON.stringify(device.addresses) !== before;
 }
 
 // Starts a WebTransport session to one address, with the device's
 // certificate pinned by hash.
-function dial(device, host) {
+function dial(device, { host, port }) {
   const hashes = call(OP.certificateHashes, u64(Math.floor(Date.now() / 1000)), utf8.encode(device.pairing));
   const serverCertificateHashes = [0, 32, 64].map((at) => ({ algorithm: "sha-256", value: hashes.slice(at, at + 32) }));
-  const transport = new WebTransport(`https://${host}:${device.port}/`, { serverCertificateHashes });
+  const transport = new WebTransport(`https://${host}:${port}/`, { serverCertificateHashes });
   transport.closed.catch(() => {});
   return transport;
 }
@@ -451,11 +518,11 @@ function dial(device, host) {
 // likeliest first. (Trying them all at once would be quicker, and every
 // one that lost the race would count against the page as a failure.)
 async function reach(device) {
-  for (const host of addresses(device)) {
+  for (const address of addresses(device)) {
     try {
-      const transport = dial(device, host);
+      const transport = dial(device, address);
       await transport.ready;
-      device.via = host;
+      reachedAt(device, address);
       return transport;
     } catch {}
   }
@@ -463,8 +530,9 @@ async function reach(device) {
 }
 
 // `transport` is a session that is already open, when finding the device
-// was how its setup was confirmed.
+// was how its setup was confirmed. It was found at the first place looked.
 async function connect(device, onEvent, transport) {
+  if (transport) reachedAt(device, addresses(device)[0]);
   transport ||= await reach(device);
   const pairing = utf8.encode(device.pairing);
 
@@ -510,7 +578,7 @@ async function connect(device, onEvent, transport) {
   })().catch(() => {});
 
   const datagramWriter = transport.datagrams.writable.getWriter();
-  return {
+  const connection = {
     closed: transport.closed,
     close: () => { call(OP.reset); transport.close(); },
     sendDatagram: (content) => datagramWriter.write(call(OP.datagramSeal, content)),
@@ -547,6 +615,15 @@ async function connect(device, onEvent, transport) {
       return concat(...response);
     },
   };
+
+  // Where the device says it can be found, for next time. Nothing waits
+  // for the answer.
+  connection.request(new Uint8Array([4])).then(async (told) => {
+    if (rememberAddresses(device, reportedAddresses(told)) && vault.data.devices.includes(device)) await vault.save();
+    const [{ host, port }] = device.addresses;
+    Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length });
+  }).catch(() => {});
+  return connection;
 }
 
 // ------------------------------------------------------- the device's app

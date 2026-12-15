@@ -22,12 +22,56 @@ status byte (`00` done, `01` not understood) followed by the result.
 | Info | `01` | output[1] ‖ app length[4] ‖ app SHA-256[32] ‖ device name (UTF-8, to the end) |
 | App | `02` | the device's web app: one HTML document |
 | Switch | `03` ‖ how[1] | output[1] |
+| Addresses | `04` | zero or more of: kind[1] ‖ port[2] ‖ length[1] ‖ host[length] |
 
 `how` is `00` report, `01` on, `02` off, `03` toggle. `output` is `00` off
 or `01` on. Numbers are big endian.
 
-A request may be at most 4096 bytes, except Install. Responses have no
-limit; the device sends the app in records of 1024 bytes.
+## Addresses
+
+How a browser finds the device next time. The device lists every address
+it knows itself to have, each with the UDP port it listens on there, the
+one to try first first:
+
+| Kind | Host |
+|---|---|
+| `01` | a DNS name (ASCII, lower case), such as `greenhouse-1.local` |
+| `02` | an IPv4 address, four bytes |
+| `03` | an IPv6 address, sixteen bytes |
+
+Today a device reports two: its IPv4 address on the network it joined, and
+its name with `.local`. The number comes first because, while it is
+current, it works on phones that cannot look a `.local` name up. A device
+that does not yet know its address reports none. A client skips kinds it
+does not know, which is how further ones (an overlay network's address and
+name, say) can be added.
+
+The browser asks after every handshake and keeps the answer, in its vault,
+as that device's *address book*:
+
+- After a connection the book is the address that just worked, then what
+  the device reported, in the device's order: eight entries at most.
+- What the device no longer reports is forgotten. It knows where it is, and
+  an address that fails is not free: Chrome holds every failed WebTransport
+  connection against the page
+  ([provisioning](provisioning.md#finding-the-device-afterwards)), and one
+  to a number nothing answers at takes about four seconds to fail.
+- To connect, the browser tries the entries one at a time, from the top.
+- A device from before this request answers `01`. The browser then keeps
+  the book it has. One it has no book for yet is looked for at the address
+  it gave when it was set up, if it gave one, and at its name.
+
+So a device whose router gives it a new number is found by its name, says
+what the new number is, and is found by number from then on, by every
+browser the vault reaches. What the book cannot do is find a device whose
+number has changed from a phone that cannot use its name; that needs a way
+to look the device up from outside the network, which is not built.
+
+The list travels inside the session, so only an enrolled user learns it and
+nobody in between can change it. It would do little harm if they could: an
+address is only somewhere to try, and nothing but the device whose QR code
+was scanned can complete the connection there (pinned certificate, then the
+inner handshake).
 
 ## Programs
 

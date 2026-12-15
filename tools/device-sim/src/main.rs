@@ -22,6 +22,11 @@
 //! - `POST /listen`: someone holds the button down, putting the device
 //!   back into listening for a provisioning request.
 //! - `GET /state`: what the device would store, summarised as JSON.
+//! - `POST /address?ipv4=<loopback address>`: the network gives the device
+//!   a further address. It listens there as well and reports that one as
+//!   its own from then on. `POST /address?drop=<IPv4>` takes an address
+//!   away: the device stops answering there. Loopback addresses only, so
+//!   that this cannot put the device on the network.
 //!
 //! # Trying it by hand
 //!
@@ -60,7 +65,7 @@ mod meter;
 mod qr;
 mod sound;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, ErrorKind, IsTerminal, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -229,6 +234,10 @@ struct Sim {
     online: bool,
     /// Where the device says it can be reached.
     address: Ipv4Addr,
+    /// The device's port on each address it listens at.
+    sockets: Vec<(Ipv4Addr, UdpSocket)>,
+    /// Which of those each browser spoke to, to answer from the same one.
+    via: HashMap<SocketAddr, Ipv4Addr>,
     /// The QR code a phone scans to set the device up, while it is new.
     qr: Option<qr::Code>,
     /// Where sound for the pretend microphone goes.
@@ -280,6 +289,38 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// Gives the device a further address, or takes one away, as a network
+    /// might. Returns what is wrong with the request, if anything.
+    fn readdress(&mut self, query: &str) -> Result<(), String> {
+        let address = |name: &str| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix(name))
+                .map(|value| value.parse::<Ipv4Addr>().map_err(|_| "not an IPv4 address"))
+                .transpose()
+        };
+        let (further, gone) = (address("ipv4=")?, address("drop=")?);
+        if let Some(further) = further {
+            if !further.is_loopback() {
+                return Err("only loopback addresses".into());
+            }
+            if !self.sockets.iter().any(|(local, _)| *local == further) {
+                let socket = UdpSocket::bind((further, self.udp_port))
+                    .and_then(|socket| socket.set_nonblocking(true).map(|()| socket))
+                    .map_err(|e| format!("cannot listen at {further}: {e}"))?;
+                self.sockets.push((further, socket));
+            }
+            self.address = further;
+            self.device.network_joined(further.octets(), self.udp_port);
+            say!("device-sim: now at {further} as well");
+        }
+        if let Some(gone) = gone {
+            self.sockets.retain(|(local, _)| *local != gone);
+            say!("device-sim: no longer at {gone}");
+        }
+        Ok(())
     }
 
     /// Writes what the device keeps to the state file, if there is one.
@@ -421,6 +462,10 @@ impl Sim {
                 ("200 OK", "application/json", self.state_json().into_bytes())
             }
             ("GET", "/state") => ("200 OK", "application/json", self.state_json().into_bytes()),
+            ("POST", "/address") => match self.readdress(query) {
+                Ok(()) => ("204 No Content", "text/plain", Vec::new()),
+                Err(problem) => ("400 Bad Request", "text/plain", problem.into_bytes()),
+            },
             ("POST", "/microphone") => match &self.microphone {
                 Some(microphone) => {
                     microphone.lock().expect("microphone queue").extend(
@@ -527,6 +572,8 @@ fn main() {
         udp_port,
         online: false,
         address,
+        sockets: vec![(interface, socket)],
+        via: HashMap::new(),
         qr: None,
         microphone: None,
         started: StdInstant::now(),
@@ -706,16 +753,21 @@ fn main() {
             sim.device.set_unix_time(now, unix);
         }
 
-        loop {
-            match socket.recv_from(&mut packet) {
-                Ok((n, from)) => {
-                    idle = false;
-                    if sim.online {
-                        sim.device.handle_udp(sim.now(), from, &mut packet[..n]);
+        for (local, socket) in &sim.sockets {
+            loop {
+                match socket.recv_from(&mut packet) {
+                    Ok((n, from)) => {
+                        idle = false;
+                        if sim.online {
+                            sim.via.insert(from, *local);
+                            let now =
+                                Instant::from_micros(sim.started.elapsed().as_micros() as u64);
+                            sim.device.handle_udp(now, from, &mut packet[..n]);
+                        }
                     }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) => panic!("UDP receive: {e}"),
                 }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                Err(e) => panic!("UDP receive: {e}"),
             }
         }
         if let Ok(key) = pressed.try_recv() {
@@ -839,7 +891,12 @@ fn main() {
         sim.act();
         while let Some((n, to)) = sim.device.poll_udp(sim.now(), &mut packet) {
             idle = false;
-            let _ = socket.send_to(&packet[..n], to);
+            // From the address the browser spoke to. If the device has
+            // lost that address, the packet has nowhere to go from.
+            let from = sim.via.get(&to);
+            if let Some((_, socket)) = sim.sockets.iter().find(|(local, _)| Some(local) == from) {
+                let _ = socket.send_to(&packet[..n], to);
+            }
         }
         if idle {
             std::thread::sleep(Duration::from_millis(1));

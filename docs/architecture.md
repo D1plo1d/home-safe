@@ -307,8 +307,8 @@ Deleted keys are remembered for ever, which will need pruning.
 ### 8. Vault and connection info — Built in the browser; cloud storage not started
 
 What the page keeps (the user's identity key and, for each device, its
-pairing code, name and last address) is one encrypted record in the
-browser's storage: the vault.
+pairing code, name and [address book](protocols/app.md#addresses)) is one
+encrypted record in the browser's storage: the vault.
 
 - The vault is encrypted with a random **vault key** (AES-256-GCM, through
   WebCrypto).
@@ -522,9 +522,13 @@ Estimated device timings for every operation are in
    the browser cannot simply keep trying: Chrome penalises every failed
    WebTransport connection for minutes, so attempts have to be few and
    well timed ([provisioning](protocols/provisioning.md#finding-the-device-afterwards)).
-   An address book kept by the device, an encrypted lookup record on a
-   public DHT, and the light blinking the address to the phone's camera
-   have been proposed; none is built.
+   Once a browser has connected, the device tells it where it is and the
+   browser keeps that as an [address book](protocols/app.md#addresses), so
+   a number that changes is learned the next time the name works. The first
+   connection, and a phone that can never use the name, are not helped by
+   that. An encrypted lookup record on a public DHT and the light blinking
+   the address to the phone's camera have been proposed for them; neither
+   is built.
 5. **An unaudited post-quantum crate** (decision 1).
 6. **Cloud storage without a backend.** Google Drive and iCloud both need an
    app registration to be used from a static page. That is a central

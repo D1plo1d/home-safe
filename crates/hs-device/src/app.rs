@@ -13,6 +13,16 @@ pub const OP_INFO: u8 = 1;
 pub const OP_APP: u8 = 2;
 /// Read or change the switched output.
 pub const OP_SWITCH: u8 = 3;
+/// List the addresses the device can be reached at, the one to try first
+/// first.
+pub const OP_ADDRESSES: u8 = 4;
+
+/// An address that is a DNS name, such as `greenhouse-1.local`.
+pub const ADDRESS_NAME: u8 = 1;
+/// An address that is four bytes of IPv4.
+pub const ADDRESS_IPV4: u8 = 2;
+/// An address that is sixteen bytes of IPv6. No device reports one yet.
+pub const ADDRESS_IPV6: u8 = 3;
 
 /// List the programs on the device.
 pub const OP_PROGRAMS: u8 = 0x10;
@@ -160,6 +170,29 @@ pub(crate) fn handle(shared: &mut Shared, request: &[u8]) -> Reply {
             Reply::Bytes(out)
         }
         [OP_APP] => Reply::App,
+        [OP_ADDRESSES] => {
+            let mut out = alloc::vec![STATUS_OK];
+            let mut entry = |kind: u8, port: u16, host: &[&[u8]]| {
+                out.push(kind);
+                out.extend_from_slice(&port.to_be_bytes());
+                out.push(host.iter().map(|part| part.len()).sum::<usize>() as u8);
+                host.iter().for_each(|part| out.extend_from_slice(part));
+            };
+            // Nothing until the platform has said where the device is: a
+            // name without a port is no use to anyone. The number comes
+            // before the name because, while it is current, it works on
+            // phones that cannot look a `.local` name up.
+            if let (Some((ipv4, port)), Some(network)) = (shared.reachable, &shared.state.network) {
+                entry(ADDRESS_IPV4, port, &[&ipv4]);
+                // A hostname is at most 63 bytes, so the length fits.
+                entry(
+                    ADDRESS_NAME,
+                    port,
+                    &[network.hostname.as_str().as_bytes(), b".local"],
+                );
+            }
+            Reply::Bytes(out)
+        }
         [OP_SWITCH, how] => {
             let on = match *how {
                 SWITCH_GET => shared.state.output,

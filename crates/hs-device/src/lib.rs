@@ -108,6 +108,9 @@ pub(crate) struct Shared {
     actions: VecDeque<Action>,
     /// The output changed and connections have not been told yet.
     output_changed: bool,
+    /// The address and UDP port the device has on its network, once the
+    /// platform has reported them.
+    reachable: Option<([u8; 4], u16)>,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
 }
@@ -192,6 +195,7 @@ impl<A: Copy + PartialEq> Device<A> {
                 entropy,
                 actions: VecDeque::new(),
                 output_changed: false,
+                reachable: None,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
             },
@@ -419,10 +423,18 @@ impl<A: Copy + PartialEq> Device<A> {
         self.provisioning.speaking()
     }
 
-    /// Reports that the network asked for by [`Action::JoinNetwork`] was
-    /// joined, with the address and UDP port the device can be reached at.
+    /// Reports that the device is on its network, with the address and UDP
+    /// port it can be reached at there.
+    ///
+    /// Call it when the network asked for by [`Action::JoinNetwork`] has
+    /// been joined, and again whenever the device joins the network it
+    /// already knows: after a restart, after losing the network, and when
+    /// its address changes. Browsers that connect are told the latest
+    /// ([`app::OP_ADDRESSES`]), which is how they find the device next
+    /// time.
     pub fn network_joined(&mut self, ipv4: [u8; 4], port: u16) {
         self.link = Link::Up;
+        self.shared.reachable = Some((ipv4, port));
         let Some((request, mut sealer)) = self.provisioning.pending.take() else {
             return;
         };
