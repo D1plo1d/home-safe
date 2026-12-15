@@ -299,6 +299,32 @@ try {
   check((await deviceState()).output === false, "the device's output is untouched");
   step("without the handshake, a connection gets the public key and nothing else");
 
+  // 12. The address book. The network gives the device a second address;
+  // the page hears of it the next time it connects, at the address it
+  // already knew. Then the first address stops working, and the page finds
+  // the device at the one it was told about.
+  const book = async () => {
+    await page.goto(`${origin}/`);
+    await page.click("#unlock");
+    await app.locator("#switch").waitFor({ timeout: 30000 });
+    await page.waitForFunction(() => window.homeSecure.counters.reachedAt);
+    return page.evaluate(() => window.homeSecure.counters);
+  };
+  check((await fetch(`${room}/address?ipv4=127.0.0.2`, { method: "POST" })).ok, "the simulator takes a second address");
+  let known = await book();
+  check(known.reachedAt === `127.0.0.1:${sim.udp_port}`, `reached where it was before (${known.reachedAt})`);
+  check(known.addresses === 3, `the book holds where it was reached, its new address and its name (${known.addresses})`);
+  check((await fetch(`${room}/address?drop=127.0.0.1`, { method: "POST" })).ok, "the simulator gives up its first address");
+  known = await book();
+  check(known.reachedAt === `127.0.0.2:${sim.udp_port}`, `reached at the address the device reported (${known.reachedAt})`);
+  check(known.addresses === 2, `the address it no longer reports is forgotten (${known.addresses})`);
+  const was = (await deviceState()).output;
+  await app.locator("#switch").click();
+  await app.locator("#switch", { hasText: was ? "Off" : "On" }).waitFor();
+  check((await deviceState()).output === !was, "the device answers at its new address");
+  check(!(await page.evaluate(() => JSON.stringify(Object.entries(localStorage)))).includes("127.0.0."), "addresses are stored encrypted");
+  step("the device says where it is, and the page finds it there when the address it knew stops working");
+
   // 13. There is no lesser mode. A browser without passkeys is turned
   // away, and nothing asks anyone to make up a passphrase.
   const old = await (await browser.newContext()).newPage();
