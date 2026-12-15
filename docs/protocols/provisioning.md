@@ -239,7 +239,12 @@ certificate pinned by hash. Two things shape how:
   fourteen). So the app does not poll. It makes one attempt when the hi-hat
   ends and one more four seconds later, then asks the person what the
   device's light is doing; "still flickering yellow" is the cue for another
-  two, and "green" for reading the address from the light. For the same reason it tries a device's addresses one at
+  two, and "green" for one more by name (the device is known to be there
+  now) and then for reading the address from the light. A browser that has
+  learned it cannot look names up ([the address book](app.md#addresses))
+  makes none of these attempts: it waits the same eight seconds for the
+  device to join, asks about the light, and goes from green straight to
+  the camera. For the same reason it tries a device's addresses one at
   a time, the one that worked last first.
 - **`.local` is not universal.** It resolves on Apple systems and Windows,
   on Linux with Avahi, and on Android only since a 2021 system update and

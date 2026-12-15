@@ -390,19 +390,26 @@ function whereabouts() {
 // so two of them cover the time a device usually takes to join a network.
 // Only the device whose QR code was scanned can answer: its certificate is
 // pinned by hash. Resolves to the open session, or to nothing.
+//
+// On a phone that cannot look names up, and has nothing but a name to go
+// on, no attempt is made at all: it would fail, and be paid for. The time
+// is still waited out, because the device takes it to join.
 const LOOKS = 2;
 const LOOK_MS = 4000;
 
-function seek(device) {
+function seek(device, looks = LOOKS) {
   let over = false;
   let current;
   let timer;
   const looking = async () => {
-    for (let look = 0; look < LOOKS && !over; look++) {
+    for (let look = 0; look < looks && !over; look++) {
       const started = Date.now();
+      const [address] = inOrder(device);
       try {
-        current = dial(device, addresses(device)[0]);
+        if (isName(address) && names.works === false) throw new Error("no names here");
+        current = dial(device, address);
         await current.ready;
+        if (isName(address)) names.learn(true);
         if (!over) return current;
         current.close();
       } catch {
@@ -452,6 +459,53 @@ async function readExactly(reader, length) {
 
 const MAX_ADDRESSES = 8;
 const sameAddress = (a, b) => a.host === b.host && a.port === b.port;
+// A name, as against a number.
+const isName = ({ host }) => /[a-z]/i.test(host) && !host.startsWith("[");
+
+// Whether this phone can look devices' names up. Some cannot (an Android
+// phone with a VPN on never can), and nothing says so beforehand: it is
+// learned. A name that works where a device is known to be is "yes", for
+// good. A name that fails where a device is known to be, because a number
+// then reaches it, is "no", for a week: long enough not to keep paying for
+// attempts that fail, and not so long that switching a VPN off is never
+// noticed. It is a fact about this browser, not about the person, so it is
+// kept beside the vault and not in it.
+const NAMES = "home-secure/names/v1";
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const names = {
+  // true, false, or undefined for not known.
+  get works() {
+    try {
+      const { works, at } = JSON.parse(localStorage.getItem(NAMES));
+      return works || Date.now() - at < WEEK_MS ? works : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  learn(works) {
+    if (this.works !== works) localStorage.setItem(NAMES, JSON.stringify({ works, at: Date.now() }));
+  },
+  // The device whose name was tried, and failed, at a time it was known
+  // to be on the network: its light was green. If a number reaches it
+  // next, names do not work here.
+  failedFor: null,
+};
+
+// The order to try a device's addresses in. The owner's rule: the name
+// first, wherever names work, because a name is right when a number has
+// gone stale. Where they do not work, numbers first and names last, as a
+// last resort that costs one attempt. Where it is not known yet, the book's
+// own order: whatever worked last.
+function inOrder(device) {
+  const book = addresses(device);
+  // A name that has just failed for this very device counts as "no" for
+  // it, whatever is believed of names in general.
+  const works = names.failedFor === device.pairing ? false : names.works;
+  if (works === undefined) return book;
+  const named = book.filter(isName);
+  const numbered = book.filter((address) => !isName(address));
+  return works ? [...named, ...numbered] : [...numbered, ...named];
+}
 
 function addresses(device) {
   if (device.addresses) return device.addresses;
@@ -507,6 +561,7 @@ function rememberAddresses(device, told) {
 // Starts a WebTransport session to one address, with the device's
 // certificate pinned by hash.
 function dial(device, { host, port }) {
+  counters.dials = (counters.dials || 0) + 1;
   const hashes = call(OP.certificateHashes, u64(Math.floor(Date.now() / 1000)), utf8.encode(device.pairing));
   const serverCertificateHashes = [0, 32, 64].map((at) => ({ algorithm: "sha-256", value: hashes.slice(at, at + 32) }));
   const transport = new WebTransport(`https://${host}:${port}/`, { serverCertificateHashes });
@@ -518,13 +573,23 @@ function dial(device, { host, port }) {
 // likeliest first. (Trying them all at once would be quicker, and every
 // one that lost the race would count against the page as a failure.)
 async function reach(device) {
-  for (const address of addresses(device)) {
+  let nameFailed = false;
+  counters.tried = [];
+  for (const address of inOrder(device)) {
     try {
+      counters.tried.push(address.host);
       const transport = dial(device, address);
       await transport.ready;
       reachedAt(device, address);
+      // The device is there. If it answered to its name, names work on
+      // this phone; if its name was tried first and only a number found
+      // it, they do not.
+      if (isName(address)) names.learn(true);
+      else if (nameFailed) names.learn(false);
       return transport;
-    } catch {}
+    } catch {
+      nameFailed ||= isName(address);
+    }
   }
   throw Object.assign(new Error(`Could not reach ${device.name}. Is this phone on the same network?`), { unreachable: true });
 }
@@ -532,7 +597,14 @@ async function reach(device) {
 // `transport` is a session that is already open, when finding the device
 // was how its setup was confirmed. It was found at the first place looked.
 async function connect(device, onEvent, transport) {
-  if (transport) reachedAt(device, addresses(device)[0]);
+  if (transport) {
+    const [address] = inOrder(device);
+    reachedAt(device, address);
+    // Found by a number, a moment after its name failed while its light
+    // was green: names do not work on this phone.
+    if (!isName(address) && names.failedFor === device.pairing) names.learn(false);
+    names.failedFor = null;
+  }
   transport ||= await reach(device);
   const pairing = utf8.encode(device.pairing);
 
@@ -900,15 +972,25 @@ function add(pairing, step = 0, details = {}, focus = "") {
     // Back to the form, at the field to put right.
     change: (field) => add(pairing, step, details, field),
     // The device may be there by now: look without playing anything.
-    look: async (where) => {
+    look: async (...how) => {
       const { look } = add(pairing, step, details);
-      await look(where);
+      await look(...how);
     },
-    // The device's light says where it is, and the camera can read it.
-    camera: () => readTheLight(step, {
-      read: ({ host, port }) => again.look({ ipv4: host, port }),
-      back: () => askTheLight(name, again, step),
-    }),
+    // The device's light is green: it is on the network. Its name gets one
+    // more try, now that it is known to be there, unless names are known
+    // not to work on this phone. After that the light itself says where
+    // the device is, and the camera can read it.
+    camera: () => {
+      const camera = () => readTheLight(step, {
+        read: ({ host, port }) => again.look({ ipv4: host, port }),
+        back: () => askTheLight(name, again, step),
+      });
+      if (names.works === false) return camera();
+      return again.look(undefined, 1, (device) => {
+        if (isName(inOrder(device)[0])) names.failedFor = pairing;
+        camera();
+      });
+    },
   };
 
   show(`<div id="asking">
@@ -946,13 +1028,14 @@ function add(pairing, step = 0, details = {}, focus = "") {
 
   return {
     // `where` is the device's address when its light has just said it.
-    look: async (where = whereabouts()) => {
+    // `otherwise` is what to do when the device is not found.
+    look: async (where = whereabouts(), looks = LOOKS, otherwise = () => askTheLight(name, again, step)) => {
       const device = { pairing, name, ...where };
-      const seeker = seek(device);
+      const seeker = seek(device, looks);
       air("listening");
       const transport = await seeker.start();
       seeker.stop();
-      if (!transport) return askTheLight(name, again, step);
+      if (!transport) return otherwise(device);
       try {
         await finish(device, transport);
       } catch (error) {
@@ -1133,5 +1216,5 @@ async function boot() {
 }
 
 // For tests.
-window.homeSecure = { counters, devices: () => vault.data?.devices.length ?? 0 };
+window.homeSecure = { counters, devices: () => vault.data?.devices.length ?? 0, names: () => names.works };
 boot().catch((error) => say(String(error.message || error), true));
