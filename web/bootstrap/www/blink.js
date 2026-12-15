@@ -12,6 +12,8 @@
 // How long the light holds still.
 export const UNIT_MS = 100;
 const MARK_OFF = 2;
+// How many cells across a square is.
+const SPAN = 4;
 const DEFAULT_PORT = 443;
 
 function crc8(bytes) {
@@ -212,18 +214,22 @@ class Trace {
 // Finds a blinking light somewhere in the camera's picture and reads it.
 //
 // Nobody holds a phone still, the light may be small, and there may be a
-// window or a lamp behind it. So the picture is cut into overlapping
-// squares, and each is watched in two ways: its brightest point, which a
-// small light owns unless something else in the square is as bright, and
-// how much of it is bright, which a light adds to even beside a window.
-// Whichever square and way gives a pattern that passes its check wins.
+// window or a lamp behind it. So the picture is cut into squares that
+// overlap by three quarters, and each is watched in two ways: its brightest
+// point, which a small light owns unless something else in the square is
+// as bright, and how much of it is bright, which a light adds to even
+// beside a window. Whichever square and way gives a pattern that passes
+// its check wins. The squares overlap that much so that, wherever the
+// light is, one of them holds it well inside and holds little else: a
+// window's edge wandering in and out of a square as the hand shakes spoils
+// that square.
 export class BlinkReader {
-  // The picture is `width` by `height`; a square is a quarter of the width
-  // across and they overlap by half.
+  // The picture is `width` by `height`. A square is a quarter of the width
+  // across: four cells by four, and there is one at every cell.
   constructor(width, height) {
     this.width = width;
     this.height = height;
-    this.cell = Math.max(8, Math.round(width / 8));
+    this.cell = Math.max(4, Math.round(width / 16));
     this.columns = Math.ceil(width / this.cell);
     this.rows = Math.ceil(height / this.cell);
     this.peak = new Float64Array(this.columns * this.rows);
@@ -231,7 +237,8 @@ export class BlinkReader {
     // Which column of cells each column of the picture is in.
     this.columnOf = Uint16Array.from({ length: width }, (_, x) => Math.floor(x / this.cell));
     this.traces = [];
-    for (let i = 0; i < 2 * ((this.columns - 1) * (this.rows - 1) + 1); i++) this.traces.push(new Trace());
+    const squares = Math.max(0, this.columns - SPAN + 1) * Math.max(0, this.rows - SPAN + 1);
+    for (let i = 0; i < 2 * (squares + 1); i++) this.traces.push(new Trace());
     this.frames = 0;
     this.lastRead = -Infinity;
   }
@@ -261,18 +268,23 @@ export class BlinkReader {
         if (value > 200) bright[index] += value - 200;
       }
     }
-    // Each square is four cells; the last pair of traces is the whole
-    // picture.
+    // Each square's two traces, then the whole picture's.
     let trace = 0;
     let highest = 0;
     let total = 0;
     for (let i = 0; i < peak.length; i++) { if (peak[i] > highest) highest = peak[i]; total += bright[i]; }
-    for (let row = 0; row + 1 < rows; row++) {
-      for (let column = 0; column + 1 < columns; column++) {
-        const a = row * columns + column;
-        const b = a + columns;
-        this.traces[trace++].push(t, Math.max(peak[a], peak[a + 1], peak[b], peak[b + 1]));
-        this.traces[trace++].push(t, bright[a] + bright[a + 1] + bright[b] + bright[b + 1]);
+    for (let row = 0; row + SPAN <= rows; row++) {
+      for (let column = 0; column + SPAN <= columns; column++) {
+        let top = 0;
+        let sum = 0;
+        for (let y = row; y < row + SPAN; y++) {
+          for (let i = y * columns + column; i < y * columns + column + SPAN; i++) {
+            if (peak[i] > top) top = peak[i];
+            sum += bright[i];
+          }
+        }
+        this.traces[trace++].push(t, top);
+        this.traces[trace++].push(t, sum);
       }
     }
     this.traces[trace++].push(t, highest);
