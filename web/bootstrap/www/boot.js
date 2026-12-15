@@ -248,7 +248,7 @@ const vault = {
 // speaker also says how it went, while the last chord is still ringing.
 // `heard` is given 16-bit samples as they arrive and returns the device's
 // status once it has one. Resolves to { status }, { transport } or, when
-// `patience` milliseconds pass after the hi-hat with neither, {}.
+// the device is neither heard nor found, {}.
 
 const pcmBytes = (samples) => new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
 
@@ -256,7 +256,7 @@ const LISTENER = `registerProcessor("listener", class extends AudioWorkletProces
   process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
 });`;
 
-async function overTheAir(makeRequest, heard, progress, seeker, patience) {
+async function overTheAir(makeRequest, heard, progress, seeker) {
   const context = new AudioContext();
   const rate = context.sampleRate;
   progress("microphone");
@@ -285,12 +285,11 @@ async function overTheAir(makeRequest, heard, progress, seeker, patience) {
     progress("sending", hiHat / rate);
 
     return await new Promise((resolve) => {
-      const done = (outcome) => { clearTimeout(listening); clearTimeout(giveUp); resolve(outcome); };
+      const done = (outcome) => { clearTimeout(listening); resolve(outcome); };
       const listening = setTimeout(() => {
         progress("listening");
-        seeker.start().then((transport) => done({ transport }));
+        seeker.start().then((transport) => done(transport ? { transport } : {}));
       }, hiHat / rate * 1000);
-      const giveUp = setTimeout(() => done({}), hiHat / rate * 1000 + patience);
       listener.port.onmessage = ({ data }) => {
         const status = heard(Int16Array.from(data, (s) => Math.max(-1, Math.min(1, s)) * 32767));
         if (status) done({ status });
@@ -307,7 +306,7 @@ async function overTheAir(makeRequest, heard, progress, seeker, patience) {
 
 // For development and tests: a simulated room reached over HTTP stands in
 // for the speaker and microphone. The request is sealed either way.
-async function throughSimulatedRoom(room, makeRequest, heard, progress, seeker, patience) {
+async function throughSimulatedRoom(room, makeRequest, heard, progress, seeker) {
   const rate = 48000;
   progress("sending");
   const response = await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate).samples) });
@@ -316,7 +315,7 @@ async function throughSimulatedRoom(room, makeRequest, heard, progress, seeker, 
   if (status) return { status };
   // Nothing was said: a device with no speaker. Look for it.
   progress("listening");
-  const transport = await Promise.race([seeker.start(), new Promise((resolve) => setTimeout(resolve, patience))]);
+  const transport = await seeker.start();
   return transport ? { transport } : {};
 }
 
@@ -340,21 +339,13 @@ async function provision(pairing, network, password, name, progress) {
     return status.length ? status : null;
   };
   const device = { pairing, name, ...whereabouts() };
-  // Some browsers ask before a page may talk to devices on the network,
-  // and ask best when the first attempt follows a tap. This is that
-  // attempt; nothing is there yet to answer it.
-  for (const probe of reachAll(device)) {
-    probe.ready.catch(() => {});
-    probe.closed.catch(() => {});
-    setTimeout(() => { try { probe.close(); } catch {} }, 3000);
-  }
   const seeker = seek(device);
   const room = new URLSearchParams(location.search).get("room");
   let outcome;
   try {
     outcome = await (room
-      ? throughSimulatedRoom(room, makeRequest, heard, progress, seeker, 6000)
-      : overTheAir(makeRequest, heard, progress, seeker, PATIENCE_MS));
+      ? throughSimulatedRoom(room, makeRequest, heard, progress, seeker)
+      : overTheAir(makeRequest, heard, progress, seeker));
   } finally {
     seeker.stop();
   }
@@ -365,15 +356,10 @@ async function provision(pairing, network, password, name, progress) {
     return { device: { ...device, ipv4: Array.from(status.slice(1, 5)).join("."), port: (status[5] << 8) | status[6] } };
   }
   // It said nothing and is there: the usual way.
-  if (transport) return { device, transport };
+  if (transport) return { device: { ...device, via: addresses(device)[0] }, transport };
   // It said nothing and is not there. Its light knows why.
   throw Object.assign(new Error("Could not find the device on your network"), { askTheLight: true });
 }
-
-// How long to look for a device after the music before asking what its
-// light is doing. Joining a network takes a few seconds; the music's
-// ending takes three of them.
-const PATIENCE_MS = 25000;
 
 // Where a device will be once it is on the network: at its name, on the
 // port every device uses. The simulator cannot take that port or answer to
@@ -384,38 +370,47 @@ function whereabouts() {
   return ipv4 ? { ipv4, port: Number(port) } : { port: 443 };
 }
 
-// Looks for a device on the network until it is there: a new attempt at
-// each of its addresses every few hundred milliseconds. Only the device
-// whose QR code was scanned can answer: its certificate is pinned by hash.
+// Looks for a device on the network: a few well-timed attempts, not a
+// poll. Chrome counts every WebTransport connection that fails against the
+// page for minutes afterwards, and makes the next one wait, doubling each
+// time (ten failures cost five seconds, fourteen a minute). So an attempt
+// is made only when there is reason to think the device is there: when the
+// music ends, once more a few seconds later, and after that when the
+// person says its light has turned green.
+//
+// An attempt at a numbered address waits about four seconds for an answer,
+// so two of them cover the time a device usually takes to join a network.
+// Only the device whose QR code was scanned can answer: its certificate is
+// pinned by hash. Resolves to the open session, or to nothing.
+const LOOKS = 2;
+const LOOK_MS = 4000;
+
 function seek(device) {
-  let timer;
   let over = false;
-  const open = new Set();
-  let found;
-  const promise = new Promise((resolve) => { found = resolve; });
-  const attempt = () => {
-    if (over) return;
-    // A handful at a time: an address nobody is at takes seconds to fail.
-    if (open.size < 6) {
-      for (const transport of reachAll(device)) {
-        open.add(transport);
-        transport.ready.then(() => {
-          if (over) return transport.close();
-          over = true;
-          open.delete(transport);
-          found(transport);
-        }, () => open.delete(transport));
-        transport.closed.catch(() => {});
+  let current;
+  let timer;
+  const looking = async () => {
+    for (let look = 0; look < LOOKS && !over; look++) {
+      const started = Date.now();
+      try {
+        current = dial(device, addresses(device)[0]);
+        await current.ready;
+        if (!over) return current;
+        current.close();
+      } catch {
+        // Not there yet. A name that is not on the network fails at once:
+        // give the device the rest of the four seconds before asking again.
+        const left = LOOK_MS - (Date.now() - started);
+        if (left > 0 && !over) await new Promise((resolve) => { timer = setTimeout(resolve, left); });
       }
     }
-    timer = setTimeout(attempt, 400);
+    return undefined;
   };
   return {
-    start() { attempt(); return promise; },
+    start: looking,
     stop() {
       over = true;
       clearTimeout(timer);
-      for (const transport of open) { try { transport.close(); } catch {} }
     },
   };
 }
@@ -435,32 +430,36 @@ async function readExactly(reader, length) {
   return out;
 }
 
-// Starts a WebTransport session to each of the device's addresses (its
-// name on the network and, when it is known, its number), with the
-// device's certificate pinned by hash.
-function reachAll(device) {
-  const hashes = call(OP.certificateHashes, u64(Math.floor(Date.now() / 1000)), utf8.encode(device.pairing));
-  const serverCertificateHashes = [0, 32, 64].map((at) => ({ algorithm: "sha-256", value: hashes.slice(at, at + 32) }));
-  const hosts = [`${device.name}.local`, ...(device.ipv4 ? [device.ipv4] : [])];
-  return hosts.flatMap((host) => {
-    try {
-      return [new WebTransport(`https://${host}:${device.port}/`, { serverCertificateHashes })];
-    } catch {
-      return [];
-    }
-  });
+// Where a device might be, best guess first: wherever it was reached last,
+// its number on the network when that is known, and its name.
+function addresses(device) {
+  const known = [device.ipv4, `${device.name}.local`].filter(Boolean);
+  return [...new Set([device.via, ...known].filter((host) => known.includes(host)))];
 }
 
-// Opens a WebTransport session to whichever of the device's addresses
-// answers first.
+// Starts a WebTransport session to one address, with the device's
+// certificate pinned by hash.
+function dial(device, host) {
+  const hashes = call(OP.certificateHashes, u64(Math.floor(Date.now() / 1000)), utf8.encode(device.pairing));
+  const serverCertificateHashes = [0, 32, 64].map((at) => ({ algorithm: "sha-256", value: hashes.slice(at, at + 32) }));
+  const transport = new WebTransport(`https://${host}:${device.port}/`, { serverCertificateHashes });
+  transport.closed.catch(() => {});
+  return transport;
+}
+
+// Opens a WebTransport session to the device: one address at a time, the
+// likeliest first. (Trying them all at once would be quicker, and every
+// one that lost the race would count against the page as a failure.)
 async function reach(device) {
-  const attempts = reachAll(device);
-  const winner = await Promise.any(attempts.map((attempt) => attempt.ready.then(() => attempt)))
-    .catch(() => { throw new Error(`Could not reach ${device.name}. Is this phone on the same network?`); });
-  for (const attempt of attempts) {
-    if (attempt !== winner) { attempt.ready.catch(() => {}); try { attempt.close(); } catch {} }
+  for (const host of addresses(device)) {
+    try {
+      const transport = dial(device, host);
+      await transport.ready;
+      device.via = host;
+      return transport;
+    } catch {}
   }
-  return winner;
+  throw new Error(`Could not reach ${device.name}. Is this phone on the same network?`);
 }
 
 // `transport` is a session that is already open, when finding the device
@@ -782,7 +781,7 @@ const IN_THE_AIR = {
   sending: ["Sending your Wi-Fi details", "hearing",
     "Keep the phone close while the music plays. The device's light flashes white in time with it."],
   listening: ["Looking for your device", "joining",
-    "Its light flickers amber while it joins your Wi-Fi, then turns steady green."],
+    "Its light flickers yellow while it joins your Wi-Fi, then turns steady green."],
   done: ["Connected", "online", ""],
 };
 
@@ -868,9 +867,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
       const device = { pairing, name, ...whereabouts() };
       const seeker = seek(device);
       air("listening");
-      const room = new URLSearchParams(location.search).get("room");
-      const transport = await Promise.race([seeker.start(),
-        new Promise((resolve) => setTimeout(resolve, room ? 6000 : PATIENCE_MS))]);
+      const transport = await seeker.start();
       seeker.stop();
       if (!transport) return askTheLight(name, again, step);
       try {
@@ -973,5 +970,5 @@ async function boot() {
 }
 
 // For tests.
-window.homeSecure = { counters };
+window.homeSecure = { counters, devices: () => vault.data?.devices.length ?? 0 };
 boot().catch((error) => say(String(error.message || error), true));

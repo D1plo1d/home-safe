@@ -77,14 +77,17 @@ const hear = (samples) => fetch(`${here}/microphone`, { method: "POST", body: Bu
 const state = async () => (await fetch(`${here}/state`)).json();
 // What the live line last showed: it is redrawn in place, so take the text
 // after the last carriage return.
-const live = () => running.said().split("\r").pop().replace(/\x1b\[K/g, "");
+const live = () => running.said().split("\r").pop().replace(/\x1b\[[0-9;]*[Km]/g, "");
 const lines = () => running.said().replace(/\r[^\r\n]*\x1b\[K/g, "");
 
 try {
   // 1. Nothing arriving at all is worth a warning: a muted microphone
   // looks exactly like this.
-  await until("the live line is drawn", () => live().startsWith("mic "));
-  check(/^mic ▕░{20}▏ silent +listening · count-in 0% \(needs \d+%\)$/.test(live()), `the line in silence: ${live()}`);
+  // The line starts with the device's light: a dot, coloured when it is on
+  // (the colour is stripped here) and hollow when it is dark.
+  await until("the live line is drawn", () => /^[○●] mic /.test(live()));
+  check(/^[○●] mic ▕░{20}▏ silent +listening · count-in 0% \(needs \d+%\)$/.test(live()), `the line in silence: ${live()}`);
+  check(running.said().includes("device-sim: light: blue, a blip every two seconds (waiting to be set up)"), "the light is said in words");
   await until("pure silence is remarked on", () => lines().includes("the microphone is giving pure silence"), 6000);
   step("in silence the live line says so, and a microphone giving nothing at all is pointed out");
 
@@ -111,6 +114,7 @@ try {
   await until("the cut-off request is reported",
     () => lines().includes("heard the count-in, but could not read what came next"), 8000);
   check(lines().includes("device-sim: count-in heard, a message is arriving"), "the count-in is announced");
+  check(lines().includes("device-sim: light: cyan, one long flash"), "the light says it could not read the rest");
   step("a request cut off after its opening is reported as heard but unreadable");
 
   // 4. A request made from another device's QR code arrives whole and is
@@ -138,6 +142,9 @@ try {
   await until("the device finishes answering", () => lines().includes("device-sim: finished answering"), 10000);
   const answered = lines().indexOf("finished answering") > lines().indexOf("answering through the speakers");
   check(answered, "it finishes after it starts");
+  // Its light kept time with the music while it listened, and ends green.
+  const lights = [...lines().matchAll(/device-sim: light: (\w+)/g)].map((m) => m[1]);
+  check(lights.includes("white") && lights.at(-1) === "green", `the light went white on the beat and then green (${lights.join(", ")})`);
   const now = await state();
   check(now.owned === true && now.hostname === "greenhouse-1", `the device is set up (${JSON.stringify(now)})`);
   await until("the live line shows the device no longer listening", () => live().includes("not listening: the device is set up"), 3000);

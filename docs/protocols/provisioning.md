@@ -24,14 +24,23 @@ browser                                              device
    |                                                    |  provisioning mode)
    | <---------------- QR: pairing code --------------- |
    |                                                    |
-   | seal(request) ========= sound, ~10 s ===========>  |
+   | seal(request) ========= sound, ~10 s ===========>  | light: white, on the beat
    |                                                    | open(request)
-   |                                                    | join Wi-Fi
-   | <======== sound, ~3.5 s ============ seal(status)  |
+   |                                                    | join Wi-Fi (light: amber)
+   |                                                    | light: green, or what went wrong
+   | <======== sound, ~3.5 s ============ seal(status)  | (only if it has a speaker)
    | open(status)                                       |
    |                                                    |
    | ---- connect over the network, ML-KEM session ---> |
 ```
+
+Most devices have no speaker. Such a device answers a request with its
+status light and nothing else, and the browser learns that it worked by
+finding the device on the network and completing the session handshake
+with it. A device that does have a speaker also sends the reply below.
+Nothing about security rests on the reply: a device is this user's when
+the pinned WebTransport connection and the ML-KEM handshake have gone
+through, and not before.
 
 ## Pairing code
 
@@ -117,6 +126,56 @@ than any it has accepted in this session.
 
 The address is a hint for browsers that cannot resolve `.local` names. The
 mDNS name is the stable identifier.
+
+A device with no speaker sends no reply.
+
+## The light (device to person)
+
+Every state has its own colour and its own rhythm, so that either alone is
+enough: the colour for a quick look and for describing a problem to someone
+else, the rhythm for a light of one colour and for people who cannot tell
+the colours apart. The colours are the seven that a red, a green and a blue
+light make by being on or off; nothing is dimmed.
+
+| The device is | Colour | Rhythm |
+|---|---|---|
+| waiting to be set up | blue | an 80 ms blip every 2 s |
+| hearing a request arrive | white | a flash on every beat of its music (every 480 ms, from the first hit of the count-in) |
+| joining the network | amber | on and off five times a second |
+| online | green | steady |
+| refused by the network (wrong password) | red | three short flashes, then a pause, every 2 s |
+| unable to find the network, or given no address | magenta | two half-second flashes, then a pause, every 2.4 s |
+| unable to read a request it heard the start of | cyan | one 1 s flash every 3 s |
+| given a request that was not for it | cyan | a long flash and two short every 3 s |
+
+The two about the network are shown until the next attempt. The two about
+what was heard are shown for half a minute. While a request arrives the
+device is locked to its hi-hat, which is how the light keeps time with
+music it is not playing; from the moment the request is understood the
+light says what the device is doing about it, though the music has its
+ending still to play.
+
+The patterns are defined in `crates/hs-device/src/light.rs`, and a test
+there checks that no two rhythms are alike with the colour taken away.
+
+## Finding the device afterwards
+
+The browser looks for `https://<name>.local/` (port 443) with the device's
+certificate pinned by hash. Two things shape how:
+
+- **Attempts are few.** Chrome counts every WebTransport connection that
+  fails against the page for minutes afterwards and delays the next one,
+  doubling with each (about five seconds after ten failures, a minute after
+  fourteen). So the app does not poll. It makes one attempt when the hi-hat
+  ends and one more four seconds later, then asks the person what the
+  device's light is doing; "steady green" or "still flickering" is the cue
+  for another two. For the same reason it tries a device's addresses one at
+  a time, the one that worked last first.
+- **`.local` is not universal.** It resolves on Apple systems and Windows,
+  on Linux with Avahi, and on Android only since a 2021 system update and
+  never over a VPN. A device with a speaker gives its address in the reply;
+  one without has only its name until the browser has some other way to
+  learn where it is. That is an open design question.
 
 ## Sound
 

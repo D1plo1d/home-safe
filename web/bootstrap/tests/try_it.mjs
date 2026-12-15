@@ -73,7 +73,9 @@ try {
 
   // 1. The address the simulator tells the person to open works as given.
   const address = running.said().match(/^\s+(http:\/\/localhost:\S+)$/m)?.[1];
-  check(address === `${here}/?room=${here}#${running.manifest.pairing}`, `the simulator prints the address to open (${address})`);
+  // The link says where the device is: a real one is found by its name on
+  // port 443, which a simulator on this computer cannot have.
+  check(address === `${here}/?room=${here}&at=127.0.0.1:${running.manifest.udp_port}#${running.manifest.pairing}`, `the simulator prints the address to open (${address})`);
   const context = await browser.newContext();
   const page = await context.newPage();
   await passkeys(context, page);
@@ -125,7 +127,7 @@ try {
   await new Promise((r) => running.device.once("exit", r));
   const hosted = "https://app.example/home-secure";
   running = await start(port, ["--lan", "--app", `${hosted}/`], join(mkdtempSync(join(tmpdir(), "home-secure-")), "device.txt"));
-  const link = `${hosted}/#${running.manifest.pairing}`;
+  const link = `${hosted}/?at=${running.manifest.address}:${running.manifest.udp_port}#${running.manifest.pairing}`;
   check(running.said().includes(`  ${link}\n`), "it prints the link the QR code holds");
   const drawn = running.said().split("\n").filter((line) => line.endsWith("\u001b[0m"));
   check(drawn.length > 20, `it draws a QR code (${drawn.length} lines)`);

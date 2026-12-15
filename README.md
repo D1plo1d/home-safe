@@ -78,13 +78,35 @@ To set the device up from a phone and use it from there:
 ```
 
 This puts the device on your network, makes it listen through this
-computer's microphone and answer through its speakers, and draws a QR code
-in the terminal: the one a real device would have printed on it. Scan it
-with the phone's camera. The phone opens the app from this repository's
-GitHub Pages site (a phone needs the app over HTTPS; `HS_APP` names another
-address) and sends the Wi-Fi details as sound, so turn the volume up on
-both and hold the phone near the computer. The phone and the computer have
-to be on the same network.
+computer's microphone, and draws a QR code in the terminal: the one a real
+device would have printed on it. Scan it with the phone's camera. The phone
+opens the app from this repository's GitHub Pages site (a phone needs the
+app over HTTPS; `HS_APP` names another address) and sends the Wi-Fi details
+as music, so turn the phone's volume up and hold it near the computer. The
+phone and the computer have to be on the same network.
+
+Like most devices, this one has no speaker. It answers with its status
+light, which is the dot at the start of the bottom line of the terminal,
+and the phone finds it on the network. `./try-it.sh phone speaker` is a
+device that has one and also answers through the computer's speakers.
+
+| The light | Means |
+|---|---|
+| blue, a blip every two seconds | waiting to be set up |
+| white, flashing on the beat | it can hear the music |
+| amber, flickering | joining the network |
+| green, steady | online |
+| red, three short flashes | the network refused the password |
+| magenta, two long flashes | the network was not found |
+| cyan, long flashes | it heard a request it could not use |
+
+To see the last three, give the Wi-Fi password `wrong-password`, or the
+network name `nowhere`, or cover the phone's speaker part-way through.
+
+- A real device is found at its name on the network, port 443. The
+  simulator can have neither, so the QR code's link also says where it is
+  (`at=`). This trial therefore does not test whether your phone can
+  resolve `.local` names.
 
 - Some terminals draw the QR code with stripes through it. If the phone
   will not read it, open the `qr.svg` address printed under it and scan
@@ -93,8 +115,8 @@ to be on the same network.
   microphone is hearing and what the device makes of it:
 
   ```text
-  mic ▕██████████░░░░░░░░░░▏  -30 dB  listening · count-in 4% (needs 20%)
-  mic ▕█████████████░░░░░░░▏  -21 dB  receiving a message · 57 of 194 bytes
+  ○ mic ▕██████████░░░░░░░░░░▏  -30 dB  listening · count-in 4% (needs 20%)
+  ● mic ▕█████████████░░░░░░░▏  -21 dB  receiving a message · 57 of 194 bytes
   ```
 
   The percentage is how closely the sound of the last moments matched the

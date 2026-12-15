@@ -14,7 +14,7 @@
 //! | Showing | Colour | Rhythm |
 //! |---|---|---|
 //! | waiting to be set up | blue | a blip every two seconds |
-//! | hearing the song | white | a flash on every beat |
+//! | hearing a request arrive | white | a flash on every beat of its music |
 //! | joining the network | amber | a fast flicker |
 //! | online | green | steady |
 //! | the network refused the password | red | three short flashes, a pause |
@@ -139,7 +139,11 @@ impl Light {
 
     /// The light for `showing`, `ms` milliseconds into its pattern. For
     /// [`Showing::Hearing`] that is milliseconds since the last beat.
-    pub(crate) fn at(showing: Showing, ms: u64) -> Self {
+    ///
+    /// [`Device::light`](crate::Device::light) is the usual way to get a
+    /// light. This is for a platform that knows what the device is doing
+    /// while it cannot ask it: in the middle of joining a network, say.
+    pub fn at(showing: Showing, ms: u64) -> Self {
         // A flash that is full for `on` milliseconds and has faded out by
         // twice that: a light that dims gets the fade, and one that does
         // not is on for `on`.

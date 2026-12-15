@@ -96,7 +96,8 @@ async function newVault(context, p) {
 try {
   const context = await browser.newContext();
   page = await context.newPage();
-  page.on("pageexception", (e) => console.log(`    page exception: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") console.log(`    page error: ${m.text()}`); });
+  page.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
   console.log(`Chrome ${browser.version()}\n`);
 
   // 1. A new device blinks blue, and the app says to expect that.

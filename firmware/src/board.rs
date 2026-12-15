@@ -19,10 +19,20 @@ pub const MAX_CONNECTIONS: usize = 1;
 #[cfg(feature = "esp32s31")]
 pub const MAX_CONNECTIONS: usize = 2;
 
+/// Whether the board has an amplifier and speaker. Most products will not:
+/// the device then answers a request with its light alone, and the browser
+/// finds it on the network. With one, it also says how joining went.
+pub const SPEAKER: bool = false;
+
 /// Names the board's pins. Each use takes the pin out of `$peripherals`.
 ///
 /// - `output`: drives whatever the device switches.
 /// - `button`: pulled low when pressed. A press flips the output.
+/// - `light_red`, `light_green`, `light_blue`: the status light, one pin a
+///   colour, high for on (a common-cathode RGB LED with a resistor on each
+///   leg, or three LEDs). The seven colours it shows are these three on or
+///   off, so nothing is dimmed. An addressable LED, as on Espressif's own
+///   development boards, needs a driver this firmware does not have yet.
 /// - `mic_*`: an I2S microphone (for example an INMP441).
 /// - `amp_*`: an I2S amplifier and speaker (for example a MAX98357A).
 ///
@@ -35,6 +45,15 @@ macro_rules! pin {
     };
     ($peripherals:ident, button) => {
         $peripherals.GPIO28
+    };
+    ($peripherals:ident, light_red) => {
+        $peripherals.GPIO23
+    };
+    ($peripherals:ident, light_green) => {
+        $peripherals.GPIO24
+    };
+    ($peripherals:ident, light_blue) => {
+        $peripherals.GPIO25
     };
     ($peripherals:ident, mic_clock) => {
         $peripherals.GPIO2
@@ -62,6 +81,15 @@ macro_rules! pin {
     };
     ($peripherals:ident, button) => {
         $peripherals.GPIO9
+    };
+    ($peripherals:ident, light_red) => {
+        $peripherals.GPIO11
+    };
+    ($peripherals:ident, light_green) => {
+        $peripherals.GPIO12
+    };
+    ($peripherals:ident, light_blue) => {
+        $peripherals.GPIO13
     };
     ($peripherals:ident, mic_clock) => {
         $peripherals.GPIO2

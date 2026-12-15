@@ -19,7 +19,7 @@ mod network;
 mod storage;
 
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, StackResources};
 use embassy_time::{Duration, Instant as Clock, Timer};
@@ -29,7 +29,7 @@ use esp_hal::rng::{Trng, TrngSource};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
-use hs_device::{AUDIO_RATE, Action, DEFAULT_PORT, Device, Instant, mdns};
+use hs_device::{AUDIO_RATE, Action, DEFAULT_PORT, Device, Instant, Light, Showing, mdns};
 use static_cell::StaticCell;
 
 use network::Radio;
@@ -61,6 +61,13 @@ fn entropy(dest: &mut [u8]) {
 
 fn now() -> Instant {
     Instant::from_micros(Clock::now().as_micros())
+}
+
+/// Sets the status light's three pins.
+fn show(pins: &mut [Output<'_>; 3], light: Light) {
+    for (pin, on) in pins.iter_mut().zip(light.parts()) {
+        pin.set_level(on.into());
+    }
 }
 
 #[embassy_executor::task]
@@ -107,6 +114,26 @@ async fn main(spawner: Spawner) -> ! {
         board::pin!(peripherals, button),
         InputConfig::default().with_pull(Pull::Up),
     );
+    // The status light: how the device answers a person. See
+    // `hs_device::Light` for what it says and how.
+    device.set_speaker(board::SPEAKER);
+    let mut light = [
+        Output::new(
+            board::pin!(peripherals, light_red),
+            Level::Low,
+            OutputConfig::default(),
+        ),
+        Output::new(
+            board::pin!(peripherals, light_green),
+            Level::Low,
+            OutputConfig::default(),
+        ),
+        Output::new(
+            board::pin!(peripherals, light_blue),
+            Level::Low,
+            OutputConfig::default(),
+        ),
+    ];
 
     // The microphone and the speaker, for first contact. Sound is sent as
     // 16-bit stereo frames; the device core works in mono.
@@ -179,6 +206,8 @@ async fn main(spawner: Spawner) -> ! {
     let mut question = [0u8; 512];
 
     loop {
+        show(&mut light, device.light(now()));
+
         // Wait for a packet from a browser, a question about our name, or
         // the next tick.
         let event = select3(
@@ -291,7 +320,23 @@ async fn main(spawner: Spawner) -> ! {
             && Clock::now() >= next_join
         {
             address = None;
-            match radio.join(network, stack).await {
+            // Joining takes seconds and nothing else happens meanwhile, so
+            // the light is kept going from here: the flicker that says so.
+            let joined = {
+                let joining = radio.join(network, stack);
+                let flicker = async {
+                    loop {
+                        let ms = Clock::now().as_millis();
+                        show(&mut light, Light::at(Showing::Joining, ms));
+                        Timer::after(TICK).await;
+                    }
+                };
+                match select(joining, flicker).await {
+                    Either::First(joined) => joined,
+                    Either::Second(never) => never,
+                }
+            };
+            match joined {
                 Ok(ipv4) => {
                     address = Some(ipv4);
                     let _ = stack.join_multicast_group(IpAddress::v4(224, 0, 0, 251));

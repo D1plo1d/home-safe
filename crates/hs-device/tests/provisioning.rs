@@ -387,31 +387,34 @@ fn the_light_tells_the_story_of_being_set_up() {
         }
     }
 
-    // The request is understood before the piece is over, and the network
-    // joined at once. The light goes on keeping time until the music ends.
+    // The request is understood before the piece is over. From that moment
+    // the light says what the device is doing about it: joining, an amber
+    // flicker, though the music is still playing.
     while device.heard().requests == 0 {
         now = play_in_time(&mut device, now, &sound[at..at + 320]);
         at += 320;
     }
+    assert!(
+        sound.len() > at + AUDIO_RATE as usize,
+        "the ending is still to come"
+    );
     assert!(matches!(actions(&mut device)[0], Action::JoinNetwork(_)));
-    device.network_joined([192, 168, 1, 23], 443);
-    assert_eq!(device.light(now).showing, Showing::Hearing);
-    // It has no speaker, so it says nothing.
-    assert!(!device.speaking());
-    let left = (sound.len() - 4000 - at) as u64 * 1_000_000 / u64::from(AUDIO_RATE);
+    let light = device.light(now);
     assert_eq!(
-        device.light(now.add_us(left - 100_000)).showing,
-        Showing::Hearing
+        (light.showing, light.colour),
+        (Showing::Joining, Colour::Amber)
     );
 
-    // Then steady green.
-    let after = now.add_us(left + 100_000);
-    let light = device.light(after);
+    // Joined: steady green, at once and for good. It has no speaker, so it
+    // says nothing.
+    device.network_joined([192, 168, 1, 23], 443);
+    assert!(!device.speaking());
+    let light = device.light(now);
     assert_eq!(
         (light.showing, light.colour, light.on()),
         (Showing::Online, Colour::Green, true)
     );
-    assert!(device.light(after.add_us(3_600_000_000)).on());
+    assert!(device.light(now.add_us(3_600_000_000)).on());
 }
 
 #[test]

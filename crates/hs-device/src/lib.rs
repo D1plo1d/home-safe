@@ -333,18 +333,18 @@ impl<A: Copy + PartialEq> Device<A> {
         let heard = self.provisioning.hear(&self.secrets, samples);
         let micros = |samples: usize| samples as u64 * 1_000_000 / u64::from(AUDIO_RATE);
 
-        // Keep time with a request that is arriving: its first hit was this
-        // long ago, and a beat is four hits. Once it has arrived, the piece
-        // it came in still has its ending to play.
-        if let Some(position) = self.provisioning.frame_position() {
+        // Keep time with a request while it is arriving: its first hit was
+        // this long ago, and a beat is four hits. Once it has arrived the
+        // light has something else to say (joining, or what was wrong),
+        // and says it at once, though the music has an ending still to play.
+        self.music = self.provisioning.frame_position().map(|position| {
+            let first_beat = Instant::from_micros(now.as_micros().saturating_sub(micros(position)));
+            (first_beat, now.add_us(BEAT_MS * 1000))
+        });
+        if self.music.is_some() {
             // A new attempt: whatever the light was saying about the last
             // one is over.
             self.stumbled = None;
-            let first_beat = Instant::from_micros(now.as_micros().saturating_sub(micros(position)));
-            self.music = Some((first_beat, now.add_us(BEAT_MS * 1000)));
-        } else if let Some((first_beat, _)) = self.music {
-            let left = self.provisioning.ending_left();
-            self.music = (left > 0).then(|| (first_beat, now.add_us(micros(left))));
         }
         // Something that could not be used: say so, and stop keeping time.
         let after = self.provisioning.heard();

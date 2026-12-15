@@ -50,7 +50,13 @@ Set in `src/board.rs`. The defaults:
 | Switched output | GPIO10 | an LED or a relay driver |
 | Button, to ground | GPIO28 (C5), GPIO9 (S31) | press: flip the output; hold five seconds: listen for a new network |
 | Microphone clock, select, data | GPIO2, GPIO3, GPIO4 | I2S microphone such as an INMP441 |
-| Amplifier clock, select, data | GPIO5, GPIO6, GPIO7 | I2S amplifier such as a MAX98357A, and a speaker |
+| Amplifier clock, select, data | GPIO5, GPIO6, GPIO7 | I2S amplifier such as a MAX98357A, and a speaker. Optional: set `SPEAKER` in `board.rs` to `true` if fitted |
+| Status light: red, green, blue | GPIO23, GPIO24, GPIO25 (C5); GPIO11, GPIO12, GPIO13 (S31) | a common-cathode RGB LED with a resistor on each leg, or three LEDs; high is on |
+
+The status light is how the device answers a person: what it shows is in
+[the provisioning protocol](../docs/protocols/provisioning.md#the-light-device-to-person).
+Each pin is only ever on or off. The addressable LED on Espressif's own
+development boards needs a driver this firmware does not have yet.
 
 The S31 pins are placeholders: check them against the board before use.
 

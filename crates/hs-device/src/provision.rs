@@ -153,11 +153,6 @@ impl Provisioning {
         self.demodulator.frame_position()
     }
 
-    /// Samples of the asker's ending still to come.
-    pub(crate) fn ending_left(&self) -> usize {
-        self.demodulator.sender_finishes_in()
-    }
-
     pub(crate) fn speaking(&self) -> bool {
         self.speaking.is_some()
     }

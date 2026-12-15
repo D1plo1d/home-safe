@@ -237,6 +237,12 @@ jobs:
         run: |
           node web/bootstrap/tests/try_it.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # A device with no speaker: it answers with its light, the app finds
+      # it on the network, and when it cannot, asks what the light is doing.
+      - name: Set up a device that has no speaker
+        run: |
+          node web/bootstrap/tests/light.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # What the device shows of what it hears, through the path a real
       # microphone takes (the microphone itself is a pretend one).
       - name: Check what the device says it hears
