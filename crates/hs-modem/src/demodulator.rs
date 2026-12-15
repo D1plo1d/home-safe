@@ -364,6 +364,18 @@ impl Demodulator {
         usize::try_from(self.sender_done.saturating_sub(now)).unwrap_or(usize::MAX)
     }
 
+    /// Samples since the first hit of the count-in of the frame being
+    /// received, or `None` when none is. The hits come every
+    /// [`score::HIT_S`](crate::score::HIT_S) from there, which is all
+    /// anything needs to keep time with the music.
+    pub fn frame_position(&self) -> Option<usize> {
+        let State::Receive { origin, .. } = &self.state else {
+            return None;
+        };
+        let now = self.base + self.buf.len() as u64;
+        Some(now.saturating_sub(*origin) as usize)
+    }
+
     /// True while a frame is being received (the count-in has been found
     /// and the frame has not ended). Useful for "hearing the device" feedback.
     pub fn is_receiving(&self) -> bool {
@@ -800,6 +812,23 @@ mod tests {
                 assert_eq!(rx.false_starts(), 0, "length {len}");
             }
         }
+    }
+
+    #[test]
+    fn says_where_in_the_frame_it_is() {
+        let audio: Vec<f32> = Modulator::new(16_000, &payload(41)).unwrap().collect();
+        let mut rx = Demodulator::new(16_000).unwrap();
+        rx.push(&[0.0; 3000]);
+        assert_eq!(rx.frame_position(), None);
+        // Two seconds in, it knows to within a few milliseconds.
+        rx.push(&audio[..32_000]);
+        assert_eq!(rx.poll(), None);
+        let position = rx.frame_position().expect("receiving") as i64;
+        assert!((position - 32_000).abs() < 100, "{position}");
+        // After the data it is no longer receiving.
+        rx.push(&audio[32_000..]);
+        assert!(rx.poll().is_some());
+        assert_eq!(rx.frame_position(), None);
     }
 
     #[test]

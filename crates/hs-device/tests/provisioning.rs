@@ -1,7 +1,7 @@
 //! First contact, through the device core: sound in, actions and sound out.
 
 use hs_crypto::identity::{Fingerprint, IdentitySecret};
-use hs_device::{AUDIO_RATE, Action, Device, Heard, Hearing, Instant, State};
+use hs_device::{AUDIO_RATE, Action, Colour, Device, Heard, Hearing, Instant, Showing, State};
 use hs_modem::{Demodulator, Modulator};
 use hs_provision::{
     Hostname, MAX_REQUEST_FRAME_LEN, PairingCode, ProvisionRequest, ProvisionStatus, ReplyOpener,
@@ -343,4 +343,150 @@ fn the_answer_waits_for_the_end_of_the_piece() {
     let mut opener = opener;
     let frame = demodulator.poll().expect("an answer").expect("undamaged");
     assert!(opener.open(&frame).is_ok());
+}
+
+/// Plays sound to a device as a microphone would deliver it: in pieces of
+/// 20 ms, with the clock moving. Returns the time afterwards.
+fn play_in_time(device: &mut Device<u8>, from: Instant, samples: &[i16]) -> Instant {
+    let mut now = from;
+    for chunk in samples.chunks(320) {
+        now = now.add_us(chunk.len() as u64 * 1_000_000 / u64::from(AUDIO_RATE));
+        device.push_audio(now, chunk);
+    }
+    now
+}
+
+#[test]
+fn the_light_tells_the_story_of_being_set_up() {
+    let mut device = device(None);
+    device.set_speaker(false);
+    let code = device.pairing_code().clone();
+    let (sound, _) = say(&code, &request(owner()));
+
+    // New: a blue blip, waiting.
+    let light = device.light(NOW);
+    assert_eq!(
+        (light.showing, light.colour),
+        (Showing::Waiting, Colour::Blue)
+    );
+
+    // Two seconds into the song it is keeping time: on at each beat (every
+    // 480 ms from the first hit), dark between them, white.
+    let start = NOW;
+    let samples = |micros: u64| (micros * u64::from(AUDIO_RATE) / 1_000_000) as usize;
+    let mut at = 2 * AUDIO_RATE as usize;
+    let mut now = play_in_time(&mut device, start, &sound[..at]);
+    assert_eq!(device.light(now).showing, Showing::Hearing);
+    for beat in 5..9 {
+        for (after_the_beat, lit) in [(40_000, true), (300_000, false)] {
+            let to = samples(beat * 480_000 + after_the_beat);
+            now = play_in_time(&mut device, now, &sound[at..to]);
+            at = to;
+            assert_eq!(device.light(now).on(), lit, "beat {beat}");
+            assert_eq!(device.light(now).colour, Colour::White);
+        }
+    }
+
+    // The request is understood before the piece is over, and the network
+    // joined at once. The light goes on keeping time until the music ends.
+    while device.heard().requests == 0 {
+        now = play_in_time(&mut device, now, &sound[at..at + 320]);
+        at += 320;
+    }
+    assert!(matches!(actions(&mut device)[0], Action::JoinNetwork(_)));
+    device.network_joined([192, 168, 1, 23], 443);
+    assert_eq!(device.light(now).showing, Showing::Hearing);
+    // It has no speaker, so it says nothing.
+    assert!(!device.speaking());
+    let left = (sound.len() - 4000 - at) as u64 * 1_000_000 / u64::from(AUDIO_RATE);
+    assert_eq!(
+        device.light(now.add_us(left - 100_000)).showing,
+        Showing::Hearing
+    );
+
+    // Then steady green.
+    let after = now.add_us(left + 100_000);
+    let light = device.light(after);
+    assert_eq!(
+        (light.showing, light.colour, light.on()),
+        (Showing::Online, Colour::Green, true)
+    );
+    assert!(device.light(after.add_us(3_600_000_000)).on());
+}
+
+#[test]
+fn the_light_says_what_went_wrong_until_the_next_attempt() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let (sound, _) = say(&code, &request(owner()));
+    let now = play_in_time(&mut device, NOW, &sound);
+
+    // Joining: an amber flicker.
+    let light = device.light(now);
+    assert_eq!(
+        (light.showing, light.colour),
+        (Showing::Joining, Colour::Amber)
+    );
+
+    // The password is refused: red, and still red an hour later.
+    device.network_failed(ProvisionStatus::AuthenticationFailed);
+    for later in [0, 60_000_000, 3_600_000_000] {
+        let light = device.light(now.add_us(later));
+        assert_eq!(
+            (light.showing, light.colour),
+            (Showing::WrongPassword, Colour::Red)
+        );
+    }
+    // The next attempt takes the light back: white on the beat, then
+    // joining, and this time the network is not there: magenta.
+    let again = now.add_us(120_000_000);
+    let now = play_in_time(&mut device, again, &sound[..2 * AUDIO_RATE as usize]);
+    assert_eq!(device.light(now).showing, Showing::Hearing);
+    let now = play_in_time(&mut device, now, &sound[2 * AUDIO_RATE as usize..]);
+    assert_eq!(device.light(now).showing, Showing::Joining);
+    device.network_failed(ProvisionStatus::NetworkNotFound);
+    let light = device.light(now);
+    assert_eq!(
+        (light.showing, light.colour),
+        (Showing::NetworkNotFound, Colour::Magenta)
+    );
+}
+
+#[test]
+fn the_light_says_when_it_heard_something_it_could_not_use() {
+    // Cut off after the count-in: cyan, for half a minute, then waiting.
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let (sound, _) = say(&code, &request(owner()));
+    let mut cut = sound[..(0.48 * AUDIO_RATE as f32) as usize].to_vec();
+    cut.extend([0i16; 16_000]);
+    let now = play_in_time(&mut device, NOW, &cut);
+    let light = device.light(now);
+    assert_eq!(
+        (light.showing, light.colour),
+        (Showing::Garbled, Colour::Cyan)
+    );
+    assert_eq!(
+        device.light(now.add_us(20_000_000)).showing,
+        Showing::Garbled
+    );
+    assert_eq!(
+        device.light(now.add_us(31_000_000)).showing,
+        Showing::Waiting
+    );
+
+    // A request made from another device's QR code: cyan, another rhythm.
+    let other = Device::<u8>::new(&[9; 32], None, b"", entropy, 1);
+    let (foreign, _) = say(other.pairing_code(), &request(owner()));
+    let now = play_in_time(&mut device, now.add_us(60_000_000), &foreign);
+    assert_eq!(device.light(now).showing, Showing::NotForThisDevice);
+
+    // A device that restarts knowing a network shows that it is joining it.
+    let mut known = self::device(None);
+    let (sound, _) = say(&known.pairing_code().clone(), &request(owner()));
+    play_to(&mut known, &sound);
+    known.network_joined([10, 0, 0, 2], 443);
+    let stored = known.state().to_bytes();
+    let restarted = self::device(Some(&stored));
+    assert_eq!(restarted.light(NOW).showing, Showing::Joining);
 }

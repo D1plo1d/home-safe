@@ -60,6 +60,8 @@ pub(crate) struct Provisioning {
     /// Samples of silence to play before the answer: the rest of the
     /// asker's ending, which an answer must not be played over.
     waiting: usize,
+    /// Whether the device has a speaker to answer through.
+    pub(crate) speaker: bool,
     damaged: u32,
     not_for_this_device: u32,
     requests: u32,
@@ -72,6 +74,7 @@ impl Provisioning {
             pending: None,
             speaking: None,
             waiting: 0,
+            speaker: true,
             damaged: 0,
             not_for_this_device: 0,
             requests: 0,
@@ -134,6 +137,10 @@ impl Provisioning {
         let Ok(frame) = sealer.seal(status, &mut entropy) else {
             return;
         };
+        // A device with no speaker answers with its light alone.
+        if !self.speaker {
+            return;
+        }
         // The asker's piece has an ending, in the same band as the answer.
         // Joining the network usually outlasts it; when it does not, wait.
         self.waiting = self.demodulator.sender_finishes_in() + ROOM_SAMPLES;
@@ -141,6 +148,16 @@ impl Provisioning {
     }
 
     /// True while there is more of an answer to play.
+    /// Samples since the first hit of the request now arriving.
+    pub(crate) fn frame_position(&self) -> Option<usize> {
+        self.demodulator.frame_position()
+    }
+
+    /// Samples of the asker's ending still to come.
+    pub(crate) fn ending_left(&self) -> usize {
+        self.demodulator.sender_finishes_in()
+    }
+
     pub(crate) fn speaking(&self) -> bool {
         self.speaking.is_some()
     }
