@@ -460,7 +460,7 @@ async function readExactly(reader, length) {
 // is in the vault of everyone the device has let in.
 //
 // `api` is where this page asks. `device` is the name a device is given,
-// which it reaches over plain HTTP.
+// which it reaches over HTTPS on HTTP/3, on the same port.
 const DEFAULT_LOOKUP = null;
 const LOOKUP = (() => {
   const given = new URLSearchParams(location.search).get("lookup");

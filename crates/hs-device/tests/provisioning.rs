@@ -526,9 +526,9 @@ fn a_lookup_given_by_sound_is_kept_and_used() {
     device.handle_timeout(NOW);
     let asked = actions(&mut device);
     assert!(
-        asked.iter().any(
-            |action| matches!(action, Action::Publish(p) if p.host.as_str() == "lookup.example.net")
-        ),
+        asked
+            .iter()
+            .any(|action| matches!(action, Action::Resolve(name) if name == "lookup.example.net")),
         "{asked:?}"
     );
 }

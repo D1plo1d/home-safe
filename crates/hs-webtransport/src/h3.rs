@@ -4,7 +4,8 @@ use crate::{Error, varint};
 
 /// Frame type: HEADERS.
 pub const FRAME_HEADERS: u64 = 0x01;
-const FRAME_DATA: u64 = 0x00;
+/// Frame type: DATA.
+pub const FRAME_DATA: u64 = 0x00;
 const FRAME_SETTINGS: u64 = 0x04;
 /// Not a real frame: the marker that opens a WebTransport bidirectional
 /// stream in place of an HTTP request.
@@ -49,6 +50,20 @@ pub fn control_stream_preamble(out: &mut [u8; CONTROL_STREAM_PREAMBLE_LEN]) -> u
     n += varint::encode(len as u64, &mut out[n..]).expect("fits");
     out[n..n + len].copy_from_slice(&payload[..len]);
     n + len
+}
+
+/// Everything a client that wants nothing special sends on its control
+/// stream: the stream type, then an empty SETTINGS frame (no dynamic QPACK
+/// table, no extensions).
+pub const CLIENT_CONTROL_STREAM: [u8; 3] = [0x00, FRAME_SETTINGS as u8, 0x00];
+
+/// Room for any frame header.
+pub const MAX_FRAME_HEADER_LEN: usize = 16;
+
+/// Writes a frame's type and length; its payload follows.
+pub fn frame_header(kind: u64, len: usize, out: &mut [u8; MAX_FRAME_HEADER_LEN]) -> usize {
+    let n = varint::encode(kind, out).expect("fits");
+    n + varint::encode(len as u64, &mut out[n..]).expect("fits")
 }
 
 /// What a unidirectional stream opened by the peer is for.
@@ -113,7 +128,8 @@ pub fn classify_bidi(buf: &[u8]) -> Option<(BidiStream, usize)> {
     Some((BidiStream::WebTransport { session }, n + m))
 }
 
-/// Finds the HEADERS frame at the start of a request stream.
+/// Finds the HEADERS frame at the start of a request stream, or of a
+/// response (the same rules hold for both).
 ///
 /// Returns the encoded field section and the total bytes consumed, or
 /// `Ok(None)` if the frame has not fully arrived. Frames of unknown type

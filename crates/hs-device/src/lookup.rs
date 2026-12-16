@@ -7,31 +7,42 @@
 //! the server checks, so the server only keeps it. Formats are in
 //! `docs/protocols/lookup.md`.
 //!
-//! The device has no HTTP client of its own: it asks its platform to send
-//! a request ([`crate::Action::Publish`]) and is told how it went
-//! ([`crate::Device::published`]). The server may be gone for good; then
-//! the device tries less and less often, and everything else carries on.
+//! The request is HTTPS over HTTP/3 ([`crate::https`]), from the device's
+//! own UDP socket. The platform only looks the server's name up
+//! ([`crate::Action::Resolve`], answered with [`crate::Device::resolved`]).
+//! The server may be gone for good; then the device tries less and less
+//! often, and everything else carries on.
 
+use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use embedded_quic::Instant;
-use hs_lookup::{Host, Keys, put_request};
+use embedded_quic::{Config, Instant, PeerAuth};
+use hs_lookup::{Host, Keys};
 
 use crate::Shared;
+use crate::https::Exchange;
 
 /// The first wait after a failure, doubled after each, up to [`MAX_WAIT_MS`].
 const FIRST_WAIT_MS: u64 = 60_000;
 /// The longest wait between attempts.
 const MAX_WAIT_MS: u64 = 3_600_000;
 
-/// An HTTP request for the platform to send.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Publication {
-    /// Where to send it: a name to look up or an address, and a port.
-    pub host: Host,
-    /// The whole request, ready to write to a TCP connection to `host`.
-    /// Plain HTTP: what it carries is sealed already.
-    pub request: Vec<u8>,
+/// How long one attempt may take, from looking the name up to the answer.
+pub(crate) const ATTEMPT_MICROS: u64 = 20_000_000;
+
+/// What the server speaks.
+static H3: [&[u8]; 1] = [b"h3"];
+
+/// A request on its way out.
+pub(crate) struct Upload {
+    host: Host,
+    /// The server's address, once known.
+    ipv4: Option<[u8; 4]>,
+    /// The request, until a connection is made for it.
+    pub(crate) exchange: Option<Exchange>,
+    /// Given up on after this.
+    pub(crate) deadline: Instant,
 }
 
 /// Where publishing stands.
@@ -39,6 +50,12 @@ pub struct Publication {
 pub(crate) struct Publishing {
     /// A request is out; these are the addresses it carries.
     sending: Option<Vec<u8>>,
+    /// The request.
+    pub(crate) upload: Option<Upload>,
+    /// A connection configuration for each server name the device has
+    /// sent to. A connection borrows its configuration for as long as it
+    /// lives, so these are never freed; a device has one server at a time.
+    configs: Vec<(String, &'static Config<'static>)>,
     /// Not before this.
     not_before: Option<Instant>,
     /// Failures since the last success.
@@ -97,6 +114,14 @@ pub(crate) fn due(shared: &Shared, clock: bool) -> Option<Instant> {
 /// Sends the device's addresses if they are due. `wall` is the time of day
 /// at `now`, in milliseconds since 1970, or zero if it is not known.
 pub(crate) fn tend(shared: &mut Shared, now: Instant, wall: u64) {
+    // A request still waiting for its name or a connection when its time
+    // is up has failed. One with a connection is ended by the device.
+    if let Some(upload) = &shared.publishing.upload
+        && upload.exchange.is_some()
+        && upload.deadline.as_micros() <= now.as_micros()
+    {
+        sent(shared, now, None);
+    }
     if !due(shared, wall != 0).is_some_and(|at| at.as_micros() <= now.as_micros()) {
         return;
     }
@@ -113,19 +138,93 @@ pub(crate) fn tend(shared: &mut Shared, now: Instant, wall: u64) {
     let Ok(update) = keys.update(publishing.counter, &addresses) else {
         return;
     };
-    shared
-        .actions
-        .push_back(crate::Action::Publish(Publication {
-            request: put_request(&lookup, &keys, &update),
-            host: lookup.host,
-        }));
+    let path = alloc::format!("/r/{}", keys.id_hex());
+    let host = lookup.host;
+    // A server given as an address needs no looking up.
+    let ipv4 = host
+        .name()
+        .parse::<core::net::Ipv4Addr>()
+        .ok()
+        .map(|ip| ip.octets());
+    if ipv4.is_none() {
+        shared
+            .actions
+            .push_back(crate::Action::Resolve(String::from(host.name())));
+    }
+    shared.publishing.upload = Some(Upload {
+        exchange: Some(Exchange::put(host.as_str(), &path, &update)),
+        host,
+        ipv4,
+        deadline: now.add_us(ATTEMPT_MICROS),
+    });
     shared.publishing.sending = Some(addresses);
+}
+
+/// The platform's answer to [`crate::Action::Resolve`].
+pub(crate) fn resolved(shared: &mut Shared, now: Instant, name: &str, ipv4: Option<[u8; 4]>) {
+    let Some(upload) = &mut shared.publishing.upload else {
+        return;
+    };
+    if upload.ipv4.is_some() || upload.host.name() != name {
+        return;
+    }
+    match ipv4 {
+        Some(ipv4) => upload.ipv4 = Some(ipv4),
+        None => sent(shared, now, None),
+    }
+}
+
+/// A request ready for a connection: where to, how to connect, and the
+/// request itself. Taken once; the caller reports back with [`sent`].
+pub(crate) fn ready(
+    shared: &mut Shared,
+) -> Option<([u8; 4], u16, &'static Config<'static>, Exchange)> {
+    let publishing = &mut shared.publishing;
+    let upload = publishing.upload.as_mut()?;
+    let ipv4 = upload.ipv4?;
+    upload.exchange.as_ref()?;
+    let name = upload.host.name();
+    let config = match publishing.configs.iter().find(|(known, _)| known == name) {
+        Some((_, config)) => *config,
+        None => {
+            let leaked: &'static str = Box::leak(String::from(name).into_boxed_str());
+            let mut config = Config::new(&H3);
+            // The name the server's certificate is for, unless the server
+            // was given as an address.
+            config.server_name = name
+                .parse::<core::net::Ipv4Addr>()
+                .is_err()
+                .then_some(leaked);
+            config.peer_auth = PeerAuth::AnyX509Server;
+            // HTTP/3 servers open three unidirectional streams of their own.
+            config.max_remote_uni_streams = 3;
+            config.max_remote_bidi_streams = 0;
+            let config: &'static Config<'static> = Box::leak(Box::new(config));
+            publishing.configs.push((String::from(name), config));
+            config
+        }
+    };
+    let exchange = upload.exchange.take()?;
+    Some((ipv4, upload.host.port(), config, exchange))
+}
+
+/// When the request out now needs the device's attention, if it does:
+/// dialling, once a connection is `free`, or giving up. A request with a
+/// connection is timed by the connection.
+pub(crate) fn deadline(shared: &Shared, free: bool) -> Option<Instant> {
+    let upload = shared.publishing.upload.as_ref()?;
+    upload.exchange.as_ref()?;
+    if upload.ipv4.is_some() && free {
+        return Some(Instant::from_micros(0));
+    }
+    Some(upload.deadline)
 }
 
 /// How the last request went: the HTTP status, or nothing if there was no
 /// answer.
 pub(crate) fn sent(shared: &mut Shared, now: Instant, status: Option<u16>) {
     let publishing = &mut shared.publishing;
+    publishing.upload = None;
     let Some(addresses) = publishing.sending.take() else {
         return;
     };

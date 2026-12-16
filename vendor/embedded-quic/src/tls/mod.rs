@@ -253,6 +253,10 @@ pub struct Tls {
     // Set by a validated Certificate; CertificateVerify then proves possession.
     peer_key: Option<PeerKey>,
     peer_spki_sha256: Option<[u8; 32]>,
+    // Client with `PeerAuth::AnyX509Server`: the server's certificate_list,
+    // each entry's certificate as a 24-bit length and its DER.
+    #[cfg(feature = "alloc")]
+    peer_chain: alloc::vec::Vec<u8>,
     peer_params: Option<TransportParams>,
     alpn: Vec<u8, MAX_ALPN_LEN, u8>,
     pending_hs: Option<(TrafficSecret, TrafficSecret)>,
@@ -287,6 +291,8 @@ impl Tls {
         first_share_for_test: None,
         peer_key: None,
         peer_spki_sha256: None,
+        #[cfg(feature = "alloc")]
+        peer_chain: alloc::vec::Vec::new(),
         peer_params: None,
         alpn: Vec::new(),
         pending_hs: None,
@@ -324,6 +330,24 @@ impl Tls {
         self.is_client = is_client;
         self.state = State::Complete;
     }
+    /// The server's X.509 certificates, leaf first, as DER, once the
+    /// handshake has completed. Only kept for `PeerAuth::AnyX509Server`.
+    #[cfg(feature = "alloc")]
+    pub fn peer_certificates(&self) -> impl Iterator<Item = &[u8]> {
+        let mut rest: &[u8] = if self.is_complete() {
+            &self.peer_chain
+        } else {
+            &[]
+        };
+        core::iter::from_fn(move || {
+            let (len, after) = rest.split_first_chunk::<3>()?;
+            let len = usize::from(len[0]) << 16 | usize::from(len[1]) << 8 | usize::from(len[2]);
+            let (cert, after) = after.split_at_checked(len)?;
+            rest = after;
+            Some(cert)
+        })
+    }
+
     /// SHA-256 of the peer's DER SubjectPublicKeyInfo, once the handshake
     /// has completed and the peer proved possession of the key.
     pub fn peer_spki_sha256(&self) -> Option<&[u8; 32]> {

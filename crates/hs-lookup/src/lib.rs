@@ -49,7 +49,7 @@ pub const STORED_LEN: usize = 8 + PLAIN_LEN + aead::TAG_LEN;
 /// server.
 pub const UPDATE_LEN: usize = STORED_LEN + 32;
 /// The port a device sends updates to when its server name gives none.
-pub const DEFAULT_PORT: u16 = 80;
+pub const DEFAULT_PORT: u16 = 443;
 
 const DERIVE: &[u8] = b"home-secure lookup v1";
 const AAD: &[u8] = b"home-secure lookup record";
@@ -252,34 +252,6 @@ impl Keys {
     }
 }
 
-/// The HTTP request a device sends an update with.
-pub fn put_request(lookup: &Lookup, keys: &Keys, update: &[u8]) -> Vec<u8> {
-    let mut out = format!(
-        "PUT /r/{} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        keys.id_hex(),
-        lookup.host.as_str(),
-        update.len()
-    )
-    .into_bytes();
-    out.extend_from_slice(update);
-    out
-}
-
-/// The status code at the start of an HTTP response, once its first line
-/// has arrived.
-pub fn status(response: &[u8]) -> Option<u16> {
-    let line = response.split(|&b| b == b'\n').next()?;
-    if !response.contains(&b'\n') {
-        return None;
-    }
-    let line = core::str::from_utf8(line).ok()?;
-    let mut words = line.split(' ');
-    words
-        .next()
-        .filter(|version| version.starts_with("HTTP/1."))?;
-    words.next()?.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,7 +288,7 @@ mod tests {
         let host = Host::new(b"127.0.0.1:8787").unwrap();
         assert_eq!((host.name(), host.port()), ("127.0.0.1", 8787));
         let host = Host::new(b"lookup.example.net").unwrap();
-        assert_eq!((host.name(), host.port()), ("lookup.example.net", 80));
+        assert_eq!((host.name(), host.port()), ("lookup.example.net", 443));
         assert!(Host::new(&[b'a'; MAX_HOST_LEN]).is_ok());
         assert!(Host::new(&[b'a'; MAX_HOST_LEN + 1]).is_err());
     }
@@ -360,24 +332,6 @@ mod tests {
         }
         assert!(keys.update(1, &[0; PLAIN_LEN]).is_err());
         assert_eq!(keys.id_hex().len(), 32);
-    }
-
-    #[test]
-    fn requests_and_responses() {
-        let lookup = lookup();
-        let keys = Keys::new(&lookup.token);
-        let update = keys.update(5, &[]).unwrap();
-        let request = put_request(&lookup, &keys, &update);
-        let text = core::str::from_utf8(&request[..request.len() - UPDATE_LEN]).unwrap();
-        assert!(text.starts_with(&format!(
-            "PUT /r/{} HTTP/1.1\r\nHost: lookup.example.net\r\n",
-            keys.id_hex()
-        )));
-        assert!(text.contains("Content-Length: 152\r\n") && text.ends_with("\r\n\r\n"));
-        assert_eq!(status(b"HTTP/1.1 204 No Content\r\n"), Some(204));
-        assert_eq!(status(b"HTTP/1.0 409 Conflict\r\nx"), Some(409));
-        assert_eq!(status(b"HTTP/1.1 204"), None);
-        assert_eq!(status(b"SSH-2.0\r\n"), None);
     }
 }
 

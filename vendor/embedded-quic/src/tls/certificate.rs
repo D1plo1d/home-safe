@@ -32,6 +32,9 @@ impl Tls {
                 "tls: client certificate required",
             ));
         }
+        if self.is_client && matches!(cfg.peer_auth, PeerAuth::AnyX509Server) {
+            return self.on_x509_chain(msg, list);
+        }
         // RFC 7250 uses exactly one SubjectPublicKeyInfo entry.
         let spki = list.vec24().map_err(dec)?;
         let mut exts = Reader::new(list.vec16().map_err(dec)?);
@@ -69,6 +72,47 @@ impl Tls {
         }
         self.peer_key = Some(key);
         self.peer_spki_sha256 = Some(digest);
+        self.record_handshake(msg);
+        Ok(())
+    }
+
+    /// A server's X.509 chain, for a client that accepts any: the leaf's key
+    /// must prove possession; the chain is kept for the application.
+    fn on_x509_chain(&mut self, msg: &[u8], mut list: Reader<'_>) -> Result<(), TransportError> {
+        let mut leaf = None;
+        #[cfg(feature = "alloc")]
+        let mut chain = alloc::vec::Vec::with_capacity(list.remaining());
+        while !list.is_empty() {
+            let cert = list.vec24().map_err(dec)?;
+            let mut exts = Reader::new(list.vec16().map_err(dec)?);
+            let mut seen = Vec::new();
+            while !exts.is_empty() {
+                next_extension(&mut exts, &mut seen)?;
+            }
+            if leaf.is_none() {
+                leaf = Some(cert);
+            }
+            #[cfg(feature = "alloc")]
+            {
+                let [_, a, b, c] = (cert.len() as u32).to_be_bytes();
+                chain.extend_from_slice(&[a, b, c]);
+                chain.extend_from_slice(cert);
+            }
+        }
+        let leaf = leaf.ok_or(TransportError::tls(
+            alert::DECODE_ERROR,
+            "tls: empty server certificate",
+        ))?;
+        let spki = x509_spki(leaf).ok_or_else(|| {
+            TransportError::tls(alert::BAD_CERTIFICATE, "tls: malformed X.509 certificate")
+        })?;
+        let key = PeerKey::from_spki(spki)?;
+        self.peer_spki_sha256 = Some(auth::spki_sha256(spki));
+        self.peer_key = Some(key);
+        #[cfg(feature = "alloc")]
+        {
+            self.peer_chain = chain;
+        }
         self.record_handshake(msg);
         Ok(())
     }
@@ -161,5 +205,55 @@ impl Tls {
         .map_err(full)?;
         let n = w.len();
         self.emit(sink, Level::Handshake, &buf[..n])
+    }
+}
+
+/// One DER element: its tag, the whole element and what follows it.
+fn der_element(buf: &[u8]) -> Option<(u8, &[u8], &[u8], &[u8])> {
+    let (&tag, rest) = buf.split_first()?;
+    let (&first, rest) = rest.split_first()?;
+    let (len, rest) = if first < 0x80 {
+        (usize::from(first), rest)
+    } else {
+        let n = usize::from(first & 0x7f);
+        if n == 0 || n > 3 {
+            return None;
+        }
+        let (bytes, rest) = rest.split_at_checked(n)?;
+        (
+            bytes.iter().fold(0, |len, &b| len << 8 | usize::from(b)),
+            rest,
+        )
+    };
+    let (content, after) = rest.split_at_checked(len)?;
+    let whole = &buf[..buf.len() - after.len()];
+    Some((tag, whole, content, after))
+}
+
+/// The DER SubjectPublicKeyInfo of an X.509 certificate (RFC 5280 §4.1).
+pub(crate) fn x509_spki(cert: &[u8]) -> Option<&[u8]> {
+    const SEQUENCE: u8 = 0x30;
+    let (SEQUENCE, _, cert, _) = der_element(cert)? else {
+        return None;
+    };
+    let (SEQUENCE, _, tbs, _) = der_element(cert)? else {
+        return None;
+    };
+    let mut rest = tbs;
+    // version [0] EXPLICIT, optional.
+    if rest.first() == Some(&0xa0) {
+        rest = der_element(rest)?.3;
+    }
+    // serialNumber, signature, issuer, validity, subject.
+    for tag in [0x02, SEQUENCE, SEQUENCE, SEQUENCE, SEQUENCE] {
+        let (found, _, _, after) = der_element(rest)?;
+        if found != tag {
+            return None;
+        }
+        rest = after;
+    }
+    match der_element(rest)? {
+        (SEQUENCE, spki, _, _) => Some(spki),
+        _ => None,
     }
 }

@@ -65,22 +65,35 @@ never used twice with one token.
 
 ## Sending an update (device to server)
 
+HTTPS over HTTP/3: the device already speaks QUIC to browsers, so it sends
+from its own UDP socket with the same stack, as a client. The request:
+
 ```text
-PUT /r/<id> HTTP/1.1
-Host: <server>
-Content-Type: application/octet-stream
-Content-Length: 152
-Connection: close
+:method PUT
+:scheme https
+:authority <server>
+:path /r/<id>
+content-length 152
 
 <update>
 ```
 
-Plain HTTP, on port 80 unless the server's name gives another: everything
-in it is sealed already, and the device has no TLS client. A device sends
-when its addresses differ from what the server last accepted (kept in its
-flash, so a restart at the same address sends nothing), once it knows the
-time. One request at a time. After a failure it waits a minute, then two,
-doubling to an hour.
+On port 443 unless the server's name gives another; the platform only looks
+the name up (`Action::Resolve`). The connection carries this one request
+and is closed when the answer comes (H3_NO_ERROR), or given up on after the
+QUIC handshake's ten seconds, or twenty in all.
+
+The device does not yet check the server's certificate chain, only that
+the server holds the key of the certificate it shows. That is enough for
+what the update itself protects (it is sealed, and the server checks a MAC
+it could not make), and TLS keeps the record's id from anyone who only
+watches. Someone who can put themselves between the device and the server
+can still learn the id; see [what that exposes](#what-an-id-gives-away).
+
+A device sends when its addresses differ from what the server last
+accepted (kept in its flash, so a restart at the same address sends
+nothing), once it knows the time. One request at a time. After a failure
+it waits a minute, then two, doubling to an hour.
 
 The server answers:
 
@@ -91,12 +104,18 @@ The server answers:
 | 403 | the MAC is wrong |
 | 404 | nobody has claimed this record |
 | 409 | not newer than the record it has |
+| 426 | not over HTTPS |
 | 429 | less than ten seconds since the last update |
+
+The server refuses plain HTTP for everything (426), so nothing that names
+a record crosses a network in the clear, whoever sends it.
 
 ## Reading a record (browser to server)
 
 `GET /r/<id>` answers `stored` (120 bytes), or 404. Anyone may ask; only a
-holder of the token can open it. The browser waits a second and a half at
+holder of the token can open it. One internet address may read 60 records
+a minute (429 beyond that), which makes trying ids pointless; the address
+is counted and not kept. The browser waits a second and a half at
 most, opens the record, ignores it if its counter is not newer than the
 last it saw, and puts its addresses at the front of the address book.
 
@@ -131,11 +150,35 @@ failed connection attempt. Only the device whose QR code was scanned can
 complete a connection anywhere.
 
 It does see which accounts claim how many records, and when each device
-updates and from which internet address. Anyone watching the device's
-network sees that it talks to the server, and the record's id, which never
-changes.
+updates and from which internet address (Cloudflare's edge sees addresses;
+the Worker keeps none and has logs off). Anyone watching the device's
+network sees that it talks to the server, and when, but not which record.
+
+## What an id gives away
+
+The id is the one thing that travels without the token's protection: it
+names the record in every request. Whoever learns it can read the record
+(sealed: they learn its size, which is always the same, and its counter,
+which is when the device last moved) and can tell when it changes. They
+cannot open it, forge it, or claim it with another key. Ways to learn one:
+
+| Who | How | Now |
+|---|---|---|
+| Someone on the network path | reads the request | closed: HTTPS only, the server refuses plain HTTP |
+| Someone who can intercept the device's connection (a hostile Wi-Fi, DNS spoofing) | poses as the server, which the device does not yet check | open until certificate checking (below) |
+| Someone guessing | tries ids | 2¹²⁸ ids and 60 reads a minute |
+| The server, or Cloudflare | holds them | by design; it sees addresses and times anyway |
+| Someone with a phone's vault | has the token | they have everything |
+
+What a learned id is worth: whether and when the device's address changes,
+for as long as the token stays the same. Changing the id with time (an id
+per week derived from the token) would end that, at the cost of the server
+keeping a record per period; it is not done.
 
 ## Not done
+
+- Checking the server's certificate chain on the device, against roots
+  that browsers give it.
 
 - The real sign-ins (Google, Apple, GitHub) are written and have never run:
   they need the owner's registrations with each. The tests use a test-only
