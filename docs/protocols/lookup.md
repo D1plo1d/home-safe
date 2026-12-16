@@ -85,9 +85,10 @@ QUIC handshake's ten seconds, or twenty in all.
 
 ### Checking the server's certificate
 
-A device built with certificate checking (the ESP32-S31 and the simulator;
-not the ESP32-C5, where it would cost about 35 kB of flash) checks the
-server's chain the way a browser would, with much less (`crates/hs-chain`):
+Both chips' firmware and the simulator are built with certificate
+checking (hs-device's `certificates` feature: about 35 kB of flash on the
+ESP32-C5, whose image is then 1.15 MB). Such a device checks the server's
+chain the way a browser would, with much less (`crates/hs-chain`):
 ECDSA on P-256 or P-384 with SHA-256 or SHA-384 only, a leaf whose
 subjectAltName names the server (or its address) and that may serve
 HTTPS, intermediates that are CAs, every certificate in date by the
@@ -204,7 +205,7 @@ cannot open it, forge it, or claim it with another key. Ways to learn one:
 | Who | How | Now |
 |---|---|---|
 | Someone on the network path | reads the request | closed: HTTPS only, the server refuses plain HTTP |
-| Someone who can intercept the device's connection (a hostile Wi-Fi, DNS spoofing) | poses as the server | closed where the device checks certificates and has roots; open on an ESP32-C5, and on any device until a browser has given it roots |
+| Someone who can intercept the device's connection (a hostile Wi-Fi, DNS spoofing) | poses as the server | closed once a browser has given the device roots; open until then |
 | Someone guessing | tries ids | 2¹²⁸ ids and 60 reads a minute |
 | The server, or Cloudflare | holds them | by design; it sees addresses and times anyway |
 | Someone with a phone's vault | has the token | they have everything |

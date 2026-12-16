@@ -24,8 +24,6 @@ esp32s31 = [
     "esp-rtos/esp32s31",
     "esp-alloc/esp32s31",
     "esp-bootloader-esp-idf/esp32s31",
-    # Checks the lookup server's certificate chain (P-384 in flash).
-    "hs-device/certificates",
 ]
 
 # Programs installed at run time (WebAssembly). Adds about 600 kB of flash
@@ -35,7 +33,9 @@ esp32s31 = [
 programs = ["hs-device/programs"]
 
 [dependencies]
-hs-device = { path = "../crates/hs-device" }
+# Both chips check the lookup server's certificate chain against roots from
+# browsers (about 35 kB of flash for P-384 and the X.509 reader).
+hs-device = { path = "../crates/hs-device", features = ["certificates"] }
 
 esp-hal = { version = "1.3.0", features = ["unstable"] }
 esp-radio = { version = "1.0.0-rc.0", features = ["wifi", "unstable"] }
