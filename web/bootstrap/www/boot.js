@@ -7,6 +7,8 @@
 // records) is in the WebAssembly module, written in Rust and shared with
 // the device. See web/bootstrap/src/engine.rs for the operations.
 
+import { ROOTS } from "./roots.js";
+
 const OP = {
   pairingCheck: 1, identity: 2, certificateHashes: 3, provision: 4, provisionHear: 5,
   identityCheck: 6, hello: 7, finish: 8, streamOpen: 9, streamSeal: 10, streamReceive: 11,
@@ -554,6 +556,20 @@ async function lookUp(device) {
   counters.lookedUp = told.map(({ host, port }) => `${host}:${port}`).join(" ");
 }
 
+// Once connected: give the device this app's roots, if it has older ones
+// and can use them. It checks its lookup server's certificate against
+// them; a device built without that answers that it cannot.
+async function giveRoots(connection) {
+  // A test on this computer may give its own (with a server of its own).
+  const given = new URLSearchParams(location.search).get("roots");
+  const roots = unhex(given && ["localhost", "127.0.0.1"].includes(location.hostname) ? given : ROOTS);
+  const version = (bytes) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
+  const has = await connection.request(new Uint8Array([6]));
+  if (has[0] !== 0 || has.length !== 5 || version(has.subarray(1)) >= version(roots)) return;
+  await connection.request(concat(new Uint8Array([6]), roots));
+  counters.rootsGiven = version(roots);
+}
+
 // Once connected: share the device's lookup. If the device has one this
 // vault does not know, it is learned (someone else set the device up). If
 // this page is signed in, the record is claimed for this account too; and
@@ -837,6 +853,7 @@ async function connect(device, onEvent, transport) {
   connection.request(new Uint8Array([4])).then(async (told) => {
     const moved = rememberAddresses(device, reportedAddresses(told));
     const linked = await linkLookup(device, connection).catch(() => false);
+    await giveRoots(connection).catch(() => {});
     if ((moved || linked) && vault.data.devices.includes(device)) await vault.save();
     const [{ host, port }] = device.addresses;
     Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length, linked: Boolean(device.lookup?.claimed) });

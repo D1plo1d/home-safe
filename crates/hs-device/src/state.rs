@@ -44,6 +44,10 @@ pub struct State {
     /// addresses, as the Addresses request lists them), so that a restart
     /// at the same address sends nothing. Empty if nothing.
     pub published: Vec<u8>,
+    /// The roots the lookup server's certificate is checked against, as a
+    /// bundle (`hs_chain`) from a browser. Empty if none: then the
+    /// certificate is not checked.
+    pub roots: Vec<u8>,
 }
 
 impl State {
@@ -74,7 +78,8 @@ impl State {
         // Added after the first devices were made, each after the last.
         // State written before one ends where it begins, and reads back
         // without it; a later one needs everything before it written.
-        let lookup = self.lookup.is_some() || !self.published.is_empty();
+        let roots = !self.roots.is_empty();
+        let lookup = self.lookup.is_some() || !self.published.is_empty() || roots;
         if !self.peers.is_empty() || self.election_ceiling != 0 || lookup {
             out.push(self.peers.len() as u8);
             for peer in &self.peers {
@@ -94,6 +99,11 @@ impl State {
             out.extend_from_slice(&field);
             out.push(self.published.len() as u8);
             out.extend_from_slice(&self.published);
+        }
+        if roots {
+            // A bundle is at most hs_chain::MAX_BUNDLE_LEN, under 64 kB.
+            out.extend_from_slice(&(self.roots.len() as u16).to_be_bytes());
+            out.extend_from_slice(&self.roots);
         }
         out
     }
@@ -153,7 +163,7 @@ impl State {
             Some(ceiling) => (u64::from_be_bytes(ceiling.try_into().ok()?), true),
             None => (0, false),
         };
-        let (mut lookup, mut published) = (None, Vec::new());
+        let (mut lookup, mut published, mut roots) = (None, Vec::new(), Vec::new());
         // Taking nothing unless the ceiling was whole: what is left over
         // from a ceiling cut short must make the state unreadable.
         if let Some(len) = more.then(|| take(1)).flatten() {
@@ -164,6 +174,13 @@ impl State {
             };
             let len = usize::from(take(1)?[0]);
             published = take(len)?.to_vec();
+            if let Some(len) = take(2) {
+                let len = u16::from_be_bytes(len.try_into().ok()?);
+                if len == 0 {
+                    return None;
+                }
+                roots = take(usize::from(len))?.to_vec();
+            }
         }
         rest.is_empty().then_some(Self {
             network,
@@ -174,6 +191,7 @@ impl State {
             election_ceiling,
             lookup,
             published,
+            roots,
         })
     }
 }
@@ -203,6 +221,7 @@ mod tests {
                 host: hs_lookup::Host::new(b"lookup.example.net").unwrap(),
             }),
             published: alloc::vec![2, 1, 187, 4, 10, 0, 0, 7],
+            roots: alloc::vec![0, 0, 0, 1, 0],
         }
     }
 
@@ -216,6 +235,15 @@ mod tests {
         // And what was published without a lookup (one was cleared).
         let state = State {
             published: alloc::vec![1, 2, 3],
+            ..State::default()
+        };
+        assert_eq!(State::from_bytes(&state.to_bytes()), Some(state));
+    }
+
+    #[test]
+    fn roots_alone_read_back() {
+        let state = State {
+            roots: alloc::vec![9; 300],
             ..State::default()
         };
         assert_eq!(State::from_bytes(&state.to_bytes()), Some(state));
@@ -237,6 +265,7 @@ mod tests {
         old.election_ceiling = 0;
         old.lookup = None;
         old.published.clear();
+        old.roots.clear();
         let bytes = old.to_bytes();
         // Exactly what the first version wrote: nothing after the network.
         assert_eq!(bytes.last(), Some(&b'1'));
@@ -256,14 +285,16 @@ mod tests {
         assert_eq!(State::from_bytes(&[]), None);
         // Cut just before the peers, it is state from before peers existed;
         // cut before the ceiling, it is state from before elections; cut
-        // before the lookup, from before lookups.
+        // before the lookup, from before lookups; before the roots, from
+        // before roots.
         let sample = sample();
         let lookup_len =
             2 + sample.lookup.as_ref().unwrap().to_bytes().len() + sample.published.len();
-        let before_lookup = bytes.len() - lookup_len;
+        let before_roots = bytes.len() - 2 - sample.roots.len();
+        let before_lookup = before_roots - lookup_len;
         let before_ceiling = before_lookup - 8;
         let before_peers = before_ceiling - 1 - Peer::LEN;
-        let ends = [before_peers, before_ceiling, before_lookup];
+        let ends = [before_peers, before_ceiling, before_lookup, before_roots];
         for cut in (0..bytes.len()).filter(|cut| !ends.contains(cut)) {
             assert_eq!(State::from_bytes(&bytes[..cut]), None, "cut at {cut}");
         }

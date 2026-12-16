@@ -23,6 +23,12 @@ pub const OP_ADDRESSES: u8 = 4;
 /// hear it; give a token and a server to set it (the owner only); give a
 /// single zero to clear it (the owner only).
 pub const OP_LOOKUP: u8 = 5;
+/// The roots the device checks its lookup server's certificate against:
+/// `06` asks for the version of the bundle it has (zero for none), `06 ‖
+/// bundle` gives it a bundle, which it keeps if it is newer. Answered
+/// `STATUS_OK ‖ version[4]`. A device built without certificate checking
+/// answers `STATUS_BAD_REQUEST`.
+pub const OP_ROOTS: u8 = 6;
 
 /// An address that is a DNS name, such as `greenhouse-1.local`.
 pub const ADDRESS_NAME: u8 = 1;
@@ -416,6 +422,24 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
             shared.publishing.now();
             shared.actions.push_back(crate::Action::Persist);
             Reply::Bytes(alloc::vec![STATUS_OK])
+        }
+        // Any browser it has let in may give it roots: a newer bundle from
+        // one, the app's, replaces an older one. There is no going back.
+        #[cfg(feature = "certificates")]
+        [OP_ROOTS, given @ ..] => {
+            let current = crate::lookup::roots_version(shared);
+            if !given.is_empty() {
+                let Ok(anchors) = hs_chain::Anchors::new(given) else {
+                    return bad();
+                };
+                if anchors.version() > current {
+                    shared.state.roots = given.to_vec();
+                    shared.actions.push_back(crate::Action::Persist);
+                }
+            }
+            let mut out = alloc::vec![STATUS_OK];
+            out.extend_from_slice(&crate::lookup::roots_version(shared).to_be_bytes());
+            Reply::Bytes(out)
         }
         [OP_SWITCH, how] => {
             let on = match *how {

@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use h3_server::{Got, Server};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{OP_ADDRESSES, OP_LOOKUP, STATUS_OK};
+use hs_device::app::{OP_ADDRESSES, OP_LOOKUP, OP_ROOTS, STATUS_OK};
 use hs_device::{Action, Device, Host, Instant, Lookup, Network, State};
 use hs_lookup::{Keys, STORED_LEN, UPDATE_LEN};
 use hs_provision::{Hostname, Ssid, WifiSecret};
@@ -33,6 +33,11 @@ fn lookup() -> Lookup {
 /// A device that was set up with a lookup, switched on and back on its
 /// network, knowing the time.
 fn device(lookup: Option<Lookup>) -> Device<SocketAddr> {
+    device_at(lookup, UNIX)
+}
+
+/// The same, thinking it is `unix` seconds since 1970.
+fn device_at(lookup: Option<Lookup>, unix: u64) -> Device<SocketAddr> {
     let stored = State {
         network: Some(Network {
             ssid: Ssid::new(b"Attic Network").unwrap(),
@@ -45,7 +50,7 @@ fn device(lookup: Option<Lookup>) -> Device<SocketAddr> {
     }
     .to_bytes();
     let mut device = Device::new(&[3; 32], Some(&stored), b"<p>app</p>", entropy, 2);
-    device.set_unix_time(NOW, UNIX);
+    device.set_unix_time(NOW, unix);
     device
 }
 
@@ -251,4 +256,101 @@ fn the_owner_sets_the_lookup_and_anyone_let_in_may_learn_it() {
     assert_ne!(device.request(&[OP_LOOKUP, 1, 2, 3])[0], STATUS_OK);
     assert_eq!(device.request(&[OP_LOOKUP, 0]), [STATUS_OK]);
     assert_eq!(device.state().lookup, None);
+}
+
+const ROOT: &[u8] = include_bytes!("../../../tools/test-certs/root.der");
+const STRANGER: &[u8] = include_bytes!("../../../tools/test-certs/stranger.der");
+const IMPOSTOR: &[u8] = include_bytes!("../../../tools/test-certs/impostor.der");
+
+/// A bundle of roots, as the app gives one.
+fn roots(version: u32, roots: &[&[u8]]) -> Vec<u8> {
+    let mut out = version.to_be_bytes().to_vec();
+    out.push(roots.len() as u8);
+    for root in roots {
+        let mut anchor = [0u8; 256];
+        let n = hs_chain::anchor_from_root(root, &mut anchor).unwrap();
+        out.extend_from_slice(&anchor[..n]);
+    }
+    out
+}
+
+fn give_roots(device: &mut Device<SocketAddr>, bundle: &[u8]) -> Vec<u8> {
+    let mut request = vec![OP_ROOTS];
+    request.extend_from_slice(bundle);
+    device.request(&request)
+}
+
+#[test]
+fn a_device_with_roots_sends_only_to_a_server_they_vouch_for() {
+    let mut device = device(Some(lookup()));
+    assert_eq!(device.request(&[OP_ROOTS]), [STATUS_OK, 0, 0, 0, 0]);
+    assert_eq!(
+        give_roots(&mut device, &roots(5, &[ROOT])),
+        [STATUS_OK, 0, 0, 0, 5]
+    );
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
+    assert_eq!(resolves(&mut device, NOW).len(), 1);
+    // A server whose certificate another root signed hears nothing.
+    let mut impostor = Server::new(IMPOSTOR);
+    let (got, now) = deliver(&mut device, &mut impostor, NOW);
+    assert!(got.is_empty());
+    assert!(device.state().published.is_empty());
+    assert_eq!(device.connections(), 0);
+    // The real one, a minute later, is told.
+    let mut server = Server::new(DIRECT);
+    let retry = now.add_us(61_000_000);
+    assert_eq!(resolves(&mut device, retry).len(), 1);
+    let (got, _) = deliver(&mut device, &mut server, retry);
+    assert_eq!(got.len(), 1);
+    assert!(!device.state().published.is_empty());
+}
+
+#[test]
+fn roots_only_get_newer_and_are_kept() {
+    let mut device = device(Some(lookup()));
+    let five = roots(5, &[ROOT]);
+    assert_eq!(give_roots(&mut device, &five), [STATUS_OK, 0, 0, 0, 5]);
+    // An older or equal bundle changes nothing; a newer one replaces it.
+    assert_eq!(
+        give_roots(&mut device, &roots(4, &[STRANGER])),
+        [STATUS_OK, 0, 0, 0, 5]
+    );
+    assert_eq!(
+        give_roots(&mut device, &roots(5, &[STRANGER])),
+        [STATUS_OK, 0, 0, 0, 5]
+    );
+    assert_eq!(device.state().roots, five);
+    let six = roots(6, &[STRANGER, ROOT]);
+    assert_eq!(give_roots(&mut device, &six), [STATUS_OK, 0, 0, 0, 6]);
+    assert_eq!(device.state().roots, six);
+    // Nonsense is refused.
+    assert_ne!(
+        give_roots(&mut device, &[0, 0, 0, 9, 1, 2, 3])[0],
+        STATUS_OK
+    );
+    assert_eq!(device.state().roots, six);
+    // Kept across a restart.
+    let restarted = State::from_bytes(&device.state().to_bytes()).unwrap();
+    assert_eq!(restarted.roots, six);
+}
+
+#[test]
+fn a_device_with_roots_checks_names_and_times() {
+    // Its server given as an address the certificate does not name.
+    let mut device = device(Some(Lookup {
+        token: [9; 16],
+        host: Host::new(b"10.0.0.9").unwrap(),
+    }));
+    give_roots(&mut device, &roots(1, &[ROOT]));
+    let mut server = Server::new(DIRECT);
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
+    h3_server::run(&mut device, &mut server, NOW, NOW.add_us(30_000_000));
+    assert!(server.got.is_empty());
+    // A device that thinks it is 2045, after the certificate has run out.
+    let mut device = device_at(Some(lookup()), 2_376_000_000);
+    give_roots(&mut device, &roots(1, &[ROOT]));
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
+    assert_eq!(resolves(&mut device, NOW).len(), 1);
+    let (got, _) = deliver(&mut device, &mut server, NOW);
+    assert!(got.is_empty());
 }

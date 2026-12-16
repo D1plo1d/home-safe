@@ -208,6 +208,42 @@ pub(crate) fn ready(
     Some((ipv4, upload.host.port(), config, exchange))
 }
 
+/// The version of the roots the device has, or zero.
+#[cfg(feature = "certificates")]
+pub(crate) fn roots_version(shared: &Shared) -> u32 {
+    hs_chain::Anchors::new(&shared.state.roots).map_or(0, |anchors| anchors.version())
+}
+
+/// Whether the server's certificates may be trusted, once the handshake is
+/// over: they lead to one of the device's roots, for the server's name, at
+/// `unix_seconds` (`None` if the device does not know the time). With no
+/// roots, the device does not check.
+#[cfg(feature = "certificates")]
+pub(crate) fn trusted(shared: &Shared, chain: &[&[u8]], unix_seconds: Option<u64>) -> bool {
+    if shared.state.roots.is_empty() {
+        return true;
+    }
+    let (Ok(anchors), Some(upload), Some(now)) = (
+        hs_chain::Anchors::new(&shared.state.roots),
+        &shared.publishing.upload,
+        unix_seconds,
+    ) else {
+        return false;
+    };
+    let name = upload.host.name();
+    let name = match name.parse::<core::net::Ipv4Addr>() {
+        Ok(ip) => hs_chain::Name::Ipv4(ip.octets()),
+        Err(_) => hs_chain::Name::Dns(name),
+    };
+    hs_chain::verify(chain, &anchors, name, now).is_ok()
+}
+
+/// Without certificate checking, every server is taken on its key alone.
+#[cfg(not(feature = "certificates"))]
+pub(crate) fn trusted(_: &Shared, _: &[&[u8]], _: Option<u64>) -> bool {
+    true
+}
+
 /// When the request out now needs the device's attention, if it does:
 /// dialling, once a connection is `free`, or giving up. A request with a
 /// connection is timed by the connection.

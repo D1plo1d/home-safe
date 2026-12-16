@@ -4,9 +4,13 @@
 //   node web/bootstrap/tests/lookup.mjs <dist dir> <device-sim binary>
 //
 // Everything is real but the sign-in: the simulated device is the real
-// device core, and it sends its updates over TCP to the real lookup server
-// (services/lookup) run locally by wrangler with a local KV store, which
-// needs `npm ci` in services/lookup first. Signing in is the server's
+// device core, and it sends its updates over HTTPS on HTTP/3 to the real
+// lookup server (services/lookup) run locally by wrangler with a local KV
+// store, behind an HTTP/3 front (services/lookup/test/h3front.py, which
+// needs aioquic) standing in for Cloudflare's edge; `npm ci` in
+// services/lookup first. The page gives the device the test root
+// (tools/test-certs) in place of the app's roots, so the device checks the
+// front's certificate chain as it would Cloudflare's. Signing in is the server's
 // test-only provider. Nothing here answers to a `.local` name, and the page
 // is told that names do not work on this phone.
 
@@ -15,7 +19,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { createServer } from "node:net";
 
@@ -98,7 +103,10 @@ let failed = false;
 let page;
 // `hinted`: the link says where the device is, as the simulator's own does.
 let hinted = false;
-const link = () => `${origin}/?room=${encodeURIComponent(room)}${hinted ? `&at=127.0.0.1:${sim.udp_port}` : ""}&lookup=${encodeURIComponent(server.base)}#${sim.pairing}`;
+// The test root, for the page to give devices in place of the app's roots.
+const testRoots = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../tools/test-certs/roots.hex"), "utf8").trim();
+const query = () => `lookup=${encodeURIComponent(server.base)}&roots=${testRoots}`;
+const link = () => `${origin}/?room=${encodeURIComponent(room)}${hinted ? `&at=127.0.0.1:${sim.udp_port}` : ""}&${query()}#${sim.pairing}`;
 const counters = () => page.evaluate(() => window.homeSecure.counters);
 const lookup = () => page.evaluate(() => window.homeSecure.lookup());
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -148,6 +156,7 @@ try {
   check(!first.addressRead, "no camera");
   const kept = await lookup();
   check(kept?.claimed && kept.token.length === 32, "the device's lookup is in the vault, claimed");
+  await page.waitForFunction(() => window.homeSecure.counters.rootsGiven === 1, null, { timeout: 10000 });
   step("a phone that cannot use names finds a new device through the lookup server, with no camera");
 
   // 3. The device's address changes. (The server takes an update every ten
@@ -157,7 +166,7 @@ try {
   check((await fetch(`${room}/address?ipv4=127.0.0.2`, { method: "POST" })).ok, "the simulator takes another address");
   check((await fetch(`${room}/address?drop=127.0.0.1`, { method: "POST" })).ok, "and gives up the first");
   await pause(1500);
-  await page.goto(`${origin}/?lookup=${encodeURIComponent(server.base)}`);
+  await page.goto(`${origin}/?${query()}`);
   await page.click("#unlock");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   const moved = await counters();
@@ -177,22 +186,33 @@ try {
   check(!(await lookup()), "set up without signing in: no lookup");
   const [signInPopup] = await Promise.all([later.waitForEvent("page"), page.evaluate(() => window.homeSecure.signIn("dev"))]);
   void signInPopup;
-  await page.goto(`${origin}/?lookup=${encodeURIComponent(server.base)}`);
+  await page.goto(`${origin}/?${query()}`);
   await page.click("#unlock");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   await page.waitForFunction(() => window.homeSecure.counters.linked, null, { timeout: 10000 });
   check((await lookup())?.claimed, "signed in, the device is given a lookup and it is claimed");
   await pause(1500);
-  await page.goto(`${origin}/?lookup=${encodeURIComponent(server.base)}`);
+  await page.goto(`${origin}/?${query()}`);
   await page.click("#unlock");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   check((await counters()).lookedUp === `127.0.0.1:${sim.udp_port} greenhouse-1.local:${sim.udp_port}`, `and the device has told the server where it is (${(await counters()).lookedUp})`);
   step("a device set up before signing in is linked the next time its owner connects");
 
-  // 5. The server gone: everything else still works. The page waits a
+  // 5. A server that is not the real one, with a certificate from a root
+  // the device was not given: the device's next update never reaches it.
+  await server.startFront({ impostor: true });
+  const puts = () => (server.log().match(/h3front: PUT/g) || []).length;
+  const before = puts();
+  await pause(10500);
+  check((await fetch(`${room}/address?ipv4=127.0.0.2`, { method: "POST" })).ok, "the simulator takes another address");
+  await pause(4000);
+  check(puts() === before, `nothing reached the impostor (${puts() - before} updates)`);
+  step("a server whose certificate the device's roots do not vouch for is told nothing");
+
+  // 6. The server gone: everything else still works. The page waits a
   // moment for it, and finds the device by what it already knows.
   server.stop();
-  await page.goto(`${origin}/?lookup=${encodeURIComponent(server.base)}`);
+  await page.goto(`${origin}/?${query()}`);
   const started = Date.now();
   await page.click("#unlock");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });

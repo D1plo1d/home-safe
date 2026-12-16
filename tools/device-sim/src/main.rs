@@ -410,6 +410,7 @@ impl Sim {
         let (name, kind) = match path {
             "/" | "/index.html" => ("index.html", "text/html"),
             "/boot.js" => ("boot.js", "text/javascript"),
+            "/roots.js" => ("roots.js", "text/javascript"),
             "/blink.js" => ("blink.js", "text/javascript"),
             "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
             _ => return None,
