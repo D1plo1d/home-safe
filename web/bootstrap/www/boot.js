@@ -305,7 +305,7 @@ async function throughSimulatedRoom(room, makeRequest, progress, seeker) {
   return transport ? { transport } : {};
 }
 
-async function provision(pairing, network, password, name, progress, lookup = null) {
+async function provision(pairing, network, password, name, progress, lookup = null, control = {}) {
   if (!network || utf8.encode(network).length > 32) throw new Error("Enter the network's name (up to 32 characters)");
   if (password && (password.length < 8 || password.length > 63)) throw new Error("Wi-Fi passwords are 8 to 63 characters");
   if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) throw new Error("Name the device with letters, digits and hyphens");
@@ -321,6 +321,9 @@ async function provision(pairing, network, password, name, progress, lookup = nu
   };
   const device = { pairing, name, ...whereabouts(), ...(lookup ? { lookup } : {}) };
   const seeker = seek(device);
+  // The person can stop the looking: the device's light says it did not
+  // hear the music.
+  control.stop = () => seeker.stop();
   const room = new URLSearchParams(location.search).get("room");
   let outcome;
   try {
@@ -940,8 +943,9 @@ function show(html, handlers = {}, step = 0) {
   for (const [id, handler] of Object.entries(handlers)) {
     $(id).addEventListener("click", async (event) => {
       event.preventDefault();
-      // One thing at a time: nothing else can be pressed until this is done.
-      const buttons = [...screen.querySelectorAll("button")];
+      // One thing at a time: nothing else can be pressed until this is done,
+      // except a button that exists to stop it (marked data-meanwhile).
+      const buttons = [...screen.querySelectorAll("button:not([data-meanwhile])")];
       buttons.forEach((button) => { button.disabled = true; });
       try { await handler(); } catch (error) { say(String(error.message || error), true); }
       buttons.forEach((button) => { button.disabled = false; });
@@ -1088,9 +1092,15 @@ function add(pairing, step = 0, details = {}, focus = "") {
     $("airTitle").textContent = title;
     $("airLight").dataset.light = showing;
     $("airText").textContent = phase === "done" ? `${name} is on your network. Its light is steady green.` : text;
+    // While looking, a device whose light is still blue did not hear the
+    // music: no point waiting for it.
+    $("unheard").hidden = phase !== "listening";
   };
+  // What is looking for the device now, so that it can be stopped.
+  let control = {};
+  let unheard = false;
   const form = () => {
-    $("air").hidden = true;
+    $("air").hidden = $("unheard").hidden = true;
     $("asking").hidden = $("send").hidden = false;
   };
   // Being found is not being let in. The device is only this phone's once
@@ -1141,7 +1151,15 @@ function add(pairing, step = 0, details = {}, focus = "") {
     </div>
     <div id="air" hidden><h1 id="airTitle"></h1>
       <p class="expect"><span id="airLight" class="light" aria-hidden="true"></span><span id="airText"></span></p>${stage("sending")}</div>
-    <div class="actions"><button id="send">Send by sound</button></div>`, {
+    <div class="actions"><button id="send">Send by sound</button>
+      <button id="unheard" data-meanwhile hidden>${light("waiting")}<span>Still blinking blue?<small>Then it did not hear the music. Tap to try again.</small></span></button></div>`, {
+    // The music is over and the light has not moved on: the device did not
+    // hear it. Stop looking and say what to do.
+    unheard: () => {
+      unheard = true;
+      control.stop?.();
+      explainLight("waiting", name, again, step);
+    },
     send: async () => {
       say("");
       name = $("name").value.trim().toLowerCase();
@@ -1150,9 +1168,12 @@ function add(pairing, step = 0, details = {}, focus = "") {
         // Signed in: the device gets a lookup of its own, claimed before
         // the music plays so that the device's first update is kept.
         details.lookup ||= await newLookup();
-        const { device, transport } = await provision(pairing, details.network, details.password, name, air, details.lookup);
+        control = {};
+        const { device, transport } = await provision(pairing, details.network, details.password, name, air, details.lookup, control);
         await finish(device, transport);
       } catch (error) {
+        // The person has said what the light is doing already.
+        if (unheard) return;
         // The device said nothing and cannot be found: its light knows why.
         if (error.askTheLight) return askTheLight(name, again, step);
         // Back to the form, as it was, with what went wrong.
@@ -1173,9 +1194,11 @@ function add(pairing, step = 0, details = {}, focus = "") {
     look: async (where = whereabouts(), looks = LOOKS, otherwise = () => askTheLight(name, again, step)) => {
       const device = { pairing, name, ...where, ...(details.lookup ? { lookup: details.lookup } : {}) };
       const seeker = seek(device, looks);
+      control = { stop: () => seeker.stop() };
       air("listening");
       const transport = await seeker.start();
       seeker.stop();
+      if (unheard) return;
       if (!transport) return otherwise(device);
       try {
         await finish(device, transport);
@@ -1222,20 +1245,25 @@ function askTheLight(name, again, step) {
     <p>This phone could not find ${name ? "<b></b>" : "the device"} on your network. The device's light says why.</p>
     <ul class="devices lights">${LIGHTS.map(([showing, looks], i) =>
       `<li><button id="light${i}">${light(showing)}<span>${looks}</span></button></li>`).join("")}</ul>`,
-    Object.fromEntries(LIGHTS.map(([showing, looks, title, text, action, how, other, otherwise], i) => [`light${i}`, () => {
-      const act = (way) => (way === "play" ? again.play() : way === "look" ? again.look() : way === "camera" ? again.camera() : again.change(way));
-      show(`<h1>${title}</h1>
-        <p class="expect">${light(showing)}<span>${looks}</span></p>
-        <p>${text}</p>
-        <div class="actions"><button id="act">${action}</button>${other ? `<button id="other" class="quiet">${other}</button>` : ""}
-          <button id="back" class="quiet">The light is doing something else</button></div>`, {
-        act: () => act(how),
-        ...(other ? { other: () => act(otherwise) } : {}),
-        back: () => askTheLight(name, again, step),
-      }, step);
-    }])), step);
+    Object.fromEntries(LIGHTS.map(([showing], i) => [`light${i}`, () => explainLight(showing, name, again, step)])), step);
   const bold = document.querySelector("#panel b");
   if (bold) bold.textContent = name;
+}
+
+// What a light means, and what to do about it.
+function explainLight(showing, name, again, step) {
+  say("");
+  const [, looks, title, text, action, how, other, otherwise] = LIGHTS.find(([which]) => which === showing);
+  const act = (way) => (way === "play" ? again.play() : way === "look" ? again.look() : way === "camera" ? again.camera() : again.change(way));
+  show(`<h1>${title}</h1>
+    <p class="expect">${light(showing)}<span>${looks}</span></p>
+    <p>${text}</p>
+    <div class="actions"><button id="act">${action}</button>${other ? `<button id="other" class="quiet">${other}</button>` : ""}
+      <button id="back" class="quiet">The light is doing something else</button></div>`, {
+    act: () => act(how),
+    ...(other ? { other: () => act(otherwise) } : {}),
+    back: () => askTheLight(name, again, step),
+  }, step);
 }
 
 // A line offering to sign in, so that phones can find devices through the
