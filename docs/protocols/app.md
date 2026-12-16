@@ -25,6 +25,7 @@ status byte (`00` done, `01` not understood) followed by the result.
 | Addresses | `04` | zero or more of: kind[1] ‖ port[2] ‖ length[1] ‖ host[length] |
 | Lookup | `05` | token[16] ‖ server, or nothing |
 | Set lookup | `05` ‖ token[16] ‖ server, or `05 00` to clear | nothing; owner only |
+| Roots | `06`, or `06` ‖ bundle | version[4] of the roots the device has (zero for none), after keeping `bundle` if it is newer; `01` from a device that does not check certificates. See [lookup](lookup.md#checking-the-servers-certificate) |
 
 `how` is `00` report, `01` on, `02` off, `03` toggle. `output` is `00` off
 or `01` on. Numbers are big endian.

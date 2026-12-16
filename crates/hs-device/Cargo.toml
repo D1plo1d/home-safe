@@ -12,9 +12,13 @@ publish.workspace = true
 # Programs installed on the device at run time (WebAssembly). Costs an
 # interpreter in flash and memory for the programs.
 programs = ["dep:hs-programs"]
+# Checking the lookup server's certificate chain against roots that
+# browsers give the device. Costs P-384 arithmetic in flash.
+certificates = ["dep:hs-chain"]
 
 [dependencies]
 hs-programs = { workspace = true, optional = true }
+hs-chain = { workspace = true, optional = true }
 embedded-quic = { path = "../../vendor/embedded-quic", default-features = false, features = [
     "alloc",
     "x25519mlkem768",
@@ -35,7 +39,8 @@ hs-cluster.workspace = true
 hs-webtransport.workspace = true
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs"] }
+hs-device = { path = ".", features = ["programs", "certificates"] }
+hs-chain.workspace = true
 wat = "1"
 
 [lints]

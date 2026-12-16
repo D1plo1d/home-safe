@@ -83,12 +83,51 @@ the name up (`Action::Resolve`). The connection carries this one request
 and is closed when the answer comes (H3_NO_ERROR), or given up on after the
 QUIC handshake's ten seconds, or twenty in all.
 
-The device does not yet check the server's certificate chain, only that
-the server holds the key of the certificate it shows. That is enough for
-what the update itself protects (it is sealed, and the server checks a MAC
-it could not make), and TLS keeps the record's id from anyone who only
-watches. Someone who can put themselves between the device and the server
-can still learn the id; see [what that exposes](#what-an-id-gives-away).
+### Checking the server's certificate
+
+A device built with certificate checking (the ESP32-S31 and the simulator;
+not the ESP32-C5, where it would cost about 35 kB of flash) checks the
+server's chain the way a browser would, with much less (`crates/hs-chain`):
+ECDSA on P-256 or P-384 with SHA-256 or SHA-384 only, a leaf whose
+subjectAltName names the server (or its address) and that may serve
+HTTPS, intermediates that are CAs, every certificate in date by the
+device's clock, and a last signature by one of its **roots**. No RSA, no
+revocation, and a certificate with a critical extension it does not know
+is refused. Cloudflare serves ECDSA chains to a client that only offers
+ECDSA.
+
+The roots come from browsers. The app carries a bundle
+(`web/bootstrap/www/roots.js`, made from `tools/roots` by `cargo run -p
+hs-chain --example bundle -- VERSION`: ISRG Root X2, GTS Root R4, the two
+SSL.com ECC roots and DigiCert Global Root G3, which between them cover the
+certificate authorities Cloudflare uses) and gives it to every device it
+connects to with the Roots request (`06`, [app protocol](app.md)), if the
+device has an older one. Any browser the device has let in may: a
+browser's page is trusted to run the device's app anyway. A bundle only
+ever replaces an older one.
+
+```text
+bundle = version[4, big endian] ‖ count[1] ‖ anchor * count
+anchor = SHA-256(the root's subject Name, DER)[32] ‖ len[1] ‖ the root's SubjectPublicKeyInfo[len]
+```
+
+A device with no roots does not check, only that the server holds the key
+of the certificate it shows; a device with roots sends nothing to a server
+they do not vouch for.
+
+**A device that has been away a long time** may come back with roots that
+no longer lead to the server's chain (a root retired, the server moved to
+a new authority) or with a clock that is far behind. Its updates then fail
+until a browser connects to it, which brings the current roots and the
+time. That browser found the device without the server (by name, address
+book or light), so nothing is lost but the server's help in the meantime.
+Roots last decades and authorities announce changes years ahead; the app's
+bundle is updated well before.
+
+Whatever the device knows, what an update carries is sealed and MACed
+with keys the server never sees, so a server that is not the real one can
+neither read nor change where a device is. What checking adds is keeping
+the record's id from it; see [what that exposes](#what-an-id-gives-away).
 
 A device sends when its addresses differ from what the server last
 accepted (kept in its flash, so a restart at the same address sends
@@ -165,7 +204,7 @@ cannot open it, forge it, or claim it with another key. Ways to learn one:
 | Who | How | Now |
 |---|---|---|
 | Someone on the network path | reads the request | closed: HTTPS only, the server refuses plain HTTP |
-| Someone who can intercept the device's connection (a hostile Wi-Fi, DNS spoofing) | poses as the server, which the device does not yet check | open until certificate checking (below) |
+| Someone who can intercept the device's connection (a hostile Wi-Fi, DNS spoofing) | poses as the server | closed where the device checks certificates and has roots; open on an ESP32-C5, and on any device until a browser has given it roots |
 | Someone guessing | tries ids | 2¹²⁸ ids and 60 reads a minute |
 | The server, or Cloudflare | holds them | by design; it sees addresses and times anyway |
 | Someone with a phone's vault | has the token | they have everything |
@@ -177,8 +216,9 @@ keeping a record per period; it is not done.
 
 ## Not done
 
-- Checking the server's certificate chain on the device, against roots
-  that browsers give it.
+- Roots signed by the project, so that a device takes them only from the
+  app that the project publishes and not from any page a let-in browser
+  runs. Waits for a signing key, which firmware updates will need too.
 
 - The real sign-ins (Google, Apple, GitHub) are written and have never run:
   they need the owner's registrations with each. The tests use a test-only

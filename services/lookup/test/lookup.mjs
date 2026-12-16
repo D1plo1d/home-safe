@@ -49,14 +49,22 @@ export async function startServer(port, origins, { impostor = false } = {}) {
     if (tries > 200 || server.exitCode !== null) throw new Error(`the server did not start:\n${log}`);
     await new Promise((r) => setTimeout(r, 250));
   }
-  const front = spawn(process.env.HS_PYTHON || "python3", [join(here, "h3front.py"), String(port), base, ...(impostor ? ["--impostor"] : [])], { stdio: ["ignore", "pipe", "pipe"] });
-  await new Promise((resolve, reject) => {
-    front.stdout.on("data", (d) => { log += d; if (String(d).includes("ready")) resolve(); });
-    front.stderr.on("data", (d) => { log += d; });
-    front.on("exit", (code) => reject(new Error(`the HTTP/3 front stopped (${code}):\n${log}`)));
-  });
+  let front;
+  // The HTTP/3 front; with `impostor`, one presenting a certificate from a
+  // root no device has.
+  const startFront = async ({ impostor }) => {
+    front?.kill();
+    const started = spawn(process.env.HS_PYTHON || "python3", [join(here, "h3front.py"), String(port), base, ...(impostor ? ["--impostor"] : [])], { stdio: ["ignore", "pipe", "pipe"] });
+    front = started;
+    await new Promise((resolve, reject) => {
+      started.stdout.on("data", (d) => { log += d; if (String(d).includes("ready")) resolve(); });
+      started.stderr.on("data", (d) => { log += d; });
+      started.on("exit", (code) => reject(new Error(`the HTTP/3 front stopped (${code}):\n${log}`)));
+    });
+  };
+  await startFront({ impostor });
   const stop = () => { front.kill(); server.kill(); rmSync(state, { recursive: true, force: true }); };
-  return { base, stop, log: () => log };
+  return { base, stop, log: () => log, startFront };
 }
 
 // Signs in as `who` the way the app's pop-up does, and returns the session.

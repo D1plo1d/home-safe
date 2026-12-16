@@ -2,7 +2,8 @@
 server certificate for `localhost` and `lookup.test`, laid out like a real
 public chain (ECDSA throughout, as the device accepts); the same server
 certificate signed by the root directly, for a server that sends just one;
-and a second root and server certificate that no device trusts.
+and a second root and server certificate that no device trusts. Also the
+test root as a bundle of roots, for a test page to give devices.
 
 The outputs are committed; run this only to change them:
 
@@ -12,6 +13,7 @@ Needs the `cryptography` package (it comes with `aioquic`).
 """
 
 import datetime
+import hashlib
 import ipaddress
 import pathlib
 
@@ -114,6 +116,13 @@ def main():
     (HERE / "server-key.pem").write_bytes(server_key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     (HERE / "server-key.raw").write_bytes(server_key.private_numbers().private_value.to_bytes(32, "big"))
+    # The test root as a bundle of roots (crates/hs-chain), version 1, in
+    # hex: what a test page gives devices in place of the app's.
+    spki = root.public_key().public_bytes(serialization.Encoding.DER,
+                                          serialization.PublicFormat.SubjectPublicKeyInfo)
+    bundle = (1).to_bytes(4, "big") + bytes([1]) + hashlib.sha256(root.subject.public_bytes()).digest()
+    bundle += bytes([len(spki)]) + spki
+    (HERE / "roots.hex").write_text(bundle.hex() + "\n")
 
 
 main()

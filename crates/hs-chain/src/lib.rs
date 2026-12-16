@@ -1,0 +1,512 @@
+//! Checking a server's certificate chain on a device.
+//!
+//! A device that sends its lookup server updates over HTTPS checks the
+//! server the way a browser would, with much less: a chain of X.509
+//! certificates signed with ECDSA (P-256 or P-384, SHA-256 or SHA-384), a
+//! leaf for the server's name or address, and trust anchors that the
+//! device's browsers give it (see `docs/protocols/lookup.md`). No RSA, no
+//! revocation, no name constraints: a certificate that needs them is
+//! refused.
+//!
+//! The anchors travel and are kept as a **bundle**:
+//!
+//! ```text
+//! bundle = version[4, big endian] ‖ count[1] ‖ anchor * count
+//! anchor = SHA-256(subject Name, DER)[32] ‖ len[1] ‖ SubjectPublicKeyInfo[len]
+//! ```
+//!
+//! An anchor is a root's name and key; nothing else of the root is used,
+//! not even its dates, as browsers do.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+mod der;
+
+use der::{Element, Reader};
+use sha2::{Digest, Sha256, Sha384};
+
+/// The most anchors a bundle may have.
+pub const MAX_ANCHORS: usize = 16;
+/// The largest bundle.
+pub const MAX_BUNDLE_LEN: usize = 5 + MAX_ANCHORS * (32 + 1 + 120);
+/// The most certificates between the leaf and an anchor.
+const MAX_INTERMEDIATES: usize = 4;
+
+/// Why a chain, or a bundle, was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Not DER, or not a certificate (or bundle) as this crate reads one.
+    Malformed,
+    /// A key or signature that is not ECDSA on P-256 or P-384.
+    Unsupported,
+    /// A critical extension this crate does not know.
+    UnknownCritical,
+    /// A certificate whose time has not come, or has gone.
+    Expired,
+    /// The leaf is not for this name or address.
+    WrongName,
+    /// The leaf may not be used by a server.
+    NotForServers,
+    /// A certificate that signed another but is not a CA.
+    NotACa,
+    /// A signature that does not verify.
+    BadSignature,
+    /// No way from the leaf to an anchor.
+    UnknownIssuer,
+}
+
+/// What the server is called: what its certificate must name.
+#[derive(Clone, Copy, Debug)]
+pub enum Name<'a> {
+    /// A DNS name.
+    Dns(&'a str),
+    /// An IPv4 address.
+    Ipv4([u8; 4]),
+}
+
+/// A checked bundle of trust anchors.
+#[derive(Clone, Copy)]
+pub struct Anchors<'a> {
+    version: u32,
+    anchors: &'a [u8],
+}
+
+impl<'a> Anchors<'a> {
+    /// Reads and checks a bundle: every anchor's key must be usable.
+    pub fn new(bundle: &'a [u8]) -> Result<Self, Error> {
+        if bundle.len() > MAX_BUNDLE_LEN {
+            return Err(Error::Malformed);
+        }
+        let (version, rest) = bundle.split_first_chunk::<4>().ok_or(Error::Malformed)?;
+        let (&count, anchors) = rest.split_first().ok_or(Error::Malformed)?;
+        let this = Self {
+            version: u32::from_be_bytes(*version),
+            anchors,
+        };
+        let mut seen = 0;
+        let mut rest = anchors;
+        while !rest.is_empty() {
+            let (_, spki, after) = anchor(rest)?;
+            Key::from_spki(spki)?;
+            rest = after;
+            seen += 1;
+        }
+        if seen != usize::from(count) || seen > MAX_ANCHORS {
+            return Err(Error::Malformed);
+        }
+        Ok(this)
+    }
+
+    /// The bundle's version: a later bundle has a higher one.
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    /// The keys of the anchors with this subject.
+    fn named(&self, subject_hash: [u8; 32]) -> impl Iterator<Item = &'a [u8]> + use<'a> {
+        let mut rest = self.anchors;
+        core::iter::from_fn(move || {
+            while !rest.is_empty() {
+                let (name, spki, after) = anchor(rest).ok()?;
+                rest = after;
+                if *name == subject_hash {
+                    return Some(spki);
+                }
+            }
+            None
+        })
+    }
+}
+
+/// An anchor's subject hash and key, and what follows it.
+type Anchor<'a> = (&'a [u8; 32], &'a [u8], &'a [u8]);
+
+fn anchor(bytes: &[u8]) -> Result<Anchor<'_>, Error> {
+    let (name, rest) = bytes.split_first_chunk::<32>().ok_or(Error::Malformed)?;
+    let (&len, rest) = rest.split_first().ok_or(Error::Malformed)?;
+    let (spki, rest) = rest
+        .split_at_checked(usize::from(len))
+        .ok_or(Error::Malformed)?;
+    Ok((name, spki, rest))
+}
+
+/// An anchor as a bundle carries it, made from a root certificate. For
+/// tools and tests: a device never makes one.
+pub fn anchor_from_root(root: &[u8], out: &mut [u8]) -> Result<usize, Error> {
+    let root = Certificate::parse(root)?;
+    Key::from_spki(root.spki)?;
+    let len = 32 + 1 + root.spki.len();
+    let out = out.get_mut(..len).ok_or(Error::Malformed)?;
+    out[..32].copy_from_slice(&Sha256::digest(root.subject));
+    out[32] = u8::try_from(root.spki.len()).map_err(|_| Error::Unsupported)?;
+    out[33..].copy_from_slice(root.spki);
+    Ok(len)
+}
+
+/// Checks that `chain` (the leaf first, then whatever the server sent with
+/// it, in any order) leads from a certificate for `name`, valid at
+/// `unix_seconds`, to one of `anchors`.
+pub fn verify(
+    chain: &[&[u8]],
+    anchors: &Anchors<'_>,
+    name: Name<'_>,
+    unix_seconds: u64,
+) -> Result<(), Error> {
+    let (leaf, others) = chain.split_first().ok_or(Error::Malformed)?;
+    let leaf = Certificate::parse(leaf)?;
+    leaf.check_time(unix_seconds)?;
+    if !leaf.server_auth
+        || leaf
+            .key_usage
+            .is_some_and(|usage| usage & DIGITAL_SIGNATURE == 0)
+    {
+        return Err(Error::NotForServers);
+    }
+    if !leaf.names(name) {
+        return Err(Error::WrongName);
+    }
+    Key::from_spki(leaf.spki)?;
+    let mut current = leaf;
+    let mut used = 0u32;
+    for depth in 0..=MAX_INTERMEDIATES {
+        // Signed by an anchor: done.
+        let issuer = Sha256::digest(current.issuer).into();
+        if anchors
+            .named(issuer)
+            .any(|spki| current.signed_by(spki).is_ok())
+        {
+            return Ok(());
+        }
+        if depth == MAX_INTERMEDIATES {
+            break;
+        }
+        // Signed by one of the others, which is a CA that may sign this
+        // far down.
+        let mut next = None;
+        for (index, other) in others.iter().enumerate() {
+            if used & (1 << index) != 0 {
+                continue;
+            }
+            let Ok(other) = Certificate::parse(other) else {
+                continue;
+            };
+            if other.subject != current.issuer || current.signed_by(other.spki).is_err() {
+                continue;
+            }
+            other.check_time(unix_seconds)?;
+            if !other.ca
+                || other
+                    .key_usage
+                    .is_some_and(|usage| usage & KEY_CERT_SIGN == 0)
+                || other.path_len.is_some_and(|most| depth > most)
+            {
+                return Err(Error::NotACa);
+            }
+            used |= 1 << index;
+            next = Some(other);
+            break;
+        }
+        current = next.ok_or(Error::UnknownIssuer)?;
+    }
+    Err(Error::UnknownIssuer)
+}
+
+/// keyUsage bits, in the first byte of the BIT STRING.
+const DIGITAL_SIGNATURE: u8 = 0x80;
+const KEY_CERT_SIGN: u8 = 0x04;
+
+const OID_ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+const OID_ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+const OID_EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+const OID_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+const OID_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
+const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
+const OID_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x0f];
+const OID_EXT_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x25];
+const OID_SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1d, 0x11];
+const OID_ANY_EXT_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x25, 0x00];
+const OID_SERVER_AUTH: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hash {
+    Sha256,
+    Sha384,
+}
+
+/// What this crate reads of a certificate.
+struct Certificate<'a> {
+    tbs: &'a [u8],
+    hash: Hash,
+    signature: &'a [u8],
+    issuer: &'a [u8],
+    subject: &'a [u8],
+    not_before: u64,
+    not_after: u64,
+    spki: &'a [u8],
+    ca: bool,
+    path_len: Option<usize>,
+    key_usage: Option<u8>,
+    /// No extendedKeyUsage, or one that allows serverAuth.
+    server_auth: bool,
+    /// The subjectAltName extension's names, if it has one.
+    alt_names: Option<&'a [u8]>,
+}
+
+fn algorithm(element: Element<'_>) -> Result<Hash, Error> {
+    if element.tag != der::SEQUENCE {
+        return Err(Error::Malformed);
+    }
+    let mut algorithm = Reader::new(element.contents);
+    let oid = algorithm.expect(der::OID)?.contents;
+    // ECDSA's AlgorithmIdentifier has no parameters (RFC 5758 §3.2).
+    algorithm.end()?;
+    match oid {
+        OID_ECDSA_SHA256 => Ok(Hash::Sha256),
+        OID_ECDSA_SHA384 => Ok(Hash::Sha384),
+        _ => Err(Error::Unsupported),
+    }
+}
+
+impl<'a> Certificate<'a> {
+    fn parse(der: &'a [u8]) -> Result<Self, Error> {
+        let mut outer = Reader::new(der);
+        let mut certificate = outer.sequence()?;
+        outer.end()?;
+        let tbs = certificate.expect(der::SEQUENCE)?;
+        let outer_algorithm = certificate.any()?;
+        let signature = der::whole_bits(certificate.expect(der::BIT_STRING)?)?;
+        certificate.end()?;
+
+        let mut fields = Reader::new(tbs.contents);
+        // Version 3, the only one with extensions.
+        let version = fields.expect(0xa0)?;
+        if version.contents != [der::INTEGER, 1, 2] {
+            return Err(Error::Malformed);
+        }
+        fields.expect(der::INTEGER)?;
+        let inner_algorithm = fields.any()?;
+        // The two must agree (RFC 5280 §4.1.1.2).
+        if inner_algorithm.whole != outer_algorithm.whole {
+            return Err(Error::Malformed);
+        }
+        let hash = algorithm(outer_algorithm)?;
+        let issuer = fields.expect(der::SEQUENCE)?.whole;
+        let mut validity = fields.sequence()?;
+        let not_before = der::time(validity.any()?)?;
+        let not_after = der::time(validity.any()?)?;
+        validity.end()?;
+        let subject = fields.expect(der::SEQUENCE)?.whole;
+        let spki = fields.expect(der::SEQUENCE)?.whole;
+        // Unique identifiers: allowed, ignored.
+        fields.optional(0x81)?;
+        fields.optional(0x82)?;
+        let mut this = Self {
+            tbs: tbs.whole,
+            hash,
+            signature,
+            issuer,
+            subject,
+            not_before,
+            not_after,
+            spki,
+            ca: false,
+            path_len: None,
+            key_usage: None,
+            server_auth: true,
+            alt_names: None,
+        };
+        if let Some(extensions) = fields.optional(0xa3)? {
+            let mut wrapper = Reader::new(extensions.contents);
+            let mut list = wrapper.sequence()?;
+            wrapper.end()?;
+            while !list.is_empty() {
+                this.extension(list.sequence()?)?;
+            }
+        }
+        fields.end()?;
+        Ok(this)
+    }
+
+    fn extension(&mut self, mut extension: Reader<'a>) -> Result<(), Error> {
+        let oid = extension.expect(der::OID)?.contents;
+        let critical = match extension.optional(der::BOOLEAN)? {
+            // DER leaves out FALSE, the default.
+            Some(flag) if flag.contents == [0xff] => true,
+            Some(_) => return Err(Error::Malformed),
+            None => false,
+        };
+        let value = extension.expect(der::OCTET_STRING)?.contents;
+        extension.end()?;
+        let mut value = Reader::new(value);
+        match oid {
+            OID_BASIC_CONSTRAINTS => {
+                let mut constraints = value.sequence()?;
+                if let Some(ca) = constraints.optional(der::BOOLEAN)? {
+                    self.ca = ca.contents == [0xff];
+                }
+                if let Some(len) = constraints.optional(der::INTEGER)? {
+                    self.path_len = Some(match len.contents {
+                        [n] if *n < 0x80 => usize::from(*n),
+                        _ => return Err(Error::Malformed),
+                    });
+                }
+                constraints.end()?;
+            }
+            OID_KEY_USAGE => {
+                let bits = value.expect(der::BIT_STRING)?.contents;
+                // Unused bits, then the bits; the ones wanted are in the
+                // first byte.
+                self.key_usage = Some(bits.get(1).copied().unwrap_or(0));
+            }
+            OID_EXT_KEY_USAGE => {
+                let mut purposes = value.sequence()?;
+                self.server_auth = false;
+                while !purposes.is_empty() {
+                    let purpose = purposes.expect(der::OID)?.contents;
+                    self.server_auth |=
+                        purpose == OID_SERVER_AUTH || purpose == OID_ANY_EXT_KEY_USAGE;
+                }
+            }
+            OID_SUBJECT_ALT_NAME => self.alt_names = Some(value.expect(der::SEQUENCE)?.contents),
+            _ if critical => return Err(Error::UnknownCritical),
+            _ => return Ok(()),
+        }
+        value.end()
+    }
+
+    fn check_time(&self, now: u64) -> Result<(), Error> {
+        if (self.not_before..=self.not_after).contains(&now) {
+            Ok(())
+        } else {
+            Err(Error::Expired)
+        }
+    }
+
+    /// Whether the certificate names the server, in its subjectAltName
+    /// (the subject's common name is not looked at, as browsers do not).
+    fn names(&self, name: Name<'_>) -> bool {
+        let Some(alt_names) = self.alt_names else {
+            return false;
+        };
+        let mut names = Reader::new(alt_names);
+        while let Ok(general) = names.any() {
+            let matched = match (general.tag, name) {
+                // dNSName [2]
+                (0x82, Name::Dns(host)) => dns_matches(general.contents, host.as_bytes()),
+                // iPAddress [7]
+                (0x87, Name::Ipv4(ip)) => general.contents == ip,
+                _ => false,
+            };
+            if matched {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Checks this certificate's signature with an issuer's key.
+    fn signed_by(&self, issuer_spki: &[u8]) -> Result<(), Error> {
+        Key::from_spki(issuer_spki)?.verify(self.hash, self.tbs, self.signature)
+    }
+}
+
+/// A certificate's DNS name against the server's: equal ignoring case, or
+/// a wildcard for exactly the leftmost label.
+fn dns_matches(pattern: &[u8], host: &[u8]) -> bool {
+    match pattern.strip_prefix(b"*.") {
+        Some(base) => host.iter().position(|&c| c == b'.').is_some_and(|dot| {
+            dot > 0 && host[dot + 1..].eq_ignore_ascii_case(base) && base.contains(&b'.')
+        }),
+        None => pattern.eq_ignore_ascii_case(host),
+    }
+}
+
+enum Key {
+    P256(p256::ecdsa::VerifyingKey),
+    P384(p384::ecdsa::VerifyingKey),
+}
+
+impl Key {
+    fn from_spki(spki: &[u8]) -> Result<Self, Error> {
+        let mut outer = Reader::new(spki);
+        let mut info = outer.sequence()?;
+        outer.end()?;
+        let mut algorithm = info.sequence()?;
+        let point = der::whole_bits(info.expect(der::BIT_STRING)?)?;
+        info.end()?;
+        if algorithm.expect(der::OID)?.contents != OID_EC_PUBLIC_KEY {
+            return Err(Error::Unsupported);
+        }
+        let curve = algorithm.expect(der::OID)?.contents;
+        algorithm.end()?;
+        match curve {
+            OID_P256 => p256::ecdsa::VerifyingKey::from_sec1_bytes(point)
+                .map(Self::P256)
+                .map_err(|_| Error::Malformed),
+            OID_P384 => p384::ecdsa::VerifyingKey::from_sec1_bytes(point)
+                .map(Self::P384)
+                .map_err(|_| Error::Malformed),
+            _ => Err(Error::Unsupported),
+        }
+    }
+
+    fn verify(&self, hash: Hash, message: &[u8], signature: &[u8]) -> Result<(), Error> {
+        use p256::ecdsa::signature::hazmat::PrehashVerifier;
+
+        let mut digest = [0u8; 48];
+        let digest = match hash {
+            Hash::Sha256 => {
+                digest[..32].copy_from_slice(&Sha256::digest(message));
+                &digest[..32]
+            }
+            Hash::Sha384 => {
+                digest.copy_from_slice(&Sha384::digest(message));
+                &digest[..]
+            }
+        };
+        // ECDSA-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER }
+        let mut outer = Reader::new(signature);
+        let mut pair = outer.sequence()?;
+        outer.end()?;
+        let (r, s) = (
+            pair.expect(der::INTEGER)?.contents,
+            pair.expect(der::INTEGER)?.contents,
+        );
+        pair.end()?;
+        let width = match self {
+            Self::P256(_) => 32,
+            Self::P384(_) => 48,
+        };
+        let mut fixed = [0u8; 96];
+        for (at, integer) in [(0, r), (width, s)] {
+            // Positive, minimal: a leading zero only before a high bit.
+            let integer = match integer {
+                [0, rest @ ..] if rest.first().is_some_and(|b| b & 0x80 != 0) => rest,
+                [first, ..] if first & 0x80 == 0 => integer,
+                _ => return Err(Error::BadSignature),
+            };
+            if integer.len() > width {
+                return Err(Error::BadSignature);
+            }
+            fixed[at + width - integer.len()..at + width].copy_from_slice(integer);
+        }
+        let fixed = &fixed[..2 * width];
+        let verified = match self {
+            Self::P256(key) => p256::ecdsa::Signature::from_slice(fixed)
+                .ok()
+                .map(|signature| key.verify_prehash(digest, &signature).is_ok()),
+            Self::P384(key) => p384::ecdsa::Signature::from_slice(fixed)
+                .ok()
+                .map(|signature| key.verify_prehash(digest, &signature).is_ok()),
+        };
+        if verified == Some(true) {
+            Ok(())
+        } else {
+            Err(Error::BadSignature)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

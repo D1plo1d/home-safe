@@ -1,0 +1,17 @@
+[package]
+name = "hs-chain"
+description = "Home Secure server certificate checking: an X.509 chain, ECDSA only, against a few roots a browser gave."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+sha2.workspace = true
+
+[lints]
+workspace = true

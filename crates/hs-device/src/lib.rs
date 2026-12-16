@@ -738,9 +738,18 @@ impl<A: Address> Device<A> {
 
     /// Lets one connection react to what has happened to it.
     fn pump(&mut self, now: Instant, index: usize) {
+        let unix = self.unix_time(now);
         let slot = &mut self.slots[index];
         if let Some(exchange) = &mut slot.upload {
             while let Some(event) = slot.conn.poll_event() {
+                // Nothing is sent to a server whose certificates the device
+                // cannot trust.
+                if matches!(event, Event::Connected) {
+                    let chain: Vec<&[u8]> = slot.conn.peer_certificates().collect();
+                    if !lookup::trusted(&self.shared, &chain, unix) {
+                        exchange.fail();
+                    }
+                }
                 exchange.on_event(&mut slot.conn, event);
             }
             if let Some(status) = exchange.outcome() {

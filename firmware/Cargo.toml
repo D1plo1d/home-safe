@@ -24,6 +24,8 @@ esp32s31 = [
     "esp-rtos/esp32s31",
     "esp-alloc/esp32s31",
     "esp-bootloader-esp-idf/esp32s31",
+    # Checks the lookup server's certificate chain (P-384 in flash).
+    "hs-device/certificates",
 ]
 
 # Programs installed at run time (WebAssembly). Adds about 600 kB of flash
