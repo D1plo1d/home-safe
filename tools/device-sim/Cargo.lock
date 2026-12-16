@@ -600,11 +600,19 @@ dependencies = [
  "hs-cert",
  "hs-cluster",
  "hs-crypto",
+ "hs-lookup",
  "hs-modem",
  "hs-programs",
  "hs-provision",
  "hs-session",
  "hs-webtransport",
+]
+
+[[package]]
+name = "hs-lookup"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
 ]
 
 [[package]]
@@ -629,6 +637,7 @@ version = "0.0.0"
 dependencies = [
  "hs-cert",
  "hs-crypto",
+ "hs-lookup",
  "zeroize",
 ]
 

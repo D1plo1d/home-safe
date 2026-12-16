@@ -144,6 +144,35 @@ struct Options {
     no_hint: bool,
 }
 
+/// Sends a device's update to its lookup server, as a device would: plain
+/// HTTP over TCP. Returns the status of the answer, or nothing if there was
+/// none within ten seconds.
+fn publish(publication: &hs_device::Publication) -> Option<u16> {
+    use std::net::ToSocketAddrs;
+    let wait = Duration::from_secs(10);
+    let host = &publication.host;
+    let address = (host.name(), host.port()).to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&address, wait).ok()?;
+    stream.set_read_timeout(Some(wait)).ok()?;
+    stream.set_write_timeout(Some(wait)).ok()?;
+    stream.write_all(&publication.request).ok()?;
+    let mut answer = Vec::new();
+    let mut buffer = [0u8; 256];
+    while hs_lookup_status(&answer).is_none() {
+        let n = stream.read(&mut buffer).ok()?;
+        if n == 0 {
+            break;
+        }
+        answer.extend_from_slice(&buffer[..n]);
+    }
+    hs_lookup_status(&answer)
+}
+
+/// The status at the start of an HTTP response.
+fn hs_lookup_status(response: &[u8]) -> Option<u16> {
+    hs_device::lookup_status(response)
+}
+
 fn options() -> Options {
     let mut options = Options::default();
     let mut args = std::env::args().skip(1);
@@ -257,6 +286,9 @@ struct Sim {
     started: StdInstant,
     room: Channel,
     rng: SimRng,
+    /// How the update to the lookup server went, once it has: sent from
+    /// another thread, which does the waiting.
+    published: Option<mpsc::Receiver<Option<u16>>>,
 }
 
 impl Sim {
@@ -304,7 +336,32 @@ impl Sim {
                     self.save();
                     say!("device-sim: program stored ({channel:?})")
                 }
+                Action::Publish(publication) => {
+                    say!(
+                        "device-sim: telling {} where the device is",
+                        publication.host.as_str()
+                    );
+                    let (done, outcome) = mpsc::channel();
+                    self.published = Some(outcome);
+                    std::thread::spawn(move || {
+                        let _ = done.send(publish(&publication));
+                    });
+                }
             }
+        }
+        // The lookup server has answered, or not.
+        if let Some(status) = self
+            .published
+            .as_ref()
+            .and_then(|outcome| outcome.try_recv().ok())
+        {
+            self.published = None;
+            match status {
+                Some(status) => say!("device-sim: the lookup server answered {status}"),
+                None => say!("device-sim: the lookup server could not be reached"),
+            }
+            let now = self.now();
+            self.device.published(now, status);
         }
     }
 
@@ -638,6 +695,7 @@ fn main() {
         rng: SimRng::new(u64::from_le_bytes(
             root[..8].try_into().expect("eight bytes"),
         )),
+        published: None,
     };
     sim.save();
     // A device that was set up before knows the time, as one with a

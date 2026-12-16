@@ -24,6 +24,7 @@ fn main() -> std::io::Result<()> {
         ssid: Ssid::new(b"Attic Network").unwrap(),
         wifi_secret: WifiSecret::new(b"correct horse battery staple").unwrap(),
         hostname: Hostname::new("greenhouse-1").unwrap(),
+        lookup: None,
     };
     let room = Channel::small_room().with_snr_db(6.0);
     let joined = ProvisionStatus::Joined {

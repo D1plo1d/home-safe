@@ -449,6 +449,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-lookup"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
+]
+
+[[package]]
 name = "hs-modem"
 version = "0.0.0"
 dependencies = [
@@ -462,6 +469,7 @@ version = "0.0.0"
 dependencies = [
  "hs-cert",
  "hs-crypto",
+ "hs-lookup",
  "zeroize",
 ]
 

@@ -29,6 +29,13 @@ mod entropy;
 
 pub use entropy::Entropy;
 
+/// Whether two byte strings are equal, in time that depends on their
+/// lengths and not their contents: for comparing MACs.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    use subtle::ConstantTimeEq;
+    a.len() == b.len() && bool::from(a.ct_eq(b))
+}
+
 /// Errors returned by cryptographic operations.
 ///
 /// Deliberately coarse: callers must not be able to distinguish *why* an

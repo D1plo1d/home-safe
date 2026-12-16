@@ -37,6 +37,7 @@ fn request(owner: Fingerprint) -> ProvisionRequest {
         ssid: Ssid::new(b"Attic Network").unwrap(),
         wifi_secret: WifiSecret::new(b"correct horse battery").unwrap(),
         hostname: Hostname::new("greenhouse-1").unwrap(),
+        lookup: None,
     }
 }
 
@@ -500,4 +501,34 @@ fn the_light_says_when_it_heard_something_it_could_not_use() {
     let stored = known.state().to_bytes();
     let restarted = self::device(Some(&stored));
     assert_eq!(restarted.light(NOW).showing, Showing::Joining);
+}
+
+#[test]
+fn a_lookup_given_by_sound_is_kept_and_used() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let lookup = hs_device::Lookup {
+        token: [4; 16],
+        host: hs_device::Host::new(b"lookup.example.net").unwrap(),
+    };
+    let (sound, _) = say(
+        &code,
+        &ProvisionRequest {
+            lookup: Some(lookup.clone()),
+            ..request(owner())
+        },
+    );
+    play_to(&mut device, &sound);
+    assert!(matches!(actions(&mut device)[..], [Action::JoinNetwork(_)]));
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
+    assert_eq!(device.state().lookup, Some(lookup));
+    // Joined, given the time by the request: it says where it is at once.
+    device.handle_timeout(NOW);
+    let asked = actions(&mut device);
+    assert!(
+        asked.iter().any(
+            |action| matches!(action, Action::Publish(p) if p.host.as_str() == "lookup.example.net")
+        ),
+        "{asked:?}"
+    );
 }

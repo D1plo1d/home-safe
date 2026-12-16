@@ -23,6 +23,7 @@ fn request(owner: &IdentitySecret) -> ProvisionRequest {
         ssid: Ssid::new("Attic Network".as_bytes()).unwrap(),
         wifi_secret: WifiSecret::new(b"correct horse battery staple").unwrap(),
         hostname: Hostname::new("greenhouse-1").unwrap(),
+        lookup: None,
     }
 }
 
@@ -74,6 +75,11 @@ fn largest_possible_request_gets_through() {
         ssid: Ssid::new(&[b'S'; 32]).unwrap(),
         wifi_secret: WifiSecret::new(&[b'a'; 64]).unwrap(),
         hostname: Hostname::new(&"h".repeat(63)).unwrap(),
+        // The longest lookup there is: a token and a 64-byte server name.
+        lookup: Some(hs_provision::Lookup {
+            token: [7; 16],
+            host: hs_lookup::Host::new(&[b'l'; 64]).unwrap(),
+        }),
         ..request(&owner)
     };
     let t = provisioning::run(

@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use hs_crypto::Entropy;
 use hs_crypto::identity::{IdentityPublic, IdentitySecret, PUBLIC_LEN, SEED_LEN};
 use hs_crypto::kdf::Prk;
+use hs_lookup::{Keys, Lookup};
 use hs_modem::Demodulator;
 use hs_provision::{
     Hostname, MAX_REQUEST_FRAME_LEN, PairingCode, ProvisionRequest, ProvisionStatus, ReplyOpener,
@@ -66,6 +67,13 @@ pub const OP_DATAGRAM_SEAL: u32 = 13;
 pub const OP_DATAGRAM_OPEN: u32 = 14;
 /// Forgets the session and its streams, as when the connection is lost.
 pub const OP_RESET: u32 = 15;
+/// What a lookup token gives the server. In: token (16). Out: the record's
+/// id (16) and its MAC key (32).
+pub const OP_LOOKUP_KEYS: u32 = 16;
+/// Opens a lookup record. In: token (16), the record as the server gave
+/// it. Out: its counter (8), then the addresses it holds, as the device's
+/// Addresses request lists them.
+pub const OP_LOOKUP_OPEN: u32 = 17;
 
 /// The operation was refused. Deliberately without detail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +219,14 @@ impl Core {
                         .ok()
                         .and_then(|name| Hostname::new(name).ok())
                         .ok_or(Refused)?,
+                    // Optional: a token and a server, or an empty field.
+                    lookup: match input.0.is_empty() {
+                        true => None,
+                        false => match input.field()? {
+                            [] => None,
+                            field => Some(Lookup::from_bytes(field).map_err(|_| Refused)?),
+                        },
+                    },
                 };
                 let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
                 let (len, opener) =
@@ -376,6 +392,15 @@ impl Core {
             OP_RESET => {
                 self.reset();
                 Ok(Vec::new())
+            }
+            OP_LOOKUP_KEYS => {
+                let keys = Keys::new(&input.array()?);
+                Ok([&keys.id[..], keys.mac.expose()].concat())
+            }
+            OP_LOOKUP_OPEN => {
+                let keys = Keys::new(&input.array()?);
+                let (counter, addresses) = keys.open(input.rest()).ok_or(Refused)?;
+                Ok([&counter.to_be_bytes()[..], &addresses].concat())
             }
             _ => Err(Refused),
         }

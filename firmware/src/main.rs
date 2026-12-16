@@ -16,6 +16,7 @@ extern crate alloc;
 
 mod board;
 mod network;
+mod publish;
 mod storage;
 
 use embassy_executor::Spawner;
@@ -171,7 +172,8 @@ async fn main(spawner: Spawner) -> ! {
     // The radio and the network stack on top of it.
     let mut seed = [0u8; 8];
     entropy(&mut seed);
-    static RESOURCES: StaticCell<StackResources<4>> = StaticCell::new();
+    // Browsers, the name service, the time, DNS, and the lookup server.
+    static RESOURCES: StaticCell<StackResources<6>> = StaticCell::new();
     let (mut radio, interface) = Radio::new(peripherals.WIFI);
     let (stack, runner) = embassy_net::new(
         interface,
@@ -180,6 +182,7 @@ async fn main(spawner: Spawner) -> ! {
         u64::from_le_bytes(seed),
     );
     spawner.spawn(run_network(runner).expect("room for the network task"));
+    spawner.spawn(publish::run(stack).expect("room for the lookup task"));
 
     // One socket for browsers, one for the local name service.
     let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 8], [PacketMetadata::EMPTY; 8]);
@@ -317,7 +320,16 @@ async fn main(spawner: Spawner) -> ! {
                 // a restart.
                 #[cfg(feature = "programs")]
                 Action::StoreProgram(_) => {}
+                // The device core sends one at a time, and waits to hear.
+                Action::Publish(publication) => {
+                    if publish::OUT.try_send(publication).is_err() {
+                        device.published(now(), None);
+                    }
+                }
             }
+        }
+        if let Ok(status) = publish::BACK.try_receive() {
+            device.published(now(), status);
         }
 
         // Join, or rejoin, the network.
@@ -386,7 +398,11 @@ async fn main(spawner: Spawner) -> ! {
             let core::net::SocketAddr::V4(to) = to else {
                 continue;
             };
-            if socket.send_to(&packet[..n], IpEndpoint::from(to)).await.is_err() {
+            if socket
+                .send_to(&packet[..n], IpEndpoint::from(to))
+                .await
+                .is_err()
+            {
                 break;
             }
         }

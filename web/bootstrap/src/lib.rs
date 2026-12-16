@@ -107,6 +107,7 @@ pub fn self_test() -> bool {
         ssid,
         wifi_secret,
         hostname,
+        lookup: None,
     };
 
     // Browser to device.

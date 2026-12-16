@@ -29,6 +29,7 @@ extern crate alloc;
 pub mod app;
 mod cluster;
 mod light;
+mod lookup;
 pub mod mdns;
 mod provision;
 pub mod sntp;
@@ -53,8 +54,10 @@ pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 /// room to spare. A write that would pass it is refused.
 pub const MAX_STORE_BYTES: usize = 3584;
 pub use embedded_quic::Instant;
+pub use hs_lookup::{Host, Lookup, status as lookup_status};
 pub use hs_provision::ProvisionStatus;
 pub use light::{AddressCode, Colour, Light, Showing};
+pub use lookup::Publication;
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 
@@ -119,6 +122,10 @@ pub enum Action {
     /// Store the program on this channel ([`Device::program`]); it is new.
     #[cfg(feature = "programs")]
     StoreProgram(hs_programs::Channel),
+    /// Send this HTTP request to the device's lookup server, and say how it
+    /// went with [`Device::published`]: the device's addresses have
+    /// changed.
+    Publish(Publication),
 }
 
 /// What every connection shares.
@@ -148,6 +155,8 @@ pub(crate) struct Shared {
     store_written: bool,
     /// The store changed: browsers are to be told.
     store_changed: bool,
+    /// Telling the lookup server where the device is.
+    publishing: lookup::Publishing,
     /// The wall clock in milliseconds as of the last event, or zero if the
     /// device does not know the time. What changes to the store are
     /// stamped with.
@@ -257,6 +266,7 @@ impl<A: Address> Device<A> {
                 leader: None,
                 term: 0,
                 store_changed: false,
+                publishing: lookup::Publishing::default(),
                 wall_millis: 0,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
@@ -552,6 +562,13 @@ impl<A: Address> Device<A> {
         if state.users.is_empty() {
             state.users.push(request.owner);
         }
+        // A lookup with the request replaces the one the device had; a
+        // request without one leaves it be.
+        if request.lookup.is_some() {
+            state.lookup = request.lookup;
+            state.published.clear();
+            self.shared.publishing.now();
+        }
         self.shared.actions.push_back(Action::Persist);
         self.listening = false;
         let status = ProvisionStatus::Joined { ipv4, port };
@@ -568,6 +585,13 @@ impl<A: Address> Device<A> {
             self.provisioning
                 .answer(&mut sealer, &status, self.shared.entropy);
         }
+    }
+
+    /// Says how the request in the last [`Action::Publish`] went: the HTTP
+    /// status of the answer, or `None` if there was none (no address for
+    /// the server, no connection, no answer in ten seconds).
+    pub fn published(&mut self, now: Instant, status: Option<u16>) {
+        lookup::sent(&mut self.shared, now, status);
     }
 
     /// How many connections are open.
@@ -786,6 +810,7 @@ impl<A: Address> Device<A> {
             .chain(cluster)
             // A change to the store is told to peers at once.
             .chain(self.shared.store_written.then_some(Instant::from_micros(0)))
+            .chain(lookup::due(&self.shared, self.clock.is_some()))
             .chain(self.shared.reachable.map(|_| match &self.election {
                 Some((election, _)) => Instant::from_micros(election.next_due() * 1000),
                 // Not made yet: make it at the next chance.
@@ -814,6 +839,8 @@ impl<A: Address> Device<A> {
             self.pump(now, index);
         }
         self.tend_cluster(now);
+        let wall = self.wall_millis(now);
+        lookup::tend(&mut self.shared, now, wall);
     }
 
     /// Says hello to peers and dials one when it is time to. Only on a

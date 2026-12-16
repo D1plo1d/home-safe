@@ -1,0 +1,12 @@
+{
+  "name": "home-secure-lookup",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node test/lookup.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

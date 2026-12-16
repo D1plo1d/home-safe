@@ -255,6 +255,18 @@ jobs:
         run: |
           node web/bootstrap/tests/blink.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # The lookup server, run locally by wrangler with a local KV store;
+      # then a phone that cannot use names finding a device through it.
+      - name: Install the lookup server's tools
+        working-directory: services/lookup
+        run: npm ci --no-audit --no-fund
+      - name: Test the lookup server
+        working-directory: services/lookup
+        run: node test/lookup.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Find a device through the lookup server in Chrome
+        run: |
+          node web/bootstrap/tests/lookup.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # What the device shows of what it hears, through the path a real
       # microphone takes (the microphone itself is a pretend one).
       - name: Check what the device says it hears

@@ -1,6 +1,7 @@
 //! Provisioning messages and their plaintext encodings.
 
 use hs_crypto::identity::Fingerprint;
+pub use hs_lookup::Lookup;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Error;
@@ -20,9 +21,19 @@ const STATUS_VERSION: u8 = 1;
 /// ciphertext length reveals only a coarse bucket, not the passphrase length.
 pub(crate) const REQUEST_PAD_BLOCK: usize = 32;
 /// Largest request plaintext, after padding.
-pub(crate) const MAX_REQUEST_PLAINTEXT_LEN: usize =
-    (1 + 8 + 32 + 1 + MAX_SSID_LEN + 1 + MAX_WIFI_SECRET_LEN + 1 + MAX_HOSTNAME_LEN)
-        .next_multiple_of(REQUEST_PAD_BLOCK);
+pub(crate) const MAX_REQUEST_PLAINTEXT_LEN: usize = (1
+    + 8
+    + 32
+    + 1
+    + MAX_SSID_LEN
+    + 1
+    + MAX_WIFI_SECRET_LEN
+    + 1
+    + MAX_HOSTNAME_LEN
+    + 1
+    + hs_lookup::TOKEN_LEN
+    + hs_lookup::MAX_HOST_LEN)
+    .next_multiple_of(REQUEST_PAD_BLOCK);
 /// Status plaintexts are always exactly this long, so every outcome looks the
 /// same on the wire.
 pub(crate) const STATUS_PLAINTEXT_LEN: usize = 9;
@@ -181,6 +192,9 @@ pub struct ProvisionRequest {
     pub wifi_secret: WifiSecret,
     /// mDNS name the device should announce.
     pub hostname: Hostname,
+    /// Where the device is to say where it is, so that a phone that cannot
+    /// find it otherwise can ask: a token and a server. Optional.
+    pub lookup: Option<Lookup>,
 }
 
 impl ProvisionRequest {
@@ -201,6 +215,13 @@ impl ProvisionRequest {
         ] {
             put(&[field.len() as u8]);
             put(field);
+        }
+        // Optional, and last. It is never empty (a token alone is sixteen
+        // bytes), so a zero here is padding: a request without it.
+        if let Some(lookup) = &self.lookup {
+            let field = lookup.to_bytes();
+            put(&[field.len() as u8]);
+            put(&field);
         }
         let padded = w.next_multiple_of(REQUEST_PAD_BLOCK);
         out[w..padded].fill(0);
@@ -223,6 +244,12 @@ impl ProvisionRequest {
         let hostname = core::str::from_utf8(r.field()?)
             .map_err(|_| Error::Rejected)
             .and_then(|s| Hostname::new(s).map_err(|_| Error::Rejected))?;
+        let lookup = match r.0.first() {
+            Some(&len) if len != 0 => {
+                Some(Lookup::from_bytes(r.field()?).map_err(|_| Error::Rejected)?)
+            }
+            _ => None,
+        };
         // Padding must be minimal and all zero, so encodings are canonical.
         if r.0.len() >= REQUEST_PAD_BLOCK || r.0.iter().any(|&b| b != 0) {
             return Err(Error::Rejected);
@@ -233,6 +260,7 @@ impl ProvisionRequest {
             ssid,
             wifi_secret,
             hostname,
+            lookup,
         })
     }
 }
@@ -328,6 +356,7 @@ mod tests {
             ssid: Ssid::new(b"Attic Network").unwrap(),
             wifi_secret: WifiSecret::new(b"correct horse battery staple").unwrap(),
             hostname: Hostname::new("greenhouse-1").unwrap(),
+            lookup: None,
         }
     }
 
@@ -348,11 +377,42 @@ mod tests {
             ssid: Ssid::new(&[0xff; 32]).unwrap(),
             wifi_secret: WifiSecret::new(&[b'f'; 64]).unwrap(),
             hostname: Hostname::new(core::str::from_utf8(&[b'a'; 63]).unwrap()).unwrap(),
+            lookup: Some(Lookup {
+                token: [0xff; hs_lookup::TOKEN_LEN],
+                host: hs_lookup::Host::new(&[b'a'; hs_lookup::MAX_HOST_LEN]).unwrap(),
+            }),
         };
         let mut buf = [0u8; MAX_REQUEST_PLAINTEXT_LEN];
         let n = req.encode(&mut buf);
         assert_eq!(n, MAX_REQUEST_PLAINTEXT_LEN);
         assert_eq!(ProvisionRequest::decode(&buf[..n]).unwrap(), req);
+    }
+
+    #[test]
+    fn a_lookup_travels_and_is_optional() {
+        let mut req = sample_request();
+        let mut buf = [0u8; MAX_REQUEST_PLAINTEXT_LEN];
+        let without = req.encode(&mut buf);
+        assert_eq!(
+            ProvisionRequest::decode(&buf[..without]).unwrap().lookup,
+            None
+        );
+        req.lookup = Some(Lookup {
+            token: [3; hs_lookup::TOKEN_LEN],
+            host: hs_lookup::Host::new(b"lookup.example.net").unwrap(),
+        });
+        let with = req.encode(&mut buf);
+        assert_eq!(ProvisionRequest::decode(&buf[..with]).unwrap(), req);
+        // Thirty-five bytes more: one more block of padding here.
+        assert_eq!(with, without + REQUEST_PAD_BLOCK);
+        // A lookup that is not one is refused with the request.
+        let mut bad = buf;
+        let field = buf[..with]
+            .windows(18)
+            .position(|w| w[0] == 34 && w[1..17] == [3; 16])
+            .expect("the field");
+        bad[field + 17] = b'A';
+        assert!(ProvisionRequest::decode(&bad[..with]).is_err());
     }
 
     #[test]

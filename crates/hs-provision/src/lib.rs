@@ -25,7 +25,7 @@ mod seal;
 pub use code::{PAIRING_CODE_LEN, PAIRING_TEXT_LEN, PairingCode, PairingText};
 pub use device::DeviceSecrets;
 pub use message::{
-    Hostname, MAX_HOSTNAME_LEN, MAX_SSID_LEN, MAX_WIFI_SECRET_LEN, ProvisionRequest,
+    Hostname, Lookup, MAX_HOSTNAME_LEN, MAX_SSID_LEN, MAX_WIFI_SECRET_LEN, ProvisionRequest,
     ProvisionStatus, Ssid, WifiSecret,
 };
 pub use seal::{MAX_REQUEST_FRAME_LEN, REPLY_FRAME_LEN, ReplyOpener, ReplySealer, seal_request};

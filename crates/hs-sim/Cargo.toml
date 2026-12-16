@@ -14,5 +14,8 @@ hs-provision = { workspace = true, features = ["device"] }
 hs-modem.workspace = true
 hs-song.workspace = true
 
+[dev-dependencies]
+hs-lookup.workspace = true
+
 [lints]
 workspace = true

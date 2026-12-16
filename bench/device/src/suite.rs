@@ -164,6 +164,7 @@ fn provisioning(p: &mut impl Platform, rng: &mut Stream) -> (DeviceSecrets, Vec<
         ssid: Ssid::new(b"Attic Network").expect("valid"),
         wifi_secret: WifiSecret::new(b"correct horse battery staple").expect("valid"),
         hostname: Hostname::new("greenhouse-1").expect("valid"),
+        lookup: None,
     };
     let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
     let (len, mut opener) =

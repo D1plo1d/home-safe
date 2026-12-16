@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 
 use hs_crypto::identity::Fingerprint;
+use hs_lookup::Lookup;
 use hs_provision::{Hostname, Ssid, WifiSecret};
 
 use crate::cluster::{MAX_PEERS, Peer};
@@ -36,6 +37,13 @@ pub struct State {
     /// An election term this device has not reached: after a restart it
     /// starts there, above any term it may have voted in.
     pub election_ceiling: u64,
+    /// Where the device says where it is, if anywhere: a lookup server and
+    /// the token its record is made from.
+    pub lookup: Option<Lookup>,
+    /// What the lookup server last accepted from this device (its
+    /// addresses, as the Addresses request lists them), so that a restart
+    /// at the same address sends nothing. Empty if nothing.
+    pub published: Vec<u8>,
 }
 
 impl State {
@@ -63,16 +71,29 @@ impl State {
                 }
             }
         }
-        // Added after the first devices were made. State written before it
-        // ends here, and reads back with no peers and no ceiling.
-        if !self.peers.is_empty() || self.election_ceiling != 0 {
+        // Added after the first devices were made, each after the last.
+        // State written before one ends where it begins, and reads back
+        // without it; a later one needs everything before it written.
+        let lookup = self.lookup.is_some() || !self.published.is_empty();
+        if !self.peers.is_empty() || self.election_ceiling != 0 || lookup {
             out.push(self.peers.len() as u8);
             for peer in &self.peers {
                 peer.write(&mut out);
             }
         }
-        if self.election_ceiling != 0 {
+        if self.election_ceiling != 0 || lookup {
             out.extend_from_slice(&self.election_ceiling.to_be_bytes());
+        }
+        if lookup {
+            let field = self
+                .lookup
+                .as_ref()
+                .map(Lookup::to_bytes)
+                .unwrap_or_default();
+            out.push(field.len() as u8);
+            out.extend_from_slice(&field);
+            out.push(self.published.len() as u8);
+            out.extend_from_slice(&self.published);
         }
         out
     }
@@ -128,10 +149,22 @@ impl State {
                 peers.push(Peer::read(take(Peer::LEN)?.try_into().ok()?)?);
             }
         }
-        let election_ceiling = match take(8) {
-            Some(ceiling) => u64::from_be_bytes(ceiling.try_into().ok()?),
-            None => 0,
+        let (election_ceiling, more) = match take(8) {
+            Some(ceiling) => (u64::from_be_bytes(ceiling.try_into().ok()?), true),
+            None => (0, false),
         };
+        let (mut lookup, mut published) = (None, Vec::new());
+        // Taking nothing unless the ceiling was whole: what is left over
+        // from a ceiling cut short must make the state unreadable.
+        if let Some(len) = more.then(|| take(1)).flatten() {
+            let field = take(usize::from(len[0]))?;
+            lookup = match field {
+                [] => None,
+                field => Some(Lookup::from_bytes(field).ok()?),
+            };
+            let len = usize::from(take(1)?[0]);
+            published = take(len)?.to_vec();
+        }
         rest.is_empty().then_some(Self {
             network,
             users,
@@ -139,6 +172,8 @@ impl State {
             beta,
             peers,
             election_ceiling,
+            lookup,
+            published,
         })
     }
 }
@@ -163,7 +198,27 @@ mod tests {
                 address: Some(([10, 0, 0, 7], 443)),
             }],
             election_ceiling: 48,
+            lookup: Some(Lookup {
+                token: [5; hs_lookup::TOKEN_LEN],
+                host: hs_lookup::Host::new(b"lookup.example.net").unwrap(),
+            }),
+            published: alloc::vec![2, 1, 187, 4, 10, 0, 0, 7],
         }
+    }
+
+    #[test]
+    fn a_lookup_alone_reads_back() {
+        let state = State {
+            lookup: sample().lookup,
+            ..State::default()
+        };
+        assert_eq!(State::from_bytes(&state.to_bytes()), Some(state));
+        // And what was published without a lookup (one was cleared).
+        let state = State {
+            published: alloc::vec![1, 2, 3],
+            ..State::default()
+        };
+        assert_eq!(State::from_bytes(&state.to_bytes()), Some(state));
     }
 
     #[test]
@@ -180,6 +235,8 @@ mod tests {
         let mut old = sample();
         old.peers.clear();
         old.election_ceiling = 0;
+        old.lookup = None;
+        old.published.clear();
         let bytes = old.to_bytes();
         // Exactly what the first version wrote: nothing after the network.
         assert_eq!(bytes.last(), Some(&b'1'));
@@ -198,10 +255,16 @@ mod tests {
         let bytes = sample().to_bytes();
         assert_eq!(State::from_bytes(&[]), None);
         // Cut just before the peers, it is state from before peers existed;
-        // cut before the ceiling, it is state from before elections.
-        let before_ceiling = bytes.len() - 8;
+        // cut before the ceiling, it is state from before elections; cut
+        // before the lookup, from before lookups.
+        let sample = sample();
+        let lookup_len =
+            2 + sample.lookup.as_ref().unwrap().to_bytes().len() + sample.published.len();
+        let before_lookup = bytes.len() - lookup_len;
+        let before_ceiling = before_lookup - 8;
         let before_peers = before_ceiling - 1 - Peer::LEN;
-        for cut in (0..bytes.len()).filter(|&cut| cut != before_peers && cut != before_ceiling) {
+        let ends = [before_peers, before_ceiling, before_lookup];
+        for cut in (0..bytes.len()).filter(|cut| !ends.contains(cut)) {
             assert_eq!(State::from_bytes(&bytes[..cut]), None, "cut at {cut}");
         }
         let mut longer = bytes.clone();
