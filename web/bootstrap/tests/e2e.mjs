@@ -96,7 +96,7 @@ try {
   console.log(`Chrome ${browser.version()}\n`);
 
   // 1. Scan the QR code: the page opens with the pairing code in the fragment.
-  await page.goto(`${origin}/?room=${encodeURIComponent(room)}#${sim.pairing}`);
+  await page.goto(`${origin}/?room=${encodeURIComponent(room)}&at=127.0.0.1:${sim.udp_port}#${sim.pairing}`);
   await page.waitForSelector("#passkey");
   check(!page.url().includes(sim.pairing), "the pairing code is removed from the address bar");
   step("the page loads and takes the pairing code out of the address bar");
@@ -195,14 +195,18 @@ try {
   await other.locator(".lights button", { hasText: "Green: flickering or steady" }).click();
   await other.waitForSelector("#act");
   check((await other.textContent("h1")).includes("cannot find it"), "advice for a green light");
-  // Even put back into listening mode by its button, it refuses a new owner.
+  // Even put back into listening mode by its button, it refuses a new owner,
+  // and its light says so; the app explains that light.
   await fetch(`${room}/listen`, { method: "POST" });
   await other.click("#back");
   await other.click("#light0");
   await other.click("#act");
-  await other.waitForFunction(() => document.getElementById("status").textContent.includes("belongs"), null, { timeout: 30000 });
-  const refusal = await other.textContent("#status");
-  check(refusal.includes("already belongs"), `the stranger is told the device is owned (got ${JSON.stringify(refusal)})`);
+  await other.waitForSelector("#light0", { timeout: 30000 });
+  check((await deviceState()).light === "not-for-this-device", `the light says it was not for this device (${(await deviceState()).light})`);
+  await other.locator(".lights button", { hasText: "two short" }).click();
+  await other.waitForSelector("#act");
+  const refusal = await other.textContent("#panel");
+  check(refusal.includes("already belongs to someone"), `the stranger is told the device may be owned (got ${JSON.stringify(refusal)})`);
   state = await deviceState();
   check(state.users === 1 && state.hostname === "greenhouse-1", "the device is unchanged");
   step("a second person with the QR code cannot take the device over");

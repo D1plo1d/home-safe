@@ -120,7 +120,7 @@ try {
   check((await page.textContent("#panel h1")).includes("What is its light doing?"), "the app asks about the light");
   check((await page.textContent("#panel p")).includes("greenhouse-1"), "and names the device");
   const options = await page.locator(".lights button").allTextContents();
-  check(options.length === 7 && options.every((o) => /^[A-Z][a-z ]+[:,] /.test(o.trim())), `every choice names a colour and a rhythm (${options.join(" | ")})`);
+  check(options.length === 8 && options.every((o) => /^[A-Z][a-z ]+[:,] /.test(o.trim())), `every choice names a colour and a rhythm (${options.join(" | ")})`);
   await page.locator(".lights button", { hasText: "Red: three quick flashes" }).click();
   await page.waitForSelector("#act");
   check((await page.textContent("#panel h1")) === "The Wi-Fi password was wrong", "red means the password");
