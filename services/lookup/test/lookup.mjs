@@ -6,6 +6,11 @@
 // (crates/hs-lookup, `examples/vector.rs`). Sign-in is the test-only "dev"
 // provider; the real providers need the owner's registrations and are not
 // exercised here.
+//
+// startServer also puts an HTTP/3 front (test/h3front.py, Python with
+// aioquic) on the same port number over UDP, standing in for Cloudflare's
+// edge: devices send their updates to it, as they would to the real
+// server.
 
 import { spawn } from "node:child_process";
 import { readFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -27,12 +32,12 @@ const check = (condition, what) => { if (!condition) throw new Error(`failed: ${
 const port = await new Promise((resolve) => {
   const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
 });
-export async function startServer(port, origins) {
+export async function startServer(port, origins, { impostor = false } = {}) {
   const state = mkdtempSync(join(tmpdir(), "lookup-"));
   const wrangler = join(here, "..", "node_modules", ".bin", "wrangler");
   const server = spawn(wrangler, [
     "dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", state,
-    "--var", "DEV_SIGN_IN:1", "--var", "SESSION_SECRET:a test secret", "--var", `ALLOWED_ORIGINS:${origins}`,
+    "--var", "DEV_SIGN_IN:1", "--var", "LOCAL_TEST:1", "--var", "SESSION_SECRET:a test secret", "--var", `ALLOWED_ORIGINS:${origins}`,
     "--show-interactive-dev-session=false",
   ], { cwd: join(here, ".."), stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
   let log = "";
@@ -44,7 +49,14 @@ export async function startServer(port, origins) {
     if (tries > 200 || server.exitCode !== null) throw new Error(`the server did not start:\n${log}`);
     await new Promise((r) => setTimeout(r, 250));
   }
-  return { base, stop: () => { server.kill(); rmSync(state, { recursive: true, force: true }); }, log: () => log };
+  const front = spawn(process.env.HS_PYTHON || "python3", [join(here, "h3front.py"), String(port), base, ...(impostor ? ["--impostor"] : [])], { stdio: ["ignore", "pipe", "pipe"] });
+  await new Promise((resolve, reject) => {
+    front.stdout.on("data", (d) => { log += d; if (String(d).includes("ready")) resolve(); });
+    front.stderr.on("data", (d) => { log += d; });
+    front.on("exit", (code) => reject(new Error(`the HTTP/3 front stopped (${code}):\n${log}`)));
+  });
+  const stop = () => { front.kill(); server.kill(); rmSync(state, { recursive: true, force: true }); };
+  return { base, stop, log: () => log };
 }
 
 // Signs in as `who` the way the app's pop-up does, and returns the session.
@@ -61,13 +73,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const record = `${base}/r/${vector.id}`;
     const update = unhex(vector.update);
+    // What the HTTP/3 front sends on for a device: its update, saying
+    // that it came over HTTPS.
+    const put = (body) => fetch(record, { method: "PUT", body, headers: { "X-Forwarded-Proto": "https" } });
     const claimAs = (session, body = { id: vector.id, mac: vector.mac }) => fetch(`${base}/claims`, {
       method: "POST", headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify(body),
     });
 
     // 1. Nothing is kept for a record nobody has claimed.
     check((await fetch(record)).status === 404, "no record yet");
-    check((await fetch(record, { method: "PUT", body: update })).status === 404, "an update for an unclaimed record is refused");
+    check((await put(update)).status === 404, "an update for an unclaimed record is refused");
     check((await claimAs("v1.nobody.9999999999999.AAAA")).status === 401, "a claim needs a real session");
     check((await fetch(`${base}/providers`).then((r) => r.json())).includes("dev"), "the test sign-in is offered");
     step("nothing is kept until someone signed in claims the record");
@@ -78,7 +93,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const claimed = await claimAs(alice);
     check(claimed.status === 204, `alice claims it (${claimed.status})`);
     check(claimed.headers.get("Access-Control-Allow-Origin") === ORIGIN, "the app's page may read the answer");
-    check((await fetch(record, { method: "PUT", body: update })).status === 204, "the device's update is taken");
+    check((await fetch(record, { method: "PUT", body: update })).status === 426, "not over plain HTTP");
+    check((await put(update)).status === 204, "the device's update is taken over HTTPS");
     const read = await fetch(record);
     const back = new Uint8Array(await read.arrayBuffer());
     check(read.status === 200 && back.length === 120 && back.every((b, i) => b === update[i]), "and read back as sent, without its MAC");
@@ -87,9 +103,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
     // 3. Updates that are not the device's are refused.
     const forged = update.slice(); forged[40] ^= 1;
-    check((await fetch(record, { method: "PUT", body: forged })).status === 403, "a changed record fails its MAC");
-    check((await fetch(record, { method: "PUT", body: update })).status === 409, "the same update again is stale");
-    check((await fetch(record, { method: "PUT", body: update.slice(0, 100) })).status === 400, "a short one is refused");
+    check((await put(forged)).status === 403, "a changed record fails its MAC");
+    check((await put(update)).status === 409, "the same update again is stale");
+    check((await put(update.slice(0, 100))).status === 400, "a short one is refused");
     const otherMac = vector.mac.replace(/^./, (c) => (c === "0" ? "1" : "0"));
     check((await claimAs(alice, { id: vector.id, mac: otherMac })).status === 409, "the record cannot be claimed with another key");
     step("forged, replayed and malformed updates are refused");
@@ -121,6 +137,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     check(refused === 2, `the 65th claim on is refused (${refused})`);
     step("one account can claim at most 64 records");
+
+    // 7. Ids can be tried only so fast. (Earlier steps read a few times.)
+    let limited = 0;
+    for (let i = 0; i < 70; i++) {
+      const id = (1000 + i).toString(16).padStart(32, "0");
+      if ((await fetch(`${base}/r/${id}`)).status === 429) limited++;
+    }
+    check(limited > 0 && limited < 70, `reads are limited per client (${limited} of 70 refused)`);
+    step("one client can read at most 60 records a minute");
   } catch (error) {
     failed = true;
     console.error(`\nFAILED after ${steps.length} steps: ${error.message}\n${server.log().slice(-2000)}`);

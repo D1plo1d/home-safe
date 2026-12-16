@@ -16,13 +16,14 @@ extern crate alloc;
 
 mod board;
 mod network;
-mod publish;
+mod resolve;
 mod storage;
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, StackResources};
+use embassy_sync::channel::TrySendError;
 use embassy_time::{Duration, Instant as Clock, Timer};
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
@@ -173,7 +174,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut seed = [0u8; 8];
     entropy(&mut seed);
     // Browsers, the name service, the time, DNS, and the lookup server.
-    static RESOURCES: StaticCell<StackResources<6>> = StaticCell::new();
+    static RESOURCES: StaticCell<StackResources<5>> = StaticCell::new();
     let (mut radio, interface) = Radio::new(peripherals.WIFI);
     let (stack, runner) = embassy_net::new(
         interface,
@@ -182,7 +183,7 @@ async fn main(spawner: Spawner) -> ! {
         u64::from_le_bytes(seed),
     );
     spawner.spawn(run_network(runner).expect("room for the network task"));
-    spawner.spawn(publish::run(stack).expect("room for the lookup task"));
+    spawner.spawn(resolve::run(stack).expect("room for the lookup task"));
 
     // One socket for browsers, one for the local name service.
     let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 8], [PacketMetadata::EMPTY; 8]);
@@ -320,16 +321,16 @@ async fn main(spawner: Spawner) -> ! {
                 // a restart.
                 #[cfg(feature = "programs")]
                 Action::StoreProgram(_) => {}
-                // The device core sends one at a time, and waits to hear.
-                Action::Publish(publication) => {
-                    if publish::OUT.try_send(publication).is_err() {
-                        device.published(now(), None);
+                // The device core asks for one at a time, and waits to hear.
+                Action::Resolve(name) => {
+                    if let Err(TrySendError::Full(name)) = resolve::OUT.try_send(name) {
+                        device.resolved(now(), &name, None);
                     }
                 }
             }
         }
-        if let Ok(status) = publish::BACK.try_receive() {
-            device.published(now(), status);
+        if let Ok((name, ipv4)) = resolve::BACK.try_receive() {
+            device.resolved(now(), &name, ipv4);
         }
 
         // Join, or rejoin, the network.

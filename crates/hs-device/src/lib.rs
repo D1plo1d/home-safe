@@ -28,6 +28,7 @@ extern crate alloc;
 
 pub mod app;
 mod cluster;
+mod https;
 mod light;
 mod lookup;
 pub mod mdns;
@@ -54,10 +55,9 @@ pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 /// room to spare. A write that would pass it is refused.
 pub const MAX_STORE_BYTES: usize = 3584;
 pub use embedded_quic::Instant;
-pub use hs_lookup::{Host, Lookup, status as lookup_status};
+pub use hs_lookup::{Host, Lookup};
 pub use hs_provision::ProvisionStatus;
 pub use light::{AddressCode, Colour, Light, Showing};
-pub use lookup::Publication;
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 
@@ -122,10 +122,10 @@ pub enum Action {
     /// Store the program on this channel ([`Device::program`]); it is new.
     #[cfg(feature = "programs")]
     StoreProgram(hs_programs::Channel),
-    /// Send this HTTP request to the device's lookup server, and say how it
-    /// went with [`Device::published`]: the device's addresses have
-    /// changed.
-    Publish(Publication),
+    /// Look this DNS name up and give its IPv4 address to
+    /// [`Device::resolved`]: the device has something to send its lookup
+    /// server, and sends it itself, over its UDP socket.
+    Resolve(alloc::string::String),
 }
 
 /// What every connection shares.
@@ -183,6 +183,9 @@ struct Slot<A> {
     /// The handshake with another device of the cluster, when that is what
     /// this connection is for.
     link: Option<cluster::Handshake>,
+    /// The request to the lookup server, when that is what this connection
+    /// is for.
+    upload: Option<https::Exchange>,
     /// When an unauthenticated connection is given up on.
     deadline: Instant,
 }
@@ -587,11 +590,40 @@ impl<A: Address> Device<A> {
         }
     }
 
-    /// Says how the request in the last [`Action::Publish`] went: the HTTP
-    /// status of the answer, or `None` if there was none (no address for
-    /// the server, no connection, no answer in ten seconds).
-    pub fn published(&mut self, now: Instant, status: Option<u16>) {
-        lookup::sent(&mut self.shared, now, status);
+    /// Answers [`Action::Resolve`]: the name's IPv4 address, or `None` if it
+    /// has none or could not be looked up.
+    pub fn resolved(&mut self, now: Instant, name: &str, ipv4: Option<[u8; 4]>) {
+        lookup::resolved(&mut self.shared, now, name, ipv4);
+        self.tend_upload(now);
+    }
+
+    /// Opens a connection for the request to the lookup server, if one is
+    /// ready and a connection is free. A browser comes first: the request
+    /// waits for a free connection until its time is up.
+    fn tend_upload(&mut self, now: Instant) {
+        if self.slots.len() >= self.max_connections {
+            return;
+        }
+        let Some((ipv4, port, config, exchange)) = lookup::ready(&mut self.shared) else {
+            return;
+        };
+        let Some(to) = A::from_ipv4(ipv4, port) else {
+            lookup::sent(&mut self.shared, now, None);
+            return;
+        };
+        let mut conn = Conn::new_boxed();
+        if conn.connect(config, now, self.shared.entropy).is_err() {
+            lookup::sent(&mut self.shared, now, None);
+            return;
+        }
+        self.slots.push(Slot {
+            peer: to,
+            conn,
+            wt: Wt::new(),
+            link: None,
+            upload: Some(exchange),
+            deadline: Instant::from_micros(now.as_micros() + lookup::ATTEMPT_MICROS),
+        });
     }
 
     /// How many connections are open.
@@ -668,7 +700,10 @@ impl<A: Address> Device<A> {
             self.shared.peers_up = self.cluster.up(now);
             return;
         }
-        let index = match self.slots.iter().position(|slot| slot.peer == from) {
+        // The newest connection with this peer: an older one may still be
+        // closing (a request to the lookup server, sent again from a new
+        // address before the last one's connection is quite gone).
+        let index = match self.slots.iter().rposition(|slot| slot.peer == from) {
             Some(index) => {
                 self.slots[index].conn.handle_datagram(now, packet);
                 index
@@ -690,6 +725,7 @@ impl<A: Address> Device<A> {
                     conn,
                     wt: Wt::new(),
                     link: None,
+                    upload: None,
                     deadline: Instant::from_micros(
                         now.as_micros() + AUTHENTICATION_DEADLINE_MICROS,
                     ),
@@ -703,6 +739,16 @@ impl<A: Address> Device<A> {
     /// Lets one connection react to what has happened to it.
     fn pump(&mut self, now: Instant, index: usize) {
         let slot = &mut self.slots[index];
+        if let Some(exchange) = &mut slot.upload {
+            while let Some(event) = slot.conn.poll_event() {
+                exchange.on_event(&mut slot.conn, event);
+            }
+            if let Some(status) = exchange.outcome() {
+                lookup::sent(&mut self.shared, now, status);
+                slot.conn.close(now, https::H3_NO_ERROR, "done");
+            }
+            return;
+        }
         while let Some(event) = slot.conn.poll_event() {
             // Another device, dialling this one: the connection is for the
             // cluster's handshake, not for a browser.
@@ -786,6 +832,14 @@ impl<A: Address> Device<A> {
             }
             // A closed connection is kept until its last packet has gone.
             if slot.conn.is_closed() {
+                // A request that somehow never ended has no answer.
+                if slot
+                    .upload
+                    .as_ref()
+                    .is_some_and(|exchange| !exchange.finished())
+                {
+                    lookup::sent(&mut self.shared, now, None);
+                }
                 self.slots.swap_remove(index);
             } else {
                 index += 1;
@@ -811,6 +865,10 @@ impl<A: Address> Device<A> {
             // A change to the store is told to peers at once.
             .chain(self.shared.store_written.then_some(Instant::from_micros(0)))
             .chain(lookup::due(&self.shared, self.clock.is_some()))
+            .chain(lookup::deadline(
+                &self.shared,
+                self.slots.len() < self.max_connections,
+            ))
             .chain(self.shared.reachable.map(|_| match &self.election {
                 Some((election, _)) => Instant::from_micros(election.next_due() * 1000),
                 // Not made yet: make it at the next chance.
@@ -825,6 +883,9 @@ impl<A: Address> Device<A> {
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             if slot.wt.user.is_none() && slot.deadline.as_micros() <= now.as_micros() {
+                if let Some(exchange) = &mut slot.upload {
+                    exchange.fail();
+                }
                 slot.conn.close(now, 0, "not authenticated in time");
                 // Closing is done; do not close again on the next call.
                 slot.deadline = Instant::from_micros(u64::MAX);
@@ -841,6 +902,7 @@ impl<A: Address> Device<A> {
         self.tend_cluster(now);
         let wall = self.wall_millis(now);
         lookup::tend(&mut self.shared, now, wall);
+        self.tend_upload(now);
     }
 
     /// Says hello to peers and dials one when it is time to. Only on a
@@ -874,6 +936,7 @@ impl<A: Address> Device<A> {
             conn,
             wt: Wt::new(),
             link: Some(cluster::Handshake::dialler(dial.peer)),
+            upload: None,
             deadline: Instant::from_micros(now.as_micros() + AUTHENTICATION_DEADLINE_MICROS),
         });
     }

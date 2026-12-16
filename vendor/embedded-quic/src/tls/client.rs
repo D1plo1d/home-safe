@@ -111,8 +111,12 @@ impl Tls {
                         w.u16(ext::CLIENT_CERT_TYPE)?;
                         w.vec16(|w| w.vec8(|w| w.u8(CERT_TYPE_RPK)))?;
                     }
-                    w.u16(ext::SERVER_CERT_TYPE)?;
-                    w.vec16(|w| w.vec8(|w| w.u8(CERT_TYPE_RPK)))?;
+                    // Omitted for a server with an X.509 certificate:
+                    // omission means X.509.
+                    if !matches!(cfg.peer_auth, PeerAuth::AnyX509Server) {
+                        w.u16(ext::SERVER_CERT_TYPE)?;
+                        w.vec16(|w| w.vec8(|w| w.u8(CERT_TYPE_RPK)))?;
+                    }
                     w.u16(ext::SUPPORTED_VERSIONS)?;
                     w.vec16(|w| w.vec8(|w| w.u16(TLS13)))?;
                     w.u16(ext::KEY_SHARE)?;
@@ -343,6 +347,9 @@ impl Tls {
         // selection if we advertised it (we have an identity).
         let mut got_server_rpk = false;
         let mut got_client_rpk = false;
+        // An X.509 server was not offered raw public keys and must not
+        // select them.
+        let x509 = matches!(cfg.peer_auth, PeerAuth::AnyX509Server);
         while !exts.is_empty() {
             let (t, data) = next_extension(&mut exts, &mut seen)?;
             let mut d = Reader::new(data);
@@ -362,7 +369,7 @@ impl Tls {
                     d.rest();
                     got_tp = true;
                 }
-                ext::SERVER_CERT_TYPE => {
+                ext::SERVER_CERT_TYPE if !x509 => {
                     if d.u8().map_err(dec)? != CERT_TYPE_RPK {
                         return Err(illegal("tls: unoffered server certificate type"));
                     }
@@ -398,7 +405,7 @@ impl Tls {
                 "tls: no ALPN selected",
             ));
         }
-        if !got_server_rpk {
+        if !got_server_rpk && !x509 {
             return Err(TransportError::tls(
                 alert::UNSUPPORTED_CERTIFICATE,
                 "tls: server did not negotiate a raw public key",

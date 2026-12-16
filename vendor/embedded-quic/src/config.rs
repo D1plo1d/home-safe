@@ -12,6 +12,13 @@ pub enum PeerAuth<'a> {
     /// Client only: explicitly accept an arbitrary server raw public key.
     /// The server still proves possession of the key. Insecure.
     InsecureAcceptAnyServer,
+    /// Client only: accept a server's X.509 certificate chain without
+    /// checking it. The leaf certificate's key must still prove possession.
+    /// The chain is kept, as DER, for the application to check before it
+    /// trusts the connection (see `Connection::peer_certificates`).
+    /// No `server_certificate_type` extension is sent, so any ordinary TLS
+    /// server answers. Insecure until the application has checked the chain.
+    AnyX509Server,
     /// Raw public keys (RFC 7250). The peer must
     /// prove possession of a key whose DER SubjectPublicKeyInfo has one of
     /// these SHA-256 digests (see [`Identity::spki_sha256`]). Any enabled key

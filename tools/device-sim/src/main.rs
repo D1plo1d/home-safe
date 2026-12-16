@@ -144,33 +144,16 @@ struct Options {
     no_hint: bool,
 }
 
-/// Sends a device's update to its lookup server, as a device would: plain
-/// HTTP over TCP. Returns the status of the answer, or nothing if there was
-/// none within ten seconds.
-fn publish(publication: &hs_device::Publication) -> Option<u16> {
+/// Looks a name up for the device: its first IPv4 address.
+fn resolve(name: &str) -> Option<[u8; 4]> {
     use std::net::ToSocketAddrs;
-    let wait = Duration::from_secs(10);
-    let host = &publication.host;
-    let address = (host.name(), host.port()).to_socket_addrs().ok()?.next()?;
-    let mut stream = TcpStream::connect_timeout(&address, wait).ok()?;
-    stream.set_read_timeout(Some(wait)).ok()?;
-    stream.set_write_timeout(Some(wait)).ok()?;
-    stream.write_all(&publication.request).ok()?;
-    let mut answer = Vec::new();
-    let mut buffer = [0u8; 256];
-    while hs_lookup_status(&answer).is_none() {
-        let n = stream.read(&mut buffer).ok()?;
-        if n == 0 {
-            break;
-        }
-        answer.extend_from_slice(&buffer[..n]);
-    }
-    hs_lookup_status(&answer)
-}
-
-/// The status at the start of an HTTP response.
-fn hs_lookup_status(response: &[u8]) -> Option<u16> {
-    hs_device::lookup_status(response)
+    (name, 0)
+        .to_socket_addrs()
+        .ok()?
+        .find_map(|address| match address {
+            SocketAddr::V4(v4) => Some(v4.ip().octets()),
+            SocketAddr::V6(_) => None,
+        })
 }
 
 fn options() -> Options {
@@ -279,6 +262,10 @@ struct Sim {
     sockets: Vec<(Ipv4Addr, UdpSocket)>,
     /// Which of those each browser spoke to, to answer from the same one.
     via: HashMap<SocketAddr, Ipv4Addr>,
+    /// Who the device spoke to first (its lookup server): sent to from
+    /// whatever address the device has at the time, as by a real network
+    /// stack.
+    outbound: std::collections::HashSet<SocketAddr>,
     /// The QR code a phone scans to set the device up, while it is new.
     qr: Option<qr::Code>,
     /// Where sound for the pretend microphone goes.
@@ -286,9 +273,9 @@ struct Sim {
     started: StdInstant,
     room: Channel,
     rng: SimRng,
-    /// How the update to the lookup server went, once it has: sent from
-    /// another thread, which does the waiting.
-    published: Option<mpsc::Receiver<Option<u16>>>,
+    /// Names looked up for the device, as they are: from another thread,
+    /// which does the waiting.
+    resolved: Option<mpsc::Receiver<(String, Option<[u8; 4]>)>>,
 }
 
 impl Sim {
@@ -336,32 +323,26 @@ impl Sim {
                     self.save();
                     say!("device-sim: program stored ({channel:?})")
                 }
-                Action::Publish(publication) => {
-                    say!(
-                        "device-sim: telling {} where the device is",
-                        publication.host.as_str()
-                    );
+                Action::Resolve(name) => {
+                    say!("device-sim: looking up {name} for the device");
                     let (done, outcome) = mpsc::channel();
-                    self.published = Some(outcome);
+                    self.resolved = Some(outcome);
                     std::thread::spawn(move || {
-                        let _ = done.send(publish(&publication));
+                        let ipv4 = resolve(&name);
+                        let _ = done.send((name, ipv4));
                     });
                 }
             }
         }
-        // The lookup server has answered, or not.
-        if let Some(status) = self
-            .published
+        // A name has been looked up, or could not be.
+        if let Some((name, ipv4)) = self
+            .resolved
             .as_ref()
             .and_then(|outcome| outcome.try_recv().ok())
         {
-            self.published = None;
-            match status {
-                Some(status) => say!("device-sim: the lookup server answered {status}"),
-                None => say!("device-sim: the lookup server could not be reached"),
-            }
+            self.resolved = None;
             let now = self.now();
-            self.device.published(now, status);
+            self.device.resolved(now, &name, ipv4);
         }
     }
 
@@ -695,7 +676,8 @@ fn main() {
         rng: SimRng::new(u64::from_le_bytes(
             root[..8].try_into().expect("eight bytes"),
         )),
-        published: None,
+        resolved: None,
+        outbound: Default::default(),
     };
     sim.save();
     // A device that was set up before knows the time, as one with a
@@ -890,7 +872,9 @@ fn main() {
                     Ok((n, from)) => {
                         idle = false;
                         if sim.online {
-                            sim.via.insert(from, *local);
+                            if !sim.outbound.contains(&from) {
+                                sim.via.insert(from, *local);
+                            }
                             let now =
                                 Instant::from_micros(sim.started.elapsed().as_micros() as u64);
                             sim.device.handle_udp(now, from, &mut packet[..n]);
@@ -1023,9 +1007,14 @@ fn main() {
         while let Some((n, to)) = sim.device.poll_udp(sim.now(), &mut packet) {
             idle = false;
             // From the address the browser spoke to. If the device has
-            // lost that address, the packet has nowhere to go from.
-            let from = sim.via.get(&to);
-            if let Some((_, socket)) = sim.sockets.iter().find(|(local, _)| Some(local) == from) {
+            // lost that address, the packet has nowhere to go from. To
+            // anyone it spoke to first (its lookup server), from the
+            // address it has now.
+            if !sim.via.contains_key(&to) {
+                sim.outbound.insert(to);
+            }
+            let from = sim.via.get(&to).copied().unwrap_or(sim.address);
+            if let Some((_, socket)) = sim.sockets.iter().find(|(local, _)| *local == from) {
                 let _ = socket.send_to(&packet[..n], to);
             }
         }

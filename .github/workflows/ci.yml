@@ -259,7 +259,10 @@ jobs:
       # then a phone that cannot use names finding a device through it.
       - name: Install the lookup server's tools
         working-directory: services/lookup
-        run: npm ci --no-audit --no-fund
+        run: |
+          npm ci --no-audit --no-fund
+          # The HTTP/3 front that stands in for Cloudflare's edge.
+          python3 -m pip install --quiet --user --break-system-packages aioquic==1.9.3
       - name: Test the lookup server
         working-directory: services/lookup
         run: node test/lookup.mjs | tee -a "$GITHUB_STEP_SUMMARY"

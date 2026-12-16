@@ -1,5 +1,5 @@
-//! QPACK (RFC 9204) for one job: reading an extended CONNECT request and
-//! answering it. Static table and literals only; the dynamic table is never
+//! QPACK (RFC 9204) for two jobs: reading an extended CONNECT request and
+//! answering it, and sending one PUT request and reading its status. Static table and literals only; the dynamic table is never
 //! advertised, so a conforming peer never refers to it.
 
 use crate::{Error, huffman, varint};
@@ -103,6 +103,21 @@ fn static_entry(index: u64) -> Option<(&'static str, &'static str)> {
         21 => (":method", "PUT"),
         22 => (":scheme", "http"),
         23 => (":scheme", "https"),
+        4 => ("content-length", "0"),
+        24 => (":status", "103"),
+        25 => (":status", "200"),
+        26 => (":status", "304"),
+        27 => (":status", "404"),
+        28 => (":status", "503"),
+        63 => (":status", "100"),
+        64 => (":status", "204"),
+        65 => (":status", "206"),
+        66 => (":status", "302"),
+        67 => (":status", "400"),
+        68 => (":status", "403"),
+        69 => (":status", "421"),
+        70 => (":status", "425"),
+        71 => (":status", "500"),
         90 => ("origin", ""),
         _ => return None,
     })
@@ -122,19 +137,18 @@ fn assign<'s>(request: &mut Request<'s>, name: &[u8], value: &'s [u8]) -> Result
     Ok(())
 }
 
-/// Decodes the field section of a request's HEADERS frame.
-///
-/// Decoded strings are written into `scratch` and borrowed by the result;
-/// 512 bytes is plenty for a browser's CONNECT request.
-pub fn decode_request<'s>(section: &[u8], mut scratch: &'s mut [u8]) -> Result<Request<'s>, Error> {
+/// Calls `each` with every field line's name and value, in order.
+fn fields<'s>(
+    section: &[u8],
+    mut scratch: &'s mut [u8],
+    mut each: impl FnMut(&[u8], &'s [u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
     // Encoded Field Section Prefix: Required Insert Count, then Delta Base.
     let (required_insert_count, a) = prefixed_int(section, 8)?;
     let (_, b) = prefixed_int(section.get(a..).ok_or(Error::Malformed)?, 7)?;
     if required_insert_count != 0 {
         return Err(Error::Unsupported);
     }
-
-    let mut request = Request::default();
     let mut at = a + b;
     while at < section.len() {
         let line = &section[at..];
@@ -146,7 +160,7 @@ pub fn decode_request<'s>(section: &[u8], mut scratch: &'s mut [u8]) -> Result<R
             }
             let (index, n) = prefixed_int(line, 6)?;
             if let Some((name, value)) = static_entry(index) {
-                assign(&mut request, name.as_bytes(), value.as_bytes())?;
+                each(name.as_bytes(), value.as_bytes())?;
             }
             at += n;
         } else if first & 0x40 != 0 {
@@ -157,21 +171,128 @@ pub fn decode_request<'s>(section: &[u8], mut scratch: &'s mut [u8]) -> Result<R
             let (index, n) = prefixed_int(line, 4)?;
             let (value, m) = string(&line[n..], 7, &mut scratch)?;
             if let Some((name, _)) = static_entry(index) {
-                assign(&mut request, name.as_bytes(), value)?;
+                each(name.as_bytes(), value)?;
             }
             at += n + m;
         } else if first & 0x20 != 0 {
             // Literal with literal name: 0 0 1 N H length(3+), name, value.
             let (name, n) = string(line, 3, &mut scratch)?;
             let (value, m) = string(&line[n..], 7, &mut scratch)?;
-            assign(&mut request, name, value)?;
+            each(name, value)?;
             at += n + m;
         } else {
             // Post-base forms refer to the dynamic table.
             return Err(Error::Unsupported);
         }
     }
+    Ok(())
+}
+
+/// Decodes the field section of a request's HEADERS frame.
+///
+/// Decoded strings are written into `scratch` and borrowed by the result;
+/// 512 bytes is plenty for a browser's CONNECT request.
+pub fn decode_request<'s>(section: &[u8], scratch: &'s mut [u8]) -> Result<Request<'s>, Error> {
+    let mut request = Request::default();
+    fields(section, scratch, |name, value| {
+        assign(&mut request, name, value)
+    })?;
     Ok(request)
+}
+
+/// The status of a response, from the field section of its HEADERS frame.
+/// `scratch` holds decoded strings while the section is read; a response's
+/// headers that do not fit it are an error.
+pub fn decode_status(section: &[u8], scratch: &mut [u8]) -> Result<u16, Error> {
+    let mut status = None;
+    fields(section, scratch, |name, value| {
+        if name == b":status" {
+            let digits = core::str::from_utf8(value).map_err(|_| Error::Malformed)?;
+            if digits.len() != 3 {
+                return Err(Error::Malformed);
+            }
+            status = Some(digits.parse().map_err(|_| Error::Malformed)?);
+        }
+        Ok(())
+    })?;
+    status.ok_or(Error::Malformed)
+}
+
+/// A string literal with its length in a 7-bit prefix, not Huffman coded.
+fn put_string(value: &[u8], out: &mut [u8], at: &mut usize) -> Result<(), Error> {
+    put_int(value.len() as u64, 7, 0, out, at)?;
+    let end = *at + value.len();
+    out.get_mut(*at..end)
+        .ok_or(Error::BufferTooSmall)?
+        .copy_from_slice(value);
+    *at = end;
+    Ok(())
+}
+
+/// An HPACK prefixed integer with `flags` in the bits above the prefix.
+fn put_int(
+    value: u64,
+    prefix_bits: u32,
+    flags: u8,
+    out: &mut [u8],
+    at: &mut usize,
+) -> Result<(), Error> {
+    let mask = 0xffu64 >> (8 - prefix_bits);
+    let mut push = |byte: u8| -> Result<(), Error> {
+        *out.get_mut(*at).ok_or(Error::BufferTooSmall)? = byte;
+        *at += 1;
+        Ok(())
+    };
+    if value < mask {
+        return push(flags | value as u8);
+    }
+    push(flags | mask as u8)?;
+    let mut rest = value - mask;
+    while rest >= 0x80 {
+        push(0x80 | (rest & 0x7f) as u8)?;
+        rest >>= 7;
+    }
+    push(rest as u8)
+}
+
+/// The field section of a PUT request: `:method PUT`, `:scheme https`,
+/// `:authority`, `:path` and `content-length`. Static table and plain
+/// literals only. Returns the length written to `out`.
+pub fn encode_put(
+    authority: &str,
+    path: &str,
+    content_length: usize,
+    out: &mut [u8],
+) -> Result<usize, Error> {
+    let mut at = 0;
+    // Required Insert Count 0, Delta Base 0.
+    put_int(0, 8, 0, out, &mut at)?;
+    put_int(0, 7, 0, out, &mut at)?;
+    // Indexed field lines, static: :method PUT (21), :scheme https (23).
+    put_int(21, 6, 0xc0, out, &mut at)?;
+    put_int(23, 6, 0xc0, out, &mut at)?;
+    // Literals with a static name reference: :authority (0), :path (1),
+    // content-length (4).
+    let mut digits = [0u8; 20];
+    let mut n = content_length;
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for (index, value) in [
+        (0, authority.as_bytes()),
+        (1, path.as_bytes()),
+        (4, &digits[start..]),
+    ] {
+        put_int(index, 4, 0x50, out, &mut at)?;
+        put_string(value, out, &mut at)?;
+    }
+    Ok(at)
 }
 
 /// Length of [`response_ok`].
@@ -341,5 +462,70 @@ mod tests {
         let not_found = response_not_found();
         let (section, used) = h3::headers_frame(&not_found).unwrap().unwrap();
         assert_eq!((section, used), (&[0x00, 0x00, 0xdb][..], 5));
+    }
+
+    #[test]
+    fn a_put_reads_back() {
+        let mut out = [0u8; 128];
+        let n = encode_put("lookup.example", "/r/00ff", 152, &mut out).unwrap();
+        let mut scratch = [0u8; 128];
+        let request = decode_request(&out[..n], &mut scratch).unwrap();
+        assert_eq!(request.method, Some("PUT"));
+        assert_eq!(request.scheme, Some("https"));
+        assert_eq!(request.authority, Some("lookup.example"));
+        assert_eq!(request.path, Some("/r/00ff"));
+        // content-length, by its static name reference.
+        assert_eq!(&out[n - 5..n], &[0x54, 3, b'1', b'5', b'2']);
+        assert!(encode_put("lookup.example", "/r/00ff", 152, &mut out[..20]).is_err());
+    }
+
+    #[test]
+    fn long_values_take_longer_lengths() {
+        let path: std::string::String = core::iter::repeat_n('a', 300).collect();
+        let mut out = [0u8; 400];
+        let n = encode_put("h", &path, 0, &mut out).unwrap();
+        let mut scratch = [0u8; 400];
+        assert_eq!(
+            decode_request(&out[..n], &mut scratch).unwrap().path,
+            Some(path.as_str())
+        );
+    }
+
+    #[test]
+    fn reads_a_status_however_it_is_sent() {
+        let mut scratch = [0u8; 64];
+        // Indexed, static: 200 (25), 404 (27), 500 (71, a two-byte index).
+        assert_eq!(decode_status(&[0, 0, 0xc0 | 25], &mut scratch), Ok(200));
+        assert_eq!(decode_status(&[0, 0, 0xc0 | 27], &mut scratch), Ok(404));
+        assert_eq!(decode_status(&[0, 0, 0xff, 71 - 63], &mut scratch), Ok(500));
+        // A name reference and a literal value; then with other fields.
+        assert_eq!(
+            decode_status(&[0, 0, 0x5f, 24 - 15, 3, b'2', b'0', b'1'], &mut scratch),
+            Ok(201)
+        );
+        // Huffman coded: '2' 00010, '0' 00000, '1' 00001, padded with ones.
+        let huffman_201 = [0x5f, 24 - 15, 0x80 | 2, 0x10, 0x03];
+        let mut section = std::vec![0, 0];
+        section.extend(huffman_201);
+        assert_eq!(decode_status(&section, &mut scratch), Ok(201));
+        // A literal name.
+        // Seven fills the 3-bit prefix, so a zero continuation byte follows.
+        let mut section = std::vec![0, 0, 0x20 | 7, 0];
+        section.extend(b":status");
+        section.extend([3, b'2', b'0', b'4']);
+        assert_eq!(decode_status(&section, &mut scratch), Ok(204));
+        // No status, a bad one, the dynamic table.
+        assert_eq!(
+            decode_status(&[0, 0, 0xc0 | 23], &mut scratch),
+            Err(Error::Malformed)
+        );
+        assert_eq!(
+            decode_status(&[0, 0, 0x5f, 9, 2, b'2', b'0'], &mut scratch),
+            Err(Error::Malformed)
+        );
+        assert_eq!(
+            decode_status(&[0, 0, 0x80 | 1], &mut scratch),
+            Err(Error::Unsupported)
+        );
     }
 }

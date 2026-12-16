@@ -1171,7 +1171,11 @@ impl<'a, const S: usize, const B: usize, const P: usize, const D: usize>
             return Err(Error::InvalidConfig("invalid peer authentication policy"));
         }
         if (is_client && matches!(cfg.peer_auth, PeerAuth::None))
-            || (!is_client && matches!(cfg.peer_auth, PeerAuth::InsecureAcceptAnyServer))
+            || (!is_client
+                && matches!(
+                    cfg.peer_auth,
+                    PeerAuth::InsecureAcceptAnyServer | PeerAuth::AnyX509Server
+                ))
         {
             return Err(Error::InvalidConfig("invalid peer authentication policy"));
         }
@@ -1486,6 +1490,15 @@ impl<'a, const S: usize, const B: usize, const P: usize, const D: usize>
         } else {
             None
         }
+    }
+    /// The server's X.509 certificates, leaf first, as DER: only for a
+    /// client with `PeerAuth::AnyX509Server`, and only once the handshake
+    /// has completed. Nothing has checked them; the leaf's key proved
+    /// possession.
+    #[cfg(feature = "alloc")]
+    pub fn peer_certificates(&self) -> impl Iterator<Item = &[u8]> {
+        let complete = self.handshake.complete;
+        self.tls.peer_certificates().filter(move |_| complete)
     }
     /// Negotiated ALPN protocol.
     pub fn alpn(&self) -> &[u8] {

@@ -107,7 +107,14 @@ async function accountId(provider, subject) {
 
 // --------------------------------------------------------------- records
 
-async function readRecord(id, env) {
+async function readRecord(id, request, env) {
+  // Ids cannot be guessed, but they can be tried: a client gets only so
+  // many reads a minute. Its address is used for counting and kept
+  // nowhere.
+  if (env.READS) {
+    const { success } = await env.READS.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+    if (!success) return empty(429, { "Access-Control-Allow-Origin": "*", "Retry-After": "60" });
+  }
   const stored = await env.RECORDS.get(`rec:${id}`, "arrayBuffer");
   if (!stored) return empty(404, { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" });
   return new Response(stored, {
@@ -115,7 +122,9 @@ async function readRecord(id, env) {
   });
 }
 
-// An update from a device. Plain HTTP: what it carries is sealed and MACed.
+// An update from a device, over HTTPS (HTTP/3). What it carries is sealed
+// and MACed besides, so even a device that cannot check this server's
+// certificate gives nothing away to one that is not this server.
 async function writeRecord(id, request, env) {
   const update = new Uint8Array(await request.arrayBuffer());
   if (update.length !== UPDATE_LEN) return empty(400);
@@ -325,9 +334,16 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    // HTTPS only: nothing that identifies a record travels in the clear.
+    // Run locally for tests (LOCAL_TEST=1), browsers may use plain HTTP,
+    // and the test HTTP/3 front says that a device's request came over
+    // HTTPS; a device's update that did not is refused all the same.
+    const local = env.LOCAL_TEST === "1";
+    const secure = url.protocol === "https:" || (local && request.headers.get("X-Forwarded-Proto") === "https");
+    if (!secure && (!local || request.method === "PUT")) return empty(426, { Upgrade: "TLS/1.3, HTTP/1.1", Connection: "Upgrade" });
     let match;
     if ((match = /^\/r\/([0-9a-f]{32})$/.exec(path))) {
-      if (request.method === "GET") return readRecord(match[1], env);
+      if (request.method === "GET") return readRecord(match[1], request, env);
       if (request.method === "PUT") return writeRecord(match[1], request, env);
       if (request.method === "OPTIONS") return empty(204, { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET" });
       return empty(405);
