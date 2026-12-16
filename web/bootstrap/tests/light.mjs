@@ -83,6 +83,7 @@ let page;
 const at = `127.0.0.1:${sim.udp_port}`;
 const link = `${origin}/?room=${encodeURIComponent(room)}&at=${at}#${sim.pairing}`;
 const light = async () => (await deviceState()).light;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const title = (p) => p.textContent("#panel h1:not([hidden] h1)");
 async function newVault(context, p) {
   await passkeys(context, p);
@@ -107,6 +108,39 @@ try {
   check((await expected.textContent()).includes("short blue blink every two seconds"), "the form says what the light should be doing");
   check(await expected.locator('.light[data-light="waiting"]').count() === 1, "and draws it");
   step("a new device blinks blue, and the app shows and says what to look for");
+
+  // 1b. The device does not hear the music (here, the music goes to a room
+  // it is not in). Once the music is over the person can say its light is
+  // still blue, and is told what to do, without waiting for the search.
+  {
+    // A phone of its own: this one has a vault already.
+    const other = await browser.newContext();
+    const deaf = await other.newPage();
+    await passkeys(other, deaf);
+    await deaf.goto(link.replace(/room=[^&#]*/, `room=${encodeURIComponent(origin)}`));
+    await deaf.click("#passkey");
+    await deaf.waitForSelector("#backupCode");
+    await deaf.check("#savedCode");
+    await deaf.click("#saved");
+    await deaf.waitForSelector("#network");
+    check(!(await deaf.isVisible("#unheard")), "no such button before the music");
+    await deaf.fill("#network", "Attic Network");
+    await deaf.fill("#password", "correct horse battery");
+    await deaf.fill("#name", "greenhouse-1");
+    await deaf.click("#send");
+    await deaf.waitForSelector("#unheard", { state: "visible", timeout: 10000 });
+    // It can be pressed at once, while the page is still looking.
+    check(await deaf.isEnabled("#unheard"), "the way out can be pressed while the page looks");
+    await deaf.click("#unheard", { timeout: 1000 });
+    await deaf.waitForSelector("#act");
+    check((await title(deaf)).includes("It did not hear the music"), `straight to what a blue light means (${await title(deaf)})`);
+    check(await light() === "waiting", "and the device is still waiting");
+    // Nothing found later takes the page away from that.
+    await pause(9000);
+    check((await title(deaf)).includes("It did not hear the music"), "and the page stays there");
+    await other.close();
+  }
+  step("when the device did not hear the music, a tap after it says so and leads back to playing it");
 
   // 2. The wrong password. The device says nothing (it cannot); its light
   // turns red and stays red. The app looks for it, does not find it, and
