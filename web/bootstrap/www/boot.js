@@ -801,7 +801,8 @@ async function connect(device, onEvent, transport) {
 
   // Events from the device arrive as datagrams.
   (async () => {
-    const datagrams = transport.datagrams.readable.getReader();
+    const datagrams = transport.datagrams?.readable?.getReader();
+    if (!datagrams) return;
     for (;;) {
       const { value, done } = await datagrams.read();
       if (done) return;
@@ -809,11 +810,24 @@ async function connect(device, onEvent, transport) {
     }
   })().catch(() => {});
 
-  const datagramWriter = transport.datagrams.writable.getWriter();
+  // Browsers differ: Chrome has `datagrams.writable`; the current
+  // specification, and Safari, have `datagrams.createWritable()` instead.
+  // Made when first needed, so that a browser with neither can still use
+  // the device; only its datagrams (pings) are lost.
+  let datagramWriter;
+  const writeDatagram = (bytes) => {
+    if (!datagramWriter) {
+      const datagrams = transport.datagrams;
+      const writable = typeof datagrams?.createWritable === "function" ? datagrams.createWritable() : datagrams?.writable;
+      if (!writable) return Promise.resolve();
+      datagramWriter = writable.getWriter();
+    }
+    return datagramWriter.write(bytes);
+  };
   const connection = {
     closed: transport.closed,
     close: () => { call(OP.reset); transport.close(); },
-    sendDatagram: (content) => datagramWriter.write(call(OP.datagramSeal, content)),
+    sendDatagram: (content) => writeDatagram(call(OP.datagramSeal, content)),
 
     // One request, one response, on a stream of its own.
     async request(content) {
