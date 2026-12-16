@@ -16,6 +16,7 @@ device = ["hs-cert/device"]
 [dependencies]
 hs-cert.workspace = true
 hs-crypto.workspace = true
+hs-lookup.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

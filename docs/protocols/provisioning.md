@@ -93,13 +93,15 @@ plaintext = version[1] = 1
           ‖ len[1] ‖ SSID            1..32 bytes
           ‖ len[1] ‖ Wi-Fi secret    0, 8..63, or 64 hex digits
           ‖ len[1] ‖ hostname        1..63 of a-z 0-9 -, no leading/trailing -
+          ‖ len[1] ‖ lookup          optional: token[16] ‖ server, see lookup.md
           ‖ zero padding to a multiple of 32 bytes
 ```
 
 Padding hides the exact passphrase length; only a 32-byte bucket is visible.
 Decoding is strict: unknown versions, trailing bytes, non-zero or excess
-padding and invalid fields are all rejected. Frames are 112 to 272 bytes; a
-typical one is 176.
+padding and invalid fields are all rejected. Frames are 112 to 336 bytes; a
+typical one is 176 (208 with a lookup). The lookup is never empty, so a
+zero where it would start is padding: a request without one.
 
 The timestamp gives the device a clock before it has a network. The owner
 fingerprint names the identity that will be allowed to open the first

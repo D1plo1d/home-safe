@@ -1,0 +1,131 @@
+// The lookup server, run locally by wrangler with a real (local) KV store.
+//
+//   cd services/lookup && npm ci && node test/lookup.mjs
+//
+// The record it is given was made by the device's own code
+// (crates/hs-lookup, `examples/vector.rs`). Sign-in is the test-only "dev"
+// provider; the real providers need the owner's registrations and are not
+// exercised here.
+
+import { spawn } from "node:child_process";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:net";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const vector = JSON.parse(readFileSync(join(here, "vector.json"), "utf8"));
+const unhex = (text) => Uint8Array.from(text.match(/../g), (pair) => parseInt(pair, 16));
+const ORIGIN = "http://localhost:9999";
+
+const steps = [];
+const step = (name) => { steps.push(name); console.log(`ok  ${name}`); };
+const check = (condition, what) => { if (!condition) throw new Error(`failed: ${what}`); };
+
+// A free port, and the server on it.
+const port = await new Promise((resolve) => {
+  const probe = createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+});
+export async function startServer(port, origins) {
+  const state = mkdtempSync(join(tmpdir(), "lookup-"));
+  const wrangler = join(here, "..", "node_modules", ".bin", "wrangler");
+  const server = spawn(wrangler, [
+    "dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", state,
+    "--var", "DEV_SIGN_IN:1", "--var", "SESSION_SECRET:a test secret", "--var", `ALLOWED_ORIGINS:${origins}`,
+    "--show-interactive-dev-session=false",
+  ], { cwd: join(here, ".."), stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
+  let log = "";
+  server.stdout.on("data", (d) => { log += d; });
+  server.stderr.on("data", (d) => { log += d; });
+  const base = `http://127.0.0.1:${port}`;
+  for (let tries = 0; ; tries++) {
+    try { await fetch(`${base}/providers`); break; } catch {}
+    if (tries > 200 || server.exitCode !== null) throw new Error(`the server did not start:\n${log}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return { base, stop: () => { server.kill(); rmSync(state, { recursive: true, force: true }); }, log: () => log };
+}
+
+// Signs in as `who` the way the app's pop-up does, and returns the session.
+async function signIn(base, who) {
+  const page = await (await fetch(`${base}/auth/dev?origin=${encodeURIComponent(ORIGIN)}&who=${who}`)).text();
+  const [, message] = /postMessage\((\{.*?\}), "/.exec(page) || [];
+  return JSON.parse(message).session;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const server = await startServer(port, ORIGIN);
+  const { base } = server;
+  let failed = false;
+  try {
+    const record = `${base}/r/${vector.id}`;
+    const update = unhex(vector.update);
+    const claimAs = (session, body = { id: vector.id, mac: vector.mac }) => fetch(`${base}/claims`, {
+      method: "POST", headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json", Origin: ORIGIN }, body: JSON.stringify(body),
+    });
+
+    // 1. Nothing is kept for a record nobody has claimed.
+    check((await fetch(record)).status === 404, "no record yet");
+    check((await fetch(record, { method: "PUT", body: update })).status === 404, "an update for an unclaimed record is refused");
+    check((await claimAs("v1.nobody.9999999999999.AAAA")).status === 401, "a claim needs a real session");
+    check((await fetch(`${base}/providers`).then((r) => r.json())).includes("dev"), "the test sign-in is offered");
+    step("nothing is kept until someone signed in claims the record");
+
+    // 2. Claimed, the device's update is taken; anyone can read it back,
+    // and it is the device's record byte for byte.
+    const alice = await signIn(base, "alice");
+    const claimed = await claimAs(alice);
+    check(claimed.status === 204, `alice claims it (${claimed.status})`);
+    check(claimed.headers.get("Access-Control-Allow-Origin") === ORIGIN, "the app's page may read the answer");
+    check((await fetch(record, { method: "PUT", body: update })).status === 204, "the device's update is taken");
+    const read = await fetch(record);
+    const back = new Uint8Array(await read.arrayBuffer());
+    check(read.status === 200 && back.length === 120 && back.every((b, i) => b === update[i]), "and read back as sent, without its MAC");
+    check(read.headers.get("Access-Control-Allow-Origin") === "*", "by any page");
+    step("a claimed record takes the device's update, and gives it back");
+
+    // 3. Updates that are not the device's are refused.
+    const forged = update.slice(); forged[40] ^= 1;
+    check((await fetch(record, { method: "PUT", body: forged })).status === 403, "a changed record fails its MAC");
+    check((await fetch(record, { method: "PUT", body: update })).status === 409, "the same update again is stale");
+    check((await fetch(record, { method: "PUT", body: update.slice(0, 100) })).status === 400, "a short one is refused");
+    const otherMac = vector.mac.replace(/^./, (c) => (c === "0" ? "1" : "0"));
+    check((await claimAs(alice, { id: vector.id, mac: otherMac })).status === 409, "the record cannot be claimed with another key");
+    step("forged, replayed and malformed updates are refused");
+
+    // 4. A second person claims the same record; the record lasts until
+    // the last of them lets it go.
+    const bob = await signIn(base, "bob");
+    check((await claimAs(bob)).status === 204, "bob claims it too");
+    const drop = (session) => fetch(`${base}/claims/${vector.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${session}`, Origin: ORIGIN } });
+    check((await drop(alice)).status === 204, "alice lets it go");
+    check((await fetch(record)).status === 200, "the record is still there for bob");
+    check((await drop(bob)).status === 204, "bob lets it go");
+    check((await fetch(record)).status === 404, "and the record is gone");
+    step("several people can claim a record, and it goes when the last lets go");
+
+    // 5. Sign-in hands the session only to the app's pages.
+    check((await fetch(`${base}/auth/dev?origin=${encodeURIComponent("https://evil.example")}`)).status === 403, "another site cannot start a sign-in");
+    check((await fetch(`${base}/auth/google?origin=${encodeURIComponent(ORIGIN)}`)).status === 404, "a provider without settings is not offered");
+    const preflight = await fetch(`${base}/claims`, { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
+    check(!preflight.headers.get("Access-Control-Allow-Origin"), "another site may not claim");
+    step("sign-in and claims are for the app's pages only");
+
+    // 6. An account cannot claim without limit.
+    const mallory = await signIn(base, "mallory");
+    let refused = 0;
+    for (let i = 0; i < 66; i++) {
+      const id = i.toString(16).padStart(32, "0");
+      if ((await claimAs(mallory, { id, mac: vector.mac })).status === 429) refused++;
+    }
+    check(refused === 2, `the 65th claim on is refused (${refused})`);
+    step("one account can claim at most 64 records");
+  } catch (error) {
+    failed = true;
+    console.error(`\nFAILED after ${steps.length} steps: ${error.message}\n${server.log().slice(-2000)}`);
+  } finally {
+    server.stop();
+  }
+  process.exit(failed ? 1 : 0);
+}

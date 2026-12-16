@@ -1,0 +1,24 @@
+# The lookup server: where devices say where they are, for phones that
+# cannot find them otherwise. See docs/protocols/lookup.md.
+#
+# Before deploying, the owner sets (wrangler secret put NAME):
+#   SESSION_SECRET                 32+ random bytes, base64
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+#   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
+#   APPLE_CLIENT_ID (a Services ID), APPLE_TEAM_ID, APPLE_KEY_ID,
+#   APPLE_PRIVATE_KEY (the .p8 key's PEM)
+# and creates the KV namespace (wrangler kv namespace create RECORDS) and
+# puts its id below. A provider whose settings are missing is simply not
+# offered. Devices send updates over plain HTTP: the custom domain must
+# not have "Always Use HTTPS" on.
+name = "home-secure-lookup"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# The pages allowed to sign in and claim records: the app's origins.
+ALLOWED_ORIGINS = "https://d1plo1d.github.io"
+
+[[kv_namespaces]]
+binding = "RECORDS"
+id = "put-the-namespace-id-here"

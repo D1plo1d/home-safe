@@ -1522,6 +1522,7 @@ dependencies = [
  "hs-cert",
  "hs-cluster",
  "hs-crypto",
+ "hs-lookup",
  "hs-modem",
  "hs-programs",
  "hs-provision",
@@ -1536,6 +1537,7 @@ dependencies = [
  "embassy-executor",
  "embassy-futures",
  "embassy-net",
+ "embassy-sync 0.9.0",
  "embassy-time",
  "esp-alloc",
  "esp-bootloader-esp-idf",
@@ -1544,6 +1546,13 @@ dependencies = [
  "esp-rtos",
  "hs-device",
  "static_cell",
+]
+
+[[package]]
+name = "hs-lookup"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
 ]
 
 [[package]]
@@ -1568,6 +1577,7 @@ version = "0.0.0"
 dependencies = [
  "hs-cert",
  "hs-crypto",
+ "hs-lookup",
  "zeroize",
 ]
 

@@ -556,8 +556,9 @@ Estimated device timings for every operation are in
    That works with no network and nobody else's service, and has been
    tested against a model of a camera and a film in Chrome, not yet with a
    real light and a real phone. The owner has decided the order: the name
-   where it works; then a record on a small server he runs, which is not
-   built and which nothing may depend on; then the light.
+   where it works; then a record on a small server he runs, which nothing
+   may depend on ([lookup](protocols/lookup.md): built and tested locally,
+   not deployed); then the light.
 5. **An unaudited post-quantum crate** (decision 1).
 6. **Cloud storage without a backend.** Google Drive and iCloud both need an
    app registration to be used from a static page. That is a central

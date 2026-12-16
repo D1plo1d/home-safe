@@ -1,0 +1,15 @@
+[package]
+name = "hs-lookup"
+description = "Home Secure lookup records: where a device is, sealed, kept on a server that cannot read it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-crypto.workspace = true
+
+[lints]
+workspace = true

@@ -43,6 +43,21 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; HASH_LEN] {
     h.finalize().into()
 }
 
+/// HMAC-SHA-256 of the concatenation of `parts`, keyed by `key`.
+///
+/// HKDF-Extract is HMAC with the salt as its key (RFC 5869, 2.2), which is
+/// how this is computed without a second dependency.
+pub fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; HASH_LEN] {
+    let mut ex = hkdf::HkdfExtract::<Sha256>::new(Some(key));
+    for part in parts {
+        ex.input_ikm(part);
+    }
+    let (mac, _) = ex.finalize();
+    let mut out = [0u8; HASH_LEN];
+    out.copy_from_slice(&mac);
+    out
+}
+
 /// An extracted HKDF-SHA-256 pseudorandom key, ready to derive subkeys.
 pub struct Prk(Hkdf<Sha256>);
 
@@ -78,6 +93,20 @@ impl Prk {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hmac_matches_rfc_4231() {
+        // RFC 4231, test case 2.
+        let mac = super::hmac_sha256(b"Jefe", &[b"what do ya want ", b"for nothing?"]);
+        assert_eq!(
+            mac,
+            [
+                0x5b, 0xdc, 0xc1, 0x46, 0xbf, 0x60, 0x75, 0x4e, 0x6a, 0x04, 0x24, 0x26, 0x08, 0x95,
+                0x75, 0xc7, 0x5a, 0x00, 0x3f, 0x08, 0x9d, 0x27, 0x39, 0x83, 0x9d, 0xec, 0x58, 0xb9,
+                0x64, 0xec, 0x38, 0x43
+            ]
+        );
+    }
+
     use super::*;
 
     fn unhex<const N: usize>(s: &str) -> [u8; N] {

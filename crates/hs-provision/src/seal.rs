@@ -275,6 +275,7 @@ mod tests {
             ssid: Ssid::new(b"Attic Network").unwrap(),
             wifi_secret: WifiSecret::new(b"correct horse battery staple").unwrap(),
             hostname: Hostname::new("greenhouse-1").unwrap(),
+            lookup: None,
         }
     }
 

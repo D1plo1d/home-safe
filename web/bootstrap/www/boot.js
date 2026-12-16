@@ -10,7 +10,7 @@
 const OP = {
   pairingCheck: 1, identity: 2, certificateHashes: 3, provision: 4, provisionHear: 5,
   identityCheck: 6, hello: 7, finish: 8, streamOpen: 9, streamSeal: 10, streamReceive: 11,
-  streamEnd: 12, datagramSeal: 13, datagramOpen: 14, reset: 15,
+  streamEnd: 12, datagramSeal: 13, datagramOpen: 14, reset: 15, lookupKeys: 16, lookupOpen: 17,
 };
 const IDENTITY_KEY_LEN = 1184;
 const DEVICE_REPLY_LEN = 2192;
@@ -30,6 +30,7 @@ const u32 = (n) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
 const u64 = (n) => concat(u32(Math.floor(n / 2 ** 32)), u32(n >>> 0));
 const field = (bytes) => concat(new Uint8Array([bytes.length >> 8, bytes.length]), bytes);
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const unhex = (text) => Uint8Array.from(text.match(/../g) || [], (pair) => parseInt(pair, 16));
 const base64 = {
   encode: (bytes) => btoa(String.fromCharCode(...bytes)),
   decode: (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)),
@@ -330,14 +331,16 @@ async function throughSimulatedRoom(room, makeRequest, heard, progress, seeker) 
 const STATUS = ["joined", "The device could not find that network", "The network refused the password",
   "The device joined the network but got no address", "This device already belongs to someone else"];
 
-async function provision(pairing, network, password, name, progress) {
+async function provision(pairing, network, password, name, progress, lookup = null) {
   if (!network || utf8.encode(network).length > 32) throw new Error("Enter the network's name (up to 32 characters)");
   if (password && (password.length < 8 || password.length > 63)) throw new Error("Wi-Fi passwords are 8 to 63 characters");
   if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) throw new Error("Name the device with letters, digits and hyphens");
   const makeRequest = (rate) => {
     const bytes = call(OP.provision, u32(rate), u64(Math.floor(Date.now() / 1000)), random(32),
       vault.identity(), field(utf8.encode(pairing)), field(utf8.encode(network)),
-      field(utf8.encode(password)), field(utf8.encode(name)));
+      field(utf8.encode(password)), field(utf8.encode(name)),
+      // The device's lookup, if it is to have one: its token and server.
+      field(lookup ? concat(unhex(lookup.token), utf8.encode(lookup.device)) : new Uint8Array(0)));
     // How many samples the hi-hat lasts, then the samples.
     const hiHat = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
     return { samples: new Int16Array(bytes.slice(4).buffer), hiHat };
@@ -346,7 +349,7 @@ async function provision(pairing, network, password, name, progress) {
     const status = call(OP.provisionHear, pcmBytes(samples));
     return status.length ? status : null;
   };
-  const device = { pairing, name, ...whereabouts() };
+  const device = { pairing, name, ...whereabouts(), ...(lookup ? { lookup } : {}) };
   const seeker = seek(device);
   const room = new URLSearchParams(location.search).get("room");
   let outcome;
@@ -404,6 +407,7 @@ function seek(device, looks = LOOKS) {
   const looking = async () => {
     for (let look = 0; look < looks && !over; look++) {
       const started = Date.now();
+      await lookUp(device);
       const [address] = inOrder(device);
       try {
         if (isName(address) && names.works === false) throw new Error("no names here");
@@ -443,6 +447,145 @@ async function readExactly(reader, length) {
     at += value.length;
   }
   return out;
+}
+
+// ------------------------------------------------------- the lookup server
+//
+// A small server where devices say where they are (docs/protocols/lookup.md).
+// It is for phones that cannot use a device's name and whose idea of its
+// number is out of date. Nothing depends on it: it is asked for at most a
+// second and a half, and without it a device is found by its name, its
+// address book or its light. Using it needs signing in, once, with Google,
+// Apple or GitHub; reading a record needs only the device's token, which
+// is in the vault of everyone the device has let in.
+//
+// `api` is where this page asks. `device` is the name a device is given,
+// which it reaches over plain HTTP.
+const DEFAULT_LOOKUP = null;
+const LOOKUP = (() => {
+  const given = new URLSearchParams(location.search).get("lookup");
+  // A test or a trial on this computer may name its own server. A page
+  // anywhere else cannot be pointed at another by a link.
+  if (given && ["localhost", "127.0.0.1"].includes(location.hostname)) {
+    const url = new URL(given);
+    return { api: url.origin, device: url.host };
+  }
+  return DEFAULT_LOOKUP;
+})();
+const LOOKUP_WAIT_MS = 1500;
+const signedIn = () => Boolean(LOOKUP && vault.data?.lookup?.session);
+
+// Which sign-ins the server offers.
+async function providers() {
+  if (!LOOKUP) return [];
+  try {
+    return await (await fetch(`${LOOKUP.api}/providers`, { signal: AbortSignal.timeout(3000) })).json();
+  } catch {
+    return [];
+  }
+}
+
+// Signs in, in a pop-up the server runs. Resolves when it is done.
+function signIn(provider) {
+  const popup = window.open(`${LOOKUP.api}/auth/${provider}?origin=${encodeURIComponent(location.origin)}`, "home-secure-sign-in", "width=480,height=640");
+  if (!popup) throw new Error("Allow this page to open a window, to sign in.");
+  return new Promise((resolve, reject) => {
+    const done = async ({ origin, data }) => {
+      if (origin !== LOOKUP.api || data?.homeSecure !== "session") return;
+      removeEventListener("message", done);
+      if (!data.session) return reject(new Error("Not signed in."));
+      vault.data.lookup = { session: data.session, provider: data.provider };
+      await vault.save();
+      resolve(data.provider);
+    };
+    addEventListener("message", done);
+  });
+}
+
+// Claims a record with the server, so that it takes the device's updates.
+async function claim(lookup) {
+  if (!signedIn() || lookup.server !== LOOKUP.api) return false;
+  const keys = call(OP.lookupKeys, unhex(lookup.token));
+  try {
+    const answer = await fetch(`${LOOKUP.api}/claims`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${vault.data.lookup.session}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: hex(keys.subarray(0, 16)), mac: hex(keys.subarray(16)) }),
+      signal: AbortSignal.timeout(3000),
+    });
+    return answer.ok;
+  } catch {
+    return false;
+  }
+}
+
+// A new device's lookup: a token of its own, claimed. Nothing if this page
+// is not signed in or the server does not answer.
+async function newLookup() {
+  if (!signedIn()) return null;
+  const lookup = { token: hex(random(16)), server: LOOKUP.api, device: LOOKUP.device };
+  return (await claim(lookup)) ? { ...lookup, claimed: true } : null;
+}
+
+// Asks the server where a device last said it was, and puts what it says
+// at the front of the device's address book.
+async function lookUp(device) {
+  const lookup = device.lookup;
+  if (!lookup) return;
+  const token = unhex(lookup.token);
+  const id = hex(call(OP.lookupKeys, token).subarray(0, 16));
+  let record;
+  try {
+    const answer = await fetch(`${lookup.server}/r/${id}`, { cache: "no-store", signal: AbortSignal.timeout(LOOKUP_WAIT_MS) });
+    if (!answer.ok) return;
+    record = new Uint8Array(await answer.arrayBuffer());
+  } catch {
+    return;
+  }
+  let opened;
+  try { opened = call(OP.lookupOpen, token, record); } catch { return; }
+  const counter = new DataView(opened.buffer, opened.byteOffset).getBigUint64(0);
+  // Older than what is known already: an answer from a cache.
+  if (counter <= BigInt(lookup.seen || 0)) return;
+  lookup.seen = counter.toString();
+  const told = reportedAddresses(concat(new Uint8Array([0]), opened.subarray(8)));
+  device.addresses = [...told, ...addresses(device).filter((known) => !told.some((t) => sameAddress(t, known)))].slice(0, MAX_ADDRESSES);
+  for (const old of ["ipv4", "port", "via"]) delete device[old];
+  counters.lookedUp = told.map(({ host, port }) => `${host}:${port}`).join(" ");
+}
+
+// Once connected: share the device's lookup. If the device has one this
+// vault does not know, it is learned (someone else set the device up). If
+// this page is signed in, the record is claimed for this account too; and
+// if the device has none and this is its owner, it is given one.
+async function linkLookup(device, connection) {
+  const told = await connection.request(new Uint8Array([5]));
+  if (told[0] !== 0) return false;
+  let changed = false;
+  const has = told.length > 17 ? { token: hex(told.subarray(1, 17)), device: text.decode(told.subarray(17)) } : null;
+  if (has && has.token !== device.lookup?.token) {
+    const server = LOOKUP?.device === has.device ? LOOKUP.api : null;
+    if (!server) return false;
+    device.lookup = { token: has.token, server, device: has.device };
+    changed = true;
+  }
+  if (!has) {
+    if (!signedIn()) return false;
+    device.lookup = await newLookup();
+    if (!device.lookup) return false;
+    changed = true;
+  }
+  if (!device.lookup.claimed && (await claim(device.lookup))) {
+    device.lookup.claimed = true;
+    changed = true;
+  }
+  // The device is told again after a claim, which makes it send where it
+  // is at once. Only its owner may; for anyone else it is refused, and the
+  // device sends its next update when its address changes.
+  if (changed && device.lookup.claimed) {
+    await connection.request(concat(new Uint8Array([5]), unhex(device.lookup.token), utf8.encode(device.lookup.device))).catch(() => {});
+  }
+  return changed;
 }
 
 // The address book: the ways this page knows to reach a device, the one
@@ -573,6 +716,7 @@ function dial(device, { host, port }) {
 // likeliest first. (Trying them all at once would be quicker, and every
 // one that lost the race would count against the page as a failure.)
 async function reach(device) {
+  await lookUp(device);
   let nameFailed = false;
   counters.tried = [];
   for (const address of inOrder(device)) {
@@ -691,9 +835,11 @@ async function connect(device, onEvent, transport) {
   // Where the device says it can be found, for next time. Nothing waits
   // for the answer.
   connection.request(new Uint8Array([4])).then(async (told) => {
-    if (rememberAddresses(device, reportedAddresses(told)) && vault.data.devices.includes(device)) await vault.save();
+    const moved = rememberAddresses(device, reportedAddresses(told));
+    const linked = await linkLookup(device, connection).catch(() => false);
+    if ((moved || linked) && vault.data.devices.includes(device)) await vault.save();
     const [{ host, port }] = device.addresses;
-    Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length });
+    Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length, linked: Boolean(device.lookup?.claimed) });
   }).catch(() => {});
   return connection;
 }
@@ -1001,6 +1147,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
       <label for="password">Wi-Fi password</label>${secret("password", "off")}
       <label for="name">Name for the device</label>
       <input id="name" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="greenhouse-1">
+      <div id="finding"></div>
     </div>
     <div id="air" hidden><h1 id="airTitle"></h1>
       <p class="expect"><span id="airLight" class="light" aria-hidden="true"></span><span id="airText"></span></p>${stage("sending")}</div>
@@ -1010,7 +1157,10 @@ function add(pairing, step = 0, details = {}, focus = "") {
       name = $("name").value.trim().toLowerCase();
       details = { network: $("network").value, password: $("password").value, name };
       try {
-        const { device, transport } = await provision(pairing, details.network, details.password, name, air);
+        // Signed in: the device gets a lookup of its own, claimed before
+        // the music plays so that the device's first update is kept.
+        details.lookup ||= await newLookup();
+        const { device, transport } = await provision(pairing, details.network, details.password, name, air, details.lookup);
         await finish(device, transport);
       } catch (error) {
         // The device said nothing and cannot be found: its light knows why.
@@ -1024,13 +1174,14 @@ function add(pairing, step = 0, details = {}, focus = "") {
   $("network").value = details.network || "";
   $("password").value = details.password || "";
   $("name").value = name;
+  offerSignIn($("finding"));
   if (focus) { $(focus).focus(); $(focus).select(); }
 
   return {
     // `where` is the device's address when its light has just said it.
     // `otherwise` is what to do when the device is not found.
     look: async (where = whereabouts(), looks = LOOKS, otherwise = () => askTheLight(name, again, step)) => {
-      const device = { pairing, name, ...where };
+      const device = { pairing, name, ...where, ...(details.lookup ? { lookup: details.lookup } : {}) };
       const seeker = seek(device, looks);
       air("listening");
       const transport = await seeker.start();
@@ -1093,6 +1244,31 @@ function askTheLight(name, again, step) {
   const bold = document.querySelector("#panel b");
   if (bold) bold.textContent = name;
 }
+
+// A line offering to sign in, so that phones can find devices through the
+// lookup server. Only where there is a server; once signed in, it says so.
+async function offerSignIn(place) {
+  if (!LOOKUP || !place) return;
+  if (signedIn()) {
+    place.innerHTML = `<p class="note">Phones you sign in on can find your devices from anywhere on your network.</p>`;
+    return;
+  }
+  const offered = (await providers()).filter((name) => SIGN_INS[name]);
+  if (!offered.length || !place.isConnected) return;
+  place.innerHTML = `<p class="note">Sign in so that any of your phones can find your devices, even where names do not work:</p>
+    <p class="signins">${offered.map((name) => `<button type="button" class="quiet" data-sign-in="${name}">${SIGN_INS[name]}</button>`).join("")}</p>`;
+  for (const button of place.querySelectorAll("[data-sign-in]")) {
+    button.addEventListener("click", async () => {
+      try {
+        await signIn(button.dataset.signIn);
+        offerSignIn(place);
+      } catch (error) {
+        say(String(error.message || error), true);
+      }
+    });
+  }
+}
+const SIGN_INS = { google: "Google", apple: "Apple", github: "GitHub", dev: "Test account" };
 
 // Reading a device's address from its light. For a few minutes after it
 // joins a network a device blinks where it is, and the camera can follow
@@ -1179,11 +1355,13 @@ function devices(message = "", enter = true) {
   }
   show(`<h1>Your devices</h1>
     <ul class="devices">${list.map((_, i) => `<li><button id="device${i}"></button></li>`).join("")}</ul>
+    <div id="finding"></div>
     <div class="actions"><button id="download" class="quiet">Save backup file</button></div>`, {
     ...Object.fromEntries(list.map((d, i) => [`device${i}`, () => visit(d)])),
     download: saveBackupFile,
   });
   list.forEach((d, i) => { $(`device${i}`).textContent = d.name; });
+  offerSignIn($("finding"));
   if (list.length === 1 && !message && enter) visit(list[0]).catch((error) => say(String(error.message || error), true));
 }
 
@@ -1216,5 +1394,9 @@ async function boot() {
 }
 
 // For tests.
-window.homeSecure = { counters, devices: () => vault.data?.devices.length ?? 0, names: () => names.works };
+window.homeSecure = {
+  counters, devices: () => vault.data?.devices.length ?? 0, names: () => names.works,
+  lookup: (i = 0) => vault.data?.devices[i]?.lookup,
+  signIn: (provider) => signIn(provider),
+};
 boot().catch((error) => say(String(error.message || error), true));

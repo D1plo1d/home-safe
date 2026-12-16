@@ -19,6 +19,11 @@ pub const OP_SWITCH: u8 = 3;
 /// first.
 pub const OP_ADDRESSES: u8 = 4;
 
+/// The device's lookup: where it says where it is. Ask with nothing to
+/// hear it; give a token and a server to set it (the owner only); give a
+/// single zero to clear it (the owner only).
+pub const OP_LOOKUP: u8 = 5;
+
 /// An address that is a DNS name, such as `greenhouse-1.local`.
 pub const ADDRESS_NAME: u8 = 1;
 /// An address that is four bytes of IPv4.
@@ -378,26 +383,39 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
         [OP_APP] => Reply::App,
         [OP_ADDRESSES] => {
             let mut out = alloc::vec![STATUS_OK];
-            let mut entry = |kind: u8, port: u16, host: &[&[u8]]| {
-                out.push(kind);
-                out.extend_from_slice(&port.to_be_bytes());
-                out.push(host.iter().map(|part| part.len()).sum::<usize>() as u8);
-                host.iter().for_each(|part| out.extend_from_slice(part));
-            };
-            // Nothing until the platform has said where the device is: a
-            // name without a port is no use to anyone. The number comes
-            // before the name because, while it is current, it works on
-            // phones that cannot look a `.local` name up.
-            if let (Some((ipv4, port)), Some(network)) = (shared.reachable, &shared.state.network) {
-                entry(ADDRESS_IPV4, port, &[&ipv4]);
-                // A hostname is at most 63 bytes, so the length fits.
-                entry(
-                    ADDRESS_NAME,
-                    port,
-                    &[network.hostname.as_str().as_bytes(), b".local"],
-                );
+            out.extend_from_slice(&crate::lookup::addresses(shared));
+            Reply::Bytes(out)
+        }
+        // Anyone the device has let in may learn its lookup: that is how
+        // a second person's browser comes to find the device as the
+        // first's does.
+        [OP_LOOKUP] => {
+            let mut out = alloc::vec![STATUS_OK];
+            if let Some(lookup) = &shared.state.lookup {
+                out.extend_from_slice(&lookup.to_bytes());
             }
             Reply::Bytes(out)
+        }
+        // Where the device reports to is its owner's to say.
+        [OP_LOOKUP, given @ ..] => {
+            if user != shared.state.users.first() {
+                return Reply::Bytes(alloc::vec![STATUS_NOT_OWNER]);
+            }
+            let lookup = match given {
+                [0] => None,
+                given => match hs_lookup::Lookup::from_bytes(given) {
+                    Ok(lookup) => Some(lookup),
+                    Err(_) => return bad(),
+                },
+            };
+            // Set again, or set anew: either way, tell the server now. That
+            // is how a browser that has just claimed the record gets it
+            // filled.
+            shared.state.lookup = lookup;
+            shared.state.published.clear();
+            shared.publishing.now();
+            shared.actions.push_back(crate::Action::Persist);
+            Reply::Bytes(alloc::vec![STATUS_OK])
         }
         [OP_SWITCH, how] => {
             let on = match *how {

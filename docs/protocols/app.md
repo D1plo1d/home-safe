@@ -23,6 +23,8 @@ status byte (`00` done, `01` not understood) followed by the result.
 | App | `02` | the device's web app: one HTML document |
 | Switch | `03` ‖ how[1] | output[1] |
 | Addresses | `04` | zero or more of: kind[1] ‖ port[2] ‖ length[1] ‖ host[length] |
+| Lookup | `05` | token[16] ‖ server, or nothing |
+| Set lookup | `05` ‖ token[16] ‖ server, or `05 00` to clear | nothing; owner only |
 
 `how` is `00` report, `01` on, `02` off, `03` toggle. `output` is `00` off
 or `01` on. Numbers are big endian.

@@ -27,6 +27,7 @@ embedded-quic = { path = "../../vendor/embedded-quic", default-features = false,
 ] }
 hs-cert = { workspace = true, features = ["device"] }
 hs-crypto.workspace = true
+hs-lookup.workspace = true
 hs-modem.workspace = true
 hs-provision = { workspace = true, features = ["device"] }
 hs-session.workspace = true
