@@ -117,34 +117,36 @@
   .stage[data-phase=still] .ring:nth-of-type(2) { opacity: .3; transform: scale(2.5); }
   .stage[data-phase=still] .ring:nth-of-type(3), .stage[data-phase=still] .track, .stage[data-phase=still] .played { display: none; }
 
-  /* A device's status light, drawn as it looks: its own colours, whatever
-     the theme, on a dark lens so that white and yellow show on paper. Each
-     state has its own rhythm as well as its own colour; the words beside a
-     light always give both. */
+  /* A device's status light, in its own colours whatever the theme, on a
+     dark lens so that white and yellow show on paper. Each state has its
+     own rhythm as well as its own colour, but drawn gently: every change
+     fades, nothing goes faster than about once a second, and the light
+     dims rather than going out, so that a screen of them never flashes.
+     The words beside a light say how the real one blinks. */
   .light {
     --glow: #4f8dff; flex: none; width: 1.05rem; height: 1.05rem; border-radius: 50%;
     background: #121614; border: 1px solid #0006; position: relative;
   }
   .light::after {
     content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--glow);
-    box-shadow: 0 0 .45rem var(--glow); animation: 2s steps(1) infinite;
+    box-shadow: 0 0 .25rem var(--glow); opacity: .85;
+    animation: 2.4s ease-in-out infinite;
   }
-  .light[data-light=waiting]::after { animation-name: blink-once; }
-  .light[data-light=hearing]::after { --glow: #fff; animation-name: on-the-beat; animation-duration: .48s; }
-  .light[data-light=joining]::after { --glow: #ffc21a; animation-name: flicker; animation-duration: .2s; }
+  .light[data-light=waiting]::after { animation-name: blink-once; animation-duration: 3s; }
+  .light[data-light=hearing]::after { --glow: #fff; animation-name: breathe; animation-duration: 1.6s; }
+  .light[data-light=joining]::after { --glow: #ffc21a; animation-name: breathe; animation-duration: 1.2s; }
   .light[data-light=online]::after { --glow: #35d07f; animation: none; }
-  .light[data-light=address]::after { --glow: #35d07f; animation-name: telling; animation-duration: 2.6s; }
-  .light[data-light=wrong-password]::after { --glow: #ff4b3e; animation-name: three-short; }
-  .light[data-light=network-not-found]::after { --glow: #ff4fd8; animation-name: two-long; animation-duration: 2.4s; }
-  .light[data-light=garbled]::after { --glow: #2fd9f0; animation-name: one-long; animation-duration: 3s; }
+  .light[data-light=address]::after { --glow: #35d07f; animation-name: telling; animation-duration: 4s; }
+  .light[data-light=wrong-password]::after { --glow: #ff4b3e; animation-name: three-short; animation-duration: 4.5s; }
+  .light[data-light=network-not-found]::after { --glow: #ff4fd8; animation-name: two-long; animation-duration: 4.5s; }
+  .light[data-light=garbled]::after { --glow: #2fd9f0; animation-name: one-long; animation-duration: 4s; }
   .light[data-light=off]::after { opacity: 0; animation: none; }
-  @keyframes blink-once { 0% { opacity: 1; } 5% { opacity: 0; } }
-  @keyframes on-the-beat { 0% { opacity: 1; } 33% { opacity: 0; } }
-  @keyframes flicker { 0% { opacity: 1; } 50% { opacity: 0; } }
-  @keyframes three-short { 0%, 12%, 24% { opacity: 1; } 6%, 18%, 30% { opacity: 0; } }
-  @keyframes two-long { 0%, 33.3% { opacity: 1; } 20.8%, 54.2% { opacity: 0; } }
-  @keyframes one-long { 0% { opacity: 1; } 33.3% { opacity: 0; } }
-  @keyframes telling { 0%, 31%, 42%, 50%, 62%, 73%, 85%, 92% { opacity: 1; } 23%, 35%, 46%, 58%, 65%, 81%, 88%, 96% { opacity: 0; } }
+  @keyframes blink-once { 0%, 40%, 100% { opacity: .12; } 15% { opacity: .85; } }
+  @keyframes breathe { 0%, 100% { opacity: .2; } 50% { opacity: .85; } }
+  @keyframes three-short { 0%, 16%, 33%, 50%, 100% { opacity: .12; } 8%, 25%, 42% { opacity: .85; } }
+  @keyframes two-long { 0%, 20%, 25%, 45%, 50%, 100% { opacity: .12; } 8%, 14%, 33%, 39% { opacity: .85; } }
+  @keyframes one-long { 0%, 45%, 100% { opacity: .12; } 12%, 30% { opacity: .85; } }
+  @keyframes telling { 0%, 100% { opacity: .85; } 25% { opacity: .4; } 40% { opacity: .85; } 65% { opacity: .3; } 80% { opacity: .85; } }
   /* What the camera sees while it reads a device's light. */
   .view { aspect-ratio: 4 / 3; border-radius: 1rem; overflow: hidden; background: #121614; margin: .25rem 0 1rem; }
   .view video { width: 100%; height: 100%; object-fit: cover; display: block; }
