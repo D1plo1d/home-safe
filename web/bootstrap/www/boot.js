@@ -251,87 +251,59 @@ const vault = {
 
 // ----------------------------------------------------------------- sound
 //
-// Plays the request and listens for the answer. The request is a short
+// Plays the request, then looks for the device. The request is a short
 // piece of music: its hi-hat is the data and the rest is for the people in
 // the room. `makeRequest` gives the samples and how many of them the hi-hat
-// lasts. Once that is over the device may answer: most have no speaker and
-// simply appear on the network, which `seeker` watches for; one that has a
-// speaker also says how it went, while the last chord is still ringing.
-// `heard` is given 16-bit samples as they arrive and returns the device's
-// status once it has one. Resolves to { status }, { transport } or, when
-// the device is neither heard nor found, {}.
+// lasts. Once that is over the device joins the network, where `seeker`
+// looks for it; its light says how it is going. The page does not listen:
+// a device with a speaker also answers by sound, for the people in the
+// room, and the page needs no microphone. Resolves to { transport }, or {}
+// when the device is not found.
 
 const pcmBytes = (samples) => new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
 
-const LISTENER = `registerProcessor("listener", class extends AudioWorkletProcessor {
-  process(inputs) { if (inputs[0][0]) this.port.postMessage(inputs[0][0].slice()); return true; }
-});`;
-
-async function overTheAir(makeRequest, heard, progress, seeker) {
+async function overTheAir(makeRequest, progress, seeker) {
   const context = new AudioContext();
   const rate = context.sampleRate;
-  progress("microphone");
   let played = Promise.resolve();
-  const microphone = await navigator.mediaDevices.getUserMedia({
-    // The browser's voice processing would destroy the signal.
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-  });
   try {
-    await context.audioWorklet.addModule(URL.createObjectURL(new Blob([LISTENER], { type: "text/javascript" })));
-    const listener = new AudioWorkletNode(context, "listener");
-    context.createMediaStreamSource(microphone).connect(listener);
-
     const { samples: request, hiHat } = makeRequest(rate);
     const buffer = context.createBuffer(1, request.length, rate);
     buffer.getChannelData(0).set(Float32Array.from(request, (s) => s / 32768));
     const speaker = context.createBufferSource();
     speaker.buffer = buffer;
     speaker.connect(context.destination);
-    // Asking for the microphone can outlast the tap that started this, and
-    // a browser may then hold the sound back. Better to say so than to
-    // play nothing and wait.
+    // Making the music can outlast the tap that started this, and a
+    // browser may then hold the sound back. Better to say so than to play
+    // nothing and wait.
     if (context.state !== "running") await context.resume().catch(() => {});
     if (context.state !== "running") throw new Error("This browser held the sound back. Tap Send again.");
     played = new Promise((resolve) => { speaker.onended = resolve; });
     progress("sending", hiHat / rate);
-
-    return await new Promise((resolve) => {
-      const done = (outcome) => { clearTimeout(listening); resolve(outcome); };
-      const listening = setTimeout(() => {
-        progress("listening");
-        seeker.start().then((transport) => done(transport ? { transport } : {}));
-      }, hiHat / rate * 1000);
-      listener.port.onmessage = ({ data }) => {
-        const status = heard(Int16Array.from(data, (s) => Math.max(-1, Math.min(1, s)) * 32767));
-        if (status) done({ status });
-      };
-      speaker.start();
-    });
+    speaker.start();
+    await new Promise((resolve) => setTimeout(resolve, hiHat / rate * 1000));
+    progress("listening");
+    const transport = await seeker.start();
+    return transport ? { transport } : {};
   } finally {
-    microphone.getTracks().forEach((track) => track.stop());
-    // An answer can come before the piece is over. Let it finish: music
-    // that stops dead is worse than music that takes two more seconds.
+    // The device can be found before the piece is over. Let it finish:
+    // music that stops dead is worse than music that takes two more
+    // seconds.
     played.then(() => context.close());
   }
 }
 
 // For development and tests: a simulated room reached over HTTP stands in
-// for the speaker and microphone. The request is sealed either way.
-async function throughSimulatedRoom(room, makeRequest, heard, progress, seeker) {
+// for the air. The request is sealed either way. Whatever the device says
+// back is for the people in the room, as over the air.
+async function throughSimulatedRoom(room, makeRequest, progress, seeker) {
   const rate = 48000;
   progress("sending");
-  const response = await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate).samples) });
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const status = heard(new Int16Array(bytes.buffer, 0, bytes.length >> 1));
-  if (status) return { status };
-  // Nothing was said: a device with no speaker. Look for it.
+  await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate).samples) });
   progress("listening");
   const transport = await seeker.start();
   return transport ? { transport } : {};
 }
-
-const STATUS = ["joined", "The device could not find that network", "The network refused the password",
-  "The device joined the network but got no address", "This device already belongs to someone else"];
 
 async function provision(pairing, network, password, name, progress, lookup = null) {
   if (!network || utf8.encode(network).length > 32) throw new Error("Enter the network's name (up to 32 characters)");
@@ -347,30 +319,20 @@ async function provision(pairing, network, password, name, progress, lookup = nu
     const hiHat = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
     return { samples: new Int16Array(bytes.slice(4).buffer), hiHat };
   };
-  const heard = (samples) => {
-    const status = call(OP.provisionHear, pcmBytes(samples));
-    return status.length ? status : null;
-  };
   const device = { pairing, name, ...whereabouts(), ...(lookup ? { lookup } : {}) };
   const seeker = seek(device);
   const room = new URLSearchParams(location.search).get("room");
   let outcome;
   try {
     outcome = await (room
-      ? throughSimulatedRoom(room, makeRequest, heard, progress, seeker)
-      : overTheAir(makeRequest, heard, progress, seeker));
+      ? throughSimulatedRoom(room, makeRequest, progress, seeker)
+      : overTheAir(makeRequest, progress, seeker));
   } finally {
     seeker.stop();
   }
-  const { status, transport } = outcome;
-  // It said how it went.
-  if (status && status[0] !== 0) throw new Error(STATUS[status[0]] || "The device refused");
-  if (status) {
-    return { device: { ...device, ipv4: Array.from(status.slice(1, 5)).join("."), port: (status[5] << 8) | status[6] } };
-  }
-  // It said nothing and is there: the usual way.
+  const { transport } = outcome;
   if (transport) return { device, transport };
-  // It said nothing and is not there. Its light knows why.
+  // It is not there. Its light knows why.
   throw Object.assign(new Error("Could not find the device on your network"), { askTheLight: true });
 }
 
@@ -1117,9 +1079,6 @@ function add(pairing, step = 0, details = {}, focus = "") {
   say("");
   let name = details.name || "";
   const air = (phase, seconds = 0) => {
-    if (phase === "microphone") {
-      return say("If asked, allow the microphone and access to devices on your network.");
-    }
     say("");
     $("asking").hidden = $("send").hidden = true;
     $("air").hidden = false;
@@ -1240,8 +1199,11 @@ const LIGHTS = [
   ["network-not-found", "Pink: two long flashes, then a pause", "It could not find that network",
     "Check the network's name, exactly as it is written, capitals included, and that the device is within reach of it.",
     "Change the network name", "network"],
-  ["garbled", "Light blue: long flashes with pauses", "It heard the music, but not all of it",
-    "Hold the phone closer and keep it still until the music ends. If the light gives one long flash and then two short ones, the code you scanned belongs to another device: scan this one's.",
+  ["garbled", "Light blue: one long flash, then a pause", "It heard the music, but not all of it",
+    "Hold the phone closer and keep it still until the music ends.",
+    "Play the music again", "play"],
+  ["not-for-this-device", "Light blue: one long flash and two short ones", "It heard the music, and it was not for this device",
+    "Either the code you scanned belongs to another device, or this device already belongs to someone. Scan the code on this device. If it already has an owner, they can let you in.",
     "Play the music again", "play"],
   ["joining", "Yellow: flickering fast", "It is still joining your Wi-Fi",
     "That can take a little while on a busy network.",

@@ -14,7 +14,7 @@ cargo run -p hs-sim --example provision
 |---|---|---|---|
 | QR code | device to browser | about 100 bytes, static | anyone who sees the device |
 | Sound | browser to device | about 40 bytes/s | anyone in the room |
-| Sound | device to browser | about 40 bytes/s | anyone in the room |
+| Sound | device to browser (the app does not listen) | about 40 bytes/s | anyone in the room |
 
 ## Flow
 
@@ -28,8 +28,8 @@ browser                                              device
    |                                                    | open(request)
    |                                                    | join Wi-Fi (light: amber)
    |                                                    | light: green, or what went wrong
-   | <======== sound, ~3.5 s ============ seal(status)  | (only if it has a speaker)
-   | open(status)                                       |
+   |          sound, ~3.5 s ============ seal(status)  | (only if it has a speaker;
+   |                                                    |  the browser no longer listens)
    |                                                    |
    | ---- connect over the network, ML-KEM session ---> |
 ```
@@ -37,8 +37,13 @@ browser                                              device
 Most devices have no speaker. Such a device answers a request with its
 status light and nothing else, and the browser learns that it worked by
 finding the device on the network and completing the session handshake
-with it. A device that does have a speaker also sends the reply below.
-Nothing about security rests on the reply: a device is this user's when
+with it. A device that does have a speaker also sends the reply below,
+but the app no longer listens for it (since 2026-12-16): asking for the
+microphone cost a permission prompt for every person setting a device up,
+and the light, the address book, the lookup server and the light read by
+the camera do the reply's two jobs (saying what went wrong, and where the
+device is). The reply remains on the device side, and an app could listen
+again without changing it. Nothing about security rests on the reply: a device is this user's when
 the pinned WebTransport connection and the ML-KEM handshake have gone
 through, and not before.
 

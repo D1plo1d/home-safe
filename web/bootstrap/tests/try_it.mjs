@@ -154,7 +154,7 @@ try {
   const lan = await lanContext.newPage();
   await passkeys(lanContext, lan);
   lan.on("pageerror", (e) => console.log(`    page exception: ${e.message}`));
-  await lan.goto(`${here}/?room=${here}#${running.manifest.pairing}`);
+  await lan.goto(`${here}/?room=${here}&at=${running.manifest.address}:${running.manifest.udp_port}#${running.manifest.pairing}`);
   await lan.click("#passkey");
   await lan.waitForSelector("#backupCode");
   await lan.check("#savedCode");
