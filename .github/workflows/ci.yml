@@ -243,6 +243,14 @@ jobs:
         run: |
           node web/bootstrap/tests/light.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # The list of devices: how edits on two browsers merge, then the
+      # screen with two simulated devices (nothing opens by itself; order
+      # and removal are kept).
+      - name: The list of devices
+        run: |
+          node web/bootstrap/tests/changes.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          node web/bootstrap/tests/devices.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # A phone that cannot look the device's name up: the device's light
       # tells its address. First the page's reader against a model of a
       # phone camera, then a film of the simulated device's light played

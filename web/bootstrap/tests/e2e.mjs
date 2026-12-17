@@ -164,6 +164,8 @@ try {
   // for one connection only, and the person is about to want it back.
   await soon(async () => (await deviceState()).connections === 0, "the device lets go of a connection whose page has left");
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await app.locator("#switch", { hasText: "Off" }).waitFor({ timeout: 30000 });
   check(await page.evaluate(() => window.homeSecure.counters.appDownloads) === 0, "the app came from the cache");
   await app.locator("#switch").click();
@@ -238,6 +240,7 @@ try {
   check(newCode !== backupCode, "recovering gives a new backup code");
   await phone.check("#savedCode");
   await phone.click("#saved");
+  await phone.click("#device0");
   const restored = phone.frameLocator("#app");
   await restored.locator("#switch", { hasText: "On" }).waitFor({ timeout: 30000 });
   await restored.locator("#switch").click();
@@ -310,6 +313,8 @@ try {
   const book = async () => {
     await page.goto(`${origin}/`);
     await page.click("#unlock");
+    // Nothing opens by itself: the person picks the device.
+    await page.click("#device0");
     await app.locator("#switch").waitFor({ timeout: 30000 });
     await page.waitForFunction(() => window.homeSecure.counters.reachedAt);
     return page.evaluate(() => window.homeSecure.counters);
