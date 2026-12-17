@@ -34,6 +34,11 @@
     display: flex; align-items: center; justify-content: space-between; height: 2.5rem; margin-bottom: 2rem;
     font-size: .9rem; font-weight: 600;
   }
+  /* A button that is only an icon, in the bar at the top. */
+  button.icon { width: 2.75rem; height: 2.75rem; margin-right: -.6rem; padding: 0; display: grid; place-items: center; background: none; color: var(--muted); }
+  button.icon[hidden] { display: none; }
+  button.icon svg { width: 1.4rem; height: 1.4rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  h2 { margin: 1.5rem 0 .4rem; font-size: .8rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
   /* Setting up is three steps; the bars say which one this is. */
   #steps { display: flex; gap: .3rem; margin: 0; padding: 0; list-style: none; }
   #steps li { width: 1.4rem; height: .25rem; border-radius: 1rem; background: var(--line); transition: background .4s; }
@@ -88,17 +93,60 @@
     width: 100%; height: 4rem; border-radius: .9rem; text-align: left; font-size: 1.05rem;
     background: var(--surface); color: var(--ink); border: 1px solid var(--line);
   }
-  /* Putting the list in order: a row per device, its name, then its moves. */
-  .devices.editing li {
-    display: flex; align-items: center; gap: .35rem; min-height: 4rem; padding: 0 .5rem 0 1rem;
-    border-radius: .9rem; background: var(--surface); border: 1px solid var(--line);
+  /* A heading with a small action at its end, as phones put "Edit". */
+  .title { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  button.text { width: auto; height: auto; padding: .35rem 0 .35rem .75rem; background: none; color: var(--accent); font-size: 1rem; font-weight: 550; }
+
+  /* The list's rows (rows.js). Each is a face over a red Remove that a
+     swipe uncovers, the face's end drawing back while its start stays. Held, a row lifts; the others make room. Edit shows a
+     minus at the start and a handle at the end. */
+  .rows li { position: relative; border-radius: .9rem; transition: transform .18s ease, height .2s ease, opacity .2s ease; touch-action: pan-y; }
+  .rows.still li, .rows li.lifted { transition: none; }
+  .rows li.lifted { z-index: 2; }
+  .rows li.going { opacity: 0; overflow: hidden; }
+  .rows li:not(.swiping):not(.swiped) .behind { visibility: hidden; }
+
+  .rows .behind {
+    position: absolute; inset: 0 0 0 auto; width: 100%; height: 100%; border-radius: .9rem; padding: 0 1.25rem;
+    background: var(--danger); color: #fff; font-size: 1rem; font-weight: 600; text-align: right;
   }
-  .devices.editing li > span { flex: 1; font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .devices.editing button {
-    width: auto; min-width: 2.75rem; height: 2.75rem; padding: 0 .6rem; border: 0; border-radius: .6rem;
-    text-align: center; background: transparent; font-size: 1rem;
+  .rows .face {
+    position: relative; display: flex; align-items: center; min-height: 4rem; border-radius: .9rem;
+    background: var(--surface); border: 1px solid var(--line); overflow: hidden;
+    width: calc(100% + var(--shift, 0px)); transition: width .22s cubic-bezier(.2, .8, .2, 1), transform .18s ease, box-shadow .18s ease;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
-  .devices.editing button[id^=remove] { color: var(--danger, #b3261e); }
+  .rows li.lifted .face { transform: scale(1.02); box-shadow: 0 10px 28px #0003; }
+  .rows .open {
+    flex: 1; min-width: 0; height: 4rem; padding: 0 1.15rem; border: 0; background: none; color: var(--ink); text-align: left; font-size: 1.05rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .rows li.swiping .face { transition: none; }
+  .rows .minus, .rows .handle { display: none; flex: none; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; background: none; }
+  .rows.editing .minus, .rows.editing .handle { display: grid; place-items: center; }
+  .rows.editing .open { padding-left: .25rem; cursor: default; }
+  .rows .minus span { width: 1.35rem; height: 1.35rem; border-radius: 50%; background: var(--danger); position: relative; }
+  .rows .minus span::after { content: ""; position: absolute; left: 28%; right: 28%; top: calc(50% - 1px); height: 2px; background: #fff; border-radius: 1px; }
+  .rows .handle { cursor: grab; touch-action: none; }
+  .rows .handle span, .rows .handle span::before, .rows .handle span::after { display: block; width: 1.1rem; height: 2px; border-radius: 1px; background: var(--muted); }
+  .rows .handle span { position: relative; }
+  .rows .handle span::before, .rows .handle span::after { content: ""; position: absolute; left: 0; }
+  .rows .handle span::before { top: -6px; }
+  .rows .handle span::after { top: 6px; }
+  .hint:empty { display: none; }
+  .hint { margin-top: .75rem; }
+
+  /* A short word at the bottom, with a way back. */
+  .toast {
+    position: fixed; left: 50%; bottom: calc(1.25rem + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    display: flex; align-items: center; gap: 1.25rem; width: max-content; max-width: calc(100% - 2.5rem); padding: .55rem .6rem .55rem 1.1rem;
+    white-space: nowrap;
+    border-radius: .8rem; background: var(--ink); color: var(--ground); box-shadow: 0 8px 24px #0003;
+    animation: toast-in .2s ease;
+  }
+  .toast[hidden] { display: none; }
+  .toast button.text { color: var(--ground); padding: .3rem .5rem; font-weight: 650; }
+  @keyframes toast-in { from { opacity: 0; transform: translate(-50%, .5rem); } }
 
   /* Sound in the air. Rings leave the middle twice a bar, in time with the
      bass of the tune being played, while the outer ring fills for as long
@@ -190,6 +238,7 @@
   <header>
     <span>Home Secure</span>
     <ol id="steps" aria-label="Setting up" hidden><li></li><li></li><li></li></ol>
+    <button id="settings" class="icon" type="button" aria-label="Settings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.48 10.66 L22.14 10.88 L22.14 13.12 L19.48 13.34 L19.42 13.63 L18.24 16.35 L19.96 18.38 L18.38 19.96 L16.35 18.24 L16.10 18.40 L13.34 19.48 L13.12 22.14 L10.88 22.14 L10.66 19.48 L10.37 19.42 L7.65 18.24 L5.62 19.96 L4.04 18.38 L5.76 16.35 L5.60 16.10 L4.52 13.34 L1.86 13.12 L1.86 10.88 L4.52 10.66 L4.58 10.37 L5.76 7.65 L4.04 5.62 L5.62 4.04 L7.65 5.76 L7.90 5.60 L10.66 4.52 L10.88 1.86 L13.12 1.86 L13.34 4.52 L13.63 4.58 L16.35 5.76 L18.38 4.04 L19.96 5.62 L18.24 7.65 L18.40 7.90 Z"/><circle cx="12" cy="12" r="3.1"/></svg></button>
   </header>
   <div id="panel"></div>
   <p id="status" role="status"></p>

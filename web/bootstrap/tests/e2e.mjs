@@ -341,7 +341,7 @@ try {
   await old.goto(`${origin}/#${sim.pairing}`);
   await old.waitForSelector("h1");
   check((await old.textContent("h1")) === "This browser can't be used", "a browser without passkeys is told it cannot be used");
-  check((await old.locator("button, input").count()) === 0, "and is offered nothing to do");
+  check((await old.locator("button:visible, input:visible").count()) === 0, "and is offered nothing to do");
   const fresh = await (await browser.newContext()).newPage();
   await fresh.goto(`${origin}/#${sim.pairing}`);
   await fresh.waitForSelector("#passkey");
