@@ -1,4 +1,4 @@
-# Cluster protocol, version 2
+# Cluster protocol, version 3
 
 How devices of one owner find each other and keep in touch. Implemented in
 `crates/hs-device/src/cluster.rs`; tested over a simulated network in
@@ -140,10 +140,10 @@ ignores kinds it does not know.
 
 | Kind | Content | Meaning |
 |---|---|---|
-| `01` | lowest[1] ‖ highest[1] ‖ in touch[1] ‖ root[8] | hello |
-| `02` | digest[8] × 16 | the sender's group digests |
-| `03` | group[1] ‖ digest[8] × 16 | the sender's bucket digests in one group |
-| `04` | bucket[1] ‖ flags[1] ‖ changes | entries of one bucket |
+| `01` | lowest[1] ‖ highest[1] ‖ in touch[1] ‖ fleet root[8] (‖ cell root[8]) | hello |
+| `02` | scope[1] ‖ digest[8] × 16 | the sender's group digests |
+| `03` | scope[1] ‖ group[1] ‖ digest[8] × 16 | the sender's bucket digests in one group |
+| `04` | scope[1] ‖ bucket[1] ‖ flags[1] ‖ changes | entries of one bucket |
 | `06` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
 | `07` | kind[1] ‖ … | fleet membership (below) |
 | `08` | kind[1] ‖ … | broadcast: passing changes on (below) |
@@ -160,8 +160,9 @@ there is none, each ignores everything but the other's hellos. The first
 three bytes of a hello are the same in every version, so that devices far
 apart in version still learn that they cannot talk, and the one that is
 behind can be told to update. A device sends nothing but hellos to a peer
-whose hello it has not yet heard. This is version 2, and the only one;
-version 1 had no version field, and no device kept it.
+whose hello it has not yet heard. This is version 3, and the only one
+spoken: version 1 had no version field and version 2 no scopes, and no
+device kept either.
 
 ## The shared store
 
@@ -176,6 +177,23 @@ flash.
 change = time[8] ‖ replica[8] ‖ key length[1] ‖ key
          ‖ 00 (deleted), or 01 ‖ value length[2] ‖ value
 ```
+
+### Scopes
+
+Keys that start `cell/` belong to the device's cell: only the devices of
+the cell hold them, and they travel only over links within the cell. All
+other keys belong to the fleet, and every device holds them. Each scope is
+a store of its own, with its own digests; the two together are limited to
+the 3584 bytes. A hello carries the fleet's root to every peer and the
+cell's root, after it, only to devices of the same cell; `in touch` has bit
+0 for the fleet's store and bit 1 for the cell's. The digest messages and
+broadcast name the scope; a device ignores cell-scope messages from a
+device outside its cell.
+
+Data about one device (a printer's state, say) goes under `cell/`: its
+cell holds it, so it is there while the device is off, and anyone can read
+it from any device of the cell. Data everyone needs (settings, profiles)
+goes in the fleet's scope.
 
 A replica is the first eight bytes of a device's identity fingerprint.
 
@@ -196,10 +214,10 @@ once, however many devices there are, and devices never introduced to each
 other share everything through those between them.
 
 ```text
-08 01 ‖ hops[1] ‖ change      a whole change
-08 02 ‖ id[8] × n             ids of changes the sender has, every half second
-08 03 ‖ id[8] × n             send me these
-08 04                         prune
+08 ‖ scope ‖ 01 ‖ hops[1] ‖ change      a whole change
+08 ‖ scope ‖ 02 ‖ id[8] × n             ids of changes the sender has, every half second
+08 ‖ scope ‖ 03 ‖ id[8] × n             send me these
+08 ‖ scope ‖ 04                         prune
 id = SHA-256("home-safe/broadcast/v1" ‖ change)[..8]
 ```
 
@@ -378,8 +396,11 @@ dial.
 - Clusters larger than a home: a few links per device rather than every
   device to every other, gossip down a tree, cells, and membership cards
   the owner signs (in progress).
-- Read replicas per collection (every device holds everything today), and
-  queries across devices.
+- Claiming something once (a print job by one printer): a compare-and-set
+  through the cell's leader that a majority of the cell acknowledges, and
+  a new leader that catches up with a majority before granting claims.
+- Queries that span cells: today a browser reads a cell's data from any
+  device of that cell.
 - Introducing devices from the app (the request exists; the app does not
   send it yet).
 - Peers on IPv6, or reached by name: the dialler needs an IPv4 address.

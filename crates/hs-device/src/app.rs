@@ -393,9 +393,20 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
 fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
     use crate::{Action, MAX_KEY_LEN, MAX_STORE_BYTES, MAX_VALUE_LEN};
 
+    use crate::cluster::scope_of;
+
     let status = |status: u8| Some(alloc::vec![status]);
+    // Both copies together must fit where they are kept.
+    let room = |shared: &Shared, key: &[u8], value: Option<usize>| {
+        let scope = scope_of(key);
+        let other: usize = (0..shared.stores.len())
+            .filter(|&s| s != scope)
+            .map(|s| shared.stores[s].stored_len())
+            .sum();
+        2 + other + shared.stores[scope].stored_len_with(key, value) <= MAX_STORE_BYTES
+    };
     match request {
-        [OP_GET, key @ ..] => Some(match shared.store.get(key) {
+        [OP_GET, key @ ..] => Some(match shared.stores[scope_of(key)].get(key) {
             Some(value) => {
                 let mut out = alloc::vec![STATUS_OK];
                 out.extend_from_slice(value);
@@ -408,11 +419,11 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
             if key.is_empty()
                 || key.len() > MAX_KEY_LEN
                 || value.len() > MAX_VALUE_LEN
-                || shared.store.stored_len_with(key, Some(value.len())) > MAX_STORE_BYTES
+                || !room(shared, key, Some(value.len()))
             {
                 return status(STATUS_TOO_LARGE);
             }
-            let change = shared.store.set(shared.wall_millis, key, value);
+            let change = shared.stores[scope_of(key)].set(shared.wall_millis, key, value);
             shared.outgoing.push(change);
             shared.store_changed = true;
             shared.actions.push_back(Action::PersistStore);
@@ -422,12 +433,12 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
             if key.is_empty() || key.len() > MAX_KEY_LEN {
                 return status(STATUS_TOO_LARGE);
             }
-            if shared.store.get(key).is_some() {
+            if shared.stores[scope_of(key)].get(key).is_some() {
                 // A deletion is remembered, so it takes room too.
-                if shared.store.stored_len_with(key, None) > MAX_STORE_BYTES {
+                if !room(shared, key, None) {
                     return status(STATUS_TOO_LARGE);
                 }
-                let change = shared.store.delete(shared.wall_millis, key);
+                let change = shared.stores[scope_of(key)].delete(shared.wall_millis, key);
                 shared.outgoing.push(change);
                 shared.store_changed = true;
                 shared.actions.push_back(Action::PersistStore);
@@ -437,8 +448,9 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
         [OP_LIST, prefix @ ..] => {
             let mut out = alloc::vec![STATUS_OK];
             for (key, value) in shared
-                .store
+                .stores
                 .iter()
+                .flat_map(|store| store.iter())
                 .filter(|(key, _)| key.starts_with(prefix))
             {
                 out.push(key.len() as u8);

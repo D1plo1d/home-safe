@@ -157,8 +157,9 @@ pub(crate) struct Shared {
     /// election's term.
     leader: Option<Fingerprint>,
     term: u64,
-    /// This device's copy of the data its cluster shares.
-    store: hs_cluster::store::Store,
+    /// This device's copies of the data its fleet shares and the data its
+    /// cell shares (keys starting `cell/`).
+    stores: [hs_cluster::store::Store; cluster::SCOPES],
     /// Changes made here, to pass on to peers at once.
     outgoing: Vec<hs_cluster::store::Change>,
     /// When deletions were last looked at, to forget the old ones.
@@ -276,9 +277,11 @@ impl<A: Address> Device<A> {
                 output_changed: false,
                 reachable: None,
                 peers_up: Vec::new(),
-                store: hs_cluster::store::Store::new(hs_cluster::Replica(
-                    public.fingerprint().0[..8].try_into().expect("eight bytes"),
-                )),
+                stores: core::array::from_fn(|_| {
+                    hs_cluster::store::Store::new(hs_cluster::Replica(
+                        public.fingerprint().0[..8].try_into().expect("eight bytes"),
+                    ))
+                }),
                 outgoing: Vec::new(),
                 tidied: 0,
                 fleet: None,
@@ -388,7 +391,13 @@ impl<A: Address> Device<A> {
     /// The shared store as bytes, to keep in flash when
     /// [`Action::PersistStore`] asks. At most [`MAX_STORE_BYTES`].
     pub fn store_bytes(&self) -> Vec<u8> {
-        self.shared.store.to_bytes()
+        let [fleet, cell] = &self.shared.stores;
+        let fleet = fleet.to_bytes();
+        let mut out = Vec::with_capacity(2 + fleet.len() + cell.stored_len());
+        out.extend_from_slice(&(fleet.len() as u16).to_be_bytes());
+        out.extend_from_slice(&fleet);
+        out.extend_from_slice(&cell.to_bytes());
+        out
     }
 
     /// The fleet's key and this device's card, to keep in flash when
@@ -450,12 +459,25 @@ impl<A: Address> Device<A> {
                 .try_into()
                 .expect("eight bytes"),
         );
-        match hs_cluster::store::Store::from_bytes(replica, bytes) {
-            Some(store) => {
-                self.shared.store = store;
+        use hs_cluster::store::Store;
+        // fleet length[2] ‖ fleet ‖ cell
+        let Some((len, rest)) = bytes.split_at_checked(2) else {
+            return false;
+        };
+        let Some((fleet, cell)) =
+            rest.split_at_checked(usize::from(u16::from_be_bytes([len[0], len[1]])))
+        else {
+            return false;
+        };
+        match (
+            Store::from_bytes(replica, fleet),
+            Store::from_bytes(replica, cell),
+        ) {
+            (Some(fleet), Some(cell)) => {
+                self.shared.stores = [fleet, cell];
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 
@@ -744,7 +766,7 @@ impl<A: Address> Device<A> {
                 now,
                 &me,
                 &self.shared.state.peers,
-                &mut self.shared.store,
+                &mut self.shared.stores,
                 self.shared.wall_millis,
                 from,
                 packet,
@@ -997,7 +1019,11 @@ impl<A: Address> Device<A> {
         }
         self.shared.tidied = wall;
         let alone = self.shared.state.peers.is_empty();
-        if self.shared.store.tidy(wall, alone) {
+        let mut tidied = false;
+        for store in &mut self.shared.stores {
+            tidied |= store.tidy(wall, alone);
+        }
+        if tidied {
             self.shared.actions.push_back(Action::PersistStore);
         }
     }

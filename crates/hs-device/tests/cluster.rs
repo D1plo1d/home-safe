@@ -861,4 +861,30 @@ fn cells_lead_themselves_and_share_through_the_fleet() {
             "{i}"
         );
     }
+    // A cell's own data stays in the cell, and reaches a member that was
+    // away when it was written.
+    network.unplugged.push(addr(23));
+    network
+        .device(0)
+        .request(&set(b"cell/status/0", b"printing"));
+    network.device(4).request(&set(b"cell/status/4", b"idle"));
+    network.run(10);
+    network.unplugged.clear();
+    network.run(40);
+    for i in 0..3 {
+        assert_eq!(
+            get(&mut network, i, b"cell/status/0"),
+            Some(b"printing".to_vec()),
+            "{i}"
+        );
+        assert_eq!(get(&mut network, i, b"cell/status/4"), None, "{i}");
+    }
+    for i in 3..6 {
+        assert_eq!(
+            get(&mut network, i, b"cell/status/4"),
+            Some(b"idle".to_vec()),
+            "{i}"
+        );
+        assert_eq!(get(&mut network, i, b"cell/status/0"), None, "{i}");
+    }
 }
