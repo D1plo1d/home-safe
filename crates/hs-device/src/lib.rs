@@ -27,6 +27,7 @@
 extern crate alloc;
 
 pub mod app;
+mod claims;
 mod cluster;
 mod fleet;
 mod https;
@@ -166,6 +167,8 @@ pub(crate) struct Shared {
     tidied: u64,
     /// The fleet, if the owner has made this device part of one.
     fleet: Option<fleet::Fleet>,
+    /// Handing out the cell's jobs, while this device leads it.
+    claims: claims::Claims,
     /// This device's transport key, raw (X ‖ Y), as cards name it.
     transport_public: [u8; 64],
     /// The store changed: browsers are to be told.
@@ -285,6 +288,7 @@ impl<A: Address> Device<A> {
                 outgoing: Vec::new(),
                 tidied: 0,
                 fleet: None,
+                claims: claims::Claims::default(),
                 transport_public: secrets.transport().public().0,
                 leader: None,
                 term: 0,
@@ -391,12 +395,16 @@ impl<A: Address> Device<A> {
     /// The shared store as bytes, to keep in flash when
     /// [`Action::PersistStore`] asks. At most [`MAX_STORE_BYTES`].
     pub fn store_bytes(&self) -> Vec<u8> {
-        let [fleet, cell] = &self.shared.stores;
-        let fleet = fleet.to_bytes();
-        let mut out = Vec::with_capacity(2 + fleet.len() + cell.stored_len());
-        out.extend_from_slice(&(fleet.len() as u16).to_be_bytes());
-        out.extend_from_slice(&fleet);
-        out.extend_from_slice(&cell.to_bytes());
+        // length[2] ‖ store, for each scope but the last; then the last.
+        let mut out = Vec::new();
+        let last = self.shared.stores.len() - 1;
+        for (scope, store) in self.shared.stores.iter().enumerate() {
+            let bytes = store.to_bytes();
+            if scope != last {
+                out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+            }
+            out.extend_from_slice(&bytes);
+        }
         out
     }
 
@@ -460,24 +468,35 @@ impl<A: Address> Device<A> {
                 .expect("eight bytes"),
         );
         use hs_cluster::store::Store;
-        // fleet length[2] ‖ fleet ‖ cell
-        let Some((len, rest)) = bytes.split_at_checked(2) else {
-            return false;
-        };
-        let Some((fleet, cell)) =
-            rest.split_at_checked(usize::from(u16::from_be_bytes([len[0], len[1]])))
-        else {
-            return false;
-        };
-        match (
-            Store::from_bytes(replica, fleet),
-            Store::from_bytes(replica, cell),
-        ) {
-            (Some(fleet), Some(cell)) => {
-                self.shared.stores = [fleet, cell];
+        let mut stores = Vec::new();
+        let mut rest = bytes;
+        let last = self.shared.stores.len() - 1;
+        for scope in 0..=last {
+            let this = if scope == last {
+                core::mem::take(&mut rest)
+            } else {
+                let Some((len, tail)) = rest.split_first_chunk::<2>() else {
+                    return false;
+                };
+                let Some((this, tail)) =
+                    tail.split_at_checked(usize::from(u16::from_be_bytes(*len)))
+                else {
+                    return false;
+                };
+                rest = tail;
+                this
+            };
+            match Store::from_bytes(replica, this) {
+                Some(store) => stores.push(store),
+                None => return false,
+            }
+        }
+        match stores.try_into() {
+            Ok(stores) => {
+                self.shared.stores = stores;
                 true
             }
-            _ => false,
+            Err(_) => false,
         }
     }
 
@@ -777,6 +796,13 @@ impl<A: Address> Device<A> {
                 self.shared.actions.push_back(Action::PersistStore);
                 self.announce_store();
             }
+            if !received.acks.is_empty() {
+                let mut claims = core::mem::take(&mut self.shared.claims);
+                for (peer, key, time) in &received.acks {
+                    claims.acked(&self.shared, *peer, key, *time);
+                }
+                self.shared.claims = claims;
+            }
             if let Some((peer, vote)) = received.election {
                 self.vote(now, peer, vote);
             }
@@ -1020,8 +1046,11 @@ impl<A: Address> Device<A> {
         self.shared.tidied = wall;
         let alone = self.shared.state.peers.is_empty();
         let mut tidied = false;
-        for store in &mut self.shared.stores {
-            tidied |= store.tidy(wall, alone);
+        // Jobs are stamped with terms, not times, and are not tidied.
+        for (scope, store) in self.shared.stores.iter_mut().enumerate() {
+            if scope != cluster::CLAIMS {
+                tidied |= store.tidy(wall, alone);
+            }
         }
         if tidied {
             self.shared.actions.push_back(Action::PersistStore);
@@ -1033,6 +1062,13 @@ impl<A: Address> Device<A> {
     fn tend_cluster(&mut self, now: Instant) {
         self.shared.peers_up = self.cluster.up(now);
         self.tend_election(now);
+        let matched = core::mem::take(&mut self.cluster.matched);
+        let mut claims = core::mem::take(&mut self.shared.claims);
+        if claims.tend(&self.shared, matched) {
+            self.cluster.hello_all(now);
+        }
+        claims.tick(&mut self.shared);
+        self.shared.claims = claims;
         let outgoing = core::mem::take(&mut self.shared.outgoing);
         if !outgoing.is_empty() {
             self.cluster.push(now, &outgoing);

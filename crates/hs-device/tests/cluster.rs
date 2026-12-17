@@ -10,6 +10,9 @@ use hs_device::app::{
     OP_LIST, OP_PEERS, OP_REVOKE, OP_SET, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_OWNER,
     STATUS_OK, STATUS_TOO_LARGE,
 };
+use hs_device::app::{
+    OP_CLAIM, OP_DONE, OP_POST, OP_RENEW, STATUS_NOT_LEADER, STATUS_NOT_YET, STATUS_TAKEN,
+};
 use hs_device::{Action, Device, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 
@@ -126,7 +129,11 @@ impl Network2 {
 
     /// Runs the network for `seconds`, in steps of ten milliseconds.
     fn run(&mut self, seconds: u64) {
-        let until = self.now.as_micros() + seconds * SECOND;
+        self.run_millis(seconds * 1000);
+    }
+
+    fn run_millis(&mut self, millis: u64) {
+        let until = self.now.as_micros() + millis * 1000;
         while self.now.as_micros() < until {
             self.step();
             self.now = Instant::from_micros(self.now.as_micros() + 10_000);
@@ -887,4 +894,178 @@ fn cells_lead_themselves_and_share_through_the_fleet() {
         );
         assert_eq!(get(&mut network, i, b"cell/status/0"), None, "{i}");
     }
+}
+
+// Jobs: the cell's leader hands each out once, confirmed by a majority.
+
+fn printer(n: u8) -> Fingerprint {
+    Fingerprint([100 + n; 32])
+}
+
+fn job(op: u8, id: &[u8]) -> Vec<u8> {
+    let mut request = vec![op];
+    if op == OP_POST {
+        request.push(id.len() as u8);
+    }
+    request.extend_from_slice(id);
+    request
+}
+
+/// Asks until the answer is not "not yet", for at most five seconds.
+fn settle(network: &mut Network2, device: usize, who: Fingerprint, request: &[u8]) -> Vec<u8> {
+    for _ in 0..50 {
+        let answer = network.device(device).request_from(Some(&who), request);
+        if answer[0] != STATUS_NOT_YET {
+            return answer;
+        }
+        network.run_millis(100);
+    }
+    panic!("still not confirmed after five seconds");
+}
+
+fn leader_of(network: &mut Network2) -> usize {
+    let agreed = leaders(network);
+    let leader = agreed[0].expect("a leader");
+    assert!(agreed.iter().all(|l| *l == Some(leader)), "{agreed:?}");
+    leader
+}
+
+#[test]
+fn a_job_goes_to_exactly_one_printer() {
+    let mut network = mesh(3);
+    network.run(20);
+    let leader = leader_of(&mut network);
+    let other = (leader + 1) % 3;
+
+    // Another device sends the asker to the leader.
+    let answer = network
+        .device(other)
+        .request_from(Some(&printer(1)), &job(OP_POST, b"benchy"));
+    assert_eq!(answer[0], STATUS_NOT_LEADER);
+    assert_eq!(
+        answer[2..34],
+        network.devices[leader].1.pairing_code().identity.0
+    );
+
+    assert_eq!(
+        settle(&mut network, leader, printer(1), &job(OP_POST, b"benchy")),
+        [STATUS_OK]
+    );
+    // Two printers ask at once: one gets it, the other is told it is taken.
+    let first = network
+        .device(leader)
+        .request_from(Some(&printer(1)), &job(OP_CLAIM, b"benchy"));
+    let second = network
+        .device(leader)
+        .request_from(Some(&printer(2)), &job(OP_CLAIM, b"benchy"));
+    assert_eq!(first, [STATUS_NOT_YET]);
+    assert_eq!(second[0], STATUS_TAKEN);
+    let mine = settle(&mut network, leader, printer(1), &job(OP_CLAIM, b"benchy"));
+    assert_eq!(mine[0], STATUS_OK);
+    assert_eq!(
+        settle(&mut network, leader, printer(2), &job(OP_CLAIM, b"benchy"))[0],
+        STATUS_TAKEN
+    );
+    // Every device of the cell can read who has it.
+    network.run(1);
+    for i in 0..3 {
+        let held = get(&mut network, i, b"job/benchy").expect("every device holds it");
+        assert_eq!(held[0], 1, "claimed");
+        assert_eq!(held[1..33], printer(1).0);
+    }
+    // Only the holder may finish it.
+    assert_eq!(
+        settle(&mut network, leader, printer(2), &job(OP_DONE, b"benchy"))[0],
+        STATUS_TAKEN
+    );
+    assert_eq!(
+        settle(&mut network, leader, printer(1), &job(OP_DONE, b"benchy")),
+        [STATUS_OK]
+    );
+    // Jobs are not written as ordinary data.
+    assert_eq!(
+        network.device(leader).request(&set(b"job/benchy", b"x"))[0],
+        hs_device::app::STATUS_BAD_REQUEST
+    );
+}
+
+#[test]
+fn a_claim_outlives_its_leader_and_a_lapsed_one_opens_again() {
+    let mut network = mesh(3);
+    network.run(20);
+    let leader = leader_of(&mut network);
+    assert_eq!(
+        settle(&mut network, leader, printer(1), &job(OP_POST, b"gear")),
+        [STATUS_OK]
+    );
+    assert_eq!(
+        settle(&mut network, leader, printer(1), &job(OP_CLAIM, b"gear"))[0],
+        STATUS_OK
+    );
+
+    // The leader drops off; the other two choose another, which knows.
+    network.unplugged.push(network.devices[leader].0);
+    network.run(15);
+    let rest: Vec<usize> = (0..3).filter(|&i| i != leader).collect();
+    let agreed = leaders(&mut network);
+    let next = agreed[rest[0]].expect("a new leader");
+    assert!(
+        rest.contains(&next) && agreed[rest[1]] == Some(next),
+        "{agreed:?}"
+    );
+    assert_eq!(
+        settle(&mut network, next, printer(2), &job(OP_CLAIM, b"gear"))[0],
+        STATUS_TAKEN
+    );
+    // The holder renews with the new leader.
+    assert_eq!(
+        settle(&mut network, next, printer(1), &job(OP_RENEW, b"gear"))[0],
+        STATUS_OK
+    );
+
+    // The holder goes quiet: after thirty seconds the job is open again.
+    network.run(35);
+    assert_eq!(
+        settle(&mut network, next, printer(2), &job(OP_CLAIM, b"gear"))[0],
+        STATUS_OK
+    );
+}
+
+#[test]
+fn a_leader_cut_off_from_its_cell_hands_out_nothing() {
+    let mut network = mesh(3);
+    network.run(20);
+    let leader = leader_of(&mut network);
+    assert_eq!(
+        settle(&mut network, leader, printer(1), &job(OP_POST, b"bracket")),
+        [STATUS_OK]
+    );
+    let others: Vec<SocketAddr> = (0..3)
+        .filter(|&i| i != leader)
+        .map(|i| network.devices[i].0)
+        .collect();
+    network.unplugged.extend(others);
+    network.run(1);
+    // No majority hears it: no claim is confirmed, until it stops leading.
+    for _ in 0..30 {
+        let answer = network
+            .device(leader)
+            .request_from(Some(&printer(1)), &job(OP_CLAIM, b"bracket"));
+        assert_ne!(answer[0], STATUS_OK);
+        network.run_millis(200);
+    }
+}
+
+#[test]
+fn a_device_alone_hands_out_jobs_at_once() {
+    let mut network = mesh(1);
+    network.run(10);
+    assert_eq!(
+        settle(&mut network, 0, printer(1), &job(OP_POST, b"solo")),
+        [STATUS_OK]
+    );
+    let claimed = network
+        .device(0)
+        .request_from(Some(&printer(1)), &job(OP_CLAIM, b"solo"));
+    assert_eq!(claimed[0], STATUS_OK);
 }
