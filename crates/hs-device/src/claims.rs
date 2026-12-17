@@ -91,8 +91,13 @@ fn value(state: u8, holder: &Fingerprint, lease: u64, data: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The cell's size by its roster; a device with none is a cell of one.
 fn members(shared: &Shared) -> usize {
-    shared.state.peers.len() + 1
+    shared
+        .fleet
+        .as_ref()
+        .and_then(|fleet| fleet.roster.as_ref())
+        .map_or(1, |roster| roster.members.len().max(1))
 }
 
 fn majority(shared: &Shared) -> usize {
@@ -130,7 +135,7 @@ impl Claims {
         if leading {
             for peer in matched {
                 if !self.caught_up.contains(&peer)
-                    && shared.state.peers.iter().any(|p| p.identity == peer)
+                    && shared.fleet.as_ref().is_some_and(|f| f.in_cell(&peer))
                 {
                     self.caught_up.push(peer);
                 }

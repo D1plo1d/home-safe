@@ -1,5 +1,5 @@
 //! Membership cards: how a device proves to another that it belongs to the
-//! same owner's fleet, when the owner's app never introduced the two.
+//! same owner's fleet.
 //!
 //! The owner has a fleet key (ML-DSA-44, FIPS 204), made in their browser
 //! and kept with their other secrets. Each device of the fleet holds the
@@ -17,16 +17,24 @@
 //! once), and up to [`MAX_REVOKED`] identities. Devices keep the newest
 //! list they have seen and pass it on.
 //!
+//! A cell's members are named by a [`Roster`], also signed: the cell, a
+//! serial that only goes up, and up to [`MAX_MEMBERS`] identities. The
+//! election and the jobs of a cell count only its roster's members, so
+//! every member agrees on who they are.
+//!
 //! ```text
 //! card        = 01 ‖ fleet[8] ‖ identity[32] ‖ transport[64] ‖ cell[2] ‖ issued[8]
 //!               ‖ signature[2420]
 //! revocations = 01 ‖ fleet[8] ‖ serial[8] ‖ not before[8] ‖ count[1] ‖ identity[32] × count
 //!               ‖ signature[2420]
+//! roster      = 01 ‖ fleet[8] ‖ cell[2] ‖ serial[8] ‖ count[1] ‖ identity[32] × count
+//!               ‖ signature[2420]
 //! fleet       = SHA-256("home-safe/fleet/v1" ‖ fleet public key)[..8]
 //! ```
 //!
 //! Signatures are ML-DSA-44 over the bytes before them, with the context
-//! string `home-safe/card/v1` or `home-safe/revocations/v1`, made with the
+//! string `home-safe/card/v1`, `home-safe/revocations/v1` or
+//! `home-safe/roster/v1`, made with the
 //! deterministic variant. Times are Unix milliseconds; numbers big endian.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -53,6 +61,9 @@ pub const MAX_REVOKED: usize = 32;
 const VERSION: u8 = 1;
 const CARD_CONTEXT: &[u8] = b"home-safe/card/v1";
 const REVOCATIONS_CONTEXT: &[u8] = b"home-safe/revocations/v1";
+const ROSTER_CONTEXT: &[u8] = b"home-safe/roster/v1";
+/// The most members a cell has.
+pub const MAX_MEMBERS: usize = 16;
 
 /// A fleet's name: eight bytes of the hash of its public key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -136,6 +147,14 @@ impl FleetKey {
     pub fn sign_card(&self, card: &Card) -> Vec<u8> {
         let mut out = card.body(self.public().id());
         let signature = self.sign(&out, CARD_CONTEXT);
+        out.extend_from_slice(&signature);
+        out
+    }
+
+    /// Signs a cell's roster.
+    pub fn sign_roster(&self, roster: &Roster) -> Vec<u8> {
+        let mut out = roster.body(self.public().id());
+        let signature = self.sign(&out, ROSTER_CONTEXT);
         out.extend_from_slice(&signature);
         out
     }
@@ -251,6 +270,59 @@ impl Revocations {
     }
 }
 
+/// Who the members of a cell are.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Roster {
+    /// The cell.
+    pub cell: u16,
+    /// Goes up with each new roster; the highest wins.
+    pub serial: u64,
+    /// The members' identities.
+    pub members: Vec<Fingerprint>,
+}
+
+impl Roster {
+    #[cfg_attr(not(feature = "sign"), allow(dead_code))]
+    fn body(&self, fleet: FleetId) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.push(VERSION);
+        out.extend_from_slice(&fleet.0);
+        out.extend_from_slice(&self.cell.to_be_bytes());
+        out.extend_from_slice(&self.serial.to_be_bytes());
+        out.push(self.members.len().min(MAX_MEMBERS) as u8);
+        for identity in self.members.iter().take(MAX_MEMBERS) {
+            out.extend_from_slice(&identity.0);
+        }
+        out
+    }
+
+    /// The roster in `bytes`, if the fleet's key signed it.
+    pub fn verify(bytes: &[u8], fleet: &FleetPublic) -> Option<Self> {
+        let head = 1 + 8 + 2 + 8 + 1;
+        if bytes.len() < head || bytes[0] != VERSION || bytes[1..9] != fleet.id().0 {
+            return None;
+        }
+        let count = usize::from(bytes[head - 1]);
+        if count > MAX_MEMBERS || bytes.len() != head + 32 * count + SIGNATURE_LEN {
+            return None;
+        }
+        let (body, signature) = bytes.split_at(head + 32 * count);
+        if !fleet.verify(body, signature, ROSTER_CONTEXT) {
+            return None;
+        }
+        Some(Self {
+            cell: u16::from_be_bytes([body[9], body[10]]),
+            serial: u64::from_be_bytes(body[11..19].try_into().ok()?),
+            members: body[head..]
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|chunk| Fingerprint(*chunk))
+                .collect(),
+        })
+    }
+}
+
 #[cfg(all(test, feature = "sign"))]
 mod tests {
     use super::*;
@@ -313,5 +385,23 @@ mod tests {
         let mut changed = bytes.clone();
         changed[12] ^= 1;
         assert_eq!(Revocations::verify(&changed, &fleet), None);
+    }
+
+    #[test]
+    fn a_roster_names_a_cells_members() {
+        let owner = FleetKey::from_seed(&[1; 32]);
+        let fleet = owner.public();
+        let roster = Roster {
+            cell: 7,
+            serial: 3,
+            members: alloc::vec![Fingerprint([5; 32]), Fingerprint([6; 32])],
+        };
+        let bytes = owner.sign_roster(&roster);
+        assert_eq!(Roster::verify(&bytes, &fleet), Some(roster));
+        let mut changed = bytes.clone();
+        changed[10] ^= 1;
+        assert_eq!(Roster::verify(&changed, &fleet), None);
+        let other = FleetKey::from_seed(&[2; 32]).public();
+        assert_eq!(Roster::verify(&bytes, &other), None);
     }
 }

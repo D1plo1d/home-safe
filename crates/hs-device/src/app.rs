@@ -39,11 +39,8 @@ pub const ADDRESS_IPV4: u8 = 2;
 pub const ADDRESS_IPV6: u8 = 3;
 
 /// Introduce another device to this one, so that the two form a cluster.
-/// The owner only.
-pub const OP_INTRODUCE: u8 = 0x20;
-/// Forget a device this one was introduced to. The owner only.
-pub const OP_FORGET: u8 = 0x21;
-/// List the devices this one was introduced to, and which are up.
+/// List the devices of the fleet this device knows where to find (its
+/// cell's members, and any it was told to start from), and which are up.
 pub const OP_PEERS: u8 = 0x22;
 /// Who leads the cluster, as far as this device knows.
 pub const OP_LEADER: u8 = 0x23;
@@ -59,14 +56,16 @@ pub const OP_RENEW: u8 = 0x36;
 pub const OP_DONE: u8 = 0x37;
 /// Give a claimed job back: `38 ‖ id`. The holder only.
 pub const OP_RELEASE: u8 = 0x38;
-/// Make this device part of the owner's fleet: the fleet's public key and
-/// this device's card. Empty: leave the fleet. The owner only.
+/// Make this device part of the owner's fleet: `24 ‖ fleet public key ‖
+/// card`, and optionally `‖ identity[32] ‖ transport key[64] ‖ addresses`
+/// of a device of the fleet to start from. `24` alone: leave the fleet. The
+/// owner only.
 pub const OP_FLEET: u8 = 0x24;
 /// A newer list of revocations, signed with the fleet key. The owner only.
 pub const OP_REVOKE: u8 = 0x25;
-/// A member of the fleet outside this device's cell to join the fleet
-/// through, in the form of Introduce. The owner only.
-pub const OP_CONTACT: u8 = 0x26;
+/// The roster of this device's cell, signed with the fleet key: `27 ‖
+/// roster`. The owner only.
+pub const OP_ROSTER: u8 = 0x27;
 
 /// Read a key of the data the cluster shares.
 pub const OP_GET: u8 = 0x30;
@@ -255,51 +254,6 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
     let owner = user.is_some() && shared.state.users.first() == user;
     let status = |status: u8| Some(alloc::vec![status]);
     match request {
-        [OP_INTRODUCE, rest @ ..] => {
-            let (identity, rest) = rest.split_at_checked(32)?;
-            let (transport, addresses) = rest.split_at_checked(TRANSPORT_PUBLIC_LEN)?;
-            let identity = Fingerprint(identity.try_into().ok()?);
-            let Ok(address) = first_ipv4(addresses) else {
-                return status(STATUS_BAD_REQUEST);
-            };
-            if !owner {
-                return status(STATUS_NOT_OWNER);
-            }
-            if identity == shared.fingerprint {
-                return status(STATUS_BAD_REQUEST);
-            }
-            let peer = Peer {
-                identity,
-                transport: TransportPublic(transport.try_into().ok()?),
-                address,
-            };
-            let peers = &mut shared.state.peers;
-            match peers.iter().position(|known| known.identity == identity) {
-                Some(index) => {
-                    let known = &mut peers[index];
-                    known.transport = peer.transport;
-                    if peer.address.is_some() {
-                        known.address = peer.address;
-                    }
-                }
-                None if peers.len() >= MAX_PEERS => return status(STATUS_TOO_MANY),
-                None => peers.push(peer),
-            }
-            shared.actions.push_back(Action::Persist);
-            status(STATUS_OK)
-        }
-        [OP_FORGET, identity @ ..] => {
-            let identity = Fingerprint(identity.try_into().ok()?);
-            if !owner {
-                return status(STATUS_NOT_OWNER);
-            }
-            let before = shared.state.peers.len();
-            shared.state.peers.retain(|peer| peer.identity != identity);
-            if shared.state.peers.len() != before {
-                shared.actions.push_back(Action::Persist);
-            }
-            status(STATUS_OK)
-        }
         [OP_FLEET, rest @ ..] => {
             if !owner {
                 return status(STATUS_NOT_OWNER);
@@ -311,7 +265,36 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 }
                 return status(STATUS_OK);
             }
-            let (public, card) = rest.split_at_checked(hs_card::FLEET_PUBLIC_LEN)?;
+            let (public, rest) = rest.split_at_checked(hs_card::FLEET_PUBLIC_LEN)?;
+            let (card, start) = rest.split_at_checked(hs_card::CARD_LEN)?;
+            let start = if start.is_empty() {
+                None
+            } else {
+                let (identity, rest) = start.split_at_checked(32)?;
+                let (transport, addresses) = rest.split_at_checked(TRANSPORT_PUBLIC_LEN)?;
+                let Ok(address) = first_ipv4(addresses) else {
+                    return status(STATUS_BAD_REQUEST);
+                };
+                Some(Peer {
+                    identity: Fingerprint(identity.try_into().ok()?),
+                    transport: TransportPublic(transport.try_into().ok()?),
+                    address,
+                })
+            };
+            if let Some(start) = start
+                && start.identity != shared.fingerprint
+                && !shared
+                    .state
+                    .peers
+                    .iter()
+                    .any(|p| p.identity == start.identity)
+            {
+                if shared.state.peers.len() >= MAX_PEERS {
+                    shared.state.peers.remove(0);
+                }
+                shared.state.peers.push(start);
+                shared.actions.push_back(Action::Persist);
+            }
             match crate::fleet::Fleet::new(
                 public,
                 card,
@@ -319,12 +302,16 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 &shared.transport_public,
             ) {
                 Some(mut fleet) => {
-                    // The same fleet keeps its revocations.
+                    // The same fleet keeps its revocations, and its roster
+                    // if the cell is the same.
                     if let Some(old) = shared.fleet.take()
                         && old.public.id() == fleet.public.id()
                     {
                         fleet.revocations = old.revocations;
                         fleet.revocations_bytes = old.revocations_bytes;
+                        if old.card.cell == fleet.card.cell {
+                            fleet.roster = old.roster;
+                        }
                     } else {
                         shared.actions.push_back(Action::PersistRevocations);
                     }
@@ -335,30 +322,20 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 None => status(STATUS_BAD_CARD),
             }
         }
-        [OP_CONTACT, rest @ ..] => {
-            let (identity, rest) = rest.split_at_checked(32)?;
-            let (transport, addresses) = rest.split_at_checked(TRANSPORT_PUBLIC_LEN)?;
-            let Ok(address) = first_ipv4(addresses) else {
-                return status(STATUS_BAD_REQUEST);
-            };
+        [OP_ROSTER, roster @ ..] => {
             if !owner {
                 return status(STATUS_NOT_OWNER);
             }
-            let identity = Fingerprint(identity.try_into().ok()?);
-            if identity == shared.fingerprint {
-                return status(STATUS_BAD_REQUEST);
+            if shared
+                .fleet
+                .as_mut()
+                .is_some_and(|fleet| fleet.take_roster(roster))
+            {
+                shared.actions.push_back(Action::PersistFleet);
+                status(STATUS_OK)
+            } else {
+                status(STATUS_BAD_CARD)
             }
-            let Some(fleet) = &mut shared.fleet else {
-                return status(STATUS_BAD_CARD);
-            };
-            fleet.contact = Some(Peer {
-                identity,
-                transport: TransportPublic(transport.try_into().ok()?),
-                address,
-            });
-            fleet.generation = fleet.generation.wrapping_add(1);
-            shared.actions.push_back(Action::PersistFleet);
-            status(STATUS_OK)
         }
         [OP_REVOKE, list @ ..] => {
             if !owner {

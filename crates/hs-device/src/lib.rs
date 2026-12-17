@@ -234,7 +234,7 @@ pub struct Device<A> {
     cluster: Cluster<A>,
     /// Its part in choosing the cluster's leader, and the members it was
     /// made for.
-    election: Option<(hs_cluster::election::Election, Vec<Fingerprint>)>,
+    election: Option<(hs_cluster::election::Election, Vec<hs_cluster::Replica>)>,
 }
 
 impl<A: Address> Device<A> {
@@ -434,7 +434,7 @@ impl<A: Address> Device<A> {
     }
 
     /// How many devices of its fleet this device keeps links with, besides
-    /// those it was introduced to: at most five, however large the fleet.
+    /// its cell's members: at most five, however large the fleet.
     pub fn fleet_links(&self) -> usize {
         self.cluster.fleet_links()
     }
@@ -785,6 +785,7 @@ impl<A: Address> Device<A> {
                 now,
                 &me,
                 &self.shared.state.peers,
+                self.shared.fleet.as_ref(),
                 &mut self.shared.stores,
                 self.shared.wall_millis,
                 from,
@@ -1062,6 +1063,7 @@ impl<A: Address> Device<A> {
     fn tend_cluster(&mut self, now: Instant) {
         self.shared.peers_up = self.cluster.up(now);
         self.tend_election(now);
+        self.note_found();
         let matched = core::mem::take(&mut self.cluster.matched);
         let mut claims = core::mem::take(&mut self.shared.claims);
         if claims.tend(&self.shared, matched) {
@@ -1096,6 +1098,50 @@ impl<A: Address> Device<A> {
         });
     }
 
+    /// Keeps where the cell's members are, as the DHT finds them: they are
+    /// the devices this one links with first, and joins its fleet through
+    /// after a restart.
+    fn note_found(&mut self) {
+        let found = core::mem::take(&mut self.cluster.found);
+        let Some(fleet) = &self.shared.fleet else {
+            return;
+        };
+        let me = self.shared.fingerprint;
+        let peers = &mut self.shared.state.peers;
+        let mut changed = false;
+        for peer in found {
+            if peer.identity == me || !fleet.in_cell(&peer.identity) {
+                continue;
+            }
+            match peers
+                .iter_mut()
+                .find(|known| known.identity == peer.identity)
+            {
+                Some(known) => {
+                    if known.transport != peer.transport || known.address != peer.address {
+                        *known = peer;
+                        changed = true;
+                    }
+                }
+                None => {
+                    if peers.len() >= MAX_PEERS {
+                        // A device outside the cell makes room.
+                        let Some(at) = peers.iter().position(|p| !fleet.in_cell(&p.identity))
+                        else {
+                            continue;
+                        };
+                        peers.remove(at);
+                    }
+                    peers.push(peer);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.shared.actions.push_back(Action::Persist);
+        }
+    }
+
     /// The election: made for the cluster's members as they are now, and
     /// ticked when due.
     fn tend_election(&mut self, now: Instant) {
@@ -1105,9 +1151,20 @@ impl<A: Address> Device<A> {
             return;
         }
         let millis = now.as_micros() / 1000;
-        let members: Vec<Fingerprint> = core::iter::once(self.shared.fingerprint)
-            .chain(self.shared.state.peers.iter().map(|peer| peer.identity))
-            .collect();
+        // The cell's members by its roster; a device with no roster yet is
+        // a cell of one.
+        let me = replica(&self.shared.fingerprint);
+        let mut members: Vec<hs_cluster::Replica> = self
+            .shared
+            .fleet
+            .as_ref()
+            .and_then(|fleet| fleet.roster.as_ref())
+            .map(|roster| roster.members.clone())
+            .unwrap_or_default();
+        if !members.contains(&me) {
+            members.push(me);
+        }
+        members.sort();
         let current = self.election.as_ref().map(|(election, made_for)| {
             (*made_for == members)
                 .then_some(())
@@ -1124,15 +1181,7 @@ impl<A: Address> Device<A> {
                 };
                 let seed =
                     u64::from_be_bytes(self.shared.fingerprint.0[8..16].try_into().expect("8"));
-                let replicas: Vec<_> = members.iter().map(replica).collect();
-                let election = Election::new(
-                    replica(&self.shared.fingerprint),
-                    &replicas,
-                    Some(stored),
-                    millis,
-                    seed,
-                )
-                .with_timing(
+                let election = Election::new(me, &members, Some(stored), millis, seed).with_timing(
                     Timing {
                         heartbeat_millis: 1000,
                         timeout_millis: 3000,
@@ -1165,7 +1214,7 @@ impl<A: Address> Device<A> {
     /// messages go out, because platforms carry out actions before they
     /// send.
     fn election_sent(&mut self, out: Vec<(hs_cluster::Replica, hs_cluster::election::Message)>) {
-        let Some((election, members)) = &self.election else {
+        let Some((election, _)) = &self.election else {
             return;
         };
         if let Some(ceiling) = election.ceiling_to_store(self.shared.state.election_ceiling) {
@@ -1173,13 +1222,18 @@ impl<A: Address> Device<A> {
             self.shared.actions.push_back(Action::Persist);
         }
         self.shared.term = election.term();
-        self.shared.leader = election
-            .leader()
-            .and_then(|leader| members.iter().find(|member| replica(member) == leader))
-            .copied();
+        // Members are known by the start of their identity; the full one
+        // comes from the devices this one knows.
+        let me = self.shared.fingerprint;
+        let full = |r: hs_cluster::Replica| {
+            core::iter::once(me)
+                .chain(self.shared.state.peers.iter().map(|peer| peer.identity))
+                .find(|identity| replica(identity) == r)
+        };
+        self.shared.leader = election.leader().and_then(full);
         for (to, vote) in out {
-            if let Some(peer) = members.iter().find(|member| replica(member) == to) {
-                self.cluster.send(peer, &cluster::encode_vote(vote));
+            if let Some(peer) = full(to) {
+                self.cluster.send(&peer, &cluster::encode_vote(vote));
             }
         }
     }

@@ -7,23 +7,28 @@ How devices of one owner find each other and keep in touch. Implemented in
 Devices establish keys, say hello, keep their copies of the shared store
 the same, and agree on a leader.
 
-## Who is in a cluster
+## Who is in a fleet
 
-The owner's browser introduces devices to one another
-([app protocol](app.md#cluster), request `20`). An introduction gives a
-device another device's identity fingerprint and transport key (both from
-that device's pairing code) and the address it was last reached at. A
-device accepts a link with exactly the devices it was introduced to, and
-introductions are one-sided: for two devices to link, each must be
-introduced to the other.
+Every device of an owner holds the owner's fleet key, a membership card
+signed with it, and its cell's roster, also signed (`crates/hs-card`, app
+requests `24` and `27`). A device links with any device that shows a card
+of the same fleet for the identity it proves, and with nobody else; a home
+with two devices is a fleet of one cell.
 
-Only the owner (the first user enrolled on a device) may introduce or
-forget a peer. A device keeps at most eight. They are stored with its state
-in flash, about a hundred bytes each.
+A cell is the devices its roster names, at most sixteen. Its members elect
+a leader among themselves, keep the cell's data, and hand out its jobs.
+The app names one device of the fleet for a new device to start from; the
+device finds its cell's members through the fleet's DHT (each member writes
+where it is under its cell's key every twenty minutes) and from each other
+(`0b`: a member tells a member where the others are), and keeps where they
+are in flash, at most sixteen, about a hundred bytes each.
 
-Anything a device shares with its peers is readable by each of them. A
-compromised device in a cluster exposes what was replicated to it; that is
-the price of replication, and why only the owner decides who is in.
+Only the owner (the first user enrolled on a device) may give it a card, a
+roster or a list of revocations.
+
+Anything a device shares is readable by every device it reaches. A
+compromised device exposes what was replicated to it; that is the price of
+replication, and why only the owner signs cards.
 
 ## No standing connections
 
@@ -57,7 +62,7 @@ peer -> dialler : 01, and the end of the stream
 The session hello, reply and finish are those of the
 [session protocol](session.md), with the dialler's own device identity as
 the client identity. The dialler checks the identity key against the
-fingerprint it was introduced to; the dialled device accepts the hello only
+fingerprint it expected; the dialled device accepts the hello only
 if the dialler's identity is one of its peers. On the acceptance the
 dialler closes the connection. The whole exchange takes about a second.
 
@@ -73,23 +78,18 @@ on, up to ten minutes.
 
 ### Membership cards
 
-A device the owner put in a fleet (app request `24`) holds the fleet's
-public key and its own membership card: the owner's ML-DSA-44 signature
-over its identity fingerprint, transport key, cell and when the card was
-issued (`crates/hs-card`). The card section in the handshake is `00`, or
-`01` ‖ card[2535].
+The card section in the handshake is `00`, or `01` ‖ card[2535]. A device
+accepts a dialler whose card is signed by its fleet's key, names the
+identity the dialler proves in the session handshake, and is not revoked;
+a dialler checks the card of the device it dialled the same way. A link
+lasts while its card stands: a newer list of revocations (app request
+`25`) cuts it at the next tick.
 
-A device accepts a dialler it was introduced to, as before, or one whose
-card is signed by the same fleet key, names the identity the dialler
-proves in the session handshake, and is not revoked. A dialler checks the
-card of a device it was not introduced to the same way. A link let in on a
-card is kept while the peer keeps in touch and its card stands; a newer
-list of revocations (app request `25`) cuts it at the next tick.
-
-Only the device with the lower fingerprint dials, and the other nudges.
-A device with a card that gets no answer to two nudges dials anyway: the
-other may never have been introduced to it, and ignores its nudges, but
-will take its card.
+Only the lower fingerprint dials a device both know, and the other nudges.
+A device found through membership or the DHT may not know this one, and
+would ignore its nudges, so it is dialled whatever the order; so is one
+whose nudges go unanswered twice. Retries back off with a random part, so
+that devices do not keep trying in step.
 
 ### Nudges
 
@@ -147,6 +147,8 @@ ignores kinds it does not know.
 | `06` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
 | `07` | kind[1] ‖ … | fleet membership (below) |
 | `08` | kind[1] ‖ … | broadcast: passing changes on (below) |
+| `0a` | kind[1] ‖ … | the DHT (below) |
+| `0b` | device × n | where the sender's cell's members are |
 | `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |
 
 A hello is sent every thirty seconds, and at once as the first word under
@@ -208,12 +210,13 @@ nothing grows with the number of devices that ever wrote.
 
 A change made on a device, by a browser, is broadcast (`08`, Plumtree,
 `crates/hs-cluster`): sent whole down the links of a tree that spans the
-devices, and by id down the others. Every link a device has, introduced or
-of its fleet, takes part. A device that receives a change it already had
+devices, and by id down the others. Every link a device has, within its
+cell or across the fleet, takes part (the cell's own data only within the
+cell). A device that receives a change it already had
 prunes that link from the tree; one that hears of a change by id and lacks
 it a second later asks for it. So each device receives each change about
-once, however many devices there are, and devices never introduced to each
-other share everything through those between them.
+once, however many devices there are, and devices with no link between
+them share everything through those between them.
 
 ```text
 08 ‖ scope ‖ 01 ‖ hops[1] ‖ change      a whole change
@@ -300,9 +303,9 @@ store's 3584 bytes, a few dozen per cell.
 
 For the few things that cannot be merged, the cluster agrees on one
 device that decides: Raft's leader election (`crates/hs-cluster`), with
-its pre-vote extension, over the sealed links. A device's members are
-itself and its peers, so the election is only sound when every device has
-been introduced to every other, which is how the app introduces them.
+its pre-vote extension, over the sealed links. A cell's members are the
+devices its roster names, so every member agrees on who they are; a device
+with no roster yet is a cell of one.
 
 | Kind | Message | |
 |---|---|---|
@@ -362,9 +365,9 @@ fleet (one with a membership card) also runs two more pieces from
   back in. Broadcast is best effort: the store's hellos make up for
   anything missed.
 
-A device joins its fleet's membership through the devices the owner
-introduced it to: the app introduces a new device to any one member, and
-membership finds the rest. Membership messages to a device not linked
+A device joins its fleet's membership through the device the app named
+for it to start from, and membership finds the rest; a device alone in
+the membership joins again every thirty seconds through a device it knows. Membership messages to a device not linked
 with yet wait (at most sixteen) while this device dials it.
 
 ```text
@@ -389,7 +392,9 @@ distance band, asks three devices at once in a lookup, and stores a key on
 the three devices nearest it. A key holds one entry per writer (newest
 stamp wins), each with a lifetime; writers write again before it ends, which
 also moves entries onto devices that have since become nearest. Bands are
-refreshed hourly. Not yet carried by the device.
+refreshed hourly. Devices carry it (`0a`, below) to find their cells'
+members; a question may need a dial first, so a device waits ten seconds
+for an answer.
 
 Simulated with ten thousand devices (`tests/dht.rs`; two thousand in a debug
 build):
@@ -410,14 +415,31 @@ DHT for lookups and storage.
 
 ### Cells
 
-A cell is a group of devices the owner introduced each to every other: at
-most nine, since a device keeps eight introduced peers. It has its own
+A cell is the devices its roster names, at most sixteen. It has its own
 leader, elected among its members only (below). The fleet joins cells
-together: the app gives one device of a new cell a *contact*, a member of
-the fleet in another cell (app request `26`), and membership finds the
-rest. Changes cross cells by broadcast like any other. A fleet of ten
-thousand devices is then some eleven hundred cells of nine, each device
-keeping at most eight links in its cell and five in the fleet.
+together, and changes cross cells by broadcast like any other. A fleet of
+ten thousand devices is then some six hundred cells of sixteen, or more of
+fewer, each device keeping at most fifteen links in its cell and five in
+the fleet.
+
+```text
+0a 01 ‖ id[4]                                  are you there?
+0a 02 ‖ id[4]                                  yes
+0a 03 ‖ id[4] ‖ target[32] ‖ value[1]          who is nearest this? (and what is under it?)
+0a 04 ‖ id[4] ‖ count[1] ‖ device × count ‖ entry × n   the answer, as many entries as fit
+0a 05 ‖ key[32] ‖ entry                        keep this
+entry = writer[32] ‖ stamp[8] ‖ ttl[4] ‖ length[2] ‖ data
+0b ‖ device × n                                where the sender's cell's members are
+```
+
+A member writes its own description under SHA-256("home-safe/dht/v1" ‖
+"cell/" ‖ fleet id[8] ‖ cell[2]) every twenty minutes, to last forty, and
+looks the key up every fifteen seconds while some member of its roster is
+not known, and hourly after. When two members link, each tells the other
+where the members it knows are (`0b`), and tells every member again when
+it learns of more. Tested: twelve devices in three cells, each told only of
+the device set up before it, all know where their cells' members are, keep
+one leader per cell, and share every value within three minutes.
 
 A link fails, for membership, when its peer has not been heard from for
 ninety seconds, three dials in a row fail, or its card is revoked.
@@ -453,13 +475,10 @@ dial.
 
 - Anything that uses the leader; an agreed log (the rest of Raft) for data
   that must be decided once, in order.
-- Clusters larger than a home: a few links per device rather than every
-  device to every other, gossip down a tree, cells, and membership cards
-  the owner signs (in progress).
 - A fleet-wide queue of jobs: an index of cells with open jobs, and
   claiming across cells. Removing done jobs.
 - Queries that span cells: today a browser reads a cell's data from any
   device of that cell.
-- Introducing devices from the app (the request exists; the app does not
-  send it yet).
+- The app side of fleets: the fleet key in the browser, cards, rosters,
+  naming a device to start from.
 - Peers on IPv6, or reached by name: the dialler needs an IPv4 address.

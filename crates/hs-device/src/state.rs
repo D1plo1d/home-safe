@@ -32,7 +32,9 @@ pub struct State {
     pub output: bool,
     /// Whether the device follows the beta channel for its programs.
     pub beta: bool,
-    /// Devices this one has been introduced to: its cluster.
+    /// Devices of its fleet this one knows where to find: its cell's
+    /// members, found through the DHT and from each other, and any device
+    /// the owner's app named to start from.
     pub peers: Vec<Peer>,
     /// An election term this device has not reached: after a restart it
     /// starts there, above any term it may have voted in.

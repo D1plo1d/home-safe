@@ -205,7 +205,7 @@ impl<N: Node> Membership<N> {
     }
 
     /// Learns of devices without linking with them, such as members the
-    /// app introduced.
+    /// app named to start from.
     pub fn hear_of(&mut self, nodes: impl IntoIterator<Item = N>) {
         for node in nodes {
             self.add_passive(node);
