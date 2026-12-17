@@ -10,14 +10,24 @@
 //!   any time; a majority that can still reach one another always ends up
 //!   with exactly one leader.
 //!
-//! The device core (`hs-device`) carries both between devices; [`wire`]
-//! is how the store's changes look as bytes.
+//! For clusters too large for every device to link with every other:
+//!
+//! - [`membership`]: each device keeps a handful of links, chosen so that
+//!   all the links together connect the whole cluster, and mended when a
+//!   device drops off.
+//! - [`broadcast`]: a message reaches every device over those links, each
+//!   device receiving it about once.
+//!
+//! The device core (`hs-device`) carries all of these between devices;
+//! [`wire`] is how the store's changes look as bytes.
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+pub mod broadcast;
 pub mod election;
+pub mod membership;
 pub mod store;
 pub mod wire;
 

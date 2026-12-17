@@ -261,6 +261,38 @@ uses the leader yet.
 Browsers read and write the store through the
 [app protocol](app.md#shared-data), and are told when it has changed.
 
+## Fleets
+
+Linking every device with every other stops working long before ten
+thousand devices: each would send hellos to all the others. For large
+clusters `crates/hs-cluster` has two more pieces, not yet carried by the
+device:
+
+- **Membership** (HyParView): each device keeps an active view of five
+  devices it links with and a passive view of thirty it could link with.
+  A new device joins through any member, and word of it walks six steps
+  through the network so that devices far apart take it in. Links are
+  symmetric. A failed link is replaced from the passive view; a device
+  with no links asks in a way that cannot be refused. Every five minutes a
+  device swaps a few names with the device at the end of a random walk.
+- **Broadcast** (Plumtree): whole messages go down a tree of links,
+  ids down the rest, half a second's worth at a time. A device that gets a
+  second copy prunes that link from the tree; one that hears of a message
+  by id and lacks it a second later asks for it, which grafts that link
+  back in. Broadcast is best effort: the store's hellos make up for
+  anything missed.
+
+Simulated with ten thousand devices (`crates/hs-cluster/tests/fleet.rs`),
+counting every byte as the device would send it, with links of 2–20 ms:
+
+| | |
+|---|---|
+| Links per device | 4.9 active, 21 passive |
+| Quiet, per device | 51 bytes/s sent: 37 membership, 14 hellos, under 1 new links |
+| A 60-byte change | reaches all 10,000; 1.000 whole copies per device; 144 bytes per device in all |
+| Depth | 12.8 hops on average, 23 at most |
+| A fifth drop off at once | survivors stay one network; 0.05% of deliveries missed while links fail (made up by hellos); everything after reaches all |
+
 ## Costs
 
 On the device, a handshake is a QUIC client handshake and the client side
