@@ -144,8 +144,9 @@ ignores kinds it does not know.
 | `02` | digest[8] × 16 | the sender's group digests |
 | `03` | group[1] ‖ digest[8] × 16 | the sender's bucket digests in one group |
 | `04` | bucket[1] ‖ flags[1] ‖ changes | entries of one bucket |
-| `05` | changes | news, passed on at once |
 | `06` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
+| `07` | kind[1] ‖ … | fleet membership (below) |
+| `08` | kind[1] ‖ … | broadcast: passing changes on (below) |
 
 A hello is sent every thirty seconds, and at once as the first word under
 new keys (the dialler first; the other answers when it hears it). A peer
@@ -185,12 +186,22 @@ nothing grows with the number of devices that ever wrote.
 
 ### Passing changes on
 
-A change made on a device, by a browser, is sent at once to every peer, in
-as many `05` messages as it takes. A device that receives a change that is
-news to it (later than what it held for the key) passes it on at once to
-every peer but the sender, so two devices that were never introduced
-share everything through one that knows both. Old news is not passed on,
-so this ends.
+A change made on a device, by a browser, is broadcast (`08`, Plumtree,
+`crates/hs-cluster`): sent whole down the links of a tree that spans the
+devices, and by id down the others. Every link a device has, introduced or
+of its fleet, takes part. A device that receives a change it already had
+prunes that link from the tree; one that hears of a change by id and lacks
+it a second later asks for it. So each device receives each change about
+once, however many devices there are, and devices never introduced to each
+other share everything through those between them.
+
+```text
+08 01 ‖ hops[1] ‖ change      a whole change
+08 02 ‖ id[8] × n             ids of changes the sender has, every half second
+08 03 ‖ id[8] × n             send me these
+08 04                         prune
+id = SHA-256("home-safe/broadcast/v1" ‖ change)[..8]
+```
 
 ### Finding what differs
 
@@ -284,9 +295,9 @@ Browsers read and write the store through the
 ## Fleets
 
 Linking every device with every other stops working long before ten
-thousand devices: each would send hellos to all the others. For large
-clusters `crates/hs-cluster` has two more pieces, not yet carried by the
-device:
+thousand devices: each would send hellos to all the others. A device in a
+fleet (one with a membership card) also runs two more pieces from
+`crates/hs-cluster`:
 
 - **Membership** (HyParView): each device keeps an active view of five
   devices it links with and a passive view of thirty it could link with.
@@ -301,6 +312,37 @@ device:
   by id and lacks it a second later asks for it, which grafts that link
   back in. Broadcast is best effort: the store's hellos make up for
   anything missed.
+
+A device joins its fleet's membership through the devices the owner
+introduced it to: the app introduces a new device to any one member, and
+membership finds the rest. Membership messages to a device not linked
+with yet wait (at most sixteen) while this device dials it.
+
+```text
+07 01                                         join
+07 02 ‖ ttl[1] ‖ device                       word of a new device
+07 03                                         joined
+07 04                                         disconnect
+07 05 ‖ high[1]                               will you link with me?
+07 06 ‖ accepted[1]                           the answer
+07 07 ‖ id[4] ‖ ttl[1] ‖ origin ‖ count[1] ‖ device × count   names to swap
+07 08 ‖ id[4] ‖ count[1] ‖ device × count     the other half
+device = identity[32] ‖ transport key[64] ‖ 00 ‖ 0[6], or 01 ‖ IPv4[4] ‖ port[2]
+```
+
+### Cells
+
+A cell is a group of devices the owner introduced each to every other: at
+most nine, since a device keeps eight introduced peers. It has its own
+leader, elected among its members only (below). The fleet joins cells
+together: the app gives one device of a new cell a *contact*, a member of
+the fleet in another cell (app request `26`), and membership finds the
+rest. Changes cross cells by broadcast like any other. A fleet of ten
+thousand devices is then some eleven hundred cells of nine, each device
+keeping at most eight links in its cell and five in the fleet.
+
+A link fails, for membership, when its peer has not been heard from for
+ninety seconds, three dials in a row fail, or its card is revoked.
 
 Simulated with ten thousand devices (`crates/hs-cluster/tests/fleet.rs`),
 counting every byte as the device would send it, with links of 2–20 ms:
