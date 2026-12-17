@@ -131,6 +131,8 @@ one another ([cluster protocol](cluster.md)).
 | Forget | `21` ‖ identity[32] | none |
 | Peers | `22` | for each peer: identity[32] ‖ up[1] ‖ address |
 | Leader | `23` | term[8] ‖ `00` (none known), `01` (this device), or `02` ‖ identity[32] |
+| Fleet | `24` ‖ fleet public key[1312] ‖ card[2535], or `24` alone to leave | none |
+| Revoke | `25` ‖ revocations | none |
 
 The identity and transport key are those in the other device's pairing
 code. `addresses` is a list in the form [Addresses](#addresses) answers
@@ -144,8 +146,15 @@ port[2].
 |---|---|
 | `06` | only the device's owner may ask that |
 | `07` | the device already has as many peers as it can keep (eight) |
+| `0a` | the card is not signed by that key or not for this device; the revocations are not signed by the fleet's key or not newer; or the device has no fleet |
 
-Introduce and Forget are the owner's alone: the first user enrolled on the
+Fleet gives the device its owner's fleet key and its own membership card
+(`crates/hs-card`); from then on it links with any device that shows a
+card of the same fleet, introduced or not ([cluster protocol](cluster.md)).
+The card must name this device's identity and transport key. A card of
+the same fleet replaces the old one and keeps the revocations.
+
+Introduce, Forget, Fleet and Revoke are the owner's alone: the first user enrolled on the
 device. Introducing a device to itself is not understood (`01`).
 
 ## Shared data

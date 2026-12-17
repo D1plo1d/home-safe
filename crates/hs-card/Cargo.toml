@@ -1,0 +1,24 @@
+[package]
+name = "hs-card"
+description = "Home Secure membership cards: the owner signs that a device belongs to their fleet."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-crypto.workspace = true
+ml-dsa = { version = "0.1.3", default-features = false }
+sha2.workspace = true
+
+[features]
+# Making a fleet key and signing with it: the owner's app, never a device.
+sign = []
+
+[dev-dependencies]
+hs-card = { path = ".", features = ["sign"] }
+
+[lints]
+workspace = true

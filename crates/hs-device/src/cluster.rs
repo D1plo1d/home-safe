@@ -65,6 +65,7 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use embedded_quic::{Config, Event, Instant, PeerAuth, StreamId};
+use hs_card::CARD_LEN;
 use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
 use hs_cluster::election::Message as Vote;
 use hs_cluster::store::{Change, GROUP_BUCKETS, GROUPS, Stamp, Store};
@@ -303,6 +304,9 @@ struct Link<A> {
     /// Buckets whose entries are arriving and are to be answered: what
     /// the peer has sent of each so far.
     answering: Vec<(u8, Sent)>,
+    /// The card it was let in on, if not introduced: kept while it is up
+    /// and the card stands.
+    card: Option<hs_card::Card>,
 }
 
 impl<A> Link<A> {
@@ -320,6 +324,7 @@ impl<A> Link<A> {
             asked: None,
             speaks: None,
             answering: Vec::new(),
+            card: None,
         }
     }
 
@@ -445,6 +450,7 @@ impl<A: Address> Cluster<A> {
             peer,
             dialled,
             session,
+            card,
         } = linked;
         let (initiator, responder) = if dialled { (me, &peer) } else { (&peer, me) };
         let send_id = link_id(me, initiator, responder);
@@ -462,6 +468,7 @@ impl<A: Address> Cluster<A> {
             heard: false,
         });
         link.at = Some(at);
+        link.card = card;
         link.failures = 0;
         link.wanted = false;
         link.retry_at = now;
@@ -820,18 +827,22 @@ impl<A: Address> Cluster<A> {
     /// long, nudges peers that should dial this device, and says which peer
     /// to dial next, if any. `free` is whether a connection could be opened
     /// now.
-    pub(crate) fn tick(
-        &mut self,
-        now: Instant,
-        me: &Fingerprint,
-        peers: &[Peer],
-        store: &Store,
-        wall: u64,
-        free: bool,
-    ) -> Option<Dial<A>> {
-        // Peers forgotten since: nothing more to say to them.
-        self.links
-            .retain(|link| peers.iter().any(|peer| peer.identity == link.peer));
+    pub(crate) fn tick(&mut self, now: Instant, shared: &Shared, free: bool) -> Option<Dial<A>> {
+        let me = &shared.fingerprint;
+        let peers = &shared.state.peers[..];
+        let store = &shared.store;
+        let wall = shared.wall_millis;
+        let fleet = shared.fleet.as_ref();
+        // Peers forgotten since: nothing more to say to them. A peer let in
+        // on its card stays while it keeps in touch.
+        self.links.retain(|link| {
+            if peers.iter().any(|peer| peer.identity == link.peer) {
+                return true;
+            }
+            let Some(card) = &link.card else { return false };
+            let stands = fleet.is_some_and(|fleet| fleet.revocations.allows(card));
+            stands && (link.up(now) || link.heard.is_none() && !link.stale(now))
+        });
         if self
             .dialing
             .is_some_and(|(dialing, _)| !peers.iter().any(|peer| peer.identity == dialing))
@@ -879,7 +890,10 @@ impl<A: Address> Cluster<A> {
             else {
                 continue;
             };
-            if !dials(me, &peer.identity) {
+            // A device with a card dials anyway once nudges go unanswered:
+            // the peer may not have been introduced to it, and would ignore
+            // its nudges, but will take its card.
+            if !dials(me, &peer.identity) && !(fleet.is_some() && link.failures >= 2) {
                 // Ask to be dialled, less and less often until it works.
                 let mut packet = alloc::vec![SEALED];
                 packet.extend_from_slice(&nudge_id(me, &peer.identity));
@@ -976,17 +990,26 @@ pub(crate) struct Linked {
     /// This device dialled.
     pub(crate) dialled: bool,
     pub(crate) session: Session,
+    /// The peer's membership card, if it was let in on that rather than
+    /// because the owner introduced it.
+    pub(crate) card: Option<hs_card::Card>,
 }
 
 enum Step {
     /// Dialler: waiting for the connection, then for the peer's identity.
     Asking,
+    /// Dialler: has the peer's identity; is the card section next?
+    PeerCardFlag(Box<[u8; PUBLIC_LEN]>),
+    /// Dialler: waiting for the peer's card.
+    PeerCard(Box<[u8; PUBLIC_LEN]>),
     /// Dialler: hello sent, waiting for the reply.
     Hello(Box<ClientHandshake>),
     /// Dialler: finish sent, waiting for the peer to accept it.
     Finished(Box<Session>),
     /// Responder: waiting to be asked.
     Waiting,
+    /// Responder: asked, waiting for the dialler's card.
+    DiallerCard,
     /// Responder: identity sent, waiting for the hello.
     Introduced,
     /// Responder: reply sent, waiting for the finish.
@@ -999,8 +1022,8 @@ enum Step {
 /// connection:
 ///
 /// ```text
-/// dialler -> peer : 01
-/// peer -> dialler : identity public key
+/// dialler -> peer : 01 ‖ card section
+/// peer -> dialler : identity public key ‖ card section
 /// dialler -> peer : session hello            (the dialler as client)
 /// peer -> dialler : session reply
 /// dialler -> peer : session finish
@@ -1019,6 +1042,20 @@ pub(crate) struct Handshake {
     pub(crate) succeeded: bool,
     /// This side should close the connection now.
     pub(crate) over: bool,
+    /// The card the other side showed, if any.
+    peer_card: Option<Vec<u8>>,
+}
+
+/// `00`, or `01 ‖ card`: this device's membership card, if it has one.
+fn card_section(shared: &Shared) -> Vec<u8> {
+    match &shared.fleet {
+        Some(fleet) => {
+            let mut out = alloc::vec![1];
+            out.extend_from_slice(&fleet.card_bytes);
+            out
+        }
+        None => alloc::vec![0],
+    }
 }
 
 impl Handshake {
@@ -1042,6 +1079,7 @@ impl Handshake {
             linked: None,
             succeeded: false,
             over: false,
+            peer_card: None,
         }
     }
 
@@ -1058,6 +1096,7 @@ impl Handshake {
                         Ok(id) => {
                             self.stream = Some(id);
                             self.pending.push(ASK);
+                            self.pending.extend_from_slice(&card_section(shared));
                         }
                         Err(_) => self.fail(),
                     }
@@ -1124,16 +1163,57 @@ impl Handshake {
         Some(out)
     }
 
+    /// The card the peer was let in on: `None` if the owner introduced it.
+    fn admitted(&self, shared: &Shared, peer: &Fingerprint) -> Option<hs_card::Card> {
+        if shared.state.peers.iter().any(|p| p.identity == *peer) {
+            return None;
+        }
+        let (fleet, card) = shared.fleet.as_ref().zip(self.peer_card.as_ref())?;
+        fleet.admits(card, peer)
+    }
+
+    /// Dialler: the peer has said who it is. Starts the session handshake
+    /// if it is the device dialled, and, if the owner never introduced it,
+    /// it showed a card of this device's fleet.
+    fn hello(&mut self, shared: &Shared, public: &[u8; PUBLIC_LEN]) -> Step {
+        let expect = self.expect.expect("a dialler knows whom it dialled");
+        let Ok(peer) = IdentityPublic::from_bytes_pinned(public, &expect) else {
+            self.over = true;
+            return Step::Over;
+        };
+        let introduced = shared.state.peers.iter().any(|p| p.identity == expect);
+        let carded = shared
+            .fleet
+            .as_ref()
+            .zip(self.peer_card.as_ref())
+            .is_some_and(|(fleet, card)| fleet.admits(card, &expect).is_some());
+        if !introduced && !carded {
+            self.over = true;
+            return Step::Over;
+        }
+        let entropy = shared.entropy;
+        let mut entropy = |dest: &mut [u8]| entropy(dest);
+        let mut hello = Box::new([0u8; CLIENT_HELLO_LEN]);
+        let handshake = client_start(&peer, &shared.identity, &mut entropy, &mut hello);
+        self.pending.extend_from_slice(&hello[..]);
+        Step::Hello(Box::new(handshake))
+    }
+
     fn advance(&mut self, shared: &mut Shared) {
         let entropy = shared.entropy;
         let mut entropy = |dest: &mut [u8]| entropy(dest);
         loop {
             let step = core::mem::replace(&mut self.step, Step::Over);
             self.step = match step {
-                Step::Waiting => match self.take::<1>() {
-                    Some(ask) if ask[0] == ASK => {
-                        self.pending.extend_from_slice(&shared.identity_public[..]);
-                        Step::Introduced
+                Step::Waiting => match self.take::<2>() {
+                    Some(ask) if ask[0] == ASK && ask[1] <= 1 => {
+                        if ask[1] == 1 {
+                            Step::DiallerCard
+                        } else {
+                            self.pending.extend_from_slice(&shared.identity_public[..]);
+                            self.pending.extend_from_slice(&card_section(shared));
+                            Step::Introduced
+                        }
                     }
                     Some(_) => return self.fail(),
                     None => {
@@ -1141,14 +1221,34 @@ impl Handshake {
                         return;
                     }
                 },
+                Step::DiallerCard => match self.take::<CARD_LEN>() {
+                    Some(card) => {
+                        self.peer_card = Some(card.to_vec());
+                        self.pending.extend_from_slice(&shared.identity_public[..]);
+                        self.pending.extend_from_slice(&card_section(shared));
+                        Step::Introduced
+                    }
+                    None => {
+                        self.step = Step::DiallerCard;
+                        return;
+                    }
+                },
                 Step::Introduced => match self.take::<CLIENT_HELLO_LEN>() {
                     Some(hello) => {
                         let mut reply = Box::new([0u8; DEVICE_REPLY_LEN]);
                         let peers = &shared.state.peers;
+                        let (fleet, card) = (&shared.fleet, &self.peer_card);
+                        // Introduced by the owner, or carrying a card of
+                        // this device's fleet for the identity it proves.
                         let Ok(handshake) = device_accept(
                             &shared.identity,
                             &shared.fingerprint,
-                            |who| peers.iter().any(|peer| peer.identity == *who),
+                            |who| {
+                                peers.iter().any(|peer| peer.identity == *who)
+                                    || fleet.as_ref().zip(card.as_ref()).is_some_and(
+                                        |(fleet, card)| fleet.admits(card, who).is_some(),
+                                    )
+                            },
                             &hello,
                             &mut entropy,
                             &mut reply,
@@ -1169,10 +1269,12 @@ impl Handshake {
                             return self.fail();
                         };
                         self.pending.push(ACCEPTED);
+                        let card = self.admitted(shared, &peer);
                         self.linked = Some(Linked {
                             peer,
                             dialled: false,
                             session,
+                            card,
                         });
                         // The dialler closes the connection once it has
                         // read the acceptance.
@@ -1185,19 +1287,28 @@ impl Handshake {
                     }
                 },
                 Step::Asking => match self.take::<PUBLIC_LEN>() {
-                    Some(public) => {
-                        let expect = self.expect.expect("a dialler knows whom it dialled");
-                        let Ok(peer) = IdentityPublic::from_bytes_pinned(&public, &expect) else {
-                            return self.fail();
-                        };
-                        let mut hello = Box::new([0u8; CLIENT_HELLO_LEN]);
-                        let handshake =
-                            client_start(&peer, &shared.identity, &mut entropy, &mut hello);
-                        self.pending.extend_from_slice(&hello[..]);
-                        Step::Hello(Box::new(handshake))
-                    }
+                    Some(public) => Step::PeerCardFlag(public),
                     None => {
                         self.step = Step::Asking;
+                        return;
+                    }
+                },
+                Step::PeerCardFlag(public) => match self.take::<1>() {
+                    Some(flag) if flag[0] == 0 => self.hello(shared, &public),
+                    Some(flag) if flag[0] == 1 => Step::PeerCard(public),
+                    Some(_) => return self.fail(),
+                    None => {
+                        self.step = Step::PeerCardFlag(public);
+                        return;
+                    }
+                },
+                Step::PeerCard(public) => match self.take::<CARD_LEN>() {
+                    Some(card) => {
+                        self.peer_card = Some(card.to_vec());
+                        self.hello(shared, &public)
+                    }
+                    None => {
+                        self.step = Step::PeerCard(public);
                         return;
                     }
                 },
@@ -1217,10 +1328,13 @@ impl Handshake {
                 },
                 Step::Finished(session) => match self.take::<1>() {
                     Some(accepted) if accepted[0] == ACCEPTED => {
+                        let peer = self.expect.expect("a dialler knows whom it dialled");
+                        let card = self.admitted(shared, &peer);
                         self.linked = Some(Linked {
-                            peer: self.expect.expect("a dialler knows whom it dialled"),
+                            peer,
                             dialled: true,
                             session: *session,
+                            card,
                         });
                         self.succeeded = true;
                         self.over = true;

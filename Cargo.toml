@@ -25,6 +25,7 @@ hs-programs = { path = "crates/hs-programs" }
 hs-cluster = { path = "crates/hs-cluster" }
 hs-lookup = { path = "crates/hs-lookup" }
 hs-chain = { path = "crates/hs-chain" }
+hs-card = { path = "crates/hs-card" }
 hs-sim = { path = "crates/hs-sim" }
 
 # Cryptography: pure Rust, no_std, no C toolchain needed for esp32 or wasm32.

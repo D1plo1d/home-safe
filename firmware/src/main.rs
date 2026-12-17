@@ -105,6 +105,9 @@ async fn main(spawner: Spawner) -> ! {
     if let Some(store) = &saved.store {
         device.restore_store(store);
     }
+    if let Some(fleet) = &saved.fleet {
+        device.restore_fleet(fleet);
+    }
     if let Some(unix) = saved.last_known_time {
         // Better than nothing after a power cut: right if the device was
         // off for less than the certificate's three days of tolerance.
@@ -316,6 +319,9 @@ async fn main(spawner: Spawner) -> ! {
                 }
                 Action::Persist => storage.save(device.state(), device.unix_time(now())),
                 Action::PersistStore => storage.save_store(&device.store_bytes()),
+                Action::PersistFleet => storage.save_fleet(&device.fleet_bytes()),
+                // Not kept yet (see `storage`).
+                Action::PersistRevocations => {}
                 Action::SetOutput(on) => output.set_level(on.into()),
                 // Not kept yet: a program has to be installed again after
                 // a restart.

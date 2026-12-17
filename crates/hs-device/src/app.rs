@@ -47,6 +47,11 @@ pub const OP_FORGET: u8 = 0x21;
 pub const OP_PEERS: u8 = 0x22;
 /// Who leads the cluster, as far as this device knows.
 pub const OP_LEADER: u8 = 0x23;
+/// Make this device part of the owner's fleet: the fleet's public key and
+/// this device's card. Empty: leave the fleet. The owner only.
+pub const OP_FLEET: u8 = 0x24;
+/// A newer list of revocations, signed with the fleet key. The owner only.
+pub const OP_REVOKE: u8 = 0x25;
 
 /// Read a key of the data the cluster shares.
 pub const OP_GET: u8 = 0x30;
@@ -92,6 +97,10 @@ pub const STATUS_TOO_MANY: u8 = 7;
 pub const STATUS_NOT_FOUND: u8 = 8;
 /// The key or value is too long, or the store has no room for it.
 pub const STATUS_TOO_LARGE: u8 = 9;
+/// The card is not signed by that fleet key or is not for this device; or
+/// the list of revocations is not signed by the fleet's key, or is not
+/// newer than the one the device has; or the device has no fleet.
+pub const STATUS_BAD_CARD: u8 = 10;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -267,6 +276,56 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 shared.actions.push_back(Action::Persist);
             }
             status(STATUS_OK)
+        }
+        [OP_FLEET, rest @ ..] => {
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            if rest.is_empty() {
+                if shared.fleet.take().is_some() {
+                    shared.actions.push_back(Action::PersistFleet);
+                    shared.actions.push_back(Action::PersistRevocations);
+                }
+                return status(STATUS_OK);
+            }
+            let (public, card) = rest.split_at_checked(hs_card::FLEET_PUBLIC_LEN)?;
+            match crate::fleet::Fleet::new(
+                public,
+                card,
+                &shared.fingerprint,
+                &shared.transport_public,
+            ) {
+                Some(mut fleet) => {
+                    // The same fleet keeps its revocations.
+                    if let Some(old) = shared.fleet.take()
+                        && old.public.id() == fleet.public.id()
+                    {
+                        fleet.revocations = old.revocations;
+                        fleet.revocations_bytes = old.revocations_bytes;
+                    } else {
+                        shared.actions.push_back(Action::PersistRevocations);
+                    }
+                    shared.fleet = Some(fleet);
+                    shared.actions.push_back(Action::PersistFleet);
+                    status(STATUS_OK)
+                }
+                None => status(STATUS_BAD_CARD),
+            }
+        }
+        [OP_REVOKE, list @ ..] => {
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            if shared
+                .fleet
+                .as_mut()
+                .is_some_and(|fleet| fleet.revoke(list))
+            {
+                shared.actions.push_back(Action::PersistRevocations);
+                status(STATUS_OK)
+            } else {
+                status(STATUS_BAD_CARD)
+            }
         }
         [OP_LEADER] => {
             let mut out = alloc::vec![STATUS_OK];

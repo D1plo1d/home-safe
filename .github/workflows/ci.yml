@@ -83,7 +83,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-programs -p hs-cluster
+              -p hs-device -p hs-programs -p hs-cluster -p hs-card
           done
 
   wasm:

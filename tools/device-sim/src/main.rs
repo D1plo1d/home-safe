@@ -216,6 +216,9 @@ struct Stored {
     state: Option<Vec<u8>>,
     /// The cluster's shared data, as the device last asked to keep it.
     store: Option<Vec<u8>>,
+    /// The fleet key and card, and the newest revocations.
+    fleet: Option<Vec<u8>>,
+    revocations: Option<Vec<u8>>,
     programs: Vec<(ProgramChannel, Vec<u8>)>,
 }
 
@@ -231,6 +234,8 @@ impl Stored {
                 ["port", port] => stored.udp_port = port.parse().unwrap_or(0),
                 ["state", hex] => stored.state = from_hex(hex),
                 ["store", hex] => stored.store = from_hex(hex),
+                ["fleet", hex] => stored.fleet = from_hex(hex),
+                ["revocations", hex] => stored.revocations = from_hex(hex),
                 ["program", channel, hex] => {
                     let channel = match channel {
                         "beta" => ProgramChannel::Beta,
@@ -316,6 +321,10 @@ impl Sim {
                     self.save();
                     say!("device-sim: shared data saved")
                 }
+                Action::PersistFleet | Action::PersistRevocations => {
+                    self.save();
+                    say!("device-sim: fleet saved")
+                }
                 Action::SetOutput(on) => {
                     say!("device-sim: output {}", if on { "on" } else { "off" })
                 }
@@ -392,6 +401,14 @@ impl Sim {
             to_hex(&self.device.state().to_bytes())
         );
         text += &format!("store {}\n", to_hex(&self.device.store_bytes()));
+        let fleet = self.device.fleet_bytes();
+        if !fleet.is_empty() {
+            text += &format!("fleet {}\n", to_hex(&fleet));
+        }
+        let revocations = self.device.revocations_bytes();
+        if !revocations.is_empty() {
+            text += &format!("revocations {}\n", to_hex(&revocations));
+        }
         for (name, channel) in [
             ("stable", ProgramChannel::Stable),
             ("beta", ProgramChannel::Beta),
@@ -658,6 +675,12 @@ fn main() {
     device.set_speaker(!options.no_speaker);
     if let Some(store) = &stored.store {
         device.restore_store(store);
+    }
+    if let Some(fleet) = &stored.fleet {
+        device.restore_fleet(fleet);
+    }
+    if let Some(revocations) = &stored.revocations {
+        device.restore_revocations(revocations);
     }
     for (channel, wasm) in &stored.programs {
         device.restore_program(*channel, wasm);
