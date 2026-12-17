@@ -1,4 +1,5 @@
-// The lookup server: where devices say where they are.
+// The lookup server: where devices say where they are, and where a
+// person's browsers share their encrypted vault.
 //
 // A device that has been given a token sends its addresses here whenever
 // they change, sealed with a key derived from the token that this server
@@ -16,6 +17,8 @@
 //               and when it was written
 //   key:<id>    {mac, claims: [account...]}: who claimed it, and the MAC key
 //   acct:<acct> [id...]: what an account has claimed
+//   vault:<acct> the account's vault, as a browser sealed it (at most 64
+//               kB); metadata: when it was written
 //
 // Accounts are people signed in with Google, Apple or GitHub. They are
 // needed to claim a record (which is what makes fake records costly), not
@@ -141,6 +144,50 @@ async function writeRecord(id, request, env) {
   }
   await env.RECORDS.put(`rec:${id}`, stored.slice(), { metadata: { counter: counter.toString(), at: Date.now() } });
   return empty(204);
+}
+
+// ----------------------------------------------------------------- vaults
+//
+// Each account may keep one vault here: the record a browser stores,
+// encrypted by the browser with a key this server never sees (the same as
+// a backup file). Browsers fetch it, merge it with their own and put the
+// result back; nothing here reads or merges it. A browser keeps its own
+// copy and works from that, so this is only how a person's browsers share.
+
+const MAX_VAULT_BYTES = 64 * 1024;
+const MIN_VAULT_WRITE_MS = 1_000;
+
+async function getVault(who, env, headers) {
+  const { value, metadata } = await env.RECORDS.getWithMetadata(`vault:${who}`, "text");
+  if (value === null) return empty(404, headers);
+  return new Response(value, { status: 200, headers: { ...headers, "Content-Type": "application/json", "Cache-Control": "no-store", ...(metadata?.at ? { "X-Written": String(metadata.at) } : {}) } });
+}
+
+async function putVault(who, request, env, headers) {
+  const body = await request.text();
+  if (body.length > MAX_VAULT_BYTES) return empty(413, headers);
+  let record;
+  try { record = JSON.parse(body); } catch { return empty(400, headers); }
+  // Only what a vault record has: sealed data and the locks around its
+  // key. Not checked further: it is opaque here.
+  if (typeof record?.iv !== "string" || typeof record?.data !== "string" || !record.backup) return empty(400, headers);
+  const { metadata } = await env.RECORDS.getWithMetadata(`vault:${who}`);
+  // Workers KV takes about one write a second to a key.
+  if (metadata?.at && Date.now() - metadata.at < MIN_VAULT_WRITE_MS) return empty(429, { ...headers, "Retry-After": "1" });
+  await env.RECORDS.put(`vault:${who}`, body, { metadata: { at: Date.now() } });
+  return empty(204, headers);
+}
+
+async function vault(request, env, headers) {
+  const who = await account(request, env);
+  if (!who) return empty(401, headers);
+  if (request.method === "GET") return getVault(who, env, headers);
+  if (request.method === "PUT") return putVault(who, request, env, headers);
+  if (request.method === "DELETE") {
+    await env.RECORDS.delete(`vault:${who}`);
+    return empty(204, headers);
+  }
+  return empty(405, headers);
 }
 
 async function claim(request, env, headers) {
@@ -340,7 +387,7 @@ export default {
     // HTTPS; a device's update that did not is refused all the same.
     const local = env.LOCAL_TEST === "1";
     const secure = url.protocol === "https:" || (local && request.headers.get("X-Forwarded-Proto") === "https");
-    if (!secure && (!local || request.method === "PUT")) return empty(426, { Upgrade: "TLS/1.3, HTTP/1.1", Connection: "Upgrade" });
+    if (!secure && (!local || (request.method === "PUT" && path.startsWith("/r/")))) return empty(426, { Upgrade: "TLS/1.3, HTTP/1.1", Connection: "Upgrade" });
     let match;
     if ((match = /^\/r\/([0-9a-f]{32})$/.exec(path))) {
       if (request.method === "GET") return readRecord(match[1], request, env);
@@ -361,6 +408,13 @@ export default {
       if (path === "/claims" && request.method === "POST") return claim(request, env, headers);
       if ((match = /^\/claims\/([0-9a-f]{32})$/.exec(path)) && request.method === "DELETE") return unclaim(match[1], request, env, headers);
       return empty(405, headers);
+    }
+    if (path === "/vault") {
+      const headers = cors(request, env, false);
+      if (request.method === "OPTIONS") {
+        return empty(204, { ...headers, "Access-Control-Allow-Methods": "GET, PUT, DELETE", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400" });
+      }
+      return vault(request, env, headers);
     }
     if ((match = /^\/auth\/([a-z]+)$/.exec(path)) && request.method === "GET") return startSignIn(match[1], url, env);
     if ((match = /^\/auth\/([a-z]+)\/callback$/.exec(path)) && PROVIDERS[match[1]]) return finishSignIn(match[1], url, request, env);

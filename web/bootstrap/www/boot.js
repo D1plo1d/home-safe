@@ -8,7 +8,7 @@
 // the device. See web/bootstrap/src/engine.rs for the operations.
 
 import { ROOTS } from "./roots.js";
-import { capture, compact, stamper, view } from "./changes.js";
+import { capture, compact, merge, stamper, view } from "./changes.js";
 
 const OP = {
   pairingCheck: 1, identity: 2, certificateHashes: 3, provision: 4, provisionHear: 5,
@@ -184,6 +184,13 @@ const vault = {
     };
   },
 
+  // The passkeys that open this vault: one per browser (or per passkey
+  // manager) that shares it. A vault from before kept one, in the header.
+  locks() {
+    const { locks, kind, credential, salt, wrapped } = this.header || {};
+    return locks || (kind === "passkey" ? [{ kind, credential, salt, wrapped }] : []);
+  },
+
   // Locks the vault's contents under a fresh vault key, wraps that key
   // under `lock` and under a new backup code, and stores the result.
   // Returns the backup code. It is not kept anywhere: show it to the user.
@@ -193,8 +200,7 @@ const vault = {
     const backupSalt = random(32);
     const backupKey = await this.keyFromSecret(code, backupSalt, backupAad);
     this.header = {
-      ...lock.about,
-      wrapped: await this.seal(lock.key, vaultKey, vaultAad),
+      locks: [{ ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }],
       backup: { salt: base64.encode(backupSalt), ...(await this.seal(backupKey, vaultKey, backupAad)) },
     };
     this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -232,10 +238,83 @@ const vault = {
   },
 
   async unlock() {
-    const record = this.record();
-    const salt = base64.decode(record.salt);
-    const key = await this.keyFromSecret(await this.prf(base64.decode(record.credential), salt), salt);
-    await this.openWith(key, record.wrapped, vaultAad).catch(() => { throw new Error("That did not unlock the vault"); });
+    const { iv, data, ...header } = this.record();
+    this.header = header;
+    const locks = this.locks();
+    let lock = locks[0];
+    let output;
+    if (locks.length === 1) {
+      output = await this.prf(base64.decode(lock.credential), base64.decode(lock.salt));
+    } else {
+      // Whichever of the vault's passkeys this browser has.
+      const url = (b64) => b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge: random(32),
+          allowCredentials: locks.map((l) => ({ type: "public-key", id: base64.decode(l.credential) })),
+          userVerification: "required",
+          extensions: { prf: { evalByCredential: Object.fromEntries(locks.map((l) => [url(l.credential), { first: base64.decode(l.salt) }])) } },
+        },
+      });
+      lock = locks.find((l) => l.credential === base64.encode(new Uint8Array(assertion.rawId)));
+      const first = assertion.getClientExtensionResults().prf?.results?.first;
+      if (!lock || !first) throw new Error(NO_KEYS);
+      output = new Uint8Array(first);
+    }
+    const salt = base64.decode(lock.salt);
+    const key = await this.keyFromSecret(output, salt);
+    await this.openWith(key, lock.wrapped, vaultAad).catch(() => { throw new Error("That did not unlock the vault"); });
+  },
+
+  // Joins a vault kept elsewhere (the person's account), as it is: the same
+  // key, identity and backup code, with this browser's passkey added to
+  // the ones that open it.
+  async join(record, typed, lock) {
+    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), backupAad);
+    let vaultKey;
+    try { vaultKey = await this.open(key, record.backup, backupAad); } catch { throw new Error("That is not this vault's backup code"); }
+    const { iv, data, ...header } = record;
+    this.header = header;
+    this.header.locks = [...this.locks(), { ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }];
+    delete this.header.kind; delete this.header.credential; delete this.header.salt; delete this.header.wrapped;
+    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    vaultKey.fill(0);
+    this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
+    await this.save();
+  },
+
+  // What another copy of this vault holds, if it is this vault (sealed
+  // with the same key), or null.
+  async read(record) {
+    try {
+      return JSON.parse(text.decode(await this.open(this.key, record, vaultAad)));
+    } catch {
+      return null;
+    }
+  },
+
+  // Takes in another copy's changes and passkeys. True if anything here
+  // changed. The devices in memory are updated in place, so that what is
+  // on screen or connected keeps its objects.
+  absorb(theirs, theirHeader) {
+    const before = JSON.stringify(compact(this.data.changes));
+    const changes = merge(this.data.changes, theirs.changes || []);
+    changes.forEach((change) => this.clock.seen(change.t));
+    const known = new Set(this.locks().map((l) => l.credential));
+    const added = (theirHeader.locks || []).filter((l) => !known.has(l.credential));
+    if (added.length) this.header.locks = [...this.locks(), ...added];
+    if (!this.data.lookup && theirs.lookup) this.data.lookup = theirs.lookup;
+    if (JSON.stringify(changes) === before && !added.length) return false;
+    this.data.changes = changes;
+    const list = this.data.devices;
+    const next = view(changes).map((device) => {
+      const kept = list.find((d) => d.pairing === device.pairing);
+      if (!kept) return device;
+      for (const f of Object.keys(kept)) if (!(f in device)) delete kept[f];
+      return Object.assign(kept, device);
+    });
+    list.splice(0, list.length, ...next);
+    return true;
   },
 
   // The way back in without the passkey.
@@ -250,7 +329,7 @@ const vault = {
   importFile(contents) {
     let record;
     try { record = JSON.parse(contents); } catch { record = null; }
-    if (!record?.backup?.salt || !record.wrapped || !record.iv || !record.data) {
+    if (!record?.backup?.salt || !(record.wrapped || record.locks?.length) || !record.iv || !record.data) {
       throw new Error("That is not a Home Secure backup file");
     }
     this.imported = record;
@@ -270,6 +349,7 @@ const vault = {
       this.imported = null;
     };
     this.saving = (this.saving || Promise.resolve()).catch(() => {}).then(store);
+    this.saving.then(() => sync.soon()).catch(() => {});
     return this.saving;
   },
 
@@ -479,21 +559,117 @@ async function providers() {
   }
 }
 
-// Signs in, in a pop-up the server runs. Resolves when it is done.
-function signIn(provider) {
+// Signs in, in a pop-up the server runs: the session, once it is done.
+function session(provider) {
   const popup = window.open(`${LOOKUP.api}/auth/${provider}?origin=${encodeURIComponent(location.origin)}`, "home-secure-sign-in", "width=480,height=640");
   if (!popup) throw new Error("Allow this page to open a window, to sign in.");
   return new Promise((resolve, reject) => {
-    const done = async ({ origin, data }) => {
+    const done = ({ origin, data }) => {
       if (origin !== LOOKUP.api || data?.homeSecure !== "session") return;
       removeEventListener("message", done);
       if (!data.session) return reject(new Error("Not signed in."));
-      vault.data.lookup = { session: data.session, provider: data.provider };
-      await vault.save();
-      resolve(data.provider);
+      resolve({ session: data.session, provider: data.provider });
     };
     addEventListener("message", done);
   });
+}
+
+// Signs in and keeps the session in the vault; then shares the vault.
+async function signIn(provider) {
+  vault.data.lookup = await session(provider);
+  await vault.save();
+  await sync.run();
+  return vault.data.lookup.provider;
+}
+
+// Sharing the vault between a person's browsers, through their account on
+// the server. This browser's copy is the one the page works from, online
+// or not; in the background it fetches the account's copy, merges it in
+// (the list of devices is changes that merge in any order, the passkeys
+// are added together), and puts the result back when the account's copy
+// lacks something. The server stores what it cannot read and merges
+// nothing. An account copy sealed with another key is another vault: it
+// is left alone, and said so.
+const SYNC_EVERY_MS = 5 * 60 * 1000;
+const sync = {
+  timer: null,
+  running: null,
+  // What happened last: "shared", "other" (the account keeps another
+  // vault), "signed-out", "offline".
+  state: "",
+  soon(delay = 1500) {
+    if (!signedIn() || !vault.key) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.run(), delay);
+  },
+  run() {
+    // One at a time. Asked again meanwhile, it runs once more after, and
+    // the promise given out settles only when that is done too.
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      do {
+        this.again = false;
+        await this.once().catch(() => { this.state = "offline"; });
+        counters.synced = (counters.synced || 0) + 1;
+      } while (this.again);
+    })().finally(() => {
+      this.running = null;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.run(), SYNC_EVERY_MS);
+    });
+    return this.running;
+  },
+  async once() {
+    if (!signedIn() || !vault.key) return;
+    const ask = (init = {}) => fetch(`${LOOKUP.api}/vault`, {
+      ...init, signal: AbortSignal.timeout(8000),
+      headers: { Authorization: `Bearer ${vault.data.lookup.session}`, "Content-Type": "application/json" },
+    });
+    const got = await ask();
+    if (got.status === 401) { this.state = "signed-out"; return; }
+    let put = got.status === 404;
+    if (got.ok) {
+      const record = await got.json();
+      const theirs = await vault.read(record);
+      if (!theirs || theirs.identity !== vault.data.identity) { this.state = "other"; return; }
+      if (vault.absorb(theirs, record)) {
+        await vault.save();
+        // What is on screen follows: the list, or the list being changed.
+        if (document.querySelector(".devices.editing")) editDevices();
+        else if (document.querySelector("#panel .devices")) devices();
+      }
+      // The account's copy lacks something of ours.
+      const ours = vault.data.changes;
+      const theirChanges = merge(theirs.changes || [], []);
+      const theirLocks = new Set((record.locks || []).map((l) => l.credential));
+      put = JSON.stringify(theirChanges) !== JSON.stringify(ours) || vault.locks().some((l) => !theirLocks.has(l.credential));
+    }
+    if (put) {
+      await vault.saving;
+      const sent = await ask({ method: "PUT", body: vault.exportFile() });
+      // The account's copy was written a moment ago: try again shortly.
+      if (sent.status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        this.again = true;
+        return;
+      }
+      if (!sent.ok) throw new Error(`the server said ${sent.status}`);
+    }
+    this.state = "shared";
+  },
+};
+addEventListener("online", () => sync.soon(0));
+addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync.soon(0); });
+
+// The account's vault, for a browser that has none: the record, or null.
+async function accountVault(session) {
+  const got = await fetch(`${LOOKUP.api}/vault`, { headers: { Authorization: `Bearer ${session}` }, signal: AbortSignal.timeout(8000) });
+  if (got.status === 404) return null;
+  if (!got.ok) throw new Error("Could not reach your account. Try again in a moment.");
+  return got.json();
 }
 
 // Claims a record with the server, so that it takes the device's updates.
@@ -1013,19 +1189,63 @@ function lock(pairing) {
   if (!record) {
     return chooseLock("Keep your keys on this phone", "Your devices and your identity stay in this browser, encrypted.",
       (lock) => vault.create(lock), after, pairing ? 1 : 0,
-      `<button id="restore" class="quiet">Restore from a backup</button>`, { restore: () => recover(after, true) });
+      `${LOOKUP ? `<button id="fromAccount" class="quiet">Use the devices from your account</button>` : ""}
+      <button id="restore" class="quiet">Restore from a backup</button>`,
+      { restore: () => recover(after, true), ...(LOOKUP ? { fromAccount: () => fromAccount(after, () => lock(pairing)) } : {}) });
   }
   // A vault from before passphrases were dropped opens with its backup
   // code, and gets a passkey then.
-  if (record.kind !== "passkey") return recover(after, false, "This vault was locked with a passphrase, which is no longer supported.");
+  if (!record.locks?.length && record.kind !== "passkey") return recover(after, false, "This vault was locked with a passphrase, which is no longer supported.");
   show(`<h1>Welcome back</h1><p>Unlock to reach your devices.</p>
     ${stage("still")}
     <div class="actions">
       <button id="unlock">Unlock with passkey</button>
       <button id="useBackup" class="quiet">Use backup code</button>
     </div>`, {
-    unlock: async () => { await vault.unlock(); after(); },
+    unlock: async () => { await vault.unlock(); sync.soon(0); after(); },
     useBackup: () => recover(after, false),
+  });
+}
+
+// A new browser taking the vault another of the person's browsers shares
+// through their account: sign in, then the backup code (which is what lets
+// this browser read it), then a passkey of its own.
+async function fromAccount(after, back) {
+  say("");
+  const offered = (await providers()).filter((name) => SIGN_INS[name]);
+  show(`<h1>Use the devices from your account</h1>
+    <p>If another of your phones or computers shares its devices through your account, sign in with the same account here.</p>
+    <p class="signins">${offered.map((name) => `<button id="with-${name}" class="quiet">${SIGN_INS[name]}</button>`).join("")}</p>
+    <div class="actions"><button id="back" class="quiet">Back</button></div>`, {
+    ...Object.fromEntries(offered.map((name) => [`with-${name}`, async () => {
+      const signed = await session(name);
+      const record = await accountVault(signed.session);
+      if (!record) {
+        back();
+        return say("Your account has no devices yet. Set this phone up, then sign in to share them.", true);
+      }
+      joinAccount(record, signed, after, back);
+    }])),
+    back,
+  });
+}
+
+function joinAccount(record, signed, after, back) {
+  say("");
+  show(`<h1>Enter your backup code</h1>
+    <p>The code you saved when you first set up. Your account keeps your devices encrypted, and only this code (or a passkey that already opens them) can read them.</p>
+    <label for="code">Backup code</label>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <div class="actions"><button id="join">Unlock and add a passkey</button><button id="back" class="quiet">Back</button></div>`, {
+    join: async () => {
+      backupCode.parse($("code").value);
+      await vault.join(record, $("code").value, await vault.newPasskey());
+      vault.data.lookup = signed;
+      await vault.save();
+      sync.soon(0);
+      after();
+    },
+    back,
   });
 }
 
@@ -1299,12 +1519,17 @@ function explainLight(showing, name, again, step) {
 async function offerSignIn(place) {
   if (!LOOKUP || !place) return;
   if (signedIn()) {
-    place.innerHTML = `<p class="note">Phones you sign in on can find your devices from anywhere on your network.</p>`;
+    const shared = {
+      other: "Your account already keeps the devices of another setup (with another backup code), so this list stays on this phone only.",
+      "signed-out": "Your sign-in has run out: sign in again to share this list.",
+    }[sync.state] || "Signed in: this list is shared with your other phones and computers, and they can find your devices from anywhere on your network.";
+    place.innerHTML = `<p class="note"></p>`;
+    place.firstChild.textContent = shared;
     return;
   }
   const offered = (await providers()).filter((name) => SIGN_INS[name]);
   if (!offered.length || !place.isConnected) return;
-  place.innerHTML = `<p class="note">Sign in so that any of your phones can find your devices, even where names do not work:</p>
+  place.innerHTML = `<p class="note">Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:</p>
     <p class="signins">${offered.map((name) => `<button type="button" class="quiet" data-sign-in="${name}">${SIGN_INS[name]}</button>`).join("")}</p>`;
   for (const button of place.querySelectorAll("[data-sign-in]")) {
     button.addEventListener("click", async () => {
@@ -1478,6 +1703,8 @@ async function unsupported() {
 }
 
 async function boot() {
+  // The app's files, kept for opening with no internet (sw.js).
+  navigator.serviceWorker?.register("sw.js").catch(() => {});
   await loadModule();
   // The pairing code arrives in the URL fragment, which is never sent to
   // the server. It is a secret: take it out of the address bar and history.
@@ -1500,6 +1727,7 @@ window.homeSecure = {
   counters, devices: () => vault.data?.devices.length ?? 0, names: () => names.works,
   lookup: (i = 0) => vault.data?.devices[i]?.lookup,
   changes: () => vault.data?.changes,
+  sync: () => sync.run().then(() => sync.state),
   signIn: (provider) => signIn(provider),
 };
 boot().catch((error) => say(String(error.message || error), true));

@@ -139,7 +139,7 @@ try {
   await page.waitForSelector('[data-sign-in="dev"]', { timeout: 10000 });
   const [popup] = await Promise.all([context.waitForEvent("page"), page.click('[data-sign-in="dev"]')]);
   await popup.waitForEvent("close", { timeout: 10000 }).catch(() => {});
-  await page.waitForSelector("#finding .note >> text=Phones you sign in on", { timeout: 10000 });
+  await page.waitForSelector("#finding .note >> text=Signed in", { timeout: 10000 });
   check(await page.evaluate(() => window.homeSecure.devices()) === 0, "signing in kept the form as it was");
   step("signing in from the setup form: a pop-up that hands the page a session and closes");
 

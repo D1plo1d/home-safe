@@ -278,6 +278,12 @@ jobs:
         run: |
           node web/bootstrap/tests/lookup.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # Two phones sharing one list through the account, one of them
+      # offline for a while.
+      - name: Share the list of devices between two phones in Chrome
+        run: |
+          node web/bootstrap/tests/sync.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # What the device shows of what it hears, through the path a real
       # microphone takes (the microphone itself is a pretend one).
       - name: Check what the device says it hears

@@ -219,6 +219,14 @@ for as long as the token stays the same. Changing the id with time (an id
 per week derived from the token) would end that, at the cost of the server
 keeping a record per period; it is not done.
 
+## Vaults
+
+The same server keeps, for each signed-in account, one vault: the record a
+browser stores, as encrypted as a backup file (`GET`, `PUT` and `DELETE`
+`/vault`, with the session; at most 64 kB; one write a second). Browsers
+merge copies themselves; the server cannot read them. See
+`docs/architecture.md`, section 8.
+
 ## Not done
 
 - Roots signed by the project, so that a device takes them only from the

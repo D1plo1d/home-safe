@@ -412,6 +412,7 @@ impl Sim {
             "/boot.js" => ("boot.js", "text/javascript"),
             "/roots.js" => ("roots.js", "text/javascript"),
             "/changes.js" => ("changes.js", "text/javascript"),
+            "/sw.js" => ("sw.js", "text/javascript"),
             "/blink.js" => ("blink.js", "text/javascript"),
             "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
             _ => return None,
