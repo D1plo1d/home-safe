@@ -93,7 +93,7 @@ let a;
 let b;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const link = ({ sim, room }) => `${origin}/?${query}&room=${encodeURIComponent(room)}&at=127.0.0.1:${sim.udp_port}#${sim.pairing}`;
-const names = (page) => page.$$eval(".devices li", (items) => items.map((li) => (li.querySelector("span") || li).textContent.trim()).join(","));
+const names = (page) => page.$$eval(".devices li .open", (items) => items.map((b) => b.textContent.trim()).join(","));
 
 async function phone() {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -136,9 +136,12 @@ try {
   await setUp(a.page, devices[0], "attic");
   await setUp(a.page, devices[1], "garage");
   await home(a.page);
+  // The account is in Settings, behind the gear.
+  await a.page.click("#settings");
   await a.page.waitForSelector('[data-sign-in="dev"]');
   await signIn(a);
   await a.page.waitForSelector("#finding .note >> text=Signed in", { timeout: 10000 });
+  await a.page.click("#done");
   check(await a.page.evaluate(() => window.homeSecure.sync()) === "shared", "the first phone's vault is shared");
   step("a signed-in phone shares its vault through the account");
 
@@ -171,16 +174,15 @@ try {
   // have both changes.
   await b.context.setOffline(true);
   await b.page.click("#edit");
-  await b.page.click("#up1");
-  await b.page.waitForFunction(() => document.getElementById("name0")?.textContent === "garage");
-  await b.page.click("#done");
+  await b.page.focus("#handle1");
+  await b.page.keyboard.press("ArrowUp");
+  await b.page.click("#edit");
   check(await names(b.page) === "garage,attic", "offline, the second phone's change is made at once");
   await home(a.page);
   await a.page.click("#edit");
-  await a.page.click("#remove0");
-  await a.page.click("#remove");
-  await a.page.waitForFunction(() => !document.getElementById("name1"));
-  await a.page.click("#done");
+  await a.page.click("#minus0");
+  await a.page.waitForFunction(() => document.querySelectorAll(".devices li").length === 1);
+  await a.page.click("#edit");
   check(await a.page.evaluate(() => window.homeSecure.sync()) === "shared", "the first phone's change is shared");
   // Still offline: kept across a reload.
   await b.page.reload();

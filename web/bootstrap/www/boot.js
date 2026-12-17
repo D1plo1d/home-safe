@@ -9,6 +9,7 @@
 
 import { ROOTS } from "./roots.js";
 import { capture, compact, merge, stamper, view } from "./changes.js";
+import { rows } from "./rows.js";
 
 const OP = {
   pairingCheck: 1, identity: 2, certificateHashes: 3, provision: 4, provisionHear: 5,
@@ -638,8 +639,8 @@ const sync = {
       if (vault.absorb(theirs, record)) {
         await vault.save();
         // What is on screen follows: the list, or the list being changed.
-        if (document.querySelector(".devices.editing")) editDevices();
-        else if (document.querySelector("#panel .devices")) devices();
+        // Not while a row is held or the list is being edited.
+        if (document.querySelector("#panel .devices:not(.editing):not(.sorting)")) devices();
       }
       // The account's copy lacks something of ours.
       const ours = vault.data.changes;
@@ -1134,6 +1135,8 @@ const stage = (phase) => `<div class="stage" id="stage" data-phase="${phase}"><s
 // Shows a screen. `handlers` are its buttons, by id; `step` is which of the
 // three steps of setting up it is, if it is one.
 function show(html, handlers = {}, step = 0) {
+  // Only the list of devices shows the gear.
+  $("settings").hidden = true;
   const screen = document.createElement("section");
   screen.className = "step";
   screen.innerHTML = html;
@@ -1620,76 +1623,78 @@ const visit = (device) => open(device).catch((error) => {
 });
 
 // The list of devices. Nothing is connected to until the person picks a
-// device. Edited in place (removed, moved), the list is saved as changes.
+// device. Its rows move and go the way a phone's do (rows.js): hold and
+// drag, swipe away, or "Edit" for the same as buttons. A device taken off
+// can be had back at once ("Undo"); it is not reset, and scanning its code
+// adds it back later. Every change is saved as it is made.
 function devices(message = "") {
   say(message);
   const list = vault.data.devices;
   if (!list.length) {
     return show(`<h1>No devices yet</h1><p>Scan the QR code on a device with this phone's camera to add it.</p>${stage("still")}`);
   }
-  show(`<h1>Your devices</h1>
-    <ul class="devices">${list.map((_, i) => `<li><button id="device${i}"></button></li>`).join("")}</ul>
-    <div id="finding"></div>
-    <div class="actions"><button id="edit" class="quiet">Change the list</button>
-      <button id="download" class="quiet">Save backup file</button></div>`, {
-    ...Object.fromEntries(list.map((d, i) => [`device${i}`, () => visit(d)])),
-    edit: () => editDevices(),
-    download: saveBackupFile,
+  show(`<div class="title"><h1>Your devices</h1><button id="edit" class="text" data-meanwhile>Edit</button></div>
+    <ul class="devices" id="list"></ul>
+    <p id="hint" class="note hint"></p>
+    <div id="toast" class="toast" role="status" hidden><span></span><button id="undo" type="button" class="text">Undo</button></div>`);
+  // Everything that is not a device lives behind the gear.
+  $("settings").hidden = false;
+  let editing = false;
+  let undo = null;
+  let hide = 0;
+  const control = rows($("list"), list, {
+    label: (device) => device.name,
+    open: (device) => visit(device),
+    moved: async (from, to) => {
+      list.splice(to, 0, ...list.splice(from, 1));
+      await vault.save();
+    },
+    removed: async (device, at) => {
+      list.splice(list.indexOf(device), 1);
+      await vault.save();
+      const toast = $("toast");
+      toast.querySelector("span").textContent = `${device.name} removed`;
+      toast.hidden = false;
+      undo = async () => {
+        list.splice(Math.min(at, list.length), 0, device);
+        await vault.save();
+        devices();
+      };
+      clearTimeout(hide);
+      hide = setTimeout(() => { toast.hidden = true; undo = null; if (!list.length) devices(); }, 6000);
+    },
   });
-  list.forEach((d, i) => { $(`device${i}`).textContent = d.name; });
-  offerSignIn($("finding"));
+  $("undo").addEventListener("click", () => { clearTimeout(hide); undo?.(); });
+  $("edit").addEventListener("click", () => {
+    editing = !editing;
+    control.edit(editing);
+    $("edit").textContent = editing ? "Done" : "Edit";
+  });
+  // Said once, on a phone that has more than one device to order.
+  const hint = "home-secure/hint/rows";
+  try {
+    if (list.length > 1 && !localStorage.getItem(hint)) {
+      $("hint").textContent = "Hold a device to move it, or swipe it away.";
+      localStorage.setItem(hint, "1");
+    }
+  } catch {}
 }
 
-// The list, to put in order or take devices off.
-function editDevices() {
+// What is not a device: the account the list is shared through, and the
+// backup file. Reached from the gear on the list.
+function settings() {
   say("");
-  const list = vault.data.devices;
-  if (!list.length) return devices();
-  const move = async (from, to) => {
-    list.splice(to, 0, ...list.splice(from, 1));
-    await vault.save();
-    editDevices();
-    // Keep the moved device's button under the finger.
-    $(`${to < from ? "up" : "down"}${to}`)?.focus();
-  };
-  show(`<h1>Change the list</h1>
-    <ul class="devices editing">${list.map((_, i) => `<li><span id="name${i}"></span>
-      <button id="up${i}" class="quiet" aria-label="Move up"${i === 0 ? " disabled" : ""}>&#8593;</button>
-      <button id="down${i}" class="quiet" aria-label="Move down"${i === list.length - 1 ? " disabled" : ""}>&#8595;</button>
-      <button id="remove${i}" class="quiet" aria-label="Remove">Remove</button></li>`).join("")}</ul>
+  show(`<h1>Settings</h1>
+    <h2>Your account</h2>
+    <div id="finding"><p class="note">No account server here: this list stays in this browser.</p></div>
+    <h2>Backup</h2>
+    <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. Save a new one after adding devices.</p>
+    <button id="download" class="quiet">Save backup file</button>
     <div class="actions"><button id="done">Done</button></div>`, {
-    ...Object.fromEntries(list.flatMap((d, i) => [
-      [`up${i}`, () => move(i, i - 1)],
-      [`down${i}`, () => move(i, i + 1)],
-      [`remove${i}`, () => removeDevice(d)],
-    ]).filter(([id]) => !(id === "up0" || id === `down${list.length - 1}`))),
+    download: saveBackupFile,
     done: () => devices(),
   });
-  list.forEach((d, i) => {
-    $(`name${i}`).textContent = d.name;
-    $(`up${i}`).setAttribute("aria-label", `Move ${d.name} up`);
-    $(`down${i}`).setAttribute("aria-label", `Move ${d.name} down`);
-    $(`remove${i}`).setAttribute("aria-label", `Remove ${d.name}`);
-  });
-}
-
-// Taking a device off the list, after asking. The device itself is not
-// told: it still knows this person, and scanning its code adds it back.
-function removeDevice(device) {
-  say("");
-  show(`<h1>Remove <b></b>?</h1>
-    <p>This phone forgets the device, and so will your other browsers once they share this list. The device keeps working and still knows you: scan its QR code to add it back.</p>
-    <div class="actions"><button id="remove">Remove</button><button id="keep" class="quiet">Keep it</button></div>`, {
-    remove: async () => {
-      const list = vault.data.devices;
-      const at = list.indexOf(device);
-      if (at >= 0) list.splice(at, 1);
-      await vault.save();
-      editDevices();
-    },
-    keep: () => editDevices(),
-  });
-  document.querySelector("#panel b").textContent = device.name;
+  offerSignIn($("finding"));
 }
 
 // What this browser lacks, in a sentence, or nothing. There is no lesser
@@ -1701,6 +1706,8 @@ async function unsupported() {
   if (can && can["extension:prf"] === false) return "This one's passkeys cannot protect stored data.";
   return "";
 }
+
+$("settings").addEventListener("click", () => settings());
 
 async function boot() {
   // The app's files, kept for opening with no internet (sw.js).

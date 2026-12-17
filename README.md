@@ -9,6 +9,7 @@ the device, and no cloud service: the only central piece is a static web page.
 **Status: early.** Provisioning works in simulation and a real Chrome opens
 WebTransport sessions to the device-side stack on a host. No firmware or
 user-facing web app exists yet. Read
+[docs/design.md](docs/design.md) for how the app should feel, and
 [docs/architecture.md](docs/architecture.md) for the design, the risks and
 the roadmap.
 

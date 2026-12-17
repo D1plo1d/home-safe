@@ -1,0 +1,35 @@
+# How the app should feel
+
+The owner's standing instruction (2026-12-15, and again 2026-12-16): the
+experience is meant to be **seamless, intuitive and minimal, the way
+Google's or Apple's designers would make it**. Care goes into finding a
+flow that feels natural, not merely one that works: if a screen or a step
+feels clunky, that is a defect to fix, not a matter of taste. Every change
+to what people see is judged against this.
+
+What that has meant so far, as rules to keep:
+
+- **One screen, one purpose.** A screen people visit often holds only what
+  they came for. The list of devices holds devices; the account and the
+  backup file are behind the gear (Settings), because they are wanted
+  rarely and would be clutter every time someone opens a device.
+- **Change things where they are.** Moving or removing a device happens in
+  the list itself (hold and drag; swipe away), with rows sliding aside and
+  folding up, not on a separate screen or with a dialog.
+- **Undo, not "are you sure?".** Something taken away can be had back for a
+  few seconds; a confirmation step is for what cannot be undone.
+- **Gestures people already know, with a visible way too.** Hold to move and
+  swipe to remove are how phones work; "Edit" shows the same as buttons
+  (and arrow keys) for anyone who does not know or cannot use them. A
+  one-line hint says it the first time it matters, and never again.
+- **Nothing happens by itself that the person did not ask for.** Opening the
+  app shows the devices; it connects to the one picked.
+- **Gentle motion.** Things fade and slide; nothing flashes. A drawn light
+  changes at most about once a second and dims rather than going out.
+- **Plain words.** Say what happened and what to do, in the person's terms.
+- **No question the app could answer itself**, and no permission it does not
+  need (the microphone was dropped once the device no longer answers by
+  sound).
+- **Look before shipping.** Changes to screens are checked at phone size
+  (390 by 844) in screenshots, including the moments in between: a row
+  held, a row swiped, a message showing.

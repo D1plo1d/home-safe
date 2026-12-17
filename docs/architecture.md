@@ -388,8 +388,11 @@ encrypted record in the browser's storage: the vault.
   new vault key and the account's copy sealed again), padding the vault's
   size, a copy in the person's own cloud drive as well.
 - The page opens on the list and connects to nothing until a device is
-  picked. Devices can be put in order and taken off the list; taking one
-  off does not reset it, and scanning its code adds it back.
+  picked. Devices are put in order by holding and dragging them and taken
+  off by swiping them away (or with Edit), with Undo for a few seconds
+  (`web/bootstrap/www/rows.js`; how it should feel: `docs/design.md`).
+  Taking one off does not reset it, and scanning its code adds it back.
+  The account and the backup file are in Settings, behind the gear.
 
 Losing the passkey and the backup code loses the vault. Since a device
 belongs to its first owner's identity, that means resetting every device.
