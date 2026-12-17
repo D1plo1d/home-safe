@@ -806,9 +806,9 @@ fn a_fleet_of_twelve_finds_itself_from_one_device_each() {
             .iter()
             .map(|p| p.identity)
             .collect();
-        for j in cell * 4..cell * 4 + 4 {
+        for (j, (_, other)) in network.devices.iter().enumerate().skip(cell * 4).take(4) {
             if j != i {
-                let member = network.devices[j].1.pairing_code().identity;
+                let member = other.pairing_code().identity;
                 assert!(known.contains(&member), "device {i} knows where {j} is");
             }
         }
