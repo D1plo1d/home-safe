@@ -521,18 +521,19 @@ async function lookUp(device) {
   counters.lookedUp = told.map(({ host, port }) => `${host}:${port}`).join(" ");
 }
 
-// Once connected: give the device this app's roots, if it has older ones
-// and can use them. It checks its lookup server's certificate against
+// Once connected: give the device this app's roots, if it has older ones,
+// can use them, and this phone is its owner's. It checks its lookup server's certificate against
 // them; a device built without that answers that it cannot.
 async function giveRoots(connection) {
   // A test on this computer may give its own (with a server of its own).
-  const given = new URLSearchParams(location.search).get("roots");
-  const roots = unhex(given && ["localhost", "127.0.0.1"].includes(location.hostname) ? given : ROOTS);
+  const test = new URLSearchParams(location.search).get("roots");
+  const roots = unhex(test && ["localhost", "127.0.0.1"].includes(location.hostname) ? test : ROOTS);
   const version = (bytes) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
   const has = await connection.request(new Uint8Array([6]));
   if (has[0] !== 0 || has.length !== 5 || version(has.subarray(1)) >= version(roots)) return;
-  await connection.request(concat(new Uint8Array([6]), roots));
-  counters.rootsGiven = version(roots);
+  // Only the device's owner may give them; anyone else is told so.
+  const given = await connection.request(concat(new Uint8Array([6]), roots));
+  if (given[0] === 0) counters.rootsGiven = version(roots);
 }
 
 // Once connected: share the device's lookup. If the device has one this

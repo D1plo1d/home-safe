@@ -325,7 +325,13 @@ impl<A: Address> Device<A> {
     /// no authentication of its own, and acts for the owner.
     pub fn request(&mut self, request: &[u8]) -> Vec<u8> {
         let owner = self.shared.state.users.first().copied();
-        let reply = match app::handle(&mut self.shared, owner.as_ref(), request) {
+        self.request_from(owner.as_ref(), request)
+    }
+
+    /// The same, for a given user (who must be one the device has let in
+    /// for the answer to mean anything), or for nobody.
+    pub fn request_from(&mut self, user: Option<&Fingerprint>, request: &[u8]) -> Vec<u8> {
+        let reply = match app::handle(&mut self.shared, user, request) {
             app::Reply::Bytes(bytes) => bytes,
             app::Reply::App => {
                 let mut bytes = alloc::vec![app::STATUS_OK];
