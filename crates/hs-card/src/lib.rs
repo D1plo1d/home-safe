@@ -237,8 +237,10 @@ impl Revocations {
             serial: u64::from_be_bytes(body[9..17].try_into().ok()?),
             not_before: u64::from_be_bytes(body[17..25].try_into().ok()?),
             revoked: body[head..]
-                .chunks_exact(32)
-                .map(|chunk| Fingerprint(chunk.try_into().expect("32 bytes")))
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|chunk| Fingerprint(*chunk))
                 .collect(),
         })
     }
