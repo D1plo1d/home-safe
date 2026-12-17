@@ -379,6 +379,35 @@ with yet wait (at most sixteen) while this device dials it.
 device = identity[32] ‖ transport key[64] ‖ 00 ‖ 0[6], or 01 ‖ IPv4[4] ‖ port[2]
 ```
 
+### The DHT
+
+`crates/hs-cluster/src/dht.rs` is a distributed hash table in the manner of
+Kademlia, for finding things without every device holding everything:
+ids are identity fingerprints, keys are SHA-256("home-safe/dht/v1" ‖ name),
+distance is their exclusive or. Each device keeps three contacts in each
+distance band, asks three devices at once in a lookup, and stores a key on
+the three devices nearest it. A key holds one entry per writer (newest
+stamp wins), each with a lifetime; writers write again before it ends, which
+also moves entries onto devices that have since become nearest. Bands are
+refreshed hourly. Not yet carried by the device.
+
+Simulated with ten thousand devices (`tests/dht.rs`; two thousand in a debug
+build):
+
+| | |
+|---|---|
+| Contacts per device | 22.9 on average, 43 at most (4.4 kB of descriptions) |
+| Upkeep, quiet | 12.5 bytes/s per device sent |
+| A lookup | 69 messages, 6.5 kB in all, 98 ms; the true nearest three found 300 times in 300 |
+| Keys stored | all 300 found; 296 after a fifth of devices dropped off at once; 299 after writers wrote again |
+
+Passing changes on band by band over the DHT's contacts (Kadcast) was
+measured too, to see whether it could replace membership and broadcast: it
+reached 99.8% of devices with everyone present and a third once a fifth had
+dropped off, against broadcast's 100% and 99.95% while links fail. So
+devices keep membership and broadcast for passing changes on, and use the
+DHT for lookups and storage.
+
 ### Cells
 
 A cell is a group of devices the owner introduced each to every other: at

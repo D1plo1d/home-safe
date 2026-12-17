@@ -17,6 +17,8 @@
 //!   device drops off.
 //! - [`broadcast`]: a message reaches every device over those links, each
 //!   device receiving it about once.
+//! - [`dht`]: finding any key, kept by the few devices nearest it, in a few
+//!   steps, without any device holding everything.
 //!
 //! The device core (`hs-device`) carries all of these between devices;
 //! [`wire`] is how the store's changes look as bytes.
@@ -26,6 +28,7 @@
 extern crate alloc;
 
 pub mod broadcast;
+pub mod dht;
 pub mod election;
 pub mod membership;
 pub mod store;
