@@ -52,6 +52,9 @@ pub const OP_LEADER: u8 = 0x23;
 pub const OP_FLEET: u8 = 0x24;
 /// A newer list of revocations, signed with the fleet key. The owner only.
 pub const OP_REVOKE: u8 = 0x25;
+/// A member of the fleet outside this device's cell to join the fleet
+/// through, in the form of Introduce. The owner only.
+pub const OP_CONTACT: u8 = 0x26;
 
 /// Read a key of the data the cluster shares.
 pub const OP_GET: u8 = 0x30;
@@ -311,6 +314,31 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 }
                 None => status(STATUS_BAD_CARD),
             }
+        }
+        [OP_CONTACT, rest @ ..] => {
+            let (identity, rest) = rest.split_at_checked(32)?;
+            let (transport, addresses) = rest.split_at_checked(TRANSPORT_PUBLIC_LEN)?;
+            let Ok(address) = first_ipv4(addresses) else {
+                return status(STATUS_BAD_REQUEST);
+            };
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            let identity = Fingerprint(identity.try_into().ok()?);
+            if identity == shared.fingerprint {
+                return status(STATUS_BAD_REQUEST);
+            }
+            let Some(fleet) = &mut shared.fleet else {
+                return status(STATUS_BAD_CARD);
+            };
+            fleet.contact = Some(Peer {
+                identity,
+                transport: TransportPublic(transport.try_into().ok()?),
+                address,
+            });
+            fleet.generation = fleet.generation.wrapping_add(1);
+            shared.actions.push_back(Action::PersistFleet);
+            status(STATUS_OK)
         }
         [OP_REVOKE, list @ ..] => {
             if !owner {

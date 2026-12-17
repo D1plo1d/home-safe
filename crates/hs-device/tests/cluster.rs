@@ -6,9 +6,9 @@ use std::net::SocketAddr;
 
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
-    ADDRESS_IPV4, OP_DELETE, OP_FLEET, OP_FORGET, OP_GET, OP_INTRODUCE, OP_LEADER, OP_LIST,
-    OP_PEERS, OP_REVOKE, OP_SET, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_OK,
-    STATUS_TOO_LARGE,
+    ADDRESS_IPV4, OP_CONTACT, OP_DELETE, OP_FLEET, OP_FORGET, OP_GET, OP_INTRODUCE, OP_LEADER,
+    OP_LIST, OP_PEERS, OP_REVOKE, OP_SET, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_OWNER,
+    STATUS_OK, STATUS_TOO_LARGE,
 };
 use hs_device::{Action, Device, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
@@ -800,5 +800,65 @@ fn a_fleet_of_twelve_finds_itself_from_one_introduction_each() {
                 "device {i} has device {j}'s value"
             );
         }
+    }
+}
+
+/// Two cells of three: within each, the owner introduced every device to
+/// every other, and each cell has its own leader. Between them, one device
+/// was given a contact in the other cell; the fleet links the rest.
+#[test]
+fn cells_lead_themselves_and_share_through_the_fleet() {
+    let now = Instant::from_micros(START);
+    let key = fleet_key();
+    let mut devices: Vec<(SocketAddr, Device<SocketAddr>)> = (0..6u8)
+        .map(|i| {
+            let at = addr(21 + i);
+            let mut device = device(1 + i, &format!("shelf-{i}"), at, now);
+            join_fleet(&mut device, &key);
+            (at, device)
+        })
+        .collect();
+    for cell in [0..3, 3..6] {
+        for i in cell.clone() {
+            for j in cell.clone() {
+                if i != j {
+                    let request = introduction(&devices[j].1, devices[j].0);
+                    assert_eq!(devices[i].1.request(&request), [STATUS_OK]);
+                }
+            }
+        }
+    }
+    let mut contact = introduction(&devices[0].1, devices[0].0);
+    contact[0] = OP_CONTACT;
+    assert_eq!(devices[3].1.request(&contact), [STATUS_OK]);
+    // The contact is kept with the fleet.
+    let kept = devices[3].1.fleet_bytes();
+    assert!(kept.len() <= hs_device::FLEET_BYTES);
+    let mut network = Network2::new(devices);
+    network.run(120);
+
+    let agreed = leaders(&mut network);
+    for cell in [0..3, 3..6] {
+        let leader = agreed[cell.start].expect("a leader");
+        assert!(cell.contains(&leader), "{agreed:?}");
+        assert!(
+            cell.clone().all(|i| agreed[i] == Some(leader)),
+            "{agreed:?}"
+        );
+    }
+    network.device(1).request(&set(b"from-cell-a", b"1"));
+    network.device(5).request(&set(b"from-cell-b", b"2"));
+    network.run(10);
+    for i in 0..6 {
+        assert_eq!(
+            get(&mut network, i, b"from-cell-a"),
+            Some(b"1".to_vec()),
+            "{i}"
+        );
+        assert_eq!(
+            get(&mut network, i, b"from-cell-b"),
+            Some(b"2".to_vec()),
+            "{i}"
+        );
     }
 }

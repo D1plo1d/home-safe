@@ -404,6 +404,8 @@ pub(crate) struct Cluster<A> {
     fleet_peers: Vec<Peer>,
     /// Messages for devices not linked with yet.
     waiting: VecDeque<([u8; 32], Vec<u8>)>,
+    /// Which contact membership was started with.
+    fleet_generation: u32,
 }
 
 impl membership::Node for Peer {
@@ -452,6 +454,7 @@ impl<A: Address> Cluster<A> {
             broadcast: Broadcast::new(BROADCAST),
             fleet_peers: Vec::new(),
             waiting: VecDeque::new(),
+            fleet_generation: 0,
         }
     }
 
@@ -892,8 +895,16 @@ impl<A: Address> Cluster<A> {
     /// timers of membership and broadcast.
     fn tend_fleet(&mut self, now: Instant, shared: &Shared) {
         let ms = millis(now);
+        // A new contact: start again from it.
+        if let Some(fleet) = &shared.fleet
+            && self.membership.is_some()
+            && fleet.generation != self.fleet_generation
+        {
+            self.membership = None;
+        }
         match (&shared.fleet, &self.membership, shared.reachable) {
             (Some(fleet), None, Some(address)) => {
+                self.fleet_generation = fleet.generation;
                 let me = Peer {
                     identity: shared.fingerprint,
                     transport: TransportPublic(fleet.card.transport),
@@ -902,9 +913,10 @@ impl<A: Address> Cluster<A> {
                 let mut seed = [0u8; 8];
                 (shared.entropy)(&mut seed);
                 let mut membership = Membership::new(me, MEMBERSHIP, u64::from_le_bytes(seed));
-                // The devices the owner introduced are where to join.
+                // Join through the contact outside this device's cell, or
+                // else through a device of its own cell.
                 membership.hear_of(shared.state.peers.iter().cloned());
-                if let Some(contact) = shared.state.peers.first() {
+                if let Some(contact) = fleet.contact.as_ref().or(shared.state.peers.first()) {
                     membership.join(contact.clone());
                 }
                 self.membership = Some(membership);

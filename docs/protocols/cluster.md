@@ -330,6 +330,17 @@ with yet wait (at most sixteen) while this device dials it.
 device = identity[32] ‖ transport key[64] ‖ 00 ‖ 0[6], or 01 ‖ IPv4[4] ‖ port[2]
 ```
 
+### Cells
+
+A cell is a group of devices the owner introduced each to every other: at
+most nine, since a device keeps eight introduced peers. It has its own
+leader, elected among its members only (below). The fleet joins cells
+together: the app gives one device of a new cell a *contact*, a member of
+the fleet in another cell (app request `26`), and membership finds the
+rest. Changes cross cells by broadcast like any other. A fleet of ten
+thousand devices is then some eleven hundred cells of nine, each device
+keeping at most eight links in its cell and five in the fleet.
+
 A link fails, for membership, when its peer has not been heard from for
 ninety seconds, three dials in a row fail, or its card is revoked.
 
