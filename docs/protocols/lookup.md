@@ -101,11 +101,15 @@ The roots come from browsers. The app carries a bundle
 (`web/bootstrap/www/roots.js`, made from `tools/roots` by `cargo run -p
 hs-chain --example bundle -- VERSION`: ISRG Root X2, GTS Root R4, the two
 SSL.com ECC roots and DigiCert Global Root G3, which between them cover the
-certificate authorities Cloudflare uses) and gives it to every device it
-connects to with the Roots request (`06`, [app protocol](app.md)), if the
-device has an older one. Any browser the device has let in may: a
-browser's page is trusted to run the device's app anyway. A bundle only
-ever replaces an older one.
+certificate authorities Cloudflare uses) and gives it to a device with the
+Roots request (`06`, [app protocol](app.md)) when the device has an older
+one. **Only the device's owner may.** Whoever chooses the roots can put in
+one of their own and pose as the lookup server to the device; someone
+else the owner let in would learn nothing they do not have already (any
+of them may ask for the token), but they could hold the device's updates
+back, for good if a bundle could not be replaced. So a bundle from the
+owner replaces whatever the device has, newer or older, and the app only
+ever gives one newer than the device's.
 
 ```text
 bundle = version[4, big endian] ‖ count[1] ‖ anchor * count

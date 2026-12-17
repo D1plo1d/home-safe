@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 
 use h3_server::{Got, Server};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{OP_ADDRESSES, OP_LOOKUP, OP_ROOTS, STATUS_OK};
+use hs_device::app::{OP_ADDRESSES, OP_LOOKUP, OP_ROOTS, STATUS_NOT_OWNER, STATUS_OK};
 use hs_device::{Action, Device, Host, Instant, Lookup, Network, State};
 use hs_lookup::{Keys, STORED_LEN, UPDATE_LEN};
 use hs_provision::{Hostname, Ssid, WifiSecret};
@@ -306,32 +306,54 @@ fn a_device_with_roots_sends_only_to_a_server_they_vouch_for() {
 }
 
 #[test]
-fn roots_only_get_newer_and_are_kept() {
+fn only_the_owner_gives_roots() {
+    // The owner, and someone the owner let in.
     let mut device = device(Some(lookup()));
+    let mut users = device.state().users.clone();
+    let guest = Fingerprint([6; 32]);
+    users.push(guest);
+    let stored = State {
+        users,
+        ..device.state().clone()
+    };
+    device = Device::new(&[3; 32], Some(&stored.to_bytes()), b"", entropy, 2);
     let five = roots(5, &[ROOT]);
-    assert_eq!(give_roots(&mut device, &five), [STATUS_OK, 0, 0, 0, 5]);
-    // An older or equal bundle changes nothing; a newer one replaces it.
+    // A guest may ask which roots the device has, and may not give any:
+    // whoever chooses them can pose as the lookup server.
     assert_eq!(
-        give_roots(&mut device, &roots(4, &[STRANGER])),
-        [STATUS_OK, 0, 0, 0, 5]
+        device.request_from(Some(&guest), &[OP_ROOTS]),
+        [STATUS_OK, 0, 0, 0, 0]
     );
+    let mut giving = vec![OP_ROOTS];
+    giving.extend_from_slice(&roots(9, &[STRANGER]));
     assert_eq!(
-        give_roots(&mut device, &roots(5, &[STRANGER])),
-        [STATUS_OK, 0, 0, 0, 5]
+        device.request_from(Some(&guest), &giving),
+        [STATUS_NOT_OWNER]
+    );
+    assert_eq!(device.request_from(None, &giving), [STATUS_NOT_OWNER]);
+    assert!(device.state().roots.is_empty());
+    // The owner may.
+    assert_eq!(give_roots(&mut device, &five), [STATUS_OK, 0, 0, 0, 5]);
+    assert_eq!(device.state().roots, five);
+    assert_eq!(
+        device.request_from(Some(&guest), &giving),
+        [STATUS_NOT_OWNER]
     );
     assert_eq!(device.state().roots, five);
-    let six = roots(6, &[STRANGER, ROOT]);
-    assert_eq!(give_roots(&mut device, &six), [STATUS_OK, 0, 0, 0, 6]);
-    assert_eq!(device.state().roots, six);
+    // The owner's bundle replaces what the device has, whatever its
+    // version, so that no bundle can lock the owner out.
+    let four = roots(4, &[STRANGER, ROOT]);
+    assert_eq!(give_roots(&mut device, &four), [STATUS_OK, 0, 0, 0, 4]);
+    assert_eq!(device.state().roots, four);
     // Nonsense is refused.
     assert_ne!(
         give_roots(&mut device, &[0, 0, 0, 9, 1, 2, 3])[0],
         STATUS_OK
     );
-    assert_eq!(device.state().roots, six);
+    assert_eq!(device.state().roots, four);
     // Kept across a restart.
     let restarted = State::from_bytes(&device.state().to_bytes()).unwrap();
-    assert_eq!(restarted.roots, six);
+    assert_eq!(restarted.roots, four);
 }
 
 #[test]

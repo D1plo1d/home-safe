@@ -24,10 +24,11 @@ pub const OP_ADDRESSES: u8 = 4;
 /// single zero to clear it (the owner only).
 pub const OP_LOOKUP: u8 = 5;
 /// The roots the device checks its lookup server's certificate against:
-/// `06` asks for the version of the bundle it has (zero for none), `06 ‖
-/// bundle` gives it a bundle, which it keeps if it is newer. Answered
-/// `STATUS_OK ‖ version[4]`. A device built without certificate checking
-/// answers `STATUS_BAD_REQUEST`.
+/// `06` asks for the version of the bundle it has (zero for none); anyone
+/// it has let in may ask. `06 ‖ bundle` gives it a bundle, which replaces
+/// the one it has: the owner only, since whoever chooses the roots can
+/// pose as the lookup server. Answered `STATUS_OK ‖ version[4]`. A device
+/// built without certificate checking answers `STATUS_BAD_REQUEST`.
 pub const OP_ROOTS: u8 = 6;
 
 /// An address that is a DNS name, such as `greenhouse-1.local`.
@@ -423,16 +424,21 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
             shared.actions.push_back(crate::Action::Persist);
             Reply::Bytes(alloc::vec![STATUS_OK])
         }
-        // Any browser it has let in may give it roots: a newer bundle from
-        // one, the app's, replaces an older one. There is no going back.
+        // Whoever chooses the roots can pose as the lookup server to the
+        // device: only its owner may. A bundle from the owner replaces the
+        // one the device has, whatever their versions (the app only gives
+        // one newer than the device's, so there is no going back by
+        // accident, and no bundle can lock its owner out).
         #[cfg(feature = "certificates")]
         [OP_ROOTS, given @ ..] => {
-            let current = crate::lookup::roots_version(shared);
             if !given.is_empty() {
-                let Ok(anchors) = hs_chain::Anchors::new(given) else {
+                if user.is_none() || user != shared.state.users.first() {
+                    return Reply::Bytes(alloc::vec![STATUS_NOT_OWNER]);
+                }
+                if hs_chain::Anchors::new(given).is_err() {
                     return bad();
-                };
-                if anchors.version() > current {
+                }
+                if shared.state.roots != given {
                     shared.state.roots = given.to_vec();
                     shared.actions.push_back(crate::Action::Persist);
                 }
