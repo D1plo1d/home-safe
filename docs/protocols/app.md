@@ -122,45 +122,46 @@ device's output and can do nothing else to the device.
 
 ## Cluster
 
-The owner's browser makes devices into a cluster by introducing them to
-one another ([cluster protocol](cluster.md)).
+The owner's browser makes devices part of the owner's fleet, and of a cell
+within it ([cluster protocol](cluster.md)).
 
 | Operation | Request | Result |
 |---|---|---|
-| Introduce | `20` ‖ identity[32] ‖ transport key[64] ‖ addresses | none |
-| Forget | `21` ‖ identity[32] | none |
-| Peers | `22` | for each peer: identity[32] ‖ up[1] ‖ address |
+| Peers | `22` | for each device known: identity[32] ‖ up[1] ‖ address |
 | Leader | `23` | term[8] ‖ `00` (none known), `01` (this device), or `02` ‖ identity[32] |
-| Fleet | `24` ‖ fleet public key[1312] ‖ card[2535], or `24` alone to leave | none |
+| Fleet | `24` ‖ fleet public key[1312] ‖ card[2535] (‖ start), or `24` alone to leave | none |
 | Revoke | `25` ‖ revocations | none |
-| Contact | `26` ‖ identity[32] ‖ transport key[64] ‖ addresses | none |
+| Roster | `27` ‖ roster | none |
 
-The identity and transport key are those in the other device's pairing
-code. `addresses` is a list in the form [Addresses](#addresses) answers
-with; the device keeps the first IPv4 address, and keeps what it knew if
-there is none. Introducing a device again updates what is kept. In the
-answer to Peers, `up` is `01` if the peer was heard from in the last ninety
-seconds, and `address` is `00` and six zero bytes, or `01` ‖ IPv4[4] ‖
-port[2].
+Fleet gives the device its owner's fleet key and its own membership card
+(`crates/hs-card`); the card must name this device's identity and
+transport key, and says which cell it is in. From then on the device links
+with any device that shows a card of the same fleet, and with nobody else.
+`start` names a device of the fleet to start from: identity[32] ‖ transport
+key[64] ‖ addresses, the identity and key from that device's pairing code
+and `addresses` a list in the form [Addresses](#addresses) answers with
+(the device keeps the first IPv4 address). The app names one when it sets a
+device up; it may send Fleet again to name more. A card of the same fleet
+replaces the old one and keeps the revocations, and the roster if the cell
+is the same.
+
+Roster says who is in the device's cell, signed with the fleet key: the
+cell's election and its jobs count only these devices. A roster of another
+cell, or not newer than the one the device has, is refused.
+
+Peers lists the devices of the fleet the device knows where to find: its
+cell's members (found through the fleet, at most sixteen) and any it was
+told to start from. `up` is `01` if the device was heard from in the last
+ninety seconds, and `address` is `00` and six zero bytes, or `01` ‖ IPv4[4]
+‖ port[2].
 
 | Status | Meaning |
 |---|---|
 | `06` | only the device's owner may ask that |
-| `07` | the device already has as many peers as it can keep (eight) |
-| `0a` | the card is not signed by that key or not for this device; the revocations are not signed by the fleet's key or not newer; or the device has no fleet |
+| `0a` | the card is not signed by that key or not for this device; the revocations or roster are not signed by the fleet's key, not newer, or of another cell; or the device has no fleet |
 
-Fleet gives the device its owner's fleet key and its own membership card
-(`crates/hs-card`); from then on it links with any device that shows a
-card of the same fleet, introduced or not ([cluster protocol](cluster.md)).
-The card must name this device's identity and transport key. A card of
-the same fleet replaces the old one and keeps the revocations. Contact
-names a member of the fleet outside this device's cell, in the form of
-Introduce, for the device to join the fleet through; the device keeps it
-with its card. A device with no contact joins through the first device it
-was introduced to.
-
-Introduce, Forget, Fleet, Revoke and Contact are the owner's alone: the first user enrolled on the
-device. Introducing a device to itself is not understood (`01`).
+Fleet, Revoke and Roster are the owner's alone: the first user enrolled on
+the device.
 
 ## Shared data
 

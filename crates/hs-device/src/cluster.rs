@@ -1,8 +1,11 @@
-//! Devices that know one another: a cluster.
+//! Devices of one owner's fleet, and of one cell within it.
 //!
-//! The owner introduces devices to each other from a browser
-//! ([`app::OP_INTRODUCE`](crate::app::OP_INTRODUCE)). A device then accepts
-//! exactly the peers it has been introduced to, and nobody else.
+//! The owner's app gives each device the fleet's key, a membership card
+//! signed with it, and its cell's roster ([`app::OP_FLEET`](crate::app::OP_FLEET),
+//! [`app::OP_ROSTER`](crate::app::OP_ROSTER)), and names a device of the
+//! fleet to start from. A device links with any device that shows a card of
+//! the same fleet, and with nobody else. It finds its cell's members through
+//! the DHT and from each other, and keeps where they are in flash.
 //!
 //! Two devices do not keep a connection open. A C5 has room for one, and a
 //! browser should always find it free. Instead:
@@ -11,7 +14,7 @@
 //!    application protocol `hs-peer`, pinning the other's transport key as a
 //!    raw public key. On the first stream the two run the same post-quantum
 //!    session handshake a browser runs (`hs-session`), the dialler in the
-//!    browser's place, each identity checked against the introduction. Then
+//!    browser's place, each identity checked against the card shown. Then
 //!    the QUIC connection is closed. It takes about a second, and is
 //!    repeated about once an hour, or when a peer has gone quiet.
 //! 2. **Sealed datagrams.** The handshake leaves each side with the
@@ -58,9 +61,9 @@
 //! any order, so nothing waits for anything: a lost packet just leaves a
 //! difference that the next hello finds. A change made on a device is
 //! broadcast down a tree of links, so that every device receives it about
-//! once (`hs_cluster::broadcast`). A device in a fleet also keeps links with
-//! a handful of other members it was never introduced to
-//! (`hs_cluster::membership`), letting them in on their membership cards.
+//! once (`hs_cluster::broadcast`). A device also keeps links with a handful
+//! of members outside its cell (`hs_cluster::membership`), and finds things
+//! in the fleet through a DHT (`hs_cluster::dht`).
 //! The election comes next and travels the same way.
 
 use alloc::boxed::Box;
@@ -71,6 +74,7 @@ use embedded_quic::{Config, Event, Instant, PeerAuth, StreamId};
 use hs_card::CARD_LEN;
 use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
 use hs_cluster::broadcast::{self, Broadcast};
+use hs_cluster::dht::{self, Dht};
 use hs_cluster::election::Message as Vote;
 use hs_cluster::membership::{self, Membership};
 use hs_cluster::store::{Change, GROUP_BUCKETS, GROUPS, Stamp, Store};
@@ -89,7 +93,7 @@ use crate::transport::Conn;
 pub const PEER_ALPN: &[u8] = b"hs-peer";
 
 /// The most peers a device keeps. Each is about a hundred bytes of flash.
-pub const MAX_PEERS: usize = 8;
+pub const MAX_PEERS: usize = hs_card::MAX_MEMBERS;
 
 /// First byte of a sealed packet between peers.
 const SEALED: u8 = 0;
@@ -153,6 +157,18 @@ const MESSAGE_BROADCAST: u8 = 8;
 /// Message: "I hold this change to a job": `09 ‖ time[8] ‖ key`, to the
 /// cell's leader that made it.
 const MESSAGE_ACK: u8 = 9;
+/// Message: where devices of the sender's cell are, as far as it knows:
+/// `0b ‖ device × n`, to a device of the same cell when they link.
+const MESSAGE_MEMBERS: u8 = 11;
+/// Message: the DHT: `0a ‖ kind[1] ‖ …` (see [`encode_dht`]).
+const MESSAGE_DHT: u8 = 10;
+/// A device writes where it is under its cell's key this often, and the
+/// entry lasts twice as long.
+const REGISTER_EVERY: u64 = 1_200_000;
+/// A device looks its cell's members up this often once it knows where
+/// all of them are, and every fifteen seconds while it does not.
+const LOOK_UP_EVERY: u64 = 3_600_000;
+const LOOK_UP_SOON: u64 = 15_000;
 /// Messages kept for devices not linked with yet, at most.
 const MAX_WAITING: usize = 16;
 /// Message: the election: `06 ‖ kind[1] ‖ term[8] ‖ granted[1]`.
@@ -215,7 +231,7 @@ impl Address for core::net::SocketAddr {
 /// For tests and platforms whose addresses are only labels.
 impl Address for u8 {}
 
-/// A device this one has been introduced to. Kept in flash.
+/// A device of the fleet this one knows where to find. Kept in flash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     /// Its post-quantum identity, from its pairing code.
@@ -347,7 +363,9 @@ struct Link<A> {
     answering: Vec<(usize, u8, Sent)>,
     /// Its next hello from this device asks for one back at once.
     answer_me: bool,
-    /// The card it was let in on, if not introduced: kept while it is up
+    /// This device has said hello under the current keys.
+    said_hello: bool,
+    /// The card it was let in on: kept while it is up
     /// and the card stands.
     card: Option<hs_card::Card>,
 }
@@ -368,6 +386,7 @@ impl<A> Link<A> {
             speaks: None,
             answering: Vec::new(),
             answer_me: false,
+            said_hello: false,
             card: None,
         }
     }
@@ -388,7 +407,16 @@ impl<A> Link<A> {
     fn back_off(&mut self, now: Instant) {
         let wait = (RETRY_FIRST << self.failures.min(16)).min(RETRY_AT_MOST);
         self.failures += 1;
-        self.retry_at = Instant::from_micros(now.as_micros() + wait);
+        // Up to half as long again, differing from device to device, so
+        // that two devices dialling each other, or many dialling one, do
+        // not keep trying in step.
+        let mut stir =
+            now.as_micros() ^ u64::from_le_bytes(self.peer.0[..8].try_into().expect("8"));
+        stir ^= stir >> 33;
+        stir = stir.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        stir ^= stir >> 33;
+        let jitter = stir % (wait / 2 + 1);
+        self.retry_at = Instant::from_micros(now.as_micros() + wait + jitter);
     }
 
     fn newest(&mut self) -> Option<&mut Keys> {
@@ -439,8 +467,19 @@ pub(crate) struct Cluster<A> {
     fleet_peers: Vec<Peer>,
     /// Messages for devices not linked with yet.
     waiting: VecDeque<([u8; 32], Vec<u8>)>,
-    /// Which contact membership was started with.
-    fleet_generation: u32,
+    /// Finding things in the fleet, once this device has one.
+    dht: Option<Dht<Peer>>,
+    /// When to write where this device is under its cell's key next, and
+    /// when to look the cell's members up next.
+    next_register: u64,
+    next_look_up: u64,
+    /// Devices of this device's cell found in the DHT, since last asked.
+    pub(crate) found: Vec<Peer>,
+    /// When a device alone in its fleet's membership next joins again.
+    next_rejoin: u64,
+    /// How many members of its cell this device knew when it last told
+    /// the cell.
+    members_told: usize,
     /// Cell peers whose jobs were found the same as this device's, since
     /// last asked.
     pub(crate) matched: Vec<Fingerprint>,
@@ -492,8 +531,13 @@ impl<A: Address> Cluster<A> {
             broadcast: core::array::from_fn(|_| Broadcast::new(BROADCAST)),
             fleet_peers: Vec::new(),
             waiting: VecDeque::new(),
-            fleet_generation: 0,
             matched: Vec::new(),
+            dht: None,
+            next_register: 0,
+            next_look_up: 0,
+            found: Vec::new(),
+            next_rejoin: 0,
+            members_told: 0,
         }
     }
 
@@ -560,6 +604,9 @@ impl<A: Address> Cluster<A> {
         });
         link.at = Some(at);
         link.card = card;
+        // New keys: the other side may have started afresh, and drops
+        // anything before this side's hello.
+        link.said_hello = false;
         link.failures = 0;
         link.wanted = false;
         link.retry_at = now;
@@ -588,6 +635,7 @@ impl<A: Address> Cluster<A> {
         now: Instant,
         me: &Fingerprint,
         peers: &[Peer],
+        fleet: Option<&crate::fleet::Fleet>,
         stores: &mut [Store; SCOPES],
         wall: u64,
         from: A,
@@ -638,8 +686,8 @@ impl<A: Address> Cluster<A> {
             received.moved = from.ipv4().map(|(ip, port)| (link.peer, ip, port));
         }
         let peer = link.peer;
-        // A device of the same cell: introduced by the owner.
-        let cell = peers.iter().any(|p| p.identity == peer);
+        // A device of the same cell, by its roster.
+        let cell = fleet.is_some_and(|fleet| fleet.in_cell(&peer));
         match message {
             [MESSAGE_HELLO, lowest, highest, rest @ ..] => {
                 let speaks = PROTOCOL_HIGHEST.min(*highest);
@@ -653,6 +701,10 @@ impl<A: Address> Cluster<A> {
                 }
                 if link.speaks.replace(speaks).is_none() {
                     self.ready(now, peer, cell);
+                    // Tell a member of the cell where the others are.
+                    if cell {
+                        self.tell_members(&peer, peers, fleet);
+                    }
                 }
                 if let [in_touch, ..] = rest
                     && in_touch & ANSWER_ME != 0
@@ -751,6 +803,20 @@ impl<A: Address> Cluster<A> {
                             }
                         }
                     }
+                }
+            }
+            [MESSAGE_DHT, rest @ ..] => {
+                let from = self.descriptor(index, peers);
+                if let (Some(table), Some(message), Some(from)) =
+                    (&mut self.dht, decode_dht(rest), from)
+                {
+                    table.receive(millis(now), from, message);
+                }
+            }
+            [MESSAGE_MEMBERS, rest @ ..] if cell => {
+                let (devices, tail) = rest.as_chunks::<{ Peer::LEN }>();
+                if tail.is_empty() {
+                    self.found.extend(devices.iter().filter_map(Peer::read));
                 }
             }
             [MESSAGE_ACK, rest @ ..] if cell => {
@@ -951,16 +1017,54 @@ impl<A: Address> Cluster<A> {
             self.broadcast[CELL].up(peer.0);
             self.broadcast[CLAIMS].up(peer.0);
         }
+        self.flush(&peer);
+        self.pump(now);
+    }
+
+    /// Tells a member of the cell where the other members this device knows
+    /// are.
+    fn tell_members(
+        &mut self,
+        to: &Fingerprint,
+        peers: &[Peer],
+        fleet: Option<&crate::fleet::Fleet>,
+    ) {
+        let known: Vec<Peer> = peers
+            .iter()
+            .filter(|p| p.identity != *to && fleet.is_some_and(|f| f.in_cell(&p.identity)))
+            .cloned()
+            .collect();
+        for chunk in known.chunks((MAX_MESSAGE_LEN - 1) / Peer::LEN) {
+            let mut message = alloc::vec![MESSAGE_MEMBERS];
+            for p in chunk {
+                p.write(&mut message);
+            }
+            self.send(to, &message);
+        }
+    }
+
+    /// Sends what was waiting for a link, once both sides have said hello.
+    fn flush(&mut self, peer: &Fingerprint) {
+        let ready = self
+            .links
+            .iter()
+            .any(|link| link.peer == *peer && link.speaks.is_some() && link.said_hello);
+        if !ready {
+            return;
+        }
         let mut kept = VecDeque::new();
+        let mut now_sendable = Vec::new();
         while let Some((to, message)) = self.waiting.pop_front() {
             if to == peer.0 {
-                self.send(&peer, &message);
+                now_sendable.push(message);
             } else {
                 kept.push_back((to, message));
             }
         }
         self.waiting = kept;
-        self.pump(now);
+        for message in now_sendable {
+            self.send(peer, &message);
+        }
     }
 
     /// How to reach the device on a link, as membership describes devices.
@@ -1030,6 +1134,28 @@ impl<A: Address> Cluster<A> {
                 self.send_to(now, &to, encode_membership(&message));
             }
         }
+        if let Some(table) = &mut self.dht {
+            let mut out = Vec::new();
+            while let Some(next) = table.poll() {
+                out.push(next);
+            }
+            let mut entries = Vec::new();
+            while let Some(event) = table.poll_event() {
+                if let dht::Event::Entries { entries: found, .. } = event {
+                    entries.extend(found);
+                }
+            }
+            for (to, message) in out {
+                self.send_to(now, &to, encode_dht(&message));
+            }
+            for entry in entries {
+                if let Some(peer) = entry.data.as_slice().try_into().ok().and_then(Peer::read)
+                    && peer.identity.0 == entry.writer
+                {
+                    self.found.push(peer);
+                }
+            }
+        }
         for scope in 0..SCOPES {
             while let Some((to, message)) = self.broadcast[scope].poll() {
                 let message = encode_broadcast(scope, &message);
@@ -1043,16 +1169,8 @@ impl<A: Address> Cluster<A> {
     /// timers of membership and broadcast.
     fn tend_fleet(&mut self, now: Instant, shared: &Shared) {
         let ms = millis(now);
-        // A new contact: start again from it.
-        if let Some(fleet) = &shared.fleet
-            && self.membership.is_some()
-            && fleet.generation != self.fleet_generation
-        {
-            self.membership = None;
-        }
         match (&shared.fleet, &self.membership, shared.reachable) {
             (Some(fleet), None, Some(address)) => {
-                self.fleet_generation = fleet.generation;
                 let me = Peer {
                     identity: shared.fingerprint,
                     transport: TransportPublic(fleet.card.transport),
@@ -1061,20 +1179,52 @@ impl<A: Address> Cluster<A> {
                 let mut seed = [0u8; 8];
                 (shared.entropy)(&mut seed);
                 let mut membership = Membership::new(me, MEMBERSHIP, u64::from_le_bytes(seed));
-                // Join through the contact outside this device's cell, or
-                // else through a device of its own cell.
+                // Join through the devices known to begin with: the one the
+                // app gave, and the cell's members found since.
                 membership.hear_of(shared.state.peers.iter().cloned());
-                if let Some(contact) = fleet.contact.as_ref().or(shared.state.peers.first()) {
-                    membership.join(contact.clone());
+                if let Some(start) = shared.state.peers.first() {
+                    membership.join(start.clone());
                 }
                 self.membership = Some(membership);
+                // A question may need a dial and a handshake first.
+                let config = dht::Config {
+                    answer_within: 10_000,
+                    ..dht::Config::DEFAULT
+                };
+                let mut table = Dht::new(
+                    me_again(shared, fleet, address),
+                    config,
+                    u64::from_le_bytes(seed) ^ 1,
+                );
+                if let Some(start) = shared.state.peers.first() {
+                    table.join(ms, start.clone());
+                }
+                for known in shared.state.peers.iter().skip(1) {
+                    table.join(ms, known.clone());
+                }
+                self.dht = Some(table);
+                self.next_register = ms;
+                self.next_look_up = ms;
             }
             (None, Some(_), _) => {
                 self.membership = None;
+                self.dht = None;
                 self.fleet_peers.clear();
                 self.waiting.clear();
             }
             _ => {}
+        }
+        // Alone in the fleet's membership: join again, every thirty
+        // seconds, through a device known.
+        if let Some(membership) = &mut self.membership
+            && membership.active().is_empty()
+            && ms >= self.next_rejoin
+            && !shared.state.peers.is_empty()
+        {
+            self.next_rejoin = ms + 30_000;
+            membership.hear_of(shared.state.peers.iter().cloned());
+            let at = (ms / 30_000) as usize % shared.state.peers.len();
+            membership.join(shared.state.peers[at].clone());
         }
         if let Some(membership) = &mut self.membership {
             let failed: Vec<[u8; 32]> = membership
@@ -1106,6 +1256,52 @@ impl<A: Address> Cluster<A> {
         for broadcast in &mut self.broadcast {
             if broadcast.next_due().is_some_and(|due| due <= ms) {
                 broadcast.tick(ms);
+            }
+        }
+        if let (Some(table), Some(fleet), Some(address)) =
+            (&mut self.dht, &shared.fleet, shared.reachable)
+        {
+            if table.next_due() <= ms {
+                table.tick(ms);
+            }
+            // Lost every contact: start again from the devices known.
+            if table.contacts().next().is_none()
+                && let Some(start) = shared.state.peers.first()
+                && ms >= self.next_look_up
+            {
+                table.join(ms, start.clone());
+            }
+            let key = cell_key(fleet);
+            if ms >= self.next_register {
+                self.next_register = ms + REGISTER_EVERY;
+                let me = me_again(shared, fleet, address);
+                let mut data = Vec::with_capacity(Peer::LEN);
+                me.write(&mut data);
+                table.put(
+                    ms,
+                    key,
+                    dht::Entry {
+                        writer: shared.fingerprint.0,
+                        stamp: shared.wall_millis.max(ms),
+                        ttl: (2 * REGISTER_EVERY / 1000) as u32,
+                        data,
+                    },
+                );
+            }
+            if ms >= self.next_look_up {
+                // Sooner while some member of the cell is not known.
+                let missing = fleet.roster.as_ref().is_some_and(|roster| {
+                    roster.members.iter().any(|member| {
+                        member.0[..] != shared.fingerprint.0[..8]
+                            && !shared
+                                .state
+                                .peers
+                                .iter()
+                                .any(|p| p.identity.0[..8] == member.0[..])
+                    })
+                });
+                self.next_look_up = ms + if missing { LOOK_UP_SOON } else { LOOK_UP_EVERY };
+                table.get(ms, key);
             }
         }
         self.pump(now);
@@ -1146,9 +1342,17 @@ impl<A: Address> Cluster<A> {
         let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer) else {
             return;
         };
-        if message.len() > MAX_MESSAGE_LEN
-            || (message.first() != Some(&MESSAGE_HELLO) && link.speaks.is_none())
-        {
+        if message.len() > MAX_MESSAGE_LEN {
+            return;
+        }
+        // Anything but a hello waits until both sides have said hello: the
+        // other side drops what comes before this side's hello, and this
+        // side does not know which version to speak before the other's.
+        if message.first() != Some(&MESSAGE_HELLO) && (link.speaks.is_none() || !link.said_hello) {
+            if self.waiting.len() >= MAX_WAITING {
+                self.waiting.pop_front();
+            }
+            self.waiting.push_back((peer.0, message.to_vec()));
             return;
         }
         let Some(at) = link.at else { return };
@@ -1185,6 +1389,13 @@ impl<A: Address> Cluster<A> {
         });
         let give_up = self.dialing.map(|(_, until)| until.as_micros());
         let membership = self.membership.as_ref().map(|m| m.next_due() * 1000);
+        let table = self.dht.as_ref().map(|table| {
+            table
+                .next_due()
+                .min(self.next_register)
+                .min(self.next_look_up)
+                * 1000
+        });
         let broadcast = self
             .broadcast
             .iter()
@@ -1195,6 +1406,7 @@ impl<A: Address> Cluster<A> {
             .chain(retries)
             .chain(give_up)
             .chain(membership)
+            .chain(table)
             .chain(broadcast)
             .min()
             .map(Instant::from_micros)
@@ -1211,15 +1423,30 @@ impl<A: Address> Cluster<A> {
         let wall = shared.wall_millis;
         let fleet = shared.fleet.as_ref();
         self.tend_fleet(now, shared);
+        // Knowing of more members than last told: tell the cell.
+        let members_known = peers
+            .iter()
+            .filter(|p| fleet.is_some_and(|f| f.in_cell(&p.identity)))
+            .count();
+        if members_known != self.members_told {
+            self.members_told = members_known;
+            let cell_links: Vec<Fingerprint> = self
+                .links
+                .iter()
+                .filter(|l| l.speaks.is_some() && fleet.is_some_and(|f| f.in_cell(&l.peer)))
+                .map(|l| l.peer)
+                .collect();
+            for to in cell_links {
+                self.tell_members(&to, peers, fleet);
+            }
+        }
         // Peers forgotten since: nothing more to say to them. A peer let in
         // on its card stays while it keeps in touch.
         let fleet_peers = &self.fleet_peers;
         let broadcasts = &mut self.broadcast;
         self.links.retain(|link| {
-            if peers.iter().any(|peer| peer.identity == link.peer) {
-                return true;
-            }
             let keep = (|| {
+                // A card revoked since cuts the link, whoever it is.
                 let stands = |card| fleet.is_some_and(|fleet| fleet.revocations.allows(card));
                 if let Some(card) = &link.card
                     && !stands(card)
@@ -1227,7 +1454,8 @@ impl<A: Address> Cluster<A> {
                     return false;
                 }
                 // Not linked yet, or linked on a card that stands.
-                fleet_peers.iter().any(|peer| peer.identity == link.peer)
+                peers.iter().any(|peer| peer.identity == link.peer)
+                    || fleet_peers.iter().any(|peer| peer.identity == link.peer)
                     || (link.card.is_some()
                         && (link.up(now) || link.heard.is_none() && !link.stale(now)))
             })();
@@ -1238,10 +1466,12 @@ impl<A: Address> Cluster<A> {
             }
             keep
         });
-        if self
-            .dialing
-            .is_some_and(|(dialing, _)| !peers.iter().any(|peer| peer.identity == dialing))
-        {
+        if self.dialing.is_some_and(|(dialing, _)| {
+            !peers
+                .iter()
+                .chain(&self.fleet_peers)
+                .any(|peer| peer.identity == dialing)
+        }) {
             self.dialing = None;
         }
 
@@ -1266,13 +1496,15 @@ impl<A: Address> Cluster<A> {
             if core::mem::take(&mut link.answer_me) {
                 hello[3] |= ANSWER_ME;
             }
-            if peers.iter().any(|p| p.identity == peer) {
+            if fleet.is_some_and(|fleet| fleet.in_cell(&peer)) {
                 hello.extend_from_slice(&stores[CELL].root().to_be_bytes());
                 hello.extend_from_slice(&stores[CLAIMS].root().to_be_bytes());
             }
             self.send(&peer, &hello);
             let link = self.link(&peer, now);
             link.next_hello = Instant::from_micros(now.as_micros() + HELLO_EVERY);
+            link.said_hello = true;
+            self.flush(&peer);
         }
 
         if let Some((peer, until)) = self.dialing
@@ -1294,10 +1526,12 @@ impl<A: Address> Cluster<A> {
             else {
                 continue;
             };
-            // A device with a card dials anyway once nudges go unanswered:
-            // the peer may not have been introduced to it, and would ignore
-            // its nudges, but will take its card.
-            if !dials(me, &peer.identity) && !(fleet.is_some() && link.failures >= 2) {
+            // Only the lower fingerprint dials a device both know, and the
+            // other nudges. A device found by membership or the DHT may not
+            // know this one and would ignore its nudges, so it is dialled;
+            // so is one whose nudges go unanswered twice.
+            let known = peers.iter().any(|p| p.identity == peer.identity);
+            if !dials(me, &peer.identity) && known && !(fleet.is_some() && link.failures >= 2) {
                 // Ask to be dialled, less and less often until it works.
                 let mut packet = alloc::vec![SEALED];
                 packet.extend_from_slice(&nudge_id(me, &peer.identity));
@@ -1394,8 +1628,7 @@ pub(crate) struct Linked {
     /// This device dialled.
     pub(crate) dialled: bool,
     pub(crate) session: Session,
-    /// The peer's membership card, if it was let in on that rather than
-    /// because the owner introduced it.
+    /// The peer's membership card.
     pub(crate) card: Option<hs_card::Card>,
 }
 
@@ -1567,31 +1800,27 @@ impl Handshake {
         Some(out)
     }
 
-    /// The card the peer was let in on: `None` if the owner introduced it.
+    /// The card the peer was let in on.
     fn admitted(&self, shared: &Shared, peer: &Fingerprint) -> Option<hs_card::Card> {
-        if shared.state.peers.iter().any(|p| p.identity == *peer) {
-            return None;
-        }
         let (fleet, card) = shared.fleet.as_ref().zip(self.peer_card.as_ref())?;
         fleet.admits(card, peer)
     }
 
     /// Dialler: the peer has said who it is. Starts the session handshake
-    /// if it is the device dialled, and, if the owner never introduced it,
-    /// it showed a card of this device's fleet.
+    /// if it is the device dialled and showed a card of this device's
+    /// fleet.
     fn hello(&mut self, shared: &Shared, public: &[u8; PUBLIC_LEN]) -> Step {
         let expect = self.expect.expect("a dialler knows whom it dialled");
         let Ok(peer) = IdentityPublic::from_bytes_pinned(public, &expect) else {
             self.over = true;
             return Step::Over;
         };
-        let introduced = shared.state.peers.iter().any(|p| p.identity == expect);
         let carded = shared
             .fleet
             .as_ref()
             .zip(self.peer_card.as_ref())
             .is_some_and(|(fleet, card)| fleet.admits(card, &expect).is_some());
-        if !introduced && !carded {
+        if !carded {
             self.over = true;
             return Step::Over;
         }
@@ -1640,18 +1869,17 @@ impl Handshake {
                 Step::Introduced => match self.take::<CLIENT_HELLO_LEN>() {
                     Some(hello) => {
                         let mut reply = Box::new([0u8; DEVICE_REPLY_LEN]);
-                        let peers = &shared.state.peers;
                         let (fleet, card) = (&shared.fleet, &self.peer_card);
-                        // Introduced by the owner, or carrying a card of
-                        // this device's fleet for the identity it proves.
+                        // A card of this device's fleet for the identity it
+                        // proves.
                         let Ok(handshake) = device_accept(
                             &shared.identity,
                             &shared.fingerprint,
                             |who| {
-                                peers.iter().any(|peer| peer.identity == *who)
-                                    || fleet.as_ref().zip(card.as_ref()).is_some_and(
-                                        |(fleet, card)| fleet.admits(card, who).is_some(),
-                                    )
+                                fleet
+                                    .as_ref()
+                                    .zip(card.as_ref())
+                                    .is_some_and(|(fleet, card)| fleet.admits(card, who).is_some())
                             },
                             &hello,
                             &mut entropy,
@@ -1932,6 +2160,139 @@ fn decode_broadcast(bytes: &[u8]) -> Option<broadcast::Message> {
         [2, rest @ ..] => M::IHave(ids(rest)?),
         [3, rest @ ..] => M::Graft(ids(rest)?),
         [4] => M::Prune,
+        _ => return None,
+    })
+}
+
+/// How this device describes itself to its fleet.
+fn me_again(shared: &Shared, fleet: &crate::fleet::Fleet, address: ([u8; 4], u16)) -> Peer {
+    Peer {
+        identity: shared.fingerprint,
+        transport: TransportPublic(fleet.card.transport),
+        address: Some(address),
+    }
+}
+
+/// The DHT key a cell's members write where they are under.
+fn cell_key(fleet: &crate::fleet::Fleet) -> dht::Key {
+    let mut name = b"cell/".to_vec();
+    name.extend_from_slice(&fleet.public.id().0);
+    name.extend_from_slice(&fleet.card.cell.to_be_bytes());
+    dht::key_of(&name)
+}
+
+/// A DHT message as bytes, after `0a`:
+///
+/// ```text
+/// 01 ‖ id[4]                                  are you there?
+/// 02 ‖ id[4]                                  yes
+/// 03 ‖ id[4] ‖ target[32] ‖ value[1]          who is nearest this? (and what is under it?)
+/// 04 ‖ id[4] ‖ count[1] ‖ device × count ‖ entry × n   the answer
+/// 05 ‖ key[32] ‖ entry                        keep this
+/// entry = writer[32] ‖ stamp[8] ‖ ttl[4] ‖ length[2] ‖ data
+/// ```
+///
+/// An answer carries as many entries as fit a packet.
+fn encode_dht(message: &dht::Message<Peer>) -> Vec<u8> {
+    use dht::Message as M;
+    let mut out = alloc::vec![MESSAGE_DHT];
+    let entry = |entry: &dht::Entry, out: &mut Vec<u8>| {
+        out.extend_from_slice(&entry.writer);
+        out.extend_from_slice(&entry.stamp.to_be_bytes());
+        out.extend_from_slice(&entry.ttl.to_be_bytes());
+        out.extend_from_slice(&(entry.data.len() as u16).to_be_bytes());
+        out.extend_from_slice(&entry.data);
+    };
+    match message {
+        M::Ping { id } => {
+            out.push(1);
+            out.extend_from_slice(&id.to_be_bytes());
+        }
+        M::Pong { id } => {
+            out.push(2);
+            out.extend_from_slice(&id.to_be_bytes());
+        }
+        M::Find { id, target, value } => {
+            out.push(3);
+            out.extend_from_slice(&id.to_be_bytes());
+            out.extend_from_slice(target);
+            out.push(u8::from(*value));
+        }
+        M::Found { id, nodes, entries } => {
+            out.push(4);
+            out.extend_from_slice(&id.to_be_bytes());
+            out.push(nodes.len() as u8);
+            for node in nodes {
+                node.write(&mut out);
+            }
+            for e in entries {
+                if out.len() + 46 + e.data.len() > MAX_MESSAGE_LEN {
+                    break;
+                }
+                entry(e, &mut out);
+            }
+        }
+        M::Store { key, entry: e } => {
+            out.push(5);
+            out.extend_from_slice(key);
+            entry(e, &mut out);
+        }
+    }
+    out
+}
+
+fn decode_dht(bytes: &[u8]) -> Option<dht::Message<Peer>> {
+    use dht::Message as M;
+    let entry = |bytes: &[u8]| -> Option<(dht::Entry, usize)> {
+        let (head, rest) = bytes.split_at_checked(46)?;
+        let len = usize::from(u16::from_be_bytes([head[44], head[45]]));
+        Some((
+            dht::Entry {
+                writer: head[..32].try_into().ok()?,
+                stamp: u64::from_be_bytes(head[32..40].try_into().ok()?),
+                ttl: u32::from_be_bytes(head[40..44].try_into().ok()?),
+                data: rest.get(..len)?.to_vec(),
+            },
+            46 + len,
+        ))
+    };
+    let id = |b: &[u8]| -> Option<u32> { Some(u32::from_be_bytes(b.get(..4)?.try_into().ok()?)) };
+    Some(match bytes {
+        [1, rest @ ..] if rest.len() == 4 => M::Ping { id: id(rest)? },
+        [2, rest @ ..] if rest.len() == 4 => M::Pong { id: id(rest)? },
+        [3, rest @ ..] if rest.len() == 37 => M::Find {
+            id: id(rest)?,
+            target: rest[4..36].try_into().ok()?,
+            value: rest[36] == 1,
+        },
+        [4, rest @ ..] => {
+            let (&count, mut rest) = rest.get(4..)?.split_first()?;
+            let mut nodes = Vec::new();
+            for _ in 0..count {
+                let (node, tail) = rest.split_at_checked(Peer::LEN)?;
+                nodes.push(Peer::read(node.try_into().ok()?)?);
+                rest = tail;
+            }
+            let mut entries = Vec::new();
+            while !rest.is_empty() {
+                let (e, taken) = entry(rest)?;
+                entries.push(e);
+                rest = &rest[taken..];
+            }
+            M::Found {
+                id: id(&bytes[1..])?,
+                nodes,
+                entries,
+            }
+        }
+        [5, rest @ ..] => {
+            let (key, rest) = rest.split_at_checked(32)?;
+            let (e, taken) = entry(rest)?;
+            (taken == rest.len()).then_some(M::Store {
+                key: key.try_into().ok()?,
+                entry: e,
+            })?
+        }
         _ => return None,
     })
 }

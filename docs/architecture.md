@@ -298,14 +298,17 @@ devices and networks:
   network settles.
 
 - **Links between devices** ([cluster protocol](protocols/cluster.md)).
-  The owner introduces devices to one another. Two devices do not keep a
+  Every device of an owner holds a membership card signed with the
+  owner's fleet key and its cell's roster; devices link only with devices
+  showing a card of the same fleet, find their cells' members through a
+  DHT, and keep a few links across the fleet. Two devices do not keep a
   connection: one short QUIC handshake carrying the session handshake
   (device identity in the browser's place) leaves them keys, and from then
   on they exchange sealed packets over plain UDP on the same port. Only the
   device with the lower fingerprint dials, so that two dials never collide;
   the other asks to be dialled with an unauthenticated nudge when it has no
   keys. Tested over a simulated network: devices link within seconds,
-  refuse a device they were not introduced to, find each other again after
+  refuse a device of another fleet, find each other again after
   a restart or an outage, and follow a device that changes address.
 
 - **The store over those links.** Changes are deltas that merge in any
@@ -329,7 +332,7 @@ devices and networks:
   for an hour writes nothing.
 
 Not built: anything that uses the leader; which data is replicated where
-(read replicas per collection); queries across devices; the app introducing devices; the browser
+(read replicas per collection); queries across devices; the app issuing cards and rosters; the browser
 spreading its connections across a cluster; and the rest of Raft (an agreed
 log) for data that needs more than "one device at a time". Deleted keys are
 remembered for ever, which will need pruning.
@@ -626,7 +629,7 @@ Estimated device timings for every operation are in
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
 | **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
 | **M5** | On-device wasm programs with hot reload and update channels | Runtime and requests done and tested on a host. Not in the firmware: needs external RAM, and storage for programs |
-| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices link to the peers the owner introduced, keep a shared store in step and agree on a leader, tested over a simulated network. Round-robin, read replicas, queries and anything that uses the leader are not built |
+| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices of one fleet link on owner-signed cards, find their cells through a DHT, keep data in step by scope, agree on a leader per cell and hand out jobs once, tested over a simulated network. Round-robin, read replicas, queries and anything that uses the leader are not built |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
 
 Not done anywhere: anything on a real chip, sound through a real speaker
