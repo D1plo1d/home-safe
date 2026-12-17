@@ -28,6 +28,7 @@ extern crate alloc;
 
 pub mod app;
 mod cluster;
+mod fleet;
 mod https;
 mod light;
 mod lookup;
@@ -48,6 +49,8 @@ use hs_crypto::kdf::sha256;
 use hs_provision::{DeviceSecrets, PairingCode};
 
 pub use cluster::{Address, MAX_PEERS, PEER_ALPN, Peer, PeerStatus};
+pub use fleet::FLEET_BYTES;
+pub use hs_card::FleetId;
 pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 
 /// The most bytes the shared store may take in its stored form
@@ -117,6 +120,11 @@ pub enum Action {
     Persist,
     /// Drive the switched output.
     SetOutput(bool),
+    /// Store [`Device::fleet_bytes`]: the device has joined a fleet, or
+    /// left one (no bytes).
+    PersistFleet,
+    /// Store [`Device::revocations_bytes`]: a newer list has arrived.
+    PersistRevocations,
     /// Store [`Device::store_bytes`]: the shared store has changed.
     PersistStore,
     /// Store the program on this channel ([`Device::program`]); it is new.
@@ -155,6 +163,10 @@ pub(crate) struct Shared {
     outgoing: Vec<(hs_cluster::store::Change, Option<Fingerprint>)>,
     /// When deletions were last looked at, to forget the old ones.
     tidied: u64,
+    /// The fleet, if the owner has made this device part of one.
+    fleet: Option<fleet::Fleet>,
+    /// This device's transport key, raw (X ‖ Y), as cards name it.
+    transport_public: [u8; 64],
     /// The store changed: browsers are to be told.
     store_changed: bool,
     /// Telling the lookup server where the device is.
@@ -269,6 +281,8 @@ impl<A: Address> Device<A> {
                 )),
                 outgoing: Vec::new(),
                 tidied: 0,
+                fleet: None,
+                transport_public: secrets.transport().public().0,
                 leader: None,
                 term: 0,
                 store_changed: false,
@@ -375,6 +389,51 @@ impl<A: Address> Device<A> {
     /// [`Action::PersistStore`] asks. At most [`MAX_STORE_BYTES`].
     pub fn store_bytes(&self) -> Vec<u8> {
         self.shared.store.to_bytes()
+    }
+
+    /// The fleet's key and this device's card, to keep in flash when
+    /// [`Action::PersistFleet`] asks; empty when the device has left its
+    /// fleet. At most [`fleet::FLEET_BYTES`].
+    pub fn fleet_bytes(&self) -> Vec<u8> {
+        self.shared
+            .fleet
+            .as_ref()
+            .map_or_else(Vec::new, fleet::Fleet::to_bytes)
+    }
+
+    /// Puts back what [`Device::fleet_bytes`] gave. Returns whether the
+    /// bytes were a fleet with a good card for this device.
+    pub fn restore_fleet(&mut self, bytes: &[u8]) -> bool {
+        let shared = &mut self.shared;
+        shared.fleet =
+            fleet::Fleet::from_bytes(bytes, &shared.fingerprint, &shared.transport_public);
+        shared.fleet.is_some()
+    }
+
+    /// The fleet this device belongs to and its cell in it, if any.
+    pub fn fleet(&self) -> Option<(hs_card::FleetId, u16)> {
+        let fleet = self.shared.fleet.as_ref()?;
+        Some((fleet.public.id(), fleet.card.cell))
+    }
+
+    /// The newest list of revocations, to keep in flash when
+    /// [`Action::PersistRevocations`] asks.
+    pub fn revocations_bytes(&self) -> Vec<u8> {
+        self.shared
+            .fleet
+            .as_ref()
+            .and_then(|fleet| fleet.revocations_bytes.clone())
+            .unwrap_or_default()
+    }
+
+    /// Puts back what [`Device::revocations_bytes`] gave, after
+    /// [`Device::restore_fleet`]. Returns whether it was a list of the
+    /// fleet.
+    pub fn restore_revocations(&mut self, bytes: &[u8]) -> bool {
+        self.shared
+            .fleet
+            .as_mut()
+            .is_some_and(|fleet| fleet.revoke(bytes))
     }
 
     /// Puts back the shared store [`Device::store_bytes`] gave. Returns
@@ -955,14 +1014,7 @@ impl<A: Address> Device<A> {
             return;
         }
         let free = self.slots.len() < self.max_connections;
-        let Some(dial) = self.cluster.tick(
-            now,
-            &self.shared.fingerprint,
-            &self.shared.state.peers,
-            &self.shared.store,
-            self.shared.wall_millis,
-            free,
-        ) else {
+        let Some(dial) = self.cluster.tick(now, &self.shared, free) else {
             return;
         };
         let mut conn = Conn::new_boxed();

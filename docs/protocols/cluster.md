@@ -46,7 +46,7 @@ authenticate the dialler; the session handshake does.
 On the first stream:
 
 ```text
-dialler -> peer : 01
+dialler -> peer : 01 ‖ card section
 peer -> dialler : identity public key[1184]
 dialler -> peer : session hello[3473]     (the dialler in the client's place)
 peer -> dialler : session reply[2192]
@@ -70,6 +70,26 @@ The dialler renews the keys after an hour, and dials again whenever it has
 not heard from the other for ninety seconds and its keys are older than
 that. A failed dial is retried after five seconds, then ten, twenty and so
 on, up to ten minutes.
+
+### Membership cards
+
+A device the owner put in a fleet (app request `24`) holds the fleet's
+public key and its own membership card: the owner's ML-DSA-44 signature
+over its identity fingerprint, transport key, cell and when the card was
+issued (`crates/hs-card`). The card section in the handshake is `00`, or
+`01` ‖ card[2535].
+
+A device accepts a dialler it was introduced to, as before, or one whose
+card is signed by the same fleet key, names the identity the dialler
+proves in the session handshake, and is not revoked. A dialler checks the
+card of a device it was not introduced to the same way. A link let in on a
+card is kept while the peer keeps in touch and its card stands; a newer
+list of revocations (app request `25`) cuts it at the next tick.
+
+Only the device with the lower fingerprint dials, and the other nudges.
+A device with a card that gets no answer to two nudges dials anyway: the
+other may never have been introduced to it, and ignores its nudges, but
+will take its card.
 
 ### Nudges
 

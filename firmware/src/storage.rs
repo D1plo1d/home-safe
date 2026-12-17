@@ -9,6 +9,12 @@
 //!   with a counter and a checksum. A power cut during a write spoils at
 //!   most the copy being written; the other is still good.
 //! - Sectors 3 and 4 hold the cluster's shared data the same way.
+//! - Sector 5 holds the fleet's key and this device's membership card, in
+//!   one copy (it is nearly a whole sector): a power cut while it is being
+//!   written loses the card, which the owner's app gives again. The list
+//!   of revocations is not kept yet: after a restart the device learns it
+//!   again from the owner's app. Both want a larger partition, which
+//!   updates over the air will need too.
 //!
 //! The Wi-Fi password and the root secret are stored here as given. A
 //! product has to turn on the chip's flash encryption and secure boot;
@@ -27,10 +33,12 @@ const SECTOR: u32 = 4096;
 const ROOT_MAGIC: [u8; 4] = *b"HSR1";
 const STATE_MAGIC: [u8; 4] = *b"HSS1";
 const STORE_MAGIC: [u8; 4] = *b"HSD1";
+const FLEET_MAGIC: [u8; 4] = *b"HSF1";
 /// Magic, counter, time, length; then the contents; then the checksum.
 const RECORD_HEADER: usize = 4 + 4 + 8 + 2;
 const STATE_SECTORS: [u32; 2] = [1, 2];
 const STORE_SECTORS: [u32; 2] = [3, 4];
+const FLEET_SECTORS: [u32; 2] = [5, 5];
 
 /// A record read back from flash.
 struct Record {
@@ -46,6 +54,8 @@ pub struct Saved {
     pub state: Option<Vec<u8>>,
     /// The cluster's shared data.
     pub store: Option<Vec<u8>>,
+    /// The fleet's key and this device's card, if it has them.
+    pub fleet: Option<Vec<u8>>,
     /// The time of day when the state was last saved.
     pub last_known_time: Option<u64>,
 }
@@ -140,6 +150,7 @@ impl Storage {
 
         let state = self.newest_record(STATE_MAGIC, STATE_SECTORS);
         let store = self.newest_record(STORE_MAGIC, STORE_SECTORS);
+        let fleet = self.newest_record(FLEET_MAGIC, FLEET_SECTORS);
         self.newest = state.as_ref().map(|record| (record.counter, record.sector));
         self.newest_store = store.as_ref().map(|record| (record.counter, record.sector));
         Saved {
@@ -149,6 +160,7 @@ impl Storage {
                 .and_then(|record| (record.time != 0).then_some(record.time)),
             state: state.map(|record| record.contents),
             store: store.map(|record| record.contents),
+            fleet: fleet.map(|record| record.contents),
         }
     }
 
@@ -172,7 +184,10 @@ impl Storage {
             if sector[end..end + 4] != checksum(&sector[..end]).to_le_bytes() {
                 continue;
             }
-            if newest.as_ref().is_none_or(|newest| counter > newest.counter) {
+            if newest
+                .as_ref()
+                .is_none_or(|newest| counter > newest.counter)
+            {
                 newest = Some(Record {
                     counter,
                     sector: index,
@@ -198,7 +213,11 @@ impl Storage {
         let (counter, sector) = match newest {
             Some((counter, sector)) => (
                 counter.wrapping_add(1),
-                if sector == sectors[0] { sectors[1] } else { sectors[0] },
+                if sector == sectors[0] {
+                    sectors[1]
+                } else {
+                    sectors[0]
+                },
             ),
             None => (1, sectors[0]),
         };
@@ -222,6 +241,12 @@ impl Storage {
     pub fn save_store(&mut self, store: &[u8]) {
         self.newest_store =
             self.write_record(STORE_MAGIC, STORE_SECTORS, self.newest_store, store, None);
+    }
+
+    /// Stores the fleet's key and this device's card; empty when it has
+    /// left its fleet.
+    pub fn save_fleet(&mut self, fleet: &[u8]) {
+        self.write_record(FLEET_MAGIC, FLEET_SECTORS, None, fleet, None);
     }
 
     /// Stores the device's state and the time. A failure is not reported:

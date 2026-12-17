@@ -6,8 +6,9 @@ use std::net::SocketAddr;
 
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
-    ADDRESS_IPV4, OP_DELETE, OP_FORGET, OP_GET, OP_INTRODUCE, OP_LEADER, OP_LIST, OP_PEERS, OP_SET,
-    STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_OK, STATUS_TOO_LARGE,
+    ADDRESS_IPV4, OP_DELETE, OP_FLEET, OP_FORGET, OP_GET, OP_INTRODUCE, OP_LEADER, OP_LIST,
+    OP_PEERS, OP_REVOKE, OP_SET, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_OK,
+    STATUS_TOO_LARGE,
 };
 use hs_device::{Action, Device, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
@@ -621,4 +622,142 @@ fn a_device_alone_leads_itself() {
     let mut network = Network2::new(vec![(addr(21), device(1, "greenhouse-1", addr(21), now))]);
     network.run(10);
     assert_eq!(leaders(&mut network), [Some(0)]);
+}
+
+// Fleets: devices the owner never introduced to each other link on their
+// membership cards.
+
+fn fleet_key() -> hs_card::FleetKey {
+    hs_card::FleetKey::from_seed(&[42; 32])
+}
+
+fn card_for(device: &Device<SocketAddr>, key: &hs_card::FleetKey) -> Vec<u8> {
+    let code = device.pairing_code();
+    key.sign_card(&hs_card::Card {
+        identity: code.identity,
+        transport: code.transport.0,
+        cell: 0,
+        issued: UNIX * 1000,
+    })
+}
+
+fn fleet_request(key: &hs_card::FleetKey, card: &[u8]) -> Vec<u8> {
+    let mut request = vec![OP_FLEET];
+    request.extend_from_slice(key.public().as_bytes());
+    request.extend_from_slice(card);
+    request
+}
+
+fn join_fleet(device: &mut Device<SocketAddr>, key: &hs_card::FleetKey) {
+    let card = card_for(device, key);
+    assert_eq!(device.request(&fleet_request(key, &card)), [STATUS_OK]);
+}
+
+/// Two devices; only the first knows the second. `cards`: both are in a
+/// fleet.
+fn one_way(first: u8, second: u8, cards: bool) -> Network2 {
+    let now = Instant::from_micros(START);
+    let mut a = device(first, "barn-1", addr(21), now);
+    let mut b = device(second, "barn-2", addr(22), now);
+    if cards {
+        join_fleet(&mut a, &fleet_key());
+        join_fleet(&mut b, &fleet_key());
+    }
+    assert_eq!(a.request(&introduction(&b, addr(22))), [STATUS_OK]);
+    Network2::new(vec![(addr(21), a), (addr(22), b)])
+}
+
+#[test]
+fn only_the_owner_gives_a_card_and_only_this_devices_card_is_taken() {
+    let now = Instant::from_micros(START);
+    let mut a = device(1, "barn-1", addr(21), now);
+    let b = device(2, "barn-2", addr(22), now);
+    let key = fleet_key();
+    let theirs = card_for(&b, &key);
+    assert_eq!(a.request(&fleet_request(&key, &theirs)), [STATUS_BAD_CARD]);
+    let other = hs_card::FleetKey::from_seed(&[43; 32]);
+    let mine_other_fleet = card_for(&a, &other);
+    assert_eq!(
+        a.request(&fleet_request(&key, &mine_other_fleet)),
+        [STATUS_BAD_CARD]
+    );
+    let mine = card_for(&a, &key);
+    assert_eq!(
+        a.request_from(Some(&Fingerprint([9; 32])), &fleet_request(&key, &mine)),
+        [STATUS_NOT_OWNER]
+    );
+    assert_eq!(a.request(&fleet_request(&key, &mine)), [STATUS_OK]);
+    assert_eq!(a.fleet(), Some((key.public().id(), 0)));
+
+    // Kept across a restart.
+    let kept = a.fleet_bytes();
+    assert!(kept.len() <= hs_device::FLEET_BYTES);
+    let mut back = restart(1, &a.state().to_bytes(), addr(21), now, 1);
+    assert_eq!(back.fleet(), None);
+    assert!(back.restore_fleet(&kept));
+    assert_eq!(back.fleet(), a.fleet());
+    // Not on another device.
+    let mut other_device = restart(2, &a.state().to_bytes(), addr(22), now, 1);
+    assert!(!other_device.restore_fleet(&kept));
+}
+
+#[test]
+fn fleet_devices_link_though_introduced_only_one_way() {
+    // Whichever of the two would dial.
+    for (first, second) in [(1, 2), (2, 1)] {
+        let mut network = one_way(first, second, true);
+        network.run(3);
+        network.device(0).request(&set(b"from-a", b"1"));
+        network.device(1).request(&set(b"from-b", b"2"));
+        network.run(60);
+        assert_eq!(
+            get(&mut network, 1, b"from-a"),
+            Some(b"1".to_vec()),
+            "{first}"
+        );
+        assert_eq!(
+            get(&mut network, 0, b"from-b"),
+            Some(b"2".to_vec()),
+            "{first}"
+        );
+    }
+}
+
+#[test]
+fn without_cards_a_one_way_introduction_links_nothing() {
+    for (first, second) in [(1, 2), (2, 1)] {
+        let mut network = one_way(first, second, false);
+        network.device(0).request(&set(b"from-a", b"1"));
+        network.run(60);
+        assert_eq!(get(&mut network, 1, b"from-a"), None);
+    }
+}
+
+#[test]
+fn a_revoked_device_is_cut_off() {
+    let mut network = one_way(1, 2, true);
+    // If B is the one that dials, A's nudges go unheeded twice before A
+    // dials anyway.
+    network.run(30);
+    network.device(0).request(&set(b"before", b"1"));
+    network.run(5);
+    assert_eq!(get(&mut network, 1, b"before"), Some(b"1".to_vec()));
+
+    // B let A in on its card; the owner revokes A's card on B.
+    let key = fleet_key();
+    let a = network.device(0).pairing_code().identity;
+    let list = key.sign_revocations(&hs_card::Revocations {
+        serial: 1,
+        not_before: 0,
+        revoked: vec![a],
+    });
+    let mut request = vec![OP_REVOKE];
+    request.extend_from_slice(&list);
+    assert_eq!(network.device(1).request(&request), [STATUS_OK]);
+    // An older or equal list is not taken.
+    assert_eq!(network.device(1).request(&request), [STATUS_BAD_CARD]);
+    network.run(1);
+    network.device(0).request(&set(b"after", b"2"));
+    network.run(120);
+    assert_eq!(get(&mut network, 1, b"after"), None);
 }
