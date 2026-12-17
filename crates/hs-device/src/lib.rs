@@ -151,8 +151,10 @@ pub(crate) struct Shared {
     term: u64,
     /// This device's copy of the data its cluster shares.
     store: hs_cluster::store::Store,
-    /// The store changed here: peers are to be told at once.
-    store_written: bool,
+    /// Changes to pass on to peers at once, and the peer each came from.
+    outgoing: Vec<(hs_cluster::store::Change, Option<Fingerprint>)>,
+    /// When deletions were last looked at, to forget the old ones.
+    tidied: u64,
     /// The store changed: browsers are to be told.
     store_changed: bool,
     /// Telling the lookup server where the device is.
@@ -265,7 +267,8 @@ impl<A: Address> Device<A> {
                 store: hs_cluster::store::Store::new(hs_cluster::Replica(
                     public.fingerprint().0[..8].try_into().expect("eight bytes"),
                 )),
-                store_written: false,
+                outgoing: Vec::new(),
+                tidied: 0,
                 leader: None,
                 term: 0,
                 store_changed: false,
@@ -677,12 +680,16 @@ impl<A: Address> Device<A> {
                 &me,
                 &self.shared.state.peers,
                 &mut self.shared.store,
+                self.shared.wall_millis,
                 from,
                 packet,
             );
-            if received.store_changed {
+            if !received.news.is_empty() {
                 // Passed on at once, to peers that may not have it.
-                self.shared.store_written = true;
+                let from = received.from;
+                self.shared
+                    .outgoing
+                    .extend(received.news.into_iter().map(|change| (change, from)));
                 self.shared.store_changed = true;
                 self.shared.actions.push_back(Action::PersistStore);
                 self.announce_store();
@@ -878,7 +885,7 @@ impl<A: Address> Device<A> {
             .flatten()
             .chain(cluster)
             // A change to the store is told to peers at once.
-            .chain(self.shared.store_written.then_some(Instant::from_micros(0)))
+            .chain((!self.shared.outgoing.is_empty()).then_some(Instant::from_micros(0)))
             .chain(lookup::due(&self.shared, self.clock.is_some()))
             .chain(lookup::deadline(
                 &self.shared,
@@ -920,14 +927,30 @@ impl<A: Address> Device<A> {
         self.tend_upload(now);
     }
 
+    /// Forgets old deletions, once an hour at most.
+    fn tidy_store(&mut self) {
+        const HOUR_MILLIS: u64 = 3600 * 1000;
+        let wall = self.shared.wall_millis;
+        if wall == 0 || wall < self.shared.tidied + HOUR_MILLIS {
+            return;
+        }
+        self.shared.tidied = wall;
+        let alone = self.shared.state.peers.is_empty();
+        if self.shared.store.tidy(wall, alone) {
+            self.shared.actions.push_back(Action::PersistStore);
+        }
+    }
+
     /// Says hello to peers and dials one when it is time to. Only on a
     /// network, and only with a connection free: a browser comes first.
     fn tend_cluster(&mut self, now: Instant) {
         self.shared.peers_up = self.cluster.up(now);
         self.tend_election(now);
-        if core::mem::take(&mut self.shared.store_written) {
-            self.cluster.announce(now);
+        let outgoing = core::mem::take(&mut self.shared.outgoing);
+        if !outgoing.is_empty() {
+            self.cluster.push(&outgoing);
         }
+        self.tidy_store();
         if self.shared.reachable.is_none() {
             return;
         }
@@ -937,6 +960,7 @@ impl<A: Address> Device<A> {
             &self.shared.fingerprint,
             &self.shared.state.peers,
             &self.shared.store,
+            self.shared.wall_millis,
             free,
         ) else {
             return;

@@ -1,4 +1,4 @@
-# Cluster protocol, version 1
+# Cluster protocol, version 2
 
 How devices of one owner find each other and keep in touch. Implemented in
 `crates/hs-device/src/cluster.rs`; tested over a simulated network in
@@ -120,20 +120,31 @@ ignores kinds it does not know.
 
 | Kind | Content | Meaning |
 |---|---|---|
-| `01` | summary | hello: "I am here, and this is what I have seen" |
-| `02` | batch[4] ‖ index[1] ‖ total[1] ‖ part | part of a batch of store changes |
-| `03` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
+| `01` | lowest[1] ‖ highest[1] ‖ in touch[1] ‖ root[8] | hello |
+| `02` | digest[8] × 16 | the sender's group digests |
+| `03` | group[1] ‖ digest[8] × 16 | the sender's bucket digests in one group |
+| `04` | bucket[1] ‖ flags[1] ‖ changes | entries of one bucket |
+| `05` | changes | news, passed on at once |
+| `06` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
 
-A hello is sent every thirty seconds; at once as the first word under new
-keys (the dialler first; the other answers when it hears it); and at once
-to every peer when the store has changed on this device, whether by a
-browser's write or by changes from another peer.
+A hello is sent every thirty seconds, and at once as the first word under
+new keys (the dialler first; the other answers when it hears it). A peer
+heard from in the last ninety seconds is up.
 
-A peer heard from in the last ninety seconds is up.
+### Versions
+
+A hello says which versions of these messages the sender speaks, from
+`lowest` to `highest`. Two devices speak the highest version both know; if
+there is none, each ignores everything but the other's hellos. The first
+three bytes of a hello are the same in every version, so that devices far
+apart in version still learn that they cannot talk, and the one that is
+behind can be told to update. A device sends nothing but hellos to a peer
+whose hello it has not yet heard. This is version 2, and the only one;
+version 1 had no version field, and no device kept it.
 
 ## The shared store
 
-Every device holds a full copy of a key-value store and writes to its own
+Every device holds a copy of a key-value store and writes to its own
 (`crates/hs-cluster`: the later change to a key wins, by a clock that never
 runs backwards; deletions are remembered). Keys are at most 64 bytes and
 values at most 512. A device refuses a write that would make its copy, in
@@ -141,28 +152,69 @@ its stored form, larger than 3584 bytes, so that it fits a 4 kB sector of
 flash.
 
 ```text
-summary = count[1] ‖ (replica[8] ‖ changes seen[8])*
-change  = time[8] ‖ replica[8] ‖ sequence[8] ‖ key length[1] ‖ key
-          ‖ 00 (deleted), or 01 ‖ value length[2] ‖ value
+change = time[8] ‖ replica[8] ‖ key length[1] ‖ key
+         ‖ 00 (deleted), or 01 ‖ value length[2] ‖ value
 ```
 
 A replica is the first eight bytes of a device's identity fingerprint.
 
-When a device hears a hello whose summary is behind its own for any
-replica, it sends that peer every change the summary has not seen, with its
-own summary in front, as a batch: one or more parts (at most sixteen), each
-in its own sealed packet, the summary and the changes packed in order. The
-receiver applies a batch only once every part has arrived, because the
-summary vouches that the batch holds everything beyond what the receiver
-had seen. A batch that loses a part is dropped after ten seconds or when
-the next one starts, and is sent again after the next hello.
+A change is a delta: a store of one key. Merging it is the same as merging
+two stores, so changes may arrive in any order, more than once, or not at
+all and be made up for later. Nothing keeps a log of who wrote what, so
+nothing grows with the number of devices that ever wrote.
 
-When the summary is ahead of its own, the device says hello back at once (at
-most once a second per peer), which has the same effect the other way.
+### Passing changes on
 
-Changes travel through devices: a device passes on what it received to its
-other peers at once, so two devices that were never introduced to each
-other still share everything through one that knows both.
+A change made on a device, by a browser, is sent at once to every peer, in
+as many `05` messages as it takes. A device that receives a change that is
+news to it (later than what it held for the key) passes it on at once to
+every peer but the sender, so two devices that were never introduced
+share everything through one that knows both. Old news is not passed on,
+so this ends.
+
+### Finding what differs
+
+Pushing is fast but not reliable: a packet may be lost, or a peer away.
+Hellos make up for it. Each key falls in one of 256 buckets, by the first
+byte of SHA-256("home-safe/store/v2/bucket" ‖ key). A bucket's digest is
+the exclusive or, over its entries, of the first eight bytes of
+
+```text
+SHA-256("home-safe/store/v2/entry" ‖ key length[1] ‖ key ‖ time[8] ‖ replica[8]
+        ‖ 00, or 01 ‖ value length[2] ‖ value)
+```
+
+Sixteen consecutive buckets make a group; a group's digest is the exclusive
+or of its buckets', and the root the exclusive or of all of them.
+
+1. A device whose root differs from the one in a peer's hello sends its
+   group digests (`02`), at most once a second per peer, and says hello
+   back at once, so that the peer does the same.
+2. The peer answers with its bucket digests (`03`) for each group whose
+   digest differs from its own.
+3. For each bucket that differs, the first device sends all its entries in
+   it (`04`, flag 2 "answer"), in as many messages as it takes, the last
+   marked with flag 1.
+4. The peer merges them, and when the last arrives answers with each of its
+   own entries in that bucket that it did not receive (`04`, no flag 2).
+
+The cost grows with the difference, not with the size of the store or the
+number of devices. A lost packet only leaves a difference that the next
+hello finds.
+
+### Forgetting deletions
+
+A deletion is remembered for thirty days, then forgotten, so deleted keys
+do not take room for ever. A device forgets only while in touch, meaning
+its root matched a peer's within those thirty days, or when it has no
+peers at all; a device out of touch keeps everything.
+
+A device that has been out of touch for longer than that may still hold
+what the others deleted and have since forgotten deleting. A hello's
+`in touch` byte is `01` if the sender's copy is in touch. A device out of
+touch that hears from one in touch first forgets everything it held when
+it lost touch, keeping only what was written since, and takes the rest
+afresh from its peers.
 
 ## The leader
 
@@ -214,8 +266,10 @@ Browsers read and write the store through the
 On the device, a handshake is a QUIC client handshake and the client side
 of a session handshake: about the same work as a browser connecting (about
 a quarter of a second of a C6-class core, estimated, not measured on a
-chip). For each peer, a hello is about 50 bytes each way every thirty seconds,
-plus 16 for each device whose changes the store holds. The leader's
+chip). For each peer, a hello is about 50 bytes each way every thirty
+seconds, whatever the number of devices or keys. Copies that differ cost
+about 170 bytes for the group digests, 130 for each group that differs,
+and the entries of each bucket that differs, each way. The leader's
 heartbeat and its answer are 44 bytes each way every second.
 
 While a device is dialling, its connection is taken; a browser that tries
@@ -227,6 +281,9 @@ dial.
 
 - Anything that uses the leader; an agreed log (the rest of Raft) for data
   that must be decided once, in order.
+- Clusters larger than a home: a few links per device rather than every
+  device to every other, gossip down a tree, cells, and membership cards
+  the owner signs (in progress).
 - Read replicas per collection (every device holds everything today), and
   queries across devices.
 - Introducing devices from the app (the request exists; the app does not
