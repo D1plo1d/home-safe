@@ -84,22 +84,58 @@ fn deletions_are_changes_too() {
 }
 
 #[test]
-fn only_what_is_missing_is_sent() {
+fn only_what_differs_is_found_and_sent() {
     let (mut a, mut b) = (Store::new(A), Store::new(B));
-    for i in 0..10u8 {
+    for i in 0..100u8 {
         a.set(1000 + u64::from(i), &[i], b"x");
     }
-    assert_eq!(a.changes_since(b.summary()).len(), 10);
-    b.pull_from(&a);
-    assert_eq!(a.changes_since(b.summary()).len(), 0);
-    a.set(5000, b"new", b"y");
-    a.set(5001, &[3], b"changed");
-    let missing = a.changes_since(b.summary());
-    assert_eq!(missing.len(), 2);
-    // Taking the same changes in twice is harmless.
-    b.merge(missing.clone(), a.summary());
-    b.merge(missing, a.summary());
+    assert_eq!(b.pull_from(&a), 100);
+    assert_eq!(a.root(), b.root());
+    assert!(a.differing(&b).is_empty());
+    let new = a.set(5000, b"new", b"y");
+    let changed = a.set(5001, &[3], b"changed");
+    let differing = a.differing(&b);
+    assert!(differing.len() <= 2, "{differing:?}");
+    assert!(differing.contains(&new.bucket()) && differing.contains(&changed.bucket()));
+    assert_eq!(b.pull_from(&a), 2);
+    // Taking the same change in twice is harmless, and not news.
+    assert!(!b.merge(new.clone()));
+    assert!(!b.merge(new));
     assert_eq!(contents(&a), contents(&b));
+    assert_eq!(a.root(), b.root());
+}
+
+/// Changes are deltas: in any order, any number of times, the result is
+/// the same.
+#[test]
+fn changes_merge_in_any_order() {
+    let mut writer = Store::new(A);
+    let mut changes = Vec::new();
+    for i in 0..40u64 {
+        let key = [(i % 7) as u8];
+        changes.push(if i % 5 == 4 {
+            writer.delete(1000 + i, &key)
+        } else {
+            writer.set(1000 + i, &key, &i.to_be_bytes())
+        });
+    }
+    let mut random = 0x2545_f491_4f6c_dd1du64;
+    for _ in 0..50 {
+        let mut shuffled = changes.clone();
+        shuffled.extend(changes.iter().take(10).cloned());
+        for i in (1..shuffled.len()).rev() {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            shuffled.swap(i, (random % (i as u64 + 1)) as usize);
+        }
+        let mut copy = Store::new(B);
+        for change in shuffled {
+            copy.merge(change);
+        }
+        assert_eq!(copy.root(), writer.root());
+        assert_eq!(contents(&copy), contents(&writer));
+    }
 }
 
 /// Three devices write and delete at random and meet in pairs at random,
@@ -136,14 +172,14 @@ fn copies_converge_whatever_the_order() {
                 }
                 _ => {
                     let other = (device + 1 + next(2) as usize) % 3;
-                    let (changes, summary) = {
-                        let from = &stores[other];
-                        (
-                            from.changes_since(stores[device].summary()),
-                            from.summary().clone(),
-                        )
+                    let (left, right) = if other < device {
+                        let (l, r) = stores.split_at_mut(device);
+                        (&mut r[0], &l[other])
+                    } else {
+                        let (l, r) = stores.split_at_mut(other);
+                        (&mut l[device], &r[0])
                     };
-                    stores[device].merge(changes, &summary);
+                    left.pull_from(right);
                 }
             }
         }
@@ -156,8 +192,61 @@ fn copies_converge_whatever_the_order() {
         }
         assert_eq!(contents(&stores[0]), contents(&stores[1]), "round {round}");
         assert_eq!(contents(&stores[1]), contents(&stores[2]), "round {round}");
-        assert_eq!(stores[0].summary(), stores[2].summary(), "round {round}");
+        assert_eq!(stores[0].root(), stores[2].root(), "round {round}");
     }
+}
+
+const DAY: u64 = 24 * 3600 * 1000;
+const START: u64 = 1_765_000_000_000;
+
+#[test]
+fn deletions_are_forgotten_after_thirty_days_while_in_touch() {
+    let (mut a, mut b) = (Store::new(A), Store::new(B));
+    a.set(START, b"guest", b"allowed");
+    a.delete(START + 1, b"guest");
+    sync(&mut a, &mut b);
+    a.synced(START + 2);
+    assert!(!a.tidy(START + 29 * DAY, false), "too soon");
+    a.synced(START + 29 * DAY);
+    assert!(a.tidy(START + 31 * DAY, false));
+    assert_ne!(a.root(), b.root());
+
+    // A copy that never matched another keeps its deletions, unless it
+    // has no one to match.
+    let mut lonely = Store::new(C);
+    lonely.delete(START, b"x");
+    assert!(!lonely.tidy(START + 40 * DAY, false));
+    assert!(lonely.tidy(START + 40 * DAY, true));
+}
+
+/// A device away for longer than deletions are remembered must not bring
+/// back what was deleted while it was gone.
+#[test]
+fn a_device_back_after_months_brings_back_nothing_deleted() {
+    let (mut a, mut b) = (Store::new(A), Store::new(B));
+    a.set(START, b"old guest", b"allowed");
+    a.set(START, b"porch", b"on");
+    sync(&mut a, &mut b);
+    a.synced(START + 1);
+    b.synced(START + 1);
+
+    // A goes away. B deletes, and in time forgets deleting.
+    b.delete(START + DAY, b"old guest");
+    b.synced(START + 60 * DAY); // it has other peers
+    assert!(b.tidy(START + 60 * DAY, false));
+    // A, away, makes a change of its own.
+    a.set(START + 50 * DAY, b"note", b"written while away");
+
+    let now = START + 61 * DAY;
+    assert!(a.out_of_touch(now));
+    assert!(!a.tidy(now, false), "an out-of-touch copy forgets nothing");
+    a.rejoin(now);
+    sync(&mut a, &mut b);
+    assert_eq!(a.get(b"old guest"), None);
+    assert_eq!(b.get(b"old guest"), None);
+    assert_eq!(a.get(b"porch"), Some(&b"on"[..]));
+    assert_eq!(b.get(b"note"), Some(&b"written while away"[..]));
+    assert_eq!(a.root(), b.root());
 }
 
 #[test]
@@ -170,16 +259,19 @@ fn a_copy_kept_in_flash_comes_back_the_same() {
     b.delete(1002, b"path");
     a.pull_from(&b);
 
+    a.synced(START);
+
     let bytes = a.to_bytes();
     assert_eq!(bytes.len(), a.stored_len());
     let back = Store::from_bytes(Replica([1; 8]), &bytes).expect("reads back");
     assert_eq!(back.to_bytes(), bytes);
     assert_eq!(back.get(b"porch"), Some(&b"on at dusk"[..]));
     assert_eq!(back.get(b"path"), None);
-    assert_eq!(back.summary(), a.summary());
+    assert_eq!(back.root(), a.root());
+    assert!(back.out_of_touch(START + 31 * DAY));
 
     // It carries on where it left off: its next change is later than any
-    // it had seen, and numbered after its last.
+    // it had seen.
     let mut back = back;
     back.set(0, b"porch", b"newer");
     b.pull_from(&back);
@@ -206,7 +298,7 @@ fn the_size_of_a_change_is_known_before_it_is_made() {
         match value {
             Some(len) => store.set(5, key, &vec![0; len]),
             None => store.delete(5, key),
-        }
+        };
         assert_eq!(store.stored_len(), predicted);
     }
 }

@@ -48,15 +48,17 @@
 //! answered there from then on.
 //!
 //! Every thirty seconds each device says hello, which is what "up" means:
-//! heard from in the last ninety. A hello carries the summary of the
-//! device's copy of the shared store: how many changes from each device it
-//! has seen. A device that finds its peer behind sends what it is missing,
-//! in a batch of one or more packets; one that finds itself behind says
-//! hello back at once, which has the same effect the other way. A batch is
-//! applied only once all of it has arrived, because the summary it carries
-//! vouches for everything in it; a batch that loses a packet is dropped and
-//! sent again after the next hello. The election comes next and travels
-//! the same way.
+//! heard from in the last ninety. A hello says which versions of these
+//! messages the device speaks, whether its copy of the shared store is in
+//! touch, and the store's root digest ([`hs_cluster::store`]). A device
+//! whose root differs sends its group digests; the other answers with the
+//! bucket digests of each group that differs; the first sends the entries
+//! of each bucket that differs, and the other merges them and answers with
+//! whatever of its own the first lacks. Changes are deltas that merge in
+//! any order, so nothing waits for anything: a lost packet just leaves a
+//! difference that the next hello finds. A change made on a device, or
+//! news that arrives from a peer, is pushed on to every other peer at once.
+//! The election comes next and travels the same way.
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -65,7 +67,7 @@ use alloc::vec::Vec;
 use embedded_quic::{Config, Event, Instant, PeerAuth, StreamId};
 use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
 use hs_cluster::election::Message as Vote;
-use hs_cluster::store::{Store, Summary};
+use hs_cluster::store::{Change, GROUP_BUCKETS, GROUPS, Stamp, Store};
 use hs_cluster::wire;
 use hs_crypto::identity::{Fingerprint, IdentityPublic, PUBLIC_LEN};
 use hs_crypto::kdf::sha256;
@@ -90,21 +92,33 @@ const LINK_ID_LEN: usize = 8;
 /// unfragmented UDP packet on any network.
 pub(crate) const MAX_MESSAGE_LEN: usize = 1200 - 1 - LINK_ID_LEN - DATAGRAM_OVERHEAD;
 
-/// Message: "I am here, and this is what I have seen": `01 ‖ summary`.
+/// The oldest version of these messages this device speaks.
+pub const PROTOCOL_LOWEST: u8 = 2;
+/// The newest.
+pub const PROTOCOL_HIGHEST: u8 = 2;
+
+/// Message: "I am here": `01 ‖ lowest[1] ‖ highest[1] ‖ in touch[1] ‖
+/// root[8]`. Its first three bytes are the same in every version, so that
+/// devices far apart in version still learn they cannot talk.
 const MESSAGE_HELLO: u8 = 1;
-/// Message: part of a batch of store changes:
-/// `02 ‖ batch[4] ‖ index[1] ‖ total[1] ‖ part`. The parts, in order, are
-/// the sender's summary and then the changes.
-const MESSAGE_CHANGES: u8 = 2;
-const CHANGES_HEADER: usize = 1 + 4 + 1 + 1;
-/// Message: the election: `03 ‖ kind[1] ‖ term[8] ‖ granted[1]`.
-const MESSAGE_ELECTION: u8 = 3;
-/// The most packets a batch may take.
-const MAX_PARTS: usize = 16;
-/// A device answers a peer that is ahead of it at most this often.
+/// Message: the sender's group digests: `02 ‖ digest[8] × 16`.
+const MESSAGE_GROUPS: u8 = 2;
+/// Message: the sender's bucket digests in one group:
+/// `03 ‖ group[1] ‖ digest[8] × 16`.
+const MESSAGE_BUCKETS: u8 = 3;
+/// Message: entries of one bucket: `04 ‖ bucket[1] ‖ flags[1] ‖ changes`.
+/// Flag 1: the last of them; flag 2: answer with what is missing.
+const MESSAGE_ENTRIES: u8 = 4;
+const LAST: u8 = 1;
+const ANSWER: u8 = 2;
+/// Message: news, passed on at once: `05 ‖ changes`.
+const MESSAGE_PUSH: u8 = 5;
+/// Message: the election: `06 ‖ kind[1] ‖ term[8] ‖ granted[1]`.
+const MESSAGE_ELECTION: u8 = 6;
+/// A device starts comparing with a peer at most this often.
 const ASK_EVERY: u64 = SECOND;
-/// A batch not complete by then is dropped.
-const BATCH_FOR: u64 = 10 * SECOND;
+/// Buckets being answered at once, per peer, at most.
+const MAX_ANSWERING: usize = 16;
 
 const SECOND: u64 = 1_000_000;
 /// How often a device says hello to each peer it has keys for.
@@ -250,8 +264,8 @@ fn dials(me: &Fingerprint, them: &Fingerprint) -> bool {
     me.0 < them.0
 }
 
-/// The parts of a batch received so far, in order.
-type Parts = Vec<Option<Vec<u8>>>;
+/// What a peer has sent of a bucket: each key, with its stamp.
+type Sent = Vec<(Vec<u8>, Stamp)>;
 
 /// The keys one handshake left.
 struct Keys {
@@ -282,13 +296,13 @@ struct Link<A> {
     nudged: Option<Instant>,
     /// Dial at the next chance, whatever the keys' age: it has none.
     wanted: bool,
-    /// When this device last said hello because the peer was ahead.
+    /// When this device last started comparing with it.
     asked: Option<Instant>,
-    /// A batch of changes arriving from the peer: its number, when it
-    /// started, and the parts so far.
-    batch: Option<(u32, Instant, Parts)>,
-    /// The number of the next batch to send it.
-    next_batch: u32,
+    /// The version of these messages the two speak, once its hello says.
+    speaks: Option<u8>,
+    /// Buckets whose entries are arriving and are to be answered: what
+    /// the peer has sent of each so far.
+    answering: Vec<(u8, Sent)>,
 }
 
 impl<A> Link<A> {
@@ -304,8 +318,8 @@ impl<A> Link<A> {
             nudged: None,
             wanted: false,
             asked: None,
-            batch: None,
-            next_batch: 0,
+            speaks: None,
+            answering: Vec::new(),
         }
     }
 
@@ -469,12 +483,15 @@ impl<A: Address> Cluster<A> {
 
     /// Handles a packet that starts with a zero byte. Returns the peer and
     /// its new address if it has moved, so that the move can be kept.
+    // Everything a packet may touch, passed in rather than held.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn receive(
         &mut self,
         now: Instant,
         me: &Fingerprint,
         peers: &[Peer],
         store: &mut Store,
+        wall: u64,
         from: A,
         packet: &mut [u8],
     ) -> Received {
@@ -524,14 +541,65 @@ impl<A: Address> Cluster<A> {
         }
         let peer = link.peer;
         match message {
-            [MESSAGE_HELLO, summary @ ..] => {
-                if let Some((theirs, _)) = wire::read_summary(summary) {
-                    self.compare(now, &peer, store, &theirs);
+            [MESSAGE_HELLO, lowest, highest, rest @ ..] => {
+                let speaks = PROTOCOL_HIGHEST.min(*highest);
+                let link = &mut self.links[index];
+                if speaks < PROTOCOL_LOWEST.max(*lowest) {
+                    link.speaks = None;
+                    return received;
+                }
+                link.speaks = Some(speaks);
+                if let [in_touch, root @ ..] = rest
+                    && let Ok(root) = <[u8; 8]>::try_from(root)
+                {
+                    self.hello(
+                        now,
+                        index,
+                        store,
+                        wall,
+                        *in_touch == 1,
+                        u64::from_be_bytes(root),
+                    );
                 }
             }
-            [MESSAGE_CHANGES, part @ ..] => {
-                let part = part.to_vec();
-                received.store_changed = self.part(now, index, store, &part);
+            _ if self.links[index].speaks.is_none() => {}
+            [MESSAGE_GROUPS, digests @ ..] => {
+                if let Some(theirs) = read_digests::<GROUPS>(digests) {
+                    for (group, theirs) in theirs.iter().enumerate() {
+                        if store.group(group) != *theirs {
+                            let mut message = alloc::vec![MESSAGE_BUCKETS, group as u8];
+                            write_digests(&store.group_buckets(group), &mut message);
+                            self.send(&peer, &message);
+                        }
+                    }
+                }
+            }
+            [MESSAGE_BUCKETS, group, digests @ ..] => {
+                let group = usize::from(*group);
+                if group < GROUPS
+                    && let Some(theirs) = read_digests::<GROUP_BUCKETS>(digests)
+                {
+                    let mine = store.group_buckets(group);
+                    for i in 0..GROUP_BUCKETS {
+                        if mine[i] != theirs[i] {
+                            let bucket = (group * GROUP_BUCKETS + i) as u8;
+                            let changes: Vec<Change> = store.bucket_changes(bucket).collect();
+                            self.send_entries(&peer, bucket, ANSWER, &changes);
+                        }
+                    }
+                }
+            }
+            [MESSAGE_ENTRIES, bucket, flags, changes @ ..] => {
+                if let Some(changes) = wire::read_changes(changes) {
+                    self.entries(index, store, *bucket, *flags, changes, &mut received);
+                }
+            }
+            [MESSAGE_PUSH, changes @ ..] => {
+                for change in wire::read_changes(changes).unwrap_or_default() {
+                    if store.merge(change.clone()) {
+                        received.news.push(change);
+                    }
+                }
             }
             [MESSAGE_ELECTION, vote @ ..] => {
                 received.election = decode_vote(vote).map(|vote| (peer, vote));
@@ -539,127 +607,137 @@ impl<A: Address> Cluster<A> {
             // Kinds from later versions are ignored.
             _ => {}
         }
+        if !received.news.is_empty() {
+            received.from = Some(peer);
+        }
         received
     }
 
-    /// A peer has said what it has seen. Sends what it lacks, and asks for
-    /// what this device lacks by saying hello back.
-    fn compare(&mut self, now: Instant, peer: &Fingerprint, store: &Store, theirs: &Summary) {
-        let mine = store.summary();
-        let behind = |a: &Summary, b: &Summary| {
-            b.iter()
-                .any(|(replica, &count)| a.get(replica).copied().unwrap_or(0) < count)
-        };
-        if behind(theirs, mine) {
-            self.send_changes(peer, store, theirs);
+    /// A peer's hello: compares roots, and starts finding what differs if
+    /// they are not the same.
+    fn hello(
+        &mut self,
+        now: Instant,
+        index: usize,
+        store: &mut Store,
+        wall: u64,
+        in_touch: bool,
+        root: u64,
+    ) {
+        // Back after so long that the others may have forgotten deleting
+        // what this copy still holds: start again from one that stayed.
+        if in_touch && store.out_of_touch(wall) {
+            store.rejoin(wall);
         }
-        if behind(mine, theirs)
-            && let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer)
-            && link
-                .asked
-                .is_none_or(|asked| now.as_micros() >= asked.as_micros() + ASK_EVERY)
+        if store.root() == root {
+            store.synced(wall);
+            return;
+        }
+        let link = &mut self.links[index];
+        if link
+            .asked
+            .is_some_and(|asked| now.as_micros() < asked.as_micros() + ASK_EVERY)
         {
-            link.asked = Some(now);
-            link.next_hello = now;
+            return;
+        }
+        link.asked = Some(now);
+        let peer = link.peer;
+        let mut message = alloc::vec![MESSAGE_GROUPS];
+        write_digests(&store.groups(), &mut message);
+        self.send(&peer, &message);
+        // The peer starts too when it hears this device's root, so that
+        // both ends learn what the other has.
+        self.links[index].next_hello = now;
+    }
+
+    /// A bucket's entries from a peer: merges them, and if asked, answers
+    /// with this device's entries the peer did not send.
+    fn entries(
+        &mut self,
+        index: usize,
+        store: &mut Store,
+        bucket: u8,
+        flags: u8,
+        changes: Vec<Change>,
+        received: &mut Received,
+    ) {
+        let link = &mut self.links[index];
+        if flags & ANSWER != 0 {
+            let at = match link.answering.iter().position(|(b, _)| *b == bucket) {
+                Some(at) => at,
+                None => {
+                    if link.answering.len() >= MAX_ANSWERING {
+                        link.answering.remove(0);
+                    }
+                    link.answering.push((bucket, Vec::new()));
+                    link.answering.len() - 1
+                }
+            };
+            link.answering[at].1.extend(
+                changes
+                    .iter()
+                    .map(|change| (change.key.clone(), change.stamp)),
+            );
+        }
+        for change in changes {
+            if change.bucket() == bucket && store.merge(change.clone()) {
+                received.news.push(change);
+            }
+        }
+        if flags & (ANSWER | LAST) != ANSWER | LAST {
+            return;
+        }
+        let link = &mut self.links[index];
+        let Some(at) = link.answering.iter().position(|(b, _)| *b == bucket) else {
+            return;
+        };
+        let (_, sent) = link.answering.remove(at);
+        let peer = link.peer;
+        let missing: Vec<Change> = store
+            .bucket_changes(bucket)
+            .filter(|change| {
+                !sent
+                    .iter()
+                    .any(|(key, stamp)| *key == change.key && *stamp == change.stamp)
+            })
+            .collect();
+        if !missing.is_empty() {
+            self.send_entries(&peer, bucket, 0, &missing);
         }
     }
 
-    /// Sends a peer the changes it has not seen, with this device's
-    /// summary, as one batch.
-    fn send_changes(&mut self, peer: &Fingerprint, store: &Store, theirs: &Summary) {
-        let room = MAX_MESSAGE_LEN - CHANGES_HEADER;
-        let mut parts = alloc::vec![Vec::new()];
-        wire::write_summary(store.summary(), &mut parts[0]);
-        for change in store.changes_since(theirs) {
-            let len = wire::change_len(change.key.len(), change.value.as_ref().map(Vec::len));
-            if parts.last().is_some_and(|part| part.len() + len > room) {
-                parts.push(Vec::new());
-            }
-            wire::write_change(&change, parts.last_mut().expect("one part at least"));
+    /// Sends a bucket's entries in as many packets as they need, the last
+    /// marked so.
+    fn send_entries(&mut self, peer: &Fingerprint, bucket: u8, flags: u8, changes: &[Change]) {
+        let mut messages = split(&[MESSAGE_ENTRIES, bucket, flags], changes);
+        if let Some(last) = messages.last_mut() {
+            last[2] |= LAST;
         }
-        // More than a batch can carry: send nothing rather than a part.
-        // (A device's own writes are limited to well under this.)
-        if parts.len() > MAX_PARTS {
-            return;
-        }
-        let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer) else {
-            return;
-        };
-        let batch = link.next_batch;
-        link.next_batch = link.next_batch.wrapping_add(1);
-        let total = parts.len() as u8;
-        for (index, part) in parts.iter().enumerate() {
-            let mut message = alloc::vec![MESSAGE_CHANGES];
-            message.extend_from_slice(&batch.to_be_bytes());
-            message.extend_from_slice(&[index as u8, total]);
-            message.extend_from_slice(part);
+        for message in messages {
             self.send(peer, &message);
         }
     }
 
-    /// Part of a batch has arrived. Applies the batch once it is whole;
-    /// returns whether that changed the store.
-    fn part(&mut self, now: Instant, index: usize, store: &mut Store, part: &[u8]) -> bool {
-        let [b0, b1, b2, b3, at, total, body @ ..] = part else {
-            return false;
-        };
-        let (batch, at, total) = (
-            u32::from_be_bytes([*b0, *b1, *b2, *b3]),
-            usize::from(*at),
-            usize::from(*total),
-        );
-        if total == 0 || total > MAX_PARTS || at >= total {
-            return false;
-        }
-        let link = &mut self.links[index];
-        let fresh = match &link.batch {
-            Some((number, started, parts)) => {
-                *number != batch
-                    || parts.len() != total
-                    || now.as_micros() >= started.as_micros() + BATCH_FOR
+    /// Passes changes on to every peer but the one they came from.
+    pub(crate) fn push(&mut self, changes: &[(Change, Option<Fingerprint>)]) {
+        let peers: Vec<Fingerprint> = self
+            .links
+            .iter()
+            .filter(|link| link.speaks.is_some())
+            .map(|link| link.peer)
+            .collect();
+        for peer in peers {
+            let to_it: Vec<Change> = changes
+                .iter()
+                .filter(|(_, from)| *from != Some(peer))
+                .map(|(change, _)| change.clone())
+                .collect();
+            if to_it.is_empty() {
+                continue;
             }
-            None => true,
-        };
-        if fresh {
-            link.batch = Some((batch, now, alloc::vec![None; total]));
-        }
-        let Some((_, _, parts)) = &mut link.batch else {
-            return false;
-        };
-        parts[at] = Some(body.to_vec());
-        if parts.iter().any(Option::is_none) {
-            return false;
-        }
-        let Some((_, _, parts)) = link.batch.take() else {
-            return false;
-        };
-        let mut parts = parts.into_iter().flatten();
-        let Some(first) = parts.next() else {
-            return false;
-        };
-        let Some((theirs, taken)) = wire::read_summary(&first) else {
-            return false;
-        };
-        let mut changes = Vec::new();
-        for body in core::iter::once(first[taken..].to_vec()).chain(parts) {
-            let mut rest = &body[..];
-            while !rest.is_empty() {
-                let Some((change, taken)) = wire::read_change(rest) else {
-                    return false;
-                };
-                changes.push(change);
-                rest = &rest[taken..];
+            for message in split(&[MESSAGE_PUSH], &to_it) {
+                self.send(&peer, &message);
             }
-        }
-        let before = store.summary().clone();
-        store.merge(changes, &theirs);
-        *store.summary() != before
-    }
-
-    /// Says hello to every peer now: the store has changed here.
-    pub(crate) fn announce(&mut self, now: Instant) {
-        for link in &mut self.links {
-            link.next_hello = now;
         }
     }
 
@@ -693,7 +771,9 @@ impl<A: Address> Cluster<A> {
         let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer) else {
             return;
         };
-        if message.len() > MAX_MESSAGE_LEN {
+        if message.len() > MAX_MESSAGE_LEN
+            || (message.first() != Some(&MESSAGE_HELLO) && link.speaks.is_none())
+        {
             return;
         }
         let Some(at) = link.at else { return };
@@ -746,6 +826,7 @@ impl<A: Address> Cluster<A> {
         me: &Fingerprint,
         peers: &[Peer],
         store: &Store,
+        wall: u64,
         free: bool,
     ) -> Option<Dial<A>> {
         // Peers forgotten since: nothing more to say to them.
@@ -767,8 +848,13 @@ impl<A: Address> Cluster<A> {
             })
             .map(|link| link.peer)
             .collect();
-        let mut hello = alloc::vec![MESSAGE_HELLO];
-        wire::write_summary(store.summary(), &mut hello);
+        let mut hello = alloc::vec![
+            MESSAGE_HELLO,
+            PROTOCOL_LOWEST,
+            PROTOCOL_HIGHEST,
+            u8::from(!store.out_of_touch(wall)),
+        ];
+        hello.extend_from_slice(&store.root().to_be_bytes());
         for peer in due {
             self.send(&peer, &hello);
             let link = self.link(&peer, now);
@@ -837,8 +923,10 @@ impl<A: Address> Cluster<A> {
 pub(crate) struct Received {
     /// The peer was heard from a new address: who, and where.
     pub(crate) moved: Option<(Fingerprint, [u8; 4], u16)>,
-    /// A batch of changes from it changed the store.
-    pub(crate) store_changed: bool,
+    /// Changes from it that were news here, to pass on.
+    pub(crate) news: Vec<Change>,
+    /// Who the news came from.
+    pub(crate) from: Option<Fingerprint>,
     /// Something it said about the election.
     pub(crate) election: Option<(Fingerprint, Vote)>,
 }
@@ -1148,6 +1236,44 @@ impl Handshake {
             };
         }
     }
+}
+
+/// Digests as bytes.
+fn write_digests(digests: &[u64], out: &mut Vec<u8>) {
+    for digest in digests {
+        out.extend_from_slice(&digest.to_be_bytes());
+    }
+}
+
+/// Exactly `N` digests.
+fn read_digests<const N: usize>(bytes: &[u8]) -> Option<[u64; N]> {
+    if bytes.len() != 8 * N {
+        return None;
+    }
+    Some(core::array::from_fn(|i| {
+        u64::from_be_bytes(bytes[8 * i..8 * i + 8].try_into().expect("eight bytes"))
+    }))
+}
+
+/// Changes as messages that each fit a packet, each starting with `head`.
+/// A change too large for any packet cannot be made (keys and values are
+/// limited well below it).
+fn split(head: &[u8], changes: &[Change]) -> Vec<Vec<u8>> {
+    let mut messages: Vec<Vec<u8>> = Vec::new();
+    for change in changes {
+        let len = wire::change_len(change.key.len(), change.value.as_ref().map(Vec::len));
+        if messages
+            .last()
+            .is_none_or(|message| message.len() + len > MAX_MESSAGE_LEN)
+        {
+            messages.push(head.to_vec());
+        }
+        wire::write_change(change, messages.last_mut().expect("one message at least"));
+    }
+    if messages.is_empty() {
+        messages.push(head.to_vec());
+    }
+    messages
 }
 
 #[cfg(test)]

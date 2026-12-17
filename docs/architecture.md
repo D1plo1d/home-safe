@@ -308,13 +308,18 @@ devices and networks:
   refuse a device they were not introduced to, find each other again after
   a restart or an outage, and follow a device that changes address.
 
-- **The store over those links.** Hellos carry what each copy has seen; a
-  device that finds a peer behind sends what it lacks as a batch, applied
-  only when whole. Changes pass on through devices. Browsers read and write
-  it, and devices keep it in flash. Tested over a simulated network:
-  changes spread within a second, writes made apart agree once together, a
-  batch that loses a packet is sent again, and data reaches a device
-  through one between.
+- **The store over those links.** Changes are deltas that merge in any
+  order, pushed on to every peer as soon as they are made or arrive.
+  Hellos carry the copy's root digest; copies that differ narrow the
+  difference down by group and bucket digests and swap only those
+  buckets' entries, so the cost follows the difference, not the store or
+  the number of writers. Deletions are forgotten after thirty days, and a
+  device out of touch for longer starts afresh from one that stayed.
+  Hellos also say which protocol versions a device speaks. Browsers read
+  and write the store, and devices keep it in flash. Tested over a
+  simulated network: changes spread within a second, writes made apart
+  agree once together, a lost packet is made up for at the next hello,
+  and data reaches a device through one between.
 
 - **The election over those links**, with Raft's pre-vote so that a device
   cut off from the rest does not raise its term, and a term ceiling kept in

@@ -403,10 +403,11 @@ fn changes_made_apart_agree_once_together() {
 }
 
 #[test]
-fn a_batch_of_several_packets_arrives_whole_even_when_one_is_lost() {
+fn changes_missed_while_away_arrive_even_when_a_packet_is_lost() {
     let mut network = pair();
     network.run(3);
-    // B is away while A gathers more than one packet's worth.
+    // B is away while A gathers more than one packet's worth; A's pushes
+    // never reach it.
     network.unplugged.push(addr(22));
     for i in 0..6u8 {
         assert_eq!(
@@ -417,20 +418,21 @@ fn a_batch_of_several_packets_arrives_whole_even_when_one_is_lost() {
         );
     }
     network.run(5);
-    // The first time A sends its batch, the first packet of it is lost.
+    // When the two next compare, the first packet of entries A sends is
+    // lost.
     let lost = std::rc::Rc::new(Cell::new(false));
     let losing = lost.clone();
     network.lose = Box::new(move |sender, packet| {
-        // A sealed packet from A this large is part of a batch.
-        let part = sender == 0 && packet[0] == 0 && packet.len() > 500;
-        part && !losing.replace(true)
+        // A sealed packet from A this large carries a 400-byte value.
+        let entries = sender == 0 && packet[0] == 0 && packet.len() > 400;
+        entries && !losing.replace(true)
     });
     network.unplugged.clear();
-    // B's next hello (within thirty seconds) shows A what B lacks. The
-    // batch without its lost part is dropped; the hello after brings it
-    // again, whole.
+    // The next hello (within thirty seconds) shows the roots differ and
+    // the rest arrives; the hello after finds the difference left by the
+    // lost packet, and that arrives too.
     network.run(35);
-    assert!(lost.get(), "a part was lost");
+    assert!(lost.get(), "a packet was lost");
     network.run(35);
     for i in 0..6u8 {
         assert_eq!(
