@@ -147,6 +147,7 @@ ignores kinds it does not know.
 | `06` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
 | `07` | kind[1] ‖ … | fleet membership (below) |
 | `08` | kind[1] ‖ … | broadcast: passing changes on (below) |
+| `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |
 
 A hello is sent every thirty seconds, and at once as the first word under
 new keys (the dialler first; the other answers when it hears it). A peer
@@ -185,8 +186,9 @@ the cell hold them, and they travel only over links within the cell. All
 other keys belong to the fleet, and every device holds them. Each scope is
 a store of its own, with its own digests; the two together are limited to
 the 3584 bytes. A hello carries the fleet's root to every peer and the
-cell's root, after it, only to devices of the same cell; `in touch` has bit
-0 for the fleet's store and bit 1 for the cell's. The digest messages and
+cell's root and the jobs' root, after it, only to devices of the same cell;
+`in touch` has bit 0 for the fleet's store and bit 1 for the cell's, and bit
+7 asks the receiver to say hello back at once. The digest messages and
 broadcast name the scope; a device ignores cell-scope messages from a
 device outside its cell.
 
@@ -264,6 +266,35 @@ what the others deleted and have since forgotten deleting. A hello's
 touch that hears from one in touch first forgets everything it held when
 it lost touch, keeping only what was written since, and takes the rest
 afresh from its peers.
+
+## Jobs
+
+Some things must be decided once: which printer takes a print job. A value
+that merges cannot do that, since two devices may each write "mine" at the
+same moment and the later write wins after both have started. Jobs are a
+third scope, keys starting `job/`, held by the devices of a cell and
+written only by the cell's leader (`crates/hs-device/src/claims.rs`, app
+requests `34`–`38`).
+
+- The leader stamps each write with its term (term × 2²⁴, plus a count), so
+  a later leader's writes win over an earlier one's whatever the clocks
+  say; it writes nothing once it has seen a later term's writes.
+- A device that receives a change to a job sends the leader `09`. A write
+  counts once the leader and enough others to make a majority of the cell
+  hold it; until then the answer is "not yet", and the asker asks again. A
+  write not confirmed in ten seconds is given up and written again when
+  asked.
+- A new leader first compares jobs with a majority of the cell, asking each
+  peer to say hello back at once (bit 7). Any two majorities share a
+  device, so it then holds every write that counted. A write it holds from
+  an earlier term counts only once it has written it again.
+- A claim is a lease of thirty seconds, renewed by its holder; the leader
+  opens a job whose lease has lapsed.
+
+A leader cut off from its cell gets no majority, so confirms nothing, and
+stands down within seconds. Jobs are not tidied by age (their stamps are
+terms, not times), so a done job stays until removed; and jobs share the
+store's 3584 bytes, a few dozen per cell.
 
 ## The leader
 
@@ -396,9 +427,8 @@ dial.
 - Clusters larger than a home: a few links per device rather than every
   device to every other, gossip down a tree, cells, and membership cards
   the owner signs (in progress).
-- Claiming something once (a print job by one printer): a compare-and-set
-  through the cell's leader that a majority of the cell acknowledges, and
-  a new leader that catches up with a majority before granting claims.
+- A fleet-wide queue of jobs: an index of cells with open jobs, and
+  claiming across cells. Removing done jobs.
 - Queries that span cells: today a browser reads a cell's data from any
   device of that cell.
 - Introducing devices from the app (the request exists; the app does not

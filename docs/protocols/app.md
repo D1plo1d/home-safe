@@ -184,6 +184,34 @@ cluster has a store of its own all the same.
 | `08` | the key has no value |
 | `09` | the key is empty or longer than 64 bytes, the value longer than 512, or the store has no room |
 
+## Jobs
+
+Jobs a cell hands out exactly once, such as print jobs for its printers
+([cluster protocol](cluster.md#jobs)). Requests go to the cell's leader; any
+user may make them, and the user who claims a job holds it.
+
+| Operation | Request | Result |
+|---|---|---|
+| Post | `34` ‖ id length[1] ‖ id ‖ data | none |
+| Claim | `35` ‖ id | lease until[8] (Unix ms) |
+| Renew | `36` ‖ id | lease until[8] |
+| Done | `37` ‖ id | none |
+| Release | `38` ‖ id | none |
+
+An id is at most 56 bytes. A job is read with Get or List as the key
+`job/<id>`: `state[1] ‖ holder[32] ‖ lease until[8] ‖ data`, state `00`
+open, `01` claimed, `02` done. Set and Delete refuse `job/` keys (`01`).
+
+| Status | Meaning |
+|---|---|
+| `08` | no such job |
+| `0b` | this device does not lead its cell: `0b ‖ 00`, or `0b ‖ 01 ‖ identity[32]` of the leader |
+| `0c` | someone else holds the job, or it is done: `0c ‖` the job's value |
+| `0d` | not confirmed yet: ask again (the same request) shortly |
+
+A claim lasts thirty seconds unless renewed. Asking again is safe: a
+request already confirmed answers `00` again.
+
 ## Datagrams
 
 | First byte | Direction | Meaning |

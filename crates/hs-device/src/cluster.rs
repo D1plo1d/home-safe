@@ -103,17 +103,23 @@ pub const PROTOCOL_LOWEST: u8 = 3;
 /// The newest.
 pub const PROTOCOL_HIGHEST: u8 = 3;
 
-/// How many scopes of shared data there are: the fleet's, and the cell's.
-pub(crate) const SCOPES: usize = 2;
+/// How many scopes of shared data there are: the fleet's, the cell's,
+/// and the cell's jobs.
+pub(crate) const SCOPES: usize = 3;
 /// Data every device of the fleet holds.
 pub(crate) const FLEET: usize = 0;
 /// Data the devices of one cell hold: keys that start `cell/`.
 pub(crate) const CELL: usize = 1;
+/// The cell's jobs, which only its leader changes: keys that start `job/`
+/// ([`crate::claims`]). Held by the cell's devices only.
+pub(crate) const CLAIMS: usize = 2;
 
 /// The scope a key belongs to.
 pub(crate) fn scope_of(key: &[u8]) -> usize {
     if key.starts_with(b"cell/") {
         CELL
+    } else if key.starts_with(b"job/") {
+        CLAIMS
     } else {
         FLEET
     }
@@ -125,6 +131,8 @@ pub(crate) fn scope_of(key: &[u8]) -> usize {
 /// every version, so that devices far apart in version still learn they
 /// cannot talk.
 const MESSAGE_HELLO: u8 = 1;
+/// In a hello's `in touch` byte: "say hello back at once".
+const ANSWER_ME: u8 = 0x80;
 /// Message: the sender's group digests: `02 ‖ scope[1] ‖ digest[8] × 16`.
 const MESSAGE_GROUPS: u8 = 2;
 /// Message: the sender's bucket digests in one group:
@@ -142,6 +150,9 @@ const MESSAGE_MEMBERSHIP: u8 = 7;
 /// Message: passing news on: `08 ‖ scope[1] ‖ kind[1] ‖ …` (see
 /// [`encode_broadcast`]).
 const MESSAGE_BROADCAST: u8 = 8;
+/// Message: "I hold this change to a job": `09 ‖ time[8] ‖ key`, to the
+/// cell's leader that made it.
+const MESSAGE_ACK: u8 = 9;
 /// Messages kept for devices not linked with yet, at most.
 const MAX_WAITING: usize = 16;
 /// Message: the election: `06 ‖ kind[1] ‖ term[8] ‖ granted[1]`.
@@ -334,6 +345,8 @@ struct Link<A> {
     /// Buckets whose entries are arriving and are to be answered: what
     /// the peer has sent of each so far.
     answering: Vec<(usize, u8, Sent)>,
+    /// Its next hello from this device asks for one back at once.
+    answer_me: bool,
     /// The card it was let in on, if not introduced: kept while it is up
     /// and the card stands.
     card: Option<hs_card::Card>,
@@ -354,6 +367,7 @@ impl<A> Link<A> {
             asked: [None; SCOPES],
             speaks: None,
             answering: Vec::new(),
+            answer_me: false,
             card: None,
         }
     }
@@ -427,6 +441,9 @@ pub(crate) struct Cluster<A> {
     waiting: VecDeque<([u8; 32], Vec<u8>)>,
     /// Which contact membership was started with.
     fleet_generation: u32,
+    /// Cell peers whose jobs were found the same as this device's, since
+    /// last asked.
+    pub(crate) matched: Vec<Fingerprint>,
 }
 
 impl membership::Node for Peer {
@@ -472,10 +489,11 @@ impl<A: Address> Cluster<A> {
             outbox: VecDeque::new(),
             configs: Vec::new(),
             membership: None,
-            broadcast: [Broadcast::new(BROADCAST), Broadcast::new(BROADCAST)],
+            broadcast: core::array::from_fn(|_| Broadcast::new(BROADCAST)),
             fleet_peers: Vec::new(),
             waiting: VecDeque::new(),
             fleet_generation: 0,
+            matched: Vec::new(),
         }
     }
 
@@ -636,11 +654,16 @@ impl<A: Address> Cluster<A> {
                 if link.speaks.replace(speaks).is_none() {
                     self.ready(now, peer, cell);
                 }
+                if let [in_touch, ..] = rest
+                    && in_touch & ANSWER_ME != 0
+                {
+                    self.links[index].next_hello = now;
+                }
                 if let [in_touch, roots @ ..] = rest {
                     let (chunks, tail) = roots.as_chunks::<8>();
                     if tail.is_empty() {
                         for (scope, root) in chunks.iter().enumerate().take(SCOPES) {
-                            if scope == CELL && !cell {
+                            if scope != FLEET && !cell {
                                 break;
                             }
                             self.hello(
@@ -660,7 +683,7 @@ impl<A: Address> Cluster<A> {
             [MESSAGE_GROUPS, scope, ..]
             | [MESSAGE_BUCKETS, scope, ..]
             | [MESSAGE_ENTRIES, scope, ..]
-                if usize::from(*scope) >= SCOPES || (usize::from(*scope) == CELL && !cell) => {}
+                if usize::from(*scope) >= SCOPES || (usize::from(*scope) != FLEET && !cell) => {}
             [MESSAGE_GROUPS, scope, digests @ ..] => {
                 let scope = usize::from(*scope);
                 let store = &stores[scope];
@@ -715,7 +738,7 @@ impl<A: Address> Cluster<A> {
                 }
             }
             [MESSAGE_BROADCAST, scope, rest @ ..]
-                if usize::from(*scope) < SCOPES && (usize::from(*scope) != CELL || cell) =>
+                if usize::from(*scope) < SCOPES && (usize::from(*scope) == FLEET || cell) =>
             {
                 let scope = usize::from(*scope);
                 if let Some(message) = decode_broadcast(rest) {
@@ -730,14 +753,54 @@ impl<A: Address> Cluster<A> {
                     }
                 }
             }
+            [MESSAGE_ACK, rest @ ..] if cell => {
+                if let Some((time, key)) = rest.split_first_chunk::<8>() {
+                    received
+                        .acks
+                        .push((peer, key.to_vec(), u64::from_be_bytes(*time)));
+                }
+            }
             [MESSAGE_ELECTION, vote @ ..] => {
                 received.election = decode_vote(vote).map(|vote| (peer, vote));
             }
             // Kinds from later versions are ignored.
             _ => {}
         }
+        // Tell the leader that made them that this device holds the
+        // changes to jobs that arrived.
+        let me = &stores[CLAIMS];
+        let held: Vec<Change> = received
+            .news
+            .iter()
+            .filter(|change| scope_of(&change.key) == CLAIMS && me.holds(change))
+            .cloned()
+            .collect();
+        for change in held {
+            let Some(maker) = self
+                .links
+                .iter()
+                .find(|link| link.peer.0[..8] == change.stamp.replica.0)
+                .map(|link| link.peer)
+            else {
+                continue;
+            };
+            let mut ack = alloc::vec![MESSAGE_ACK];
+            ack.extend_from_slice(&change.stamp.time.to_be_bytes());
+            ack.extend_from_slice(&change.key);
+            self.send(&maker, &ack);
+        }
         self.pump(now);
         received
+    }
+
+    /// Says hello to every peer at once: this device has just become its
+    /// cell's leader and wants to compare jobs with them.
+    pub(crate) fn hello_all(&mut self, now: Instant) {
+        for link in &mut self.links {
+            link.next_hello = now;
+            link.asked = [None; SCOPES];
+            link.answer_me = true;
+        }
     }
 
     /// A peer's hello: compares roots, and starts finding what differs if
@@ -755,11 +818,17 @@ impl<A: Address> Cluster<A> {
     ) {
         // Back after so long that the others may have forgotten deleting
         // what this copy still holds: start again from one that stayed.
-        if in_touch && store.out_of_touch(wall) {
+        // The jobs' stamps are terms, not times: they are never forgotten
+        // by age, so there is nothing to rejoin.
+        if scope != CLAIMS && in_touch && store.out_of_touch(wall) {
             store.rejoin(wall);
         }
         if store.root() == root {
-            store.synced(wall);
+            if scope == CLAIMS {
+                self.matched.push(self.links[index].peer);
+            } else {
+                store.synced(wall);
+            }
             return;
         }
         let link = &mut self.links[index];
@@ -880,6 +949,7 @@ impl<A: Address> Cluster<A> {
         self.broadcast[FLEET].up(peer.0);
         if cell {
             self.broadcast[CELL].up(peer.0);
+            self.broadcast[CLAIMS].up(peer.0);
         }
         let mut kept = VecDeque::new();
         while let Some((to, message)) = self.waiting.pop_front() {
@@ -1192,8 +1262,13 @@ impl<A: Address> Cluster<A> {
         for peer in due {
             // The cell's root only to devices of the cell.
             let mut hello = hello.clone();
+            let link = self.link(&peer, now);
+            if core::mem::take(&mut link.answer_me) {
+                hello[3] |= ANSWER_ME;
+            }
             if peers.iter().any(|p| p.identity == peer) {
                 hello.extend_from_slice(&stores[CELL].root().to_be_bytes());
+                hello.extend_from_slice(&stores[CLAIMS].root().to_be_bytes());
             }
             self.send(&peer, &hello);
             let link = self.link(&peer, now);
@@ -1268,6 +1343,8 @@ pub(crate) struct Received {
     pub(crate) moved: Option<(Fingerprint, [u8; 4], u16)>,
     /// Changes from it that were news here.
     pub(crate) news: Vec<Change>,
+    /// It holds these changes to jobs this device made: who, key, time.
+    pub(crate) acks: Vec<(Fingerprint, Vec<u8>, u64)>,
     /// Something it said about the election.
     pub(crate) election: Option<(Fingerprint, Vote)>,
 }

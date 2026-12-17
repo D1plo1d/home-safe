@@ -149,6 +149,17 @@ impl Store {
         self.entries.get(key)?.value.as_deref()
     }
 
+    /// The value of a key and the time of its stamp, if it has a value.
+    pub fn stamped(&self, key: &[u8]) -> Option<(&[u8], u64)> {
+        let entry = self.entries.get(key)?;
+        Some((entry.value.as_deref()?, entry.stamp.time))
+    }
+
+    /// The latest clock reading this copy has seen.
+    pub fn clock(&self) -> u64 {
+        self.clock
+    }
+
     /// The keys that have values, in order, with their values.
     pub fn iter(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
         self.entries

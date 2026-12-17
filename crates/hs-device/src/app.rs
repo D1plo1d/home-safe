@@ -47,6 +47,18 @@ pub const OP_FORGET: u8 = 0x21;
 pub const OP_PEERS: u8 = 0x22;
 /// Who leads the cluster, as far as this device knows.
 pub const OP_LEADER: u8 = 0x23;
+/// Post a job to the cell: `34 ‖ id length[1] ‖ id ‖ data`. To the cell's
+/// leader; any user.
+pub const OP_POST: u8 = 0x34;
+/// Claim a job for the asking user: `35 ‖ id`. To the cell's leader.
+/// Answered `00 ‖ lease until[8]` once a majority of the cell confirms.
+pub const OP_CLAIM: u8 = 0x35;
+/// Renew a claim's lease: `36 ‖ id`. The holder only.
+pub const OP_RENEW: u8 = 0x36;
+/// Mark a claimed job done: `37 ‖ id`. The holder only.
+pub const OP_DONE: u8 = 0x37;
+/// Give a claimed job back: `38 ‖ id`. The holder only.
+pub const OP_RELEASE: u8 = 0x38;
 /// Make this device part of the owner's fleet: the fleet's public key and
 /// this device's card. Empty: leave the fleet. The owner only.
 pub const OP_FLEET: u8 = 0x24;
@@ -104,6 +116,14 @@ pub const STATUS_TOO_LARGE: u8 = 9;
 /// the list of revocations is not signed by the fleet's key, or is not
 /// newer than the one the device has; or the device has no fleet.
 pub const STATUS_BAD_CARD: u8 = 10;
+/// This device does not lead its cell: `0b ‖ 00`, or `0b ‖ 01 ‖ identity[32]`
+/// of the leader to ask.
+pub const STATUS_NOT_LEADER: u8 = 11;
+/// Someone else holds the job, or it is done: `0c ‖ the job's value`.
+pub const STATUS_TAKEN: u8 = 12;
+/// Not yet confirmed by a majority of the cell (or the leader is catching
+/// up): ask again shortly.
+pub const STATUS_NOT_YET: u8 = 13;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -414,6 +434,19 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
             }
             None => alloc::vec![STATUS_NOT_FOUND],
         }),
+        // Jobs change only through their own requests.
+        [OP_SET | OP_DELETE, ..]
+            if request.get(1..).is_some_and(|rest| {
+                let key = if request[0] == OP_SET {
+                    rest.get(1..).unwrap_or_default()
+                } else {
+                    rest
+                };
+                scope_of(key) == crate::cluster::CLAIMS
+            }) =>
+        {
+            status(STATUS_BAD_REQUEST)
+        }
         [OP_SET, key_len, rest @ ..] => {
             let (key, value) = rest.split_at_checked(usize::from(*key_len))?;
             if key.is_empty()
@@ -466,6 +499,9 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
 
 pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Reply {
     if let Some(reply) = cluster(shared, user, request) {
+        return Reply::Bytes(reply);
+    }
+    if let Some(reply) = jobs(shared, user, request) {
         return Reply::Bytes(reply);
     }
     if let Some(reply) = store(shared, request) {
@@ -559,4 +595,54 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
         }
         _ => bad(),
     }
+}
+
+/// Jobs the cell hands out exactly once ([`crate::claims`]).
+fn jobs(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Option<Vec<u8>> {
+    use crate::claims::{Answer, MAX_JOB_ID};
+
+    let (&op, rest) = request.split_first()?;
+    if !(OP_POST..=OP_RELEASE).contains(&op) {
+        return None;
+    }
+    let (id, data) = if op == OP_POST {
+        let (&len, rest) = rest.split_first()?;
+        rest.split_at_checked(usize::from(len))?
+    } else {
+        (rest, &[][..])
+    };
+    if id.is_empty() || id.len() > MAX_JOB_ID || data.len() > crate::MAX_VALUE_LEN - 41 {
+        return Some(alloc::vec![STATUS_BAD_REQUEST]);
+    }
+    let Some(user) = user.copied() else {
+        return Some(alloc::vec![STATUS_NOT_OWNER]);
+    };
+    let mut claims = core::mem::take(&mut shared.claims);
+    let answer = claims.request(shared, &user, op, id, data);
+    shared.claims = claims;
+    Some(match answer {
+        Answer::Ok(bytes) => {
+            let mut out = alloc::vec![STATUS_OK];
+            out.extend_from_slice(&bytes);
+            out
+        }
+        Answer::NotLeader => {
+            let mut out = alloc::vec![STATUS_NOT_LEADER];
+            match shared.leader {
+                Some(leader) if leader != shared.fingerprint => {
+                    out.push(1);
+                    out.extend_from_slice(&leader.0);
+                }
+                _ => out.push(0),
+            }
+            out
+        }
+        Answer::Taken(value) => {
+            let mut out = alloc::vec![STATUS_TAKEN];
+            out.extend_from_slice(&value);
+            out
+        }
+        Answer::NotYet => alloc::vec![STATUS_NOT_YET],
+        Answer::NotFound => alloc::vec![STATUS_NOT_FOUND],
+    })
 }
