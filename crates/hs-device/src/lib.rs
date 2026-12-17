@@ -159,8 +159,8 @@ pub(crate) struct Shared {
     term: u64,
     /// This device's copy of the data its cluster shares.
     store: hs_cluster::store::Store,
-    /// Changes to pass on to peers at once, and the peer each came from.
-    outgoing: Vec<(hs_cluster::store::Change, Option<Fingerprint>)>,
+    /// Changes made here, to pass on to peers at once.
+    outgoing: Vec<hs_cluster::store::Change>,
     /// When deletions were last looked at, to forget the old ones.
     tidied: u64,
     /// The fleet, if the owner has made this device part of one.
@@ -414,6 +414,12 @@ impl<A: Address> Device<A> {
     pub fn fleet(&self) -> Option<(hs_card::FleetId, u16)> {
         let fleet = self.shared.fleet.as_ref()?;
         Some((fleet.public.id(), fleet.card.cell))
+    }
+
+    /// How many devices of its fleet this device keeps links with, besides
+    /// those it was introduced to: at most five, however large the fleet.
+    pub fn fleet_links(&self) -> usize {
+        self.cluster.fleet_links()
     }
 
     /// The newest list of revocations, to keep in flash when
@@ -743,12 +749,8 @@ impl<A: Address> Device<A> {
                 from,
                 packet,
             );
+            // Broadcast has already passed the news on.
             if !received.news.is_empty() {
-                // Passed on at once, to peers that may not have it.
-                let from = received.from;
-                self.shared
-                    .outgoing
-                    .extend(received.news.into_iter().map(|change| (change, from)));
                 self.shared.store_changed = true;
                 self.shared.actions.push_back(Action::PersistStore);
                 self.announce_store();
@@ -1007,7 +1009,7 @@ impl<A: Address> Device<A> {
         self.tend_election(now);
         let outgoing = core::mem::take(&mut self.shared.outgoing);
         if !outgoing.is_empty() {
-            self.cluster.push(&outgoing);
+            self.cluster.push(now, &outgoing);
         }
         self.tidy_store();
         if self.shared.reachable.is_none() {

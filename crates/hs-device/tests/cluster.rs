@@ -761,3 +761,44 @@ fn a_revoked_device_is_cut_off() {
     network.run(120);
     assert_eq!(get(&mut network, 1, b"after"), None);
 }
+
+/// A fleet larger than a device can be introduced to: each new device is
+/// introduced only to the first, and they find the rest themselves.
+#[test]
+fn a_fleet_of_twelve_finds_itself_from_one_introduction_each() {
+    let now = Instant::from_micros(START);
+    let key = fleet_key();
+    let mut devices: Vec<(SocketAddr, Device<SocketAddr>)> = (0..12u8)
+        .map(|i| {
+            let at = addr(21 + i);
+            let mut device = device(1 + i, &format!("printer-{i}"), at, now);
+            join_fleet(&mut device, &key);
+            (at, device)
+        })
+        .collect();
+    let first = introduction(&devices[0].1, devices[0].0);
+    for (_, device) in devices.iter_mut().skip(1) {
+        assert_eq!(device.request(&first), [STATUS_OK]);
+    }
+    let mut network = Network2::new(devices);
+    network.run(180);
+    for i in 0..12 {
+        let links = network.device(i).fleet_links();
+        assert!((1..=5).contains(&links), "device {i} keeps {links} links");
+    }
+    for i in 0..12u8 {
+        network
+            .device(usize::from(i))
+            .request(&set(&[b'p', i], &[i]));
+    }
+    network.run(10);
+    for i in 0..12 {
+        for j in 0..12u8 {
+            assert_eq!(
+                get(&mut network, i, &[b'p', j]),
+                Some(vec![j]),
+                "device {i} has device {j}'s value"
+            );
+        }
+    }
+}

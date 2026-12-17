@@ -385,7 +385,7 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
                 return status(STATUS_TOO_LARGE);
             }
             let change = shared.store.set(shared.wall_millis, key, value);
-            shared.outgoing.push((change, None));
+            shared.outgoing.push(change);
             shared.store_changed = true;
             shared.actions.push_back(Action::PersistStore);
             status(STATUS_OK)
@@ -400,7 +400,7 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
                     return status(STATUS_TOO_LARGE);
                 }
                 let change = shared.store.delete(shared.wall_millis, key);
-                shared.outgoing.push((change, None));
+                shared.outgoing.push(change);
                 shared.store_changed = true;
                 shared.actions.push_back(Action::PersistStore);
             }
