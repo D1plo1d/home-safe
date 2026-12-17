@@ -165,6 +165,10 @@ device. Introducing a device to itself is not understood (`01`).
 ## Shared data
 
 The data the devices of a cluster share ([cluster protocol](cluster.md#the-shared-store)).
+
+Keys that start `cell/` are held only by the devices of this device's
+cell; all others by every device of the fleet ([scopes](cluster.md#scopes)).
+
 Any user of the device may read and write it. A device that is not in a
 cluster has a store of its own all the same.
 

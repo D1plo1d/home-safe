@@ -99,20 +99,39 @@ const LINK_ID_LEN: usize = 8;
 pub(crate) const MAX_MESSAGE_LEN: usize = 1200 - 1 - LINK_ID_LEN - DATAGRAM_OVERHEAD;
 
 /// The oldest version of these messages this device speaks.
-pub const PROTOCOL_LOWEST: u8 = 2;
+pub const PROTOCOL_LOWEST: u8 = 3;
 /// The newest.
-pub const PROTOCOL_HIGHEST: u8 = 2;
+pub const PROTOCOL_HIGHEST: u8 = 3;
+
+/// How many scopes of shared data there are: the fleet's, and the cell's.
+pub(crate) const SCOPES: usize = 2;
+/// Data every device of the fleet holds.
+pub(crate) const FLEET: usize = 0;
+/// Data the devices of one cell hold: keys that start `cell/`.
+pub(crate) const CELL: usize = 1;
+
+/// The scope a key belongs to.
+pub(crate) fn scope_of(key: &[u8]) -> usize {
+    if key.starts_with(b"cell/") {
+        CELL
+    } else {
+        FLEET
+    }
+}
 
 /// Message: "I am here": `01 ‖ lowest[1] ‖ highest[1] ‖ in touch[1] ‖
-/// root[8]`. Its first three bytes are the same in every version, so that
-/// devices far apart in version still learn they cannot talk.
+/// fleet root[8]`, and `‖ cell root[8]` to a device of the same cell.
+/// `in touch` has a bit per scope. Its first three bytes are the same in
+/// every version, so that devices far apart in version still learn they
+/// cannot talk.
 const MESSAGE_HELLO: u8 = 1;
-/// Message: the sender's group digests: `02 ‖ digest[8] × 16`.
+/// Message: the sender's group digests: `02 ‖ scope[1] ‖ digest[8] × 16`.
 const MESSAGE_GROUPS: u8 = 2;
 /// Message: the sender's bucket digests in one group:
-/// `03 ‖ group[1] ‖ digest[8] × 16`.
+/// `03 ‖ scope[1] ‖ group[1] ‖ digest[8] × 16`.
 const MESSAGE_BUCKETS: u8 = 3;
-/// Message: entries of one bucket: `04 ‖ bucket[1] ‖ flags[1] ‖ changes`.
+/// Message: entries of one bucket:
+/// `04 ‖ scope[1] ‖ bucket[1] ‖ flags[1] ‖ changes`.
 /// Flag 1: the last of them; flag 2: answer with what is missing.
 const MESSAGE_ENTRIES: u8 = 4;
 const LAST: u8 = 1;
@@ -120,7 +139,8 @@ const ANSWER: u8 = 2;
 /// Message: membership of a fleet: `07 ‖ kind[1] ‖ …` (see
 /// [`encode_membership`]).
 const MESSAGE_MEMBERSHIP: u8 = 7;
-/// Message: passing news on: `08 ‖ kind[1] ‖ …` (see [`encode_broadcast`]).
+/// Message: passing news on: `08 ‖ scope[1] ‖ kind[1] ‖ …` (see
+/// [`encode_broadcast`]).
 const MESSAGE_BROADCAST: u8 = 8;
 /// Messages kept for devices not linked with yet, at most.
 const MAX_WAITING: usize = 16;
@@ -307,13 +327,13 @@ struct Link<A> {
     nudged: Option<Instant>,
     /// Dial at the next chance, whatever the keys' age: it has none.
     wanted: bool,
-    /// When this device last started comparing with it.
-    asked: Option<Instant>,
+    /// When this device last started comparing with it, for each scope.
+    asked: [Option<Instant>; SCOPES],
     /// The version of these messages the two speak, once its hello says.
     speaks: Option<u8>,
     /// Buckets whose entries are arriving and are to be answered: what
     /// the peer has sent of each so far.
-    answering: Vec<(u8, Sent)>,
+    answering: Vec<(usize, u8, Sent)>,
     /// The card it was let in on, if not introduced: kept while it is up
     /// and the card stands.
     card: Option<hs_card::Card>,
@@ -331,7 +351,7 @@ impl<A> Link<A> {
             failures: 0,
             nudged: None,
             wanted: false,
-            asked: None,
+            asked: [None; SCOPES],
             speaks: None,
             answering: Vec::new(),
             card: None,
@@ -397,8 +417,9 @@ pub(crate) struct Cluster<A> {
     configs: Vec<([u8; 32], &'static Config<'static>)>,
     /// Who this device keeps in touch with in its fleet, once it has one.
     membership: Option<Membership<Peer>>,
-    /// Passing changes on to every device, each about once.
-    broadcast: Broadcast<[u8; 32]>,
+    /// Passing changes on to every device, each about once: the fleet's
+    /// over every link, the cell's over links within the cell.
+    broadcast: [Broadcast<[u8; 32]>; SCOPES],
     /// Devices of the fleet to link with: the active view, and any a
     /// message waits for.
     fleet_peers: Vec<Peer>,
@@ -451,7 +472,7 @@ impl<A: Address> Cluster<A> {
             outbox: VecDeque::new(),
             configs: Vec::new(),
             membership: None,
-            broadcast: Broadcast::new(BROADCAST),
+            broadcast: [Broadcast::new(BROADCAST), Broadcast::new(BROADCAST)],
             fleet_peers: Vec::new(),
             waiting: VecDeque::new(),
             fleet_generation: 0,
@@ -549,7 +570,7 @@ impl<A: Address> Cluster<A> {
         now: Instant,
         me: &Fingerprint,
         peers: &[Peer],
-        store: &mut Store,
+        stores: &mut [Store; SCOPES],
         wall: u64,
         from: A,
         packet: &mut [u8],
@@ -599,61 +620,90 @@ impl<A: Address> Cluster<A> {
             received.moved = from.ipv4().map(|(ip, port)| (link.peer, ip, port));
         }
         let peer = link.peer;
+        // A device of the same cell: introduced by the owner.
+        let cell = peers.iter().any(|p| p.identity == peer);
         match message {
             [MESSAGE_HELLO, lowest, highest, rest @ ..] => {
                 let speaks = PROTOCOL_HIGHEST.min(*highest);
                 let link = &mut self.links[index];
                 if speaks < PROTOCOL_LOWEST.max(*lowest) {
                     link.speaks = None;
-                    self.broadcast.down(peer.0);
+                    for broadcast in &mut self.broadcast {
+                        broadcast.down(peer.0);
+                    }
                     return received;
                 }
                 if link.speaks.replace(speaks).is_none() {
-                    self.ready(now, peer);
+                    self.ready(now, peer, cell);
                 }
-                if let [in_touch, root @ ..] = rest
-                    && let Ok(root) = <[u8; 8]>::try_from(root)
-                {
-                    self.hello(
-                        now,
-                        index,
-                        store,
-                        wall,
-                        *in_touch == 1,
-                        u64::from_be_bytes(root),
-                    );
+                if let [in_touch, roots @ ..] = rest {
+                    let (chunks, tail) = roots.as_chunks::<8>();
+                    if tail.is_empty() {
+                        for (scope, root) in chunks.iter().enumerate().take(SCOPES) {
+                            if scope == CELL && !cell {
+                                break;
+                            }
+                            self.hello(
+                                now,
+                                index,
+                                scope,
+                                &mut stores[scope],
+                                wall,
+                                in_touch & (1 << scope) != 0,
+                                u64::from_be_bytes(*root),
+                            );
+                        }
+                    }
                 }
             }
             _ if self.links[index].speaks.is_none() => {}
-            [MESSAGE_GROUPS, digests @ ..] => {
+            [MESSAGE_GROUPS, scope, ..]
+            | [MESSAGE_BUCKETS, scope, ..]
+            | [MESSAGE_ENTRIES, scope, ..]
+                if usize::from(*scope) >= SCOPES || (usize::from(*scope) == CELL && !cell) => {}
+            [MESSAGE_GROUPS, scope, digests @ ..] => {
+                let scope = usize::from(*scope);
+                let store = &stores[scope];
                 if let Some(theirs) = read_digests::<GROUPS>(digests) {
                     for (group, theirs) in theirs.iter().enumerate() {
                         if store.group(group) != *theirs {
-                            let mut message = alloc::vec![MESSAGE_BUCKETS, group as u8];
+                            let mut message =
+                                alloc::vec![MESSAGE_BUCKETS, scope as u8, group as u8];
                             write_digests(&store.group_buckets(group), &mut message);
                             self.send(&peer, &message);
                         }
                     }
                 }
             }
-            [MESSAGE_BUCKETS, group, digests @ ..] => {
+            [MESSAGE_BUCKETS, scope, group, digests @ ..] => {
+                let scope = usize::from(*scope);
                 let group = usize::from(*group);
                 if group < GROUPS
                     && let Some(theirs) = read_digests::<GROUP_BUCKETS>(digests)
                 {
-                    let mine = store.group_buckets(group);
+                    let mine = stores[scope].group_buckets(group);
                     for i in 0..GROUP_BUCKETS {
                         if mine[i] != theirs[i] {
                             let bucket = (group * GROUP_BUCKETS + i) as u8;
-                            let changes: Vec<Change> = store.bucket_changes(bucket).collect();
-                            self.send_entries(&peer, bucket, ANSWER, &changes);
+                            let changes: Vec<Change> =
+                                stores[scope].bucket_changes(bucket).collect();
+                            self.send_entries(&peer, scope, bucket, ANSWER, &changes);
                         }
                     }
                 }
             }
-            [MESSAGE_ENTRIES, bucket, flags, changes @ ..] => {
+            [MESSAGE_ENTRIES, scope, bucket, flags, changes @ ..] => {
+                let scope = usize::from(*scope);
                 if let Some(changes) = wire::read_changes(changes) {
-                    self.entries(index, store, *bucket, *flags, changes, &mut received);
+                    self.entries(
+                        index,
+                        scope,
+                        &mut stores[scope],
+                        *bucket,
+                        *flags,
+                        changes,
+                        &mut received,
+                    );
                 }
             }
             [MESSAGE_MEMBERSHIP, rest @ ..] => {
@@ -664,12 +714,16 @@ impl<A: Address> Cluster<A> {
                     membership.receive(millis(now), from, message);
                 }
             }
-            [MESSAGE_BROADCAST, rest @ ..] => {
+            [MESSAGE_BROADCAST, scope, rest @ ..]
+                if usize::from(*scope) < SCOPES && (usize::from(*scope) != CELL || cell) =>
+            {
+                let scope = usize::from(*scope);
                 if let Some(message) = decode_broadcast(rest) {
-                    self.broadcast.receive(millis(now), peer.0, message);
-                    while let Some(payload) = self.broadcast.poll_delivered() {
+                    self.broadcast[scope].receive(millis(now), peer.0, message);
+                    while let Some(payload) = self.broadcast[scope].poll_delivered() {
                         for change in wire::read_changes(&payload).unwrap_or_default() {
-                            if store.merge(change.clone()) {
+                            if scope_of(&change.key) == scope && stores[scope].merge(change.clone())
+                            {
                                 received.news.push(change);
                             }
                         }
@@ -688,10 +742,12 @@ impl<A: Address> Cluster<A> {
 
     /// A peer's hello: compares roots, and starts finding what differs if
     /// they are not the same.
+    #[allow(clippy::too_many_arguments)]
     fn hello(
         &mut self,
         now: Instant,
         index: usize,
+        scope: usize,
         store: &mut Store,
         wall: u64,
         in_touch: bool,
@@ -707,15 +763,12 @@ impl<A: Address> Cluster<A> {
             return;
         }
         let link = &mut self.links[index];
-        if link
-            .asked
-            .is_some_and(|asked| now.as_micros() < asked.as_micros() + ASK_EVERY)
-        {
+        if link.asked[scope].is_some_and(|asked| now.as_micros() < asked.as_micros() + ASK_EVERY) {
             return;
         }
-        link.asked = Some(now);
+        link.asked[scope] = Some(now);
         let peer = link.peer;
-        let mut message = alloc::vec![MESSAGE_GROUPS];
+        let mut message = alloc::vec![MESSAGE_GROUPS, scope as u8];
         write_digests(&store.groups(), &mut message);
         self.send(&peer, &message);
         // The peer starts too when it hears this device's root, so that
@@ -725,9 +778,11 @@ impl<A: Address> Cluster<A> {
 
     /// A bucket's entries from a peer: merges them, and if asked, answers
     /// with this device's entries the peer did not send.
+    #[allow(clippy::too_many_arguments)]
     fn entries(
         &mut self,
         index: usize,
+        scope: usize,
         store: &mut Store,
         bucket: u8,
         flags: u8,
@@ -736,24 +791,31 @@ impl<A: Address> Cluster<A> {
     ) {
         let link = &mut self.links[index];
         if flags & ANSWER != 0 {
-            let at = match link.answering.iter().position(|(b, _)| *b == bucket) {
+            let at = match link
+                .answering
+                .iter()
+                .position(|(s, b, _)| (*s, *b) == (scope, bucket))
+            {
                 Some(at) => at,
                 None => {
                     if link.answering.len() >= MAX_ANSWERING {
                         link.answering.remove(0);
                     }
-                    link.answering.push((bucket, Vec::new()));
+                    link.answering.push((scope, bucket, Vec::new()));
                     link.answering.len() - 1
                 }
             };
-            link.answering[at].1.extend(
+            link.answering[at].2.extend(
                 changes
                     .iter()
                     .map(|change| (change.key.clone(), change.stamp)),
             );
         }
         for change in changes {
-            if change.bucket() == bucket && store.merge(change.clone()) {
+            if change.bucket() == bucket
+                && scope_of(&change.key) == scope
+                && store.merge(change.clone())
+            {
                 received.news.push(change);
             }
         }
@@ -761,10 +823,14 @@ impl<A: Address> Cluster<A> {
             return;
         }
         let link = &mut self.links[index];
-        let Some(at) = link.answering.iter().position(|(b, _)| *b == bucket) else {
+        let Some(at) = link
+            .answering
+            .iter()
+            .position(|(s, b, _)| (*s, *b) == (scope, bucket))
+        else {
             return;
         };
-        let (_, sent) = link.answering.remove(at);
+        let (_, _, sent) = link.answering.remove(at);
         let peer = link.peer;
         let missing: Vec<Change> = store
             .bucket_changes(bucket)
@@ -775,16 +841,23 @@ impl<A: Address> Cluster<A> {
             })
             .collect();
         if !missing.is_empty() {
-            self.send_entries(&peer, bucket, 0, &missing);
+            self.send_entries(&peer, scope, bucket, 0, &missing);
         }
     }
 
     /// Sends a bucket's entries in as many packets as they need, the last
     /// marked so.
-    fn send_entries(&mut self, peer: &Fingerprint, bucket: u8, flags: u8, changes: &[Change]) {
-        let mut messages = split(&[MESSAGE_ENTRIES, bucket, flags], changes);
+    fn send_entries(
+        &mut self,
+        peer: &Fingerprint,
+        scope: usize,
+        bucket: u8,
+        flags: u8,
+        changes: &[Change],
+    ) {
+        let mut messages = split(&[MESSAGE_ENTRIES, scope as u8, bucket, flags], changes);
         if let Some(last) = messages.last_mut() {
-            last[2] |= LAST;
+            last[3] |= LAST;
         }
         for message in messages {
             self.send(peer, &message);
@@ -796,15 +869,18 @@ impl<A: Address> Cluster<A> {
         for change in changes {
             let mut payload = Vec::new();
             wire::write_change(change, &mut payload);
-            self.broadcast.broadcast(millis(now), payload);
+            self.broadcast[scope_of(&change.key)].broadcast(millis(now), payload);
         }
         self.pump(now);
     }
 
     /// A link now has keys and a version both sides speak: messages for
     /// it may go, and news passes over it.
-    fn ready(&mut self, now: Instant, peer: Fingerprint) {
-        self.broadcast.up(peer.0);
+    fn ready(&mut self, now: Instant, peer: Fingerprint, cell: bool) {
+        self.broadcast[FLEET].up(peer.0);
+        if cell {
+            self.broadcast[CELL].up(peer.0);
+        }
         let mut kept = VecDeque::new();
         while let Some((to, message)) = self.waiting.pop_front() {
             if to == peer.0 {
@@ -884,9 +960,11 @@ impl<A: Address> Cluster<A> {
                 self.send_to(now, &to, encode_membership(&message));
             }
         }
-        while let Some((to, message)) = self.broadcast.poll() {
-            let message = encode_broadcast(&message);
-            self.send(&Fingerprint(to), &message);
+        for scope in 0..SCOPES {
+            while let Some((to, message)) = self.broadcast[scope].poll() {
+                let message = encode_broadcast(scope, &message);
+                self.send(&Fingerprint(to), &message);
+            }
         }
     }
 
@@ -955,8 +1033,10 @@ impl<A: Address> Cluster<A> {
                 membership.tick(ms);
             }
         }
-        if self.broadcast.next_due().is_some_and(|due| due <= ms) {
-            self.broadcast.tick(ms);
+        for broadcast in &mut self.broadcast {
+            if broadcast.next_due().is_some_and(|due| due <= ms) {
+                broadcast.tick(ms);
+            }
         }
         self.pump(now);
     }
@@ -1035,7 +1115,12 @@ impl<A: Address> Cluster<A> {
         });
         let give_up = self.dialing.map(|(_, until)| until.as_micros());
         let membership = self.membership.as_ref().map(|m| m.next_due() * 1000);
-        let broadcast = self.broadcast.next_due().map(|due| due * 1000);
+        let broadcast = self
+            .broadcast
+            .iter()
+            .filter_map(Broadcast::next_due)
+            .min()
+            .map(|due| due * 1000);
         hellos
             .chain(retries)
             .chain(give_up)
@@ -1052,14 +1137,14 @@ impl<A: Address> Cluster<A> {
     pub(crate) fn tick(&mut self, now: Instant, shared: &Shared, free: bool) -> Option<Dial<A>> {
         let me = &shared.fingerprint;
         let peers = &shared.state.peers[..];
-        let store = &shared.store;
+        let stores = &shared.stores;
         let wall = shared.wall_millis;
         let fleet = shared.fleet.as_ref();
         self.tend_fleet(now, shared);
         // Peers forgotten since: nothing more to say to them. A peer let in
         // on its card stays while it keeps in touch.
         let fleet_peers = &self.fleet_peers;
-        let broadcast = &mut self.broadcast;
+        let broadcasts = &mut self.broadcast;
         self.links.retain(|link| {
             if peers.iter().any(|peer| peer.identity == link.peer) {
                 return true;
@@ -1077,7 +1162,9 @@ impl<A: Address> Cluster<A> {
                         && (link.up(now) || link.heard.is_none() && !link.stale(now)))
             })();
             if !keep {
-                broadcast.down(link.peer.0);
+                for broadcast in broadcasts.iter_mut() {
+                    broadcast.down(link.peer.0);
+                }
             }
             keep
         });
@@ -1097,14 +1184,17 @@ impl<A: Address> Cluster<A> {
             })
             .map(|link| link.peer)
             .collect();
-        let mut hello = alloc::vec![
-            MESSAGE_HELLO,
-            PROTOCOL_LOWEST,
-            PROTOCOL_HIGHEST,
-            u8::from(!store.out_of_touch(wall)),
-        ];
-        hello.extend_from_slice(&store.root().to_be_bytes());
+        let in_touch = (0..SCOPES)
+            .filter(|&scope| !stores[scope].out_of_touch(wall))
+            .fold(0u8, |bits, scope| bits | 1 << scope);
+        let mut hello = alloc::vec![MESSAGE_HELLO, PROTOCOL_LOWEST, PROTOCOL_HIGHEST, in_touch];
+        hello.extend_from_slice(&stores[FLEET].root().to_be_bytes());
         for peer in due {
+            // The cell's root only to devices of the cell.
+            let mut hello = hello.clone();
+            if peers.iter().any(|p| p.identity == peer) {
+                hello.extend_from_slice(&stores[CELL].root().to_be_bytes());
+            }
             self.send(&peer, &hello);
             let link = self.link(&peer, now);
             link.next_hello = Instant::from_micros(now.as_micros() + HELLO_EVERY);
@@ -1724,17 +1814,17 @@ fn decode_membership(bytes: &[u8]) -> Option<membership::Message<Peer>> {
     })
 }
 
-/// A broadcast message as bytes, kind byte first:
+/// A broadcast message as bytes, after `08 ‖ scope[1]`:
 ///
 /// ```text
-/// 08 01 ‖ hops[1] ‖ payload     a whole message (one change)
-/// 08 02 ‖ id[8] × n             ids of messages the sender has
-/// 08 03 ‖ id[8] × n             send me these
-/// 08 04                         prune
+/// 01 ‖ hops[1] ‖ payload     a whole message (one change)
+/// 02 ‖ id[8] × n             ids of messages the sender has
+/// 03 ‖ id[8] × n             send me these
+/// 04                         prune
 /// ```
-fn encode_broadcast(message: &broadcast::Message) -> Vec<u8> {
+fn encode_broadcast(scope: usize, message: &broadcast::Message) -> Vec<u8> {
     use broadcast::Message as M;
-    let mut out = alloc::vec![MESSAGE_BROADCAST];
+    let mut out = alloc::vec![MESSAGE_BROADCAST, scope as u8];
     match message {
         M::Gossip { hops, payload } => {
             out.extend_from_slice(&[1, *hops]);
@@ -1742,7 +1832,7 @@ fn encode_broadcast(message: &broadcast::Message) -> Vec<u8> {
         }
         M::IHave(ids) | M::Graft(ids) => {
             out.push(if matches!(message, M::IHave(_)) { 2 } else { 3 });
-            for id in ids.iter().take((MAX_MESSAGE_LEN - 2) / 8) {
+            for id in ids.iter().take((MAX_MESSAGE_LEN - 3) / 8) {
                 out.extend_from_slice(id);
             }
         }
