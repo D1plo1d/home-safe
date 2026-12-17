@@ -8,6 +8,7 @@
 // the device. See web/bootstrap/src/engine.rs for the operations.
 
 import { ROOTS } from "./roots.js";
+import { capture, compact, stamper, view } from "./changes.js";
 
 const OP = {
   pairingCheck: 1, identity: 2, certificateHashes: 3, provision: 4, provisionHear: 5,
@@ -62,13 +63,26 @@ function call(op, ...parts) {
 // ----------------------------------------------------------------- vault
 //
 // Everything the page keeps (the user's identity and the list of devices)
-// is encrypted with a random vault key. That key is stored twice, wrapped
+// is encrypted with a random vault key. The list of devices is kept as
+// changes that merge in any order (changes.js), so that edits made on
+// different browsers, offline, can later be put together; in memory it is
+// the plain list they add up to, edited in place and turned back into
+// changes on every save. That key is stored twice, wrapped
 // two ways: under the passkey for everyday use, and under
 // a backup code that is shown once, when the vault is made. Whoever has the
 // stored vault and either of those can open it. Nobody else can, and that
 // includes the user who has lost both.
 
 const VAULT = "home-secure/vault/v1";
+// Which browser made a change: not secret, and not in the vault, which a
+// person's browsers will share. Made when a vault is first opened here.
+const replica = () => {
+  try {
+    let id = localStorage.getItem("home-secure/replica");
+    if (!id) localStorage.setItem("home-secure/replica", id = Array.from(random(6), (b) => b.toString(36).padStart(2, "0")).join(""));
+    return id;
+  } catch { return Array.from(random(6), (b) => b.toString(36).padStart(2, "0")).join(""); }
+};
 const vaultAad = utf8.encode(VAULT);
 const backupAad = utf8.encode(`${VAULT}/backup`);
 
@@ -193,8 +207,18 @@ const vault = {
 
   // A new vault, with a new identity for the user.
   create(lock) {
-    this.data = { identity: base64.encode(random(64)), devices: [] };
+    this.adopt({ identity: base64.encode(random(64)), changes: [] });
     return this.lockWith(lock);
+  },
+
+  // Takes what was stored: the list of devices from its changes. A vault
+  // from before changes has the list itself, which becomes changes.
+  adopt(stored) {
+    const { devices, ...data } = stored;
+    data.changes ||= [];
+    this.clock = stamper(replica(), data.changes);
+    if (devices && !data.changes.length) data.changes = capture([], devices, this.clock);
+    this.data = { ...data, devices: view(data.changes) };
   },
 
   async openWith(wrappingKey, wrapped, additionalData) {
@@ -202,7 +226,7 @@ const vault = {
     const vaultKey = await this.open(wrappingKey, wrapped, additionalData);
     this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
     vaultKey.fill(0);
-    this.data = JSON.parse(text.decode(await this.open(this.key, record, vaultAad)));
+    this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
     const { iv, data, ...header } = record;
     this.header = header;
   },
@@ -239,7 +263,10 @@ const vault = {
   // never land on top of a later one.
   save() {
     const store = async () => {
-      localStorage.setItem(VAULT, JSON.stringify({ ...this.header, ...(await this.seal(this.key, utf8.encode(JSON.stringify(this.data)), vaultAad)) }));
+      // What the list has become since the last save, as changes.
+      const { devices, ...data } = this.data;
+      data.changes = this.data.changes = compact([...data.changes, ...capture(data.changes, devices, this.clock)]);
+      localStorage.setItem(VAULT, JSON.stringify({ ...this.header, ...(await this.seal(this.key, utf8.encode(JSON.stringify(data)), vaultAad)) }));
       this.imported = null;
     };
     this.saving = (this.saving || Promise.resolve()).catch(() => {}).then(store);
@@ -1356,7 +1383,7 @@ function lost(device) {
       },
       back: () => lost(device),
     }),
-    others: () => devices("", false),
+    others: () => devices(),
   });
   document.querySelector("#panel b").textContent = device.name;
 }
@@ -1367,9 +1394,9 @@ const visit = (device) => open(device).catch((error) => {
   lost(device);
 });
 
-// The list of devices. With only one, and nothing to say, it is opened
-// without being asked for, unless `enter` says not to.
-function devices(message = "", enter = true) {
+// The list of devices. Nothing is connected to until the person picks a
+// device. Edited in place (removed, moved), the list is saved as changes.
+function devices(message = "") {
   say(message);
   const list = vault.data.devices;
   if (!list.length) {
@@ -1378,13 +1405,66 @@ function devices(message = "", enter = true) {
   show(`<h1>Your devices</h1>
     <ul class="devices">${list.map((_, i) => `<li><button id="device${i}"></button></li>`).join("")}</ul>
     <div id="finding"></div>
-    <div class="actions"><button id="download" class="quiet">Save backup file</button></div>`, {
+    <div class="actions"><button id="edit" class="quiet">Change the list</button>
+      <button id="download" class="quiet">Save backup file</button></div>`, {
     ...Object.fromEntries(list.map((d, i) => [`device${i}`, () => visit(d)])),
+    edit: () => editDevices(),
     download: saveBackupFile,
   });
   list.forEach((d, i) => { $(`device${i}`).textContent = d.name; });
   offerSignIn($("finding"));
-  if (list.length === 1 && !message && enter) visit(list[0]).catch((error) => say(String(error.message || error), true));
+}
+
+// The list, to put in order or take devices off.
+function editDevices() {
+  say("");
+  const list = vault.data.devices;
+  if (!list.length) return devices();
+  const move = async (from, to) => {
+    list.splice(to, 0, ...list.splice(from, 1));
+    await vault.save();
+    editDevices();
+    // Keep the moved device's button under the finger.
+    $(`${to < from ? "up" : "down"}${to}`)?.focus();
+  };
+  show(`<h1>Change the list</h1>
+    <ul class="devices editing">${list.map((_, i) => `<li><span id="name${i}"></span>
+      <button id="up${i}" class="quiet" aria-label="Move up"${i === 0 ? " disabled" : ""}>&#8593;</button>
+      <button id="down${i}" class="quiet" aria-label="Move down"${i === list.length - 1 ? " disabled" : ""}>&#8595;</button>
+      <button id="remove${i}" class="quiet" aria-label="Remove">Remove</button></li>`).join("")}</ul>
+    <div class="actions"><button id="done">Done</button></div>`, {
+    ...Object.fromEntries(list.flatMap((d, i) => [
+      [`up${i}`, () => move(i, i - 1)],
+      [`down${i}`, () => move(i, i + 1)],
+      [`remove${i}`, () => removeDevice(d)],
+    ]).filter(([id]) => !(id === "up0" || id === `down${list.length - 1}`))),
+    done: () => devices(),
+  });
+  list.forEach((d, i) => {
+    $(`name${i}`).textContent = d.name;
+    $(`up${i}`).setAttribute("aria-label", `Move ${d.name} up`);
+    $(`down${i}`).setAttribute("aria-label", `Move ${d.name} down`);
+    $(`remove${i}`).setAttribute("aria-label", `Remove ${d.name}`);
+  });
+}
+
+// Taking a device off the list, after asking. The device itself is not
+// told: it still knows this person, and scanning its code adds it back.
+function removeDevice(device) {
+  say("");
+  show(`<h1>Remove <b></b>?</h1>
+    <p>This phone forgets the device, and so will your other browsers once they share this list. The device keeps working and still knows you: scan its QR code to add it back.</p>
+    <div class="actions"><button id="remove">Remove</button><button id="keep" class="quiet">Keep it</button></div>`, {
+    remove: async () => {
+      const list = vault.data.devices;
+      const at = list.indexOf(device);
+      if (at >= 0) list.splice(at, 1);
+      await vault.save();
+      editDevices();
+    },
+    keep: () => editDevices(),
+  });
+  document.querySelector("#panel b").textContent = device.name;
 }
 
 // What this browser lacks, in a sentence, or nothing. There is no lesser
@@ -1419,6 +1499,7 @@ async function boot() {
 window.homeSecure = {
   counters, devices: () => vault.data?.devices.length ?? 0, names: () => names.works,
   lookup: (i = 0) => vault.data?.devices[i]?.lookup,
+  changes: () => vault.data?.changes,
   signIn: (provider) => signIn(provider),
 };
 boot().catch((error) => say(String(error.message || error), true));

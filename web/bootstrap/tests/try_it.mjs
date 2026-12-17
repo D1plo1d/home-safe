@@ -114,6 +114,8 @@ try {
   const again = running.said().match(/^\s+(http:\/\/localhost:\S+)$/m)?.[1];
   await page.goto(again);
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await app.locator("#switch", { hasText: "Off" }).waitFor({ timeout: 30000 });
   await app.locator("#switch").click();
   await app.locator("#switch", { hasText: "On" }).waitFor();

@@ -168,6 +168,8 @@ try {
   await pause(1500);
   await page.goto(`${origin}/?${query()}`);
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   const moved = await counters();
   check(moved.lookedUp?.startsWith(`127.0.0.2:${sim.udp_port}`), `the server has the new address (${moved.lookedUp})`);
@@ -188,12 +190,16 @@ try {
   void signInPopup;
   await page.goto(`${origin}/?${query()}`);
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   await page.waitForFunction(() => window.homeSecure.counters.linked, null, { timeout: 10000 });
   check((await lookup())?.claimed, "signed in, the device is given a lookup and it is claimed");
   await pause(1500);
   await page.goto(`${origin}/?${query()}`);
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   check((await counters()).lookedUp === `127.0.0.1:${sim.udp_port} greenhouse-1.local:${sim.udp_port}`, `and the device has told the server where it is (${(await counters()).lookedUp})`);
   step("a device set up before signing in is linked the next time its owner connects");
@@ -215,6 +221,8 @@ try {
   await page.goto(`${origin}/?${query()}`);
   const started = Date.now();
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   check((await counters()).tried.join(" ") === "127.0.0.1", `found where it was last (${(await counters()).tried})`);
   console.log(`    (with the server gone, unlocking to the device's page took ${((Date.now() - started) / 1000).toFixed(1)} s)`);

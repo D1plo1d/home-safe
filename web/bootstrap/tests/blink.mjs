@@ -196,6 +196,8 @@ try {
   await filmTheLight();
   await page.goto(`${origin}/`);
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await page.waitForSelector("#camera", { timeout: 60000 });
   check((await page.textContent("#panel h1")).includes("Could not reach greenhouse-1"), "the page says it could not reach the device");
   check((await counters()).tried.join(" ") === "127.0.0.1 greenhouse-1.local", `numbers first and the name last, on a phone where names do not work (${(await counters()).tried})`);
@@ -214,6 +216,8 @@ try {
   await page.evaluate(() => localStorage.setItem("home-secure/names/v1", JSON.stringify({ works: true, at: Date.now() })));
   await page.goto(`${origin}/`);
   await page.click("#unlock");
+  // Nothing opens by itself: the person picks the device.
+  await page.click("#device0");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   check((await counters()).tried.join(" ") === "greenhouse-1.local 127.0.0.2", `the name first, where names work (${(await counters()).tried})`);
   check(await names() === false, "and a name that fails where a number works is learned from");

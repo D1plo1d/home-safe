@@ -352,6 +352,22 @@ encrypted record in the browser's storage: the vault.
   reset. Recovering issues a new vault key, a new lock and a new backup
   code.
 
+- **The list of devices is kept as changes that merge in any order**
+  (`web/bootstrap/www/changes.js`): a device added or removed, placed in
+  the list, or one of its details set, each with a hybrid-logical-clock
+  stamp and the browser's id. The list is what the changes add up to, the
+  latest stamp winning for each device and detail (a last-writer-wins
+  map); changes that can no longer win are dropped on every save, so the
+  vault stays small. Edits made on several browsers, offline, therefore
+  come out the same in whatever order they meet. In memory the page works
+  on the plain list and turns its edits into changes when it saves.
+  Nothing sends the changes anywhere yet: syncing them through the
+  project's server, encrypted, is next (the owner's choice, 2026-12-16),
+  with the local copy staying the one the page works from.
+- The page opens on the list and connects to nothing until a device is
+  picked. Devices can be put in order and taken off the list; taking one
+  off does not reset it, and scanning its code adds it back.
+
 Losing the passkey and the backup code loses the vault. Since a device
 belongs to its first owner's identity, that means resetting every device.
 That is deliberate: there is nobody else who could let the user back in.
