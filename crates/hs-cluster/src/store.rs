@@ -37,6 +37,7 @@
 //! it was away and takes everything else afresh from a copy that stayed in
 //! touch.
 
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -121,7 +122,9 @@ struct Entry {
 pub struct Store {
     replica: Replica,
     entries: BTreeMap<Vec<u8>, Entry>,
-    buckets: [u64; BUCKETS],
+    /// On the heap: a device keeps its stores inside the state of its main
+    /// task, which is static memory.
+    buckets: Box<[u64; BUCKETS]>,
     /// The latest clock reading seen anywhere.
     clock: u64,
     /// When this copy last matched another (wall-clock milliseconds), or
@@ -135,7 +138,7 @@ impl Store {
         Self {
             replica,
             entries: BTreeMap::new(),
-            buckets: [0; BUCKETS],
+            buckets: Box::new([0; BUCKETS]),
             clock: 0,
             synced: 0,
         }
