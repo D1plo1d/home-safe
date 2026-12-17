@@ -361,9 +361,32 @@ encrypted record in the browser's storage: the vault.
   vault stays small. Edits made on several browsers, offline, therefore
   come out the same in whatever order they meet. In memory the page works
   on the plain list and turns its edits into changes when it saves.
-  Nothing sends the changes anywhere yet: syncing them through the
-  project's server, encrypted, is next (the owner's choice, 2026-12-16),
-  with the local copy staying the one the page works from.
+- **Shared through the person's account, offline first** (the owner's
+  choice, 2026-12-16). A signed-in browser keeps working from its own copy
+  and, in the background (after every save, when it comes back online or
+  into view, and every five minutes), fetches the account's copy from the
+  project's server (`/vault`), merges it in, and puts the result back
+  when the account's copy lacks something. The server stores the record
+  exactly as encrypted as a backup file, one per account, at most 64 kB,
+  and merges nothing. A copy sealed with another key is another vault
+  (another setup, another identity): it is left alone and the page says
+  so. The app's own files are kept by a service worker (`www/sw.js`,
+  network first), so it opens with no internet.
+- **A second browser joins** by signing in to the same account and
+  entering the backup code: it takes the vault as it is (same key,
+  identity and backup code) and adds a passkey of its own to the vault's
+  locks, so each browser unlocks with its own passkey.
+- **What it changes about the risks**, as put to the owner: the contents
+  are as safe as before (keys from passkeys and backup codes, nothing a
+  person chose, so stolen copies cannot be broken offline); the server
+  learns each account's sync times, addresses and roughly how many
+  devices (from the size); it could hand back an old copy, which merging
+  makes harmless (changes are only ever added together) but can hold
+  changes back; and if the server goes away, browsers keep their copies
+  and a new phone needs a backup file.
+- Not built: taking a lost browser's passkey off the locks (that needs a
+  new vault key and the account's copy sealed again), padding the vault's
+  size, a copy in the person's own cloud drive as well.
 - The page opens on the list and connects to nothing until a device is
   picked. Devices can be put in order and taken off the list; taking one
   off does not reset it, and scanning its code adds it back.

@@ -154,6 +154,27 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     check(limited > 0 && limited < 70, `reads are limited per client (${limited} of 70 refused)`);
     step("one client can read at most 60 records a minute");
+
+    // 8. An account's vault: kept as given, only for that account.
+    {
+      const carol = await signIn(base, "carol");
+      const dave = await signIn(base, "dave");
+      const vaultAt = `${base}/vault`;
+      const as = (session, init = {}) => fetch(vaultAt, { ...init, headers: { Authorization: `Bearer ${session}`, Origin: ORIGIN, "Content-Type": "application/json", ...(init.headers || {}) } });
+      check((await fetch(vaultAt)).status === 401, "no vault without signing in");
+      check((await as(carol)).status === 404, "none yet");
+      const record = JSON.stringify({ locks: [], backup: { salt: "s", iv: "i", data: "d" }, iv: "iv", data: "sealed" });
+      check((await as(carol, { method: "PUT", body: record })).status === 204, "a vault is kept");
+      const got = await as(carol);
+      check(got.status === 200 && (await got.text()) === record && got.headers.get("Access-Control-Allow-Origin") === ORIGIN, "and given back as it was, to the app's pages");
+      check((await as(dave)).status === 404, "to that account only");
+      check((await as(carol, { method: "PUT", body: record })).status === 429, "not written twice in a second");
+      await new Promise((r) => setTimeout(r, 1100));
+      check((await as(carol, { method: "PUT", body: "{}" })).status === 400, "only what looks like a vault");
+      check((await as(carol, { method: "PUT", body: JSON.stringify({ backup: {}, iv: "x", data: "y".repeat(70_000) }) })).status === 413, "of at most 64 kB");
+      check((await as(carol, { method: "DELETE" })).status === 204 && (await as(carol)).status === 404, "and deleted when asked");
+    }
+    step("an account keeps one encrypted vault, which only it can read or change");
   } catch (error) {
     failed = true;
     console.error(`\nFAILED after ${steps.length} steps: ${error.message}\n${server.log().slice(-2000)}`);
