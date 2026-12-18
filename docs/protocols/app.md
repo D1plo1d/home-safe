@@ -169,6 +169,9 @@ The data the devices of a cluster share ([cluster protocol](cluster.md#the-share
 
 Keys that start `cell/` are held only by the devices of this device's
 cell; all others by every device of the fleet ([scopes](cluster.md#scopes)).
+Keys that start `cell/dev/` ‖ a device's replica name[8] ‖ `/` belong to
+that device: only it writes them, so Set and Delete of such a key on any
+other device answer `01`.
 
 Any user of the device may read and write it. A device that is not in a
 cluster has a store of its own all the same.

@@ -424,6 +424,20 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
         {
             status(STATUS_BAD_REQUEST)
         }
+        // A key that belongs to another device is written on that device.
+        [OP_SET | OP_DELETE, ..]
+            if request.get(1..).is_some_and(|rest| {
+                let key = if request[0] == OP_SET {
+                    rest.get(1..).unwrap_or_default()
+                } else {
+                    rest
+                };
+                crate::cluster::owner_of(key)
+                    .is_some_and(|owner| owner != shared.fingerprint.0[..8])
+            }) =>
+        {
+            status(STATUS_BAD_REQUEST)
+        }
         [OP_SET, key_len, rest @ ..] => {
             let (key, value) = rest.split_at_checked(usize::from(*key_len))?;
             if key.is_empty()
