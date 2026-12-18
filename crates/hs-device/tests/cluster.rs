@@ -1082,3 +1082,65 @@ fn a_device_alone_hands_out_jobs_at_once() {
         .request_from(Some(&printer(1)), &job(OP_CLAIM, b"solo"));
     assert_eq!(claimed[0], STATUS_OK);
 }
+
+// Hardening: a device cannot win every write by stamping the future, nor
+// write keys that belong to another device.
+
+#[test]
+fn a_change_stamped_far_ahead_is_not_taken() {
+    let mut network = mesh(3);
+    network.run(20);
+    // B's clock runs an hour fast (wrong, or lying).
+    let now = network.now;
+    network.device(1).set_unix_time(now, UNIX + 3600);
+    network
+        .device(1)
+        .request(&set(b"setting", b"from the future"));
+    network.run(40);
+    assert_eq!(get(&mut network, 0, b"setting"), None);
+    assert_eq!(get(&mut network, 2, b"setting"), None);
+    // A change made with a sane clock spreads as usual.
+    network.device(0).request(&set(b"setting", b"now"));
+    network.run(5);
+    assert_eq!(get(&mut network, 2, b"setting"), Some(b"now".to_vec()));
+}
+
+fn device_key(network: &mut Network2, owner: usize, name: &[u8]) -> Vec<u8> {
+    let mut key = b"cell/dev/".to_vec();
+    key.extend_from_slice(&network.device(owner).pairing_code().identity.0[..8]);
+    key.push(b'/');
+    key.extend_from_slice(name);
+    key
+}
+
+#[test]
+fn a_devices_own_keys_are_written_only_by_it() {
+    let mut network = mesh(3);
+    network.run(20);
+    let temperature = device_key(&mut network, 0, b"temperature");
+    assert_eq!(
+        network.device(0).request(&set(&temperature, b"38")),
+        [STATUS_OK]
+    );
+    network.run(2);
+    for i in 1..3 {
+        assert_eq!(
+            get(&mut network, i, &temperature),
+            Some(b"38".to_vec()),
+            "{i}"
+        );
+    }
+    // Another device will not write it, for anyone.
+    assert_eq!(
+        network.device(1).request(&set(&temperature, b"99"))[0],
+        hs_device::app::STATUS_BAD_REQUEST
+    );
+    network.run(5);
+    for i in 0..3 {
+        assert_eq!(
+            get(&mut network, i, &temperature),
+            Some(b"38".to_vec()),
+            "{i}"
+        );
+    }
+}

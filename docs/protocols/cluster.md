@@ -206,6 +206,26 @@ two stores, so changes may arrive in any order, more than once, or not at
 all and be made up for later. Nothing keeps a log of who wrote what, so
 nothing grows with the number of devices that ever wrote.
 
+### What a device will not take
+
+- **A change stamped more than five minutes ahead** of the device's own
+  clock (when it knows the time): the later change to a key wins, so a
+  device with a clock far ahead, wrong or lying, would otherwise win every
+  write until then. Jobs are stamped with terms, not times, and are exempt.
+- **A change to a key that belongs to another device**, unless it comes
+  from that device, made by it, over a link with it. Such keys are
+  `cell/dev/` ‖ the device's replica name[8] ‖ `/` ‖ anything; a cell's
+  members all link with each other, so a device's own changes reach every
+  member without passing through another member that could alter them.
+  After writing one, a device says hello to every member at once, so that
+  they compare and take it from it directly. A browser writes such a key
+  only on the device it belongs to (Set and Delete elsewhere answer `01`).
+- **A DHT entry stored by anyone but its writer** (below).
+
+A member can still write any other key of its cell or fleet, read
+everything replicated to it, and acknowledge job changes it does not hold;
+signed checkpoints and per-reader tags are the planned answers.
+
 ### Passing changes on
 
 A change made on a device, by a browser, is broadcast (`08`, Plumtree,
@@ -390,7 +410,8 @@ ids are identity fingerprints, keys are SHA-256("home-safe/dht/v1" ‖ name),
 distance is their exclusive or. Each device keeps three contacts in each
 distance band, asks three devices at once in a lookup, and stores a key on
 the three devices nearest it. A key holds one entry per writer (newest
-stamp wins), each with a lifetime; writers write again before it ends, which
+stamp wins), each with a lifetime, and stored only when it comes from its
+writer; writers write again before it ends, which
 also moves entries onto devices that have since become nearest. Bands are
 refreshed hourly. Devices carry it (`0a`, below) to find their cells'
 members; a question may need a dial first, so a device waits ten seconds

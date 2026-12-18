@@ -58,12 +58,34 @@ fn measure<T>(p: &mut impl Platform, name: &str, f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// ML-DSA-44, as membership cards use it: what a device spends checking a
+/// card, and what signing would cost it.
+fn cards(p: &mut impl Platform) {
+    use hs_card::{Card, FleetKey, FleetPublic};
+    let key = measure(p, "mldsa44_signing_key_from_seed", || FleetKey::from_seed(&[7; 32]));
+    let public = key.public();
+    let bytes = *public.as_bytes();
+    let card = Card {
+        identity: Fingerprint([3; 32]),
+        transport: [4; 64],
+        cell: 1,
+        issued: 1_765_000_000_000,
+    };
+    let signed = measure(p, "mldsa44_sign_card", || key.sign_card(&card));
+    let public = measure(p, "mldsa44_public_key_decode", || {
+        FleetPublic::from_bytes(&bytes).expect("decodes")
+    });
+    let checked = measure(p, "mldsa44_verify_card", || Card::verify(&signed, &public));
+    assert_eq!(checked, Some(card));
+}
+
 /// Runs every measurement, reporting each through `p`.
 pub fn run(p: &mut impl Platform) {
     let mut rng = Stream(0x686f_6d65);
     primitives(p, &mut rng);
     session(p, &mut rng);
     certificates(p, &mut rng);
+    cards(p);
     let (device, frame) = provisioning(p, &mut rng);
     modem(p, &mut rng, &device, &frame);
     quic_layer(p, &mut rng);

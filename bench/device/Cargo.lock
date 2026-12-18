@@ -412,6 +412,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-card"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
+ "ml-dsa",
+ "sha2",
+]
+
+[[package]]
 name = "hs-cert"
 version = "0.0.0"
 dependencies = [
@@ -439,6 +448,7 @@ version = "0.0.0"
 dependencies = [
  "embedded-alloc",
  "embedded-quic",
+ "hs-card",
  "hs-cert",
  "hs-crypto",
  "hs-modem",
@@ -539,6 +549,20 @@ name = "linked_list_allocator"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b23ac50abb8261cb38c6e2a7192d3302e0836dac1628f6a93b82b4fad185897"
+
+[[package]]
+name = "ml-dsa"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f"
+dependencies = [
+ "crypto-common",
+ "ctutils",
+ "hybrid-array",
+ "module-lattice",
+ "shake",
+ "signature",
+]
 
 [[package]]
 name = "ml-kem"

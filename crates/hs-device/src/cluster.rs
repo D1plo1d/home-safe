@@ -480,6 +480,8 @@ pub(crate) struct Cluster<A> {
     /// How many members of its cell this device knew when it last told
     /// the cell.
     members_told: usize,
+    /// Links with members of this device's cell.
+    cell_links: Vec<Fingerprint>,
     /// Cell peers whose jobs were found the same as this device's, since
     /// last asked.
     pub(crate) matched: Vec<Fingerprint>,
@@ -538,6 +540,7 @@ impl<A: Address> Cluster<A> {
             found: Vec::new(),
             next_rejoin: 0,
             members_told: 0,
+            cell_links: Vec::new(),
         }
     }
 
@@ -770,6 +773,10 @@ impl<A: Address> Cluster<A> {
             [MESSAGE_ENTRIES, scope, bucket, flags, changes @ ..] => {
                 let scope = usize::from(*scope);
                 if let Some(changes) = wire::read_changes(changes) {
+                    let changes = changes
+                        .into_iter()
+                        .filter(|change| acceptable(change, scope, &peer, wall))
+                        .collect();
                     self.entries(
                         index,
                         scope,
@@ -797,7 +804,9 @@ impl<A: Address> Cluster<A> {
                     self.broadcast[scope].receive(millis(now), peer.0, message);
                     while let Some(payload) = self.broadcast[scope].poll_delivered() {
                         for change in wire::read_changes(&payload).unwrap_or_default() {
-                            if scope_of(&change.key) == scope && stores[scope].merge(change.clone())
+                            if scope_of(&change.key) == scope
+                                && acceptable(&change, scope, &peer, wall)
+                                && stores[scope].merge(change.clone())
                             {
                                 received.news.push(change);
                             }
@@ -1001,6 +1010,17 @@ impl<A: Address> Cluster<A> {
 
     /// Passes changes made on this device on to every device.
     pub(crate) fn push(&mut self, now: Instant, changes: &[Change]) {
+        // Keys that belong to this device are taken only from it, so its
+        // cell's members must hear them from it, not through a relay: it
+        // says hello to each at once, and they compare.
+        if changes.iter().any(|change| owner_of(&change.key).is_some()) {
+            for link in &mut self.links {
+                if self.cell_links.contains(&link.peer) {
+                    link.next_hello = now;
+                    link.asked[CELL] = None;
+                }
+            }
+        }
         for change in changes {
             let mut payload = Vec::new();
             wire::write_change(change, &mut payload);
@@ -1016,6 +1036,9 @@ impl<A: Address> Cluster<A> {
         if cell {
             self.broadcast[CELL].up(peer.0);
             self.broadcast[CLAIMS].up(peer.0);
+            if !self.cell_links.contains(&peer) {
+                self.cell_links.push(peer);
+            }
         }
         self.flush(&peer);
         self.pump(now);
@@ -2164,6 +2187,40 @@ fn decode_broadcast(bytes: &[u8]) -> Option<broadcast::Message> {
     })
 }
 
+/// How far ahead of this device's clock a change may be stamped, in
+/// milliseconds. A change stamped later would win over every other change
+/// to its key until then; a device with a clock that far ahead is wrong, or
+/// lying.
+const MAX_AHEAD_MILLIS: u64 = 5 * 60 * 1000;
+
+/// The prefix of keys that belong to one device of the cell:
+/// `cell/dev/` ‖ its replica name[8] ‖ `/` ‖ anything.
+pub(crate) const DEVICE_KEYS: &[u8] = b"cell/dev/";
+
+/// The device a key belongs to, if it is one of the keys only that device
+/// writes.
+pub(crate) fn owner_of(key: &[u8]) -> Option<[u8; 8]> {
+    let rest = key.strip_prefix(DEVICE_KEYS)?;
+    rest.get(..8)?.try_into().ok()
+}
+
+/// Whether to take a change in from `from`:
+/// - not stamped more than five minutes ahead of this device's clock (when
+///   it knows the time; jobs are stamped with terms, not times);
+/// - a key that belongs to one device only from that device, made by it,
+///   over a link with it: devices of a cell all link with each other, so
+///   that device's own changes reach every member without passing through
+///   another that could alter them.
+fn acceptable(change: &Change, scope: usize, from: &Fingerprint, wall: u64) -> bool {
+    if scope != CLAIMS && wall != 0 && change.stamp.time > wall + MAX_AHEAD_MILLIS {
+        return false;
+    }
+    match owner_of(&change.key) {
+        Some(owner) => owner == change.stamp.replica.0 && from.0[..8] == owner,
+        None => true,
+    }
+}
+
 /// How this device describes itself to its fleet.
 fn me_again(shared: &Shared, fleet: &crate::fleet::Fleet, address: ([u8; 4], u16)) -> Peer {
     Peer {
@@ -2299,6 +2356,67 @@ fn decode_dht(bytes: &[u8]) -> Option<dht::Message<Peer>> {
 
 #[cfg(test)]
 mod tests {
+    use super::{CELL, CLAIMS, FLEET, acceptable};
+    use hs_cluster::Replica;
+    use hs_cluster::store::{Change, Stamp};
+    use hs_crypto::identity::Fingerprint;
+
+    fn change(key: &[u8], time: u64, by: [u8; 8]) -> Change {
+        Change {
+            key: key.to_vec(),
+            value: Some(b"v".to_vec()),
+            stamp: Stamp {
+                time,
+                replica: Replica(by),
+            },
+        }
+    }
+
+    #[test]
+    fn changes_from_the_future_or_in_anothers_name_are_refused() {
+        let now = 1_765_000_000_000;
+        let a = Fingerprint([1; 32]);
+        let b = Fingerprint([2; 32]);
+        // Five minutes ahead is tolerated; more is not; jobs are exempt.
+        assert!(acceptable(
+            &change(b"x", now + 300_000, [2; 8]),
+            FLEET,
+            &b,
+            now
+        ));
+        assert!(!acceptable(
+            &change(b"x", now + 300_001, [2; 8]),
+            FLEET,
+            &b,
+            now
+        ));
+        assert!(acceptable(
+            &change(b"job/x", u64::MAX, [2; 8]),
+            CLAIMS,
+            &b,
+            now
+        ));
+        // A clock not yet known checks nothing.
+        assert!(acceptable(&change(b"x", u64::MAX, [2; 8]), FLEET, &b, 0));
+        // A's own key: only from A, made by A.
+        let mut key = b"cell/dev/".to_vec();
+        key.extend_from_slice(&[1; 8]);
+        key.extend_from_slice(b"/temperature");
+        assert!(acceptable(&change(&key, now, [1; 8]), CELL, &a, now));
+        assert!(
+            !acceptable(&change(&key, now, [1; 8]), CELL, &b, now),
+            "relayed by B"
+        );
+        assert!(
+            !acceptable(&change(&key, now, [2; 8]), CELL, &b, now),
+            "made by B"
+        );
+        assert!(
+            !acceptable(&change(&key, now, [2; 8]), CELL, &a, now),
+            "made by B, from A"
+        );
+    }
+
     use super::*;
 
     #[test]

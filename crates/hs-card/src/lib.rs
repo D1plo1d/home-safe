@@ -70,17 +70,25 @@ pub const MAX_MEMBERS: usize = 16;
 pub struct FleetId(pub [u8; 8]);
 
 /// A fleet's public key, which every device of the fleet holds.
+///
+/// Decoded once, when made, and kept on the heap: decoded, an ML-DSA-44
+/// key takes about 25 kB, too much to build on a small chip's stack each
+/// time a card is checked deep inside a handshake.
 #[derive(Clone)]
 pub struct FleetPublic {
     bytes: [u8; FLEET_PUBLIC_LEN],
+    key: alloc::boxed::Box<VerifyingKey<MlDsa44>>,
 }
 
 impl FleetPublic {
     /// The key from its bytes. Any bytes of the right length decode; a
     /// wrong key just verifies nothing.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let bytes: [u8; FLEET_PUBLIC_LEN] = bytes.try_into().ok()?;
+        let encoded = EncodedVerifyingKey::<MlDsa44>::try_from(&bytes[..]).ok()?;
         Some(Self {
-            bytes: bytes.try_into().ok()?,
+            bytes,
+            key: alloc::boxed::Box::new(VerifyingKey::<MlDsa44>::decode(&encoded)),
         })
     }
 
@@ -98,17 +106,13 @@ impl FleetPublic {
     }
 
     fn verify(&self, body: &[u8], signature: &[u8], context: &[u8]) -> bool {
-        let Ok(encoded) = EncodedVerifyingKey::<MlDsa44>::try_from(&self.bytes[..]) else {
-            return false;
-        };
-        let key = VerifyingKey::<MlDsa44>::decode(&encoded);
         let Ok(encoded) = EncodedSignature::<MlDsa44>::try_from(signature) else {
             return false;
         };
         let Some(signature) = Signature::<MlDsa44>::decode(&encoded) else {
             return false;
         };
-        key.verify_with_context(body, context, &signature)
+        self.key.verify_with_context(body, context, &signature)
     }
 }
 
@@ -130,9 +134,7 @@ impl FleetKey {
     /// Its public half.
     pub fn public(&self) -> FleetPublic {
         let encoded = self.key.verifying_key().encode();
-        FleetPublic {
-            bytes: encoded[..].try_into().expect("1312 bytes"),
-        }
+        FleetPublic::from_bytes(&encoded[..]).expect("1312 bytes")
     }
 
     fn sign(&self, body: &[u8], context: &[u8]) -> [u8; SIGNATURE_LEN] {

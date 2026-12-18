@@ -377,6 +377,7 @@ impl<A: Address> Device<A> {
     /// its certificate is chosen by date.
     pub fn set_unix_time(&mut self, now: Instant, unix_seconds: u64) {
         self.clock = Some((now, unix_seconds));
+        self.shared.wall_millis = self.wall_millis(now);
     }
 
     /// The time of day, if the device knows it.

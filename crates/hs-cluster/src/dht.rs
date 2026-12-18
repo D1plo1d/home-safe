@@ -378,7 +378,12 @@ impl<N: Node<Id = Key>> Dht<N> {
                     self.advance(now, at);
                 }
             }
-            Message::Store { key, entry } => self.keep(now, key, entry),
+            // Only a writer stores its own entry: no device can plant an
+            // entry in another's name.
+            Message::Store { key, entry } if entry.writer == from_id => {
+                self.keep(now, key, entry);
+            }
+            Message::Store { .. } => {}
         }
     }
 
@@ -761,6 +766,45 @@ fn merge(entries: &mut Vec<Entry>, entry: Entry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct N(Key);
+    impl Node for N {
+        type Id = Key;
+        fn id(&self) -> Key {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_device_cannot_store_an_entry_in_anothers_name() {
+        let mut dht = Dht::new(N([0; 32]), Config::DEFAULT, 1);
+        let key = key_of(b"cell/x");
+        let entry = |writer| Entry {
+            writer,
+            stamp: 1,
+            ttl: 60,
+            data: b"here".to_vec(),
+        };
+        dht.receive(
+            0,
+            N([1; 32]),
+            Message::Store {
+                key,
+                entry: entry([2; 32]),
+            },
+        );
+        assert!(dht.held(&key).is_empty());
+        dht.receive(
+            0,
+            N([1; 32]),
+            Message::Store {
+                key,
+                entry: entry([1; 32]),
+            },
+        );
+        assert_eq!(dht.held(&key), [entry([1; 32])]);
+    }
 
     #[test]
     fn bands_are_the_highest_differing_bit() {
