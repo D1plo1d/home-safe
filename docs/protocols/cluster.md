@@ -408,8 +408,9 @@ device = identity[32] ‖ transport key[64] ‖ 00 ‖ 0[6], or 01 ‖ IPv4[4] �
 Kademlia, for finding things without every device holding everything:
 ids are identity fingerprints, keys are SHA-256("home-safe/dht/v1" ‖ name),
 distance is their exclusive or. Each device keeps three contacts in each
-distance band, asks three devices at once in a lookup, and stores a key on
-the three devices nearest it. A key holds one entry per writer (newest
+distance band, asks three devices at once in a lookup until the nearest six
+it has heard of have answered, and stores a key on the three devices
+nearest it. A key holds one entry per writer (newest
 stamp wins), each with a lifetime, and stored only when it comes from its
 writer; writers write again before it ends, which
 also moves entries onto devices that have since become nearest. Bands are
@@ -422,10 +423,20 @@ build):
 
 | | |
 |---|---|
-| Contacts per device | 22.9 on average, 43 at most (4.4 kB of descriptions) |
-| Upkeep, quiet | 12.5 bytes/s per device sent |
-| A lookup | 69 messages, 6.5 kB in all, 98 ms; the true nearest three found 300 times in 300 |
-| Keys stored | all 300 found; 296 after a fifth of devices dropped off at once; 299 after writers wrote again |
+| Contacts per device | 24.8 on average, 42 at most (4.3 kB of descriptions) |
+| Upkeep, quiet | 16.2 bytes/s per device sent |
+| A lookup | 83 messages, 7.7 kB in all, 115 ms; the true nearest three found 299 times in 300 |
+| Keys stored | all 300 found; 299 after a fifth of devices dropped off at once |
+
+Lookups ended once the nearest three had answered until December 2026: 69
+messages and 6.5 kB a lookup, but they stopped short of the truly nearest
+about one time in fifty, and far more often just after many devices had
+dropped off, when a reader looking for a shard's holders would miss live
+ones (`tests/shards.rs`). Waiting for six costs a fifth more and finds them.
+
+Branches of data too large to copy everywhere are kept in shards on the
+devices nearest their keys and read one item at a time against their
+writers' signed checkpoints: see [proofs and checkpoints](proofs.md).
 
 Passing changes on band by band over the DHT's contacts (Kadcast) was
 measured too, to see whether it could replace membership and broadcast: it

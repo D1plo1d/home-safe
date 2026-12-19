@@ -87,7 +87,7 @@ Consequences that shape the design:
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
-| `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built and tested; not yet carried by devices |
+| `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; kept across a simulated fleet by `hs-cluster`, not yet by devices |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every
@@ -340,7 +340,14 @@ devices and networks:
   hashes beside its path, follows the writer's updates when asked, and
   proves any of its items, or an absence, in a few hundred bytes. Tested:
   shards of every depth stay in step with the writer through random writes
-  and deletions, and no proof bent by a single bit verifies.
+  and deletions, and no proof bent by a single bit verifies. Carried over
+  the DHT (`hs-cluster` `shards`): writers push heads and shards to the
+  devices nearest their keys, holders catch up when asked and republish
+  hourly, readers check the writer's signature and the proof. Simulated
+  with ten thousand devices: a read of one print job from a day of 20,000
+  costs well under a kilobyte once the reader has the checkpoint, and
+  every item with a copy left stays readable with the printer off and a
+  fifth of the fleet gone. Not yet carried by `hs-device`.
 
 Not built: anything that uses the leader; which data is replicated where
 (read replicas per collection); queries across devices; the app issuing cards and rosters; the browser

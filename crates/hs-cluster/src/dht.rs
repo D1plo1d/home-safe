@@ -530,7 +530,11 @@ impl<N: Node<Id = Key>> Dht<N> {
     /// Asks the next candidates, or ends the lookup when the nearest have
     /// all answered.
     fn advance(&mut self, now: u64, at: usize) {
-        let keep = self.config.copies.max(self.config.bucket);
+        // A lookup ends once the nearest twice the copies have answered:
+        // ending at the nearest three, it stopped short of the truly
+        // nearest about one time in fifty, and far more often once devices
+        // had dropped off (`tests/shards.rs`).
+        let keep = 2 * self.config.copies.max(self.config.bucket);
         let parallel = self.config.parallel;
         let lookup = &mut self.lookups[at];
         // The nearest `keep` that have not failed.

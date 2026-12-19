@@ -549,6 +549,7 @@ dependencies = [
 name = "hs-cluster"
 version = "0.0.0"
 dependencies = [
+ "hs-proof",
  "sha2",
 ]
 
