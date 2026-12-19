@@ -62,7 +62,9 @@ fn measure<T>(p: &mut impl Platform, name: &str, f: impl FnOnce() -> T) -> T {
 /// card, and what signing would cost it.
 fn cards(p: &mut impl Platform) {
     use hs_card::{Card, FleetKey, FleetPublic};
-    let key = measure(p, "mldsa44_signing_key_from_seed", || FleetKey::from_seed(&[7; 32]));
+    let key = measure(p, "mldsa44_signing_key_from_seed", || {
+        FleetKey::from_seed(&[7; 32])
+    });
     let public = key.public();
     let bytes = *public.as_bytes();
     let card = Card {
@@ -79,6 +81,53 @@ fn cards(p: &mut impl Platform) {
     assert_eq!(checked, Some(card));
 }
 
+/// Checkpoints and proofs, in a branch of a thousand items: a writer's
+/// change, a holder catching up, a proof made and checked, and signing.
+fn proofs(p: &mut impl Platform) {
+    use hs_proof::checkpoint::{Checkpoint, Signer, branch_of};
+    use hs_proof::{Change, Prefix, Shard, key_of};
+    let name = |i: u32| key_of(&i.to_be_bytes());
+    let mut branch = Shard::new();
+    branch.write((0..1000).map(|i| Change::Set(name(i), vec![i as u8; 64])));
+    let mut holder = branch
+        .cut(Prefix::of(&name(500), 4))
+        .expect("under the root");
+    let elsewhere = (0..1000)
+        .map(name)
+        .find(|key| !holder.prefix().contains(key))
+        .expect("most keys are elsewhere");
+    let update = measure(p, "proof_write_one_of_1000", || {
+        branch.write([Change::Set(elsewhere, vec![1; 64])])
+    })
+    .expect("under the root");
+    measure(p, "proof_apply_update", || holder.apply(&update)).expect("outside the shard");
+    let root = measure(p, "proof_shard_root", || holder.root().hash());
+    assert_eq!(root, branch.root().hash());
+    let key = name(500);
+    let proof = measure(p, "proof_prove_one_of_1000", || holder.prove(&key)).expect("held");
+    let ok = measure(p, "proof_verify_one_of_1000", || {
+        proof.verify(&root, &key, holder.get(&key))
+    });
+    assert!(ok);
+    let signer = measure(p, "checkpoint_signer_from_seed", || {
+        Signer::from_seed(&[5; 32])
+    });
+    let checkpoint = Checkpoint {
+        writer: [1; 32],
+        branch: branch_of(b"status"),
+        version: 1,
+        time: 1_766_160_000_000,
+        count: 1000,
+        root,
+    };
+    let signed = measure(p, "checkpoint_sign", || signer.sign(&checkpoint));
+    let public = signer.public();
+    let checked = measure(p, "checkpoint_verify", || {
+        Checkpoint::verify(&signed, &public)
+    });
+    assert_eq!(checked, Some(checkpoint));
+}
+
 /// Runs every measurement, reporting each through `p`.
 pub fn run(p: &mut impl Platform) {
     let mut rng = Stream(0x686f_6d65);
@@ -86,6 +135,7 @@ pub fn run(p: &mut impl Platform) {
     session(p, &mut rng);
     certificates(p, &mut rng);
     cards(p);
+    proofs(p);
     let (device, frame) = provisioning(p, &mut rng);
     modem(p, &mut rng, &device, &frame);
     quic_layer(p, &mut rng);

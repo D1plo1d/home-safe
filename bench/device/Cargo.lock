@@ -452,6 +452,7 @@ dependencies = [
  "hs-cert",
  "hs-crypto",
  "hs-modem",
+ "hs-proof",
  "hs-provision",
  "hs-session",
  "riscv",
@@ -471,6 +472,14 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "reed-solomon",
+]
+
+[[package]]
+name = "hs-proof"
+version = "0.0.0"
+dependencies = [
+ "ml-dsa",
+ "sha2",
 ]
 
 [[package]]
