@@ -26,6 +26,18 @@ impl Change {
     }
 }
 
+/// Whether `witness` has an entry for each bit of `prefix`, and each lone
+/// item in it is on its side.
+fn witness_fits(prefix: &Prefix, witness: &[Node]) -> bool {
+    witness.len() == prefix.len()
+        && witness.iter().enumerate().all(|(depth, node)| match node {
+            Node::Leaf { key, .. } => Prefix::of(prefix.bits(), depth)
+                .child(1 - bit(prefix.bits(), depth))
+                .contains(key),
+            _ => true,
+        })
+}
+
 /// Why an update could not be applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stale {
@@ -80,16 +92,8 @@ impl Shard {
         witness: Vec<Node>,
         items: impl IntoIterator<Item = (Key, Vec<u8>)>,
     ) -> Option<Self> {
-        if witness.len() != prefix.len() {
+        if !witness_fits(&prefix, &witness) {
             return None;
-        }
-        for (depth, node) in witness.iter().enumerate() {
-            if let Node::Leaf { key, .. } = node {
-                let beside = Prefix::of(prefix.bits(), depth).child(1 - bit(prefix.bits(), depth));
-                if !beside.contains(key) {
-                    return None;
-                }
-            }
         }
         let values: BTreeMap<Key, Vec<u8>> = items.into_iter().collect();
         if !values.keys().all(|key| prefix.contains(key)) {
@@ -394,6 +398,32 @@ impl Shard {
                 .values()
                 .map(|value| 34 + value.len())
                 .sum::<usize>()
+    }
+
+    /// Replaces the witness with one sent by the writer, if it has an entry
+    /// for each bit of the prefix and each lone item in it is on its side.
+    pub fn set_witness(&mut self, witness: Vec<Node>) -> bool {
+        if !witness_fits(&self.prefix, &witness) {
+            return false;
+        }
+        self.witness = witness;
+        true
+    }
+
+    /// The witness as bytes: each node as in [`Shard::encode`].
+    pub fn encode_witness(witness: &[Node], out: &mut Vec<u8>) {
+        for node in witness {
+            put_node(out, node);
+        }
+    }
+
+    /// `count` witness nodes from the front of `bytes`, and what follows.
+    pub fn decode_witness(bytes: &[u8], count: usize) -> Option<(Vec<Node>, &[u8])> {
+        let mut reader = Reader(bytes);
+        let witness = (0..count)
+            .map(|_| reader.node())
+            .collect::<Option<Vec<_>>>()?;
+        Some((witness, reader.0))
     }
 
     /// Bytes of witness: what holding these items costs beyond the items.

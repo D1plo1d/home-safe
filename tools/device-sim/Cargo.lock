@@ -597,6 +597,7 @@ dependencies = [
 name = "hs-cluster"
 version = "0.0.0"
 dependencies = [
+ "hs-proof",
  "sha2",
 ]
 
@@ -652,6 +653,14 @@ version = "0.0.0"
 dependencies = [
  "hs-crypto",
  "wasmi",
+]
+
+[[package]]
+name = "hs-proof"
+version = "0.0.0"
+dependencies = [
+ "ml-dsa",
+ "sha2",
 ]
 
 [[package]]

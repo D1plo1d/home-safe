@@ -97,6 +97,74 @@ A reader keeps what it has checked under one root; later proofs from the
 same branch are cut off (`from`) where they meet a subtree it already
 knows, so reading many items of one shard pays the full path once.
 
+## Across the fleet
+
+`crates/hs-cluster/src/shards.rs` carries branches over the DHT, with no
+I/O of its own.
+
+- **Writers** sign a branch at most every two seconds after writing to it,
+  then push its *head* (the checkpoint, how deep it is cut, and the updates
+  since the last checkpoint) to the three devices nearest the head's DHT
+  key, and each changed shard to the three nearest its key. A branch is cut
+  one bit deeper each time it doubles past 64 items a shard. A shard whose
+  holders have it as last pushed gets only its changed items and its new
+  witness, without the signature; any other goes out whole, with it.
+- **Holders** keep what the writer pushes, and copies from anyone else only
+  when the writer's signature checks out. Asked for an item at a newer
+  version, a holder asks the writer for its shard's new witness (a few
+  hundred bytes, if the writer has not written since it signed and the
+  shard's items are unchanged); failing that, the head's updates from the
+  writer or the head's holders; failing that, it answers with the version
+  it has, signed. Every hour a holder pushes what it holds to the devices
+  now nearest, unless someone else just pushed it the same, so copies
+  follow devices coming and going even with the writer off.
+- **Readers** ask the writer for the head (and its holders if the writer is
+  slow), then one holder of the item's shard, and the next after a quarter
+  of a second or a refusal; the writer last of all, since lookups
+  sometimes stop short of the nearest devices. A holder answering at the
+  version the reader asked leaves out the checkpoint, which the reader has,
+  and trims the proof to what the reader has not yet checked. Lookups are
+  reused for five minutes.
+
+```text
+push head  = 01 ‖ head
+push shard = 02 ‖ checkpoint ‖ shard
+get head   = 03 ‖ id[4] ‖ writer[32] ‖ branch[32] ‖ since[8] ‖ have[8]
+head is    = 04 ‖ id[4] ‖ (00 none | 01 ‖ head | 02 yours is the newest)
+read       = 05 ‖ id[4] ‖ writer ‖ branch ‖ key[32] ‖ depth[1] ‖ known[1] ‖ version[8]
+read is    = 06 ‖ id[4] ‖ (00 not held | 01 ‖ checkpoint ‖ item | 02 ‖ item)
+item       = (00 | 01 ‖ length[2] ‖ value) ‖ proof
+fresh      = 07 ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32]
+changes    = 08 ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ base[8] ‖ version[8] ‖ root[32]
+             ‖ node × bits ‖ count[2] ‖ change × count
+change     = key[32] ‖ (00 | 01 ‖ length[2] ‖ value)
+witness    = 09 ‖ id[4] ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ since[8]
+head       = checkpoint ‖ depth[1] ‖ count[2] ‖ (version[8] ‖ length[4] ‖ update) × count
+```
+
+Messages larger than a packet need the link to split them; that is not
+built yet.
+
+Measured in `crates/hs-cluster/tests/shards.rs`, ten thousand simulated
+devices, a printer's day of 20,000 jobs cut into 512 shards (bytes are
+everything sent, both ways, packet overhead included):
+
+| | Bytes | Time |
+|---|---|---|
+| A reader's first read from the branch | 3.5 kB, of which 2.4 kB is the checkpoint; and 17 kB of DHT lookups | 180 ms |
+| Later reads, jobs from anywhere in the day | 0.7 kB; and 8 kB of lookups | |
+| Later reads, jobs of one shard | 0.4–0.6 kB, lookups included | |
+| An unchanged job after the printer changed others | 1.2 kB | |
+| Publishing the day | 12.7 MB in all (three copies of 2.2 MB) | |
+| A reader, the printer off | | 560 ms |
+
+With the printer off and a fifth of the fleet gone, an hour of
+republishing later, reads succeed for every item with a copy left; upkeep,
+DHT included, is 12 B/s a device.
+
+Not built: splitting messages across packets, keeping held shards in
+flash, and reaching the fleet's data from a browser through one device.
+
 ## Sizes
 
 From `crates/hs-proof/tests/tree.rs`:

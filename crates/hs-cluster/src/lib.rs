@@ -19,6 +19,9 @@
 //!   device receiving it about once.
 //! - [`dht`]: finding any key, kept by the few devices nearest it, in a few
 //!   steps, without any device holding everything.
+//! - [`shards`]: each device's data kept in shards across the fleet, read
+//!   one item at a time from anyone's copy and checked against the
+//!   writer's signed root.
 //!
 //! The device core (`hs-device`) carries all of these between devices;
 //! [`wire`] is how the store's changes look as bytes.
@@ -31,6 +34,7 @@ pub mod broadcast;
 pub mod dht;
 pub mod election;
 pub mod membership;
+pub mod shards;
 pub mod store;
 pub mod wire;
 
