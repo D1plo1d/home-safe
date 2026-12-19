@@ -87,6 +87,7 @@ Consequences that shape the design:
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
+| `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built and tested; not yet carried by devices |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every
@@ -330,6 +331,16 @@ devices and networks:
   writing only once in sixteen elections. Tested across three devices: they
   agree on one leader, replace it when it drops off, and a device cut off
   for an hour writes nothing.
+
+- **Proofs for copies held by others** ([proofs and
+  checkpoints](protocols/proofs.md)). A device's data is kept in branches,
+  each a sparse Merkle tree whose root it signs with its own ML-DSA key
+  every few seconds while it writes. Branches too large for one device are
+  cut into shards by key prefix; a shard's holder keeps its items and the
+  hashes beside its path, follows the writer's updates when asked, and
+  proves any of its items, or an absence, in a few hundred bytes. Tested:
+  shards of every depth stay in step with the writer through random writes
+  and deletions, and no proof bent by a single bit verifies.
 
 Not built: anything that uses the leader; which data is replicated where
 (read replicas per collection); queries across devices; the app issuing cards and rosters; the browser

@@ -19,6 +19,9 @@ hs-session = { path = "../../crates/hs-session" }
 # Membership cards: devices verify ML-DSA-44; signing is measured to judge
 # whether a device could sign checkpoints of its own.
 hs-card = { path = "../../crates/hs-card", features = ["sign"] }
+# Checkpoints and proofs: what a device spends signing its branches,
+# keeping a shard's witness current and proving one item.
+hs-proof = { path = "../../crates/hs-proof" }
 # The TLS/QUIC layer planned for WebTransport, with the algorithms a browser
 # negotiates: X25519MLKEM768 key exchange and an ECDSA P-256 signature.
 embedded-quic = { path = "../../vendor/embedded-quic", default-features = false, features = [
