@@ -44,11 +44,28 @@ See
 With [`espflash`](https://github.com/esp-rs/espflash) and the board on USB:
 
 ```sh
-espflash flash --monitor firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware
+espflash flash --monitor --flash-size 8mb --partition-table firmware/partitions/8mb.csv \
+  firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware
 ```
 
-The default partition table has the `nvs` partition the firmware stores its
-secrets in. There is no console output yet; add logging before debugging.
+The partition table matters, and is hard to change once a device is in
+use (an update over the air cannot change it; only flashing over USB
+can):
+
+| Table | Flash | App slots | The firmware's storage (`hs`) |
+|---|---|---|---|
+| `partitions/8mb.csv` (the baseline) | 8 MB | two of 2.5 MB | 2.9 MB |
+| `partitions/4mb.csv`, built with `--features flash-4mb` | 4 MB | two of 1.5 MB | 960 kB |
+
+Two slots are for updates over the air: a new image goes into the slot not
+running. Programs make the image about 1.75 MB, so they need the 8 MB
+table; `flash-4mb` refuses them. CI checks that the image without programs
+fits a 1.5 MB slot (`check-size.py`). What `hs` holds is listed in
+`src/storage.rs`. Flashed with the chip's default table instead, the
+firmware falls back to six sectors of `nvs`, keeping the fleet in one copy
+and no revocations.
+
+There is no console output yet; add logging before debugging.
 
 ## Wiring
 

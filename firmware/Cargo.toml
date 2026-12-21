@@ -32,6 +32,10 @@ esp32s31 = [
 # heap is in external RAM. Programs are not yet kept across a restart.
 programs = ["hs-device/programs"]
 
+# Built for 4 MB of flash (partitions/4mb.csv, 1.5 MB app slots): refuses
+# programs, which need the 8 MB table's 2.5 MB slots.
+flash-4mb = []
+
 # Tailscale: the device on its owner's tailnet, turned on from the app
 # (src/tailnet.rs and docs/tailscale-on-device.md). About 60 kB of flash
 # and 40 kB of RAM.

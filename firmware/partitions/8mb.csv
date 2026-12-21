@@ -1,0 +1,13 @@
+# The device's partitions on 8 MB of flash: the baseline.
+#
+# Two app slots for updates over the air, each 2.5 MB: room for the
+# firmware with programs on (about 1.75 MB) and growth. `hs` is the
+# firmware's own storage (src/storage.rs), marked for flash encryption.
+#
+# Name,   Type, SubType,   Offset,   Size,     Flags
+nvs,      data, nvs,       0x9000,   0x4000,
+otadata,  data, ota,       0xd000,   0x2000,
+phy_init, data, phy,       0xf000,   0x1000,
+ota_0,    app,  ota_0,     0x10000,  0x280000,
+ota_1,    app,  ota_1,     0x290000, 0x280000,
+hs,       data, undefined, 0x510000, 0x2f0000, encrypted
