@@ -485,6 +485,10 @@ pub(crate) struct Cluster<A> {
     /// Cell peers whose jobs were found the same as this device's, since
     /// last asked.
     pub(crate) matched: Vec<Fingerprint>,
+    /// DHT lookups made for others (updates): lookup → their tag.
+    tagged: Vec<(u32, u32)>,
+    /// What those lookups found, since last asked: tag, entries.
+    pub(crate) tagged_found: Vec<(u32, Vec<dht::Entry>)>,
 }
 
 impl membership::Node for Peer {
@@ -541,6 +545,45 @@ impl<A: Address> Cluster<A> {
             next_rejoin: 0,
             members_told: 0,
             cell_links: Vec::new(),
+            tagged: Vec::new(),
+            tagged_found: Vec::new(),
+        }
+    }
+
+    /// Looks `key` up in the fleet's DHT for someone else; what it finds
+    /// comes back in [`Cluster::tagged_found`] with `tag`.
+    pub(crate) fn dht_get(&mut self, now: Instant, key: dht::Key, tag: u32) {
+        if let Some(table) = &mut self.dht {
+            let lookup = table.get(millis(now), key);
+            if self.tagged.len() >= 16 {
+                self.tagged.remove(0);
+            }
+            self.tagged.push((lookup, tag));
+        }
+    }
+
+    /// Writes this device's entry under `key` in the fleet's DHT.
+    pub(crate) fn dht_put(
+        &mut self,
+        now: Instant,
+        me: &Fingerprint,
+        wall: u64,
+        key: dht::Key,
+        data: Vec<u8>,
+        ttl: u32,
+    ) {
+        if let Some(table) = &mut self.dht {
+            let ms = millis(now);
+            table.put(
+                ms,
+                key,
+                dht::Entry {
+                    writer: me.0,
+                    stamp: wall.max(ms),
+                    ttl,
+                    data,
+                },
+            );
         }
     }
 
@@ -838,6 +881,9 @@ impl<A: Address> Cluster<A> {
             [MESSAGE_ELECTION, vote @ ..] => {
                 received.election = decode_vote(vote).map(|vote| (peer, vote));
             }
+            [crate::update::MESSAGE_UPDATE, rest @ ..] => {
+                received.update = Some((peer, rest.to_vec()));
+            }
             // Kinds from later versions are ignored.
             _ => {}
         }
@@ -1106,7 +1152,7 @@ impl<A: Address> Cluster<A> {
 
     /// Sends a message to a device of the fleet, linking with it first if
     /// need be.
-    fn send_to(&mut self, now: Instant, to: &Peer, message: Vec<u8>) {
+    pub(crate) fn send_to(&mut self, now: Instant, to: &Peer, message: Vec<u8>) {
         let ready = self
             .links
             .iter()
@@ -1164,8 +1210,18 @@ impl<A: Address> Cluster<A> {
             }
             let mut entries = Vec::new();
             while let Some(event) = table.poll_event() {
-                if let dht::Event::Entries { entries: found, .. } = event {
-                    entries.extend(found);
+                if let dht::Event::Entries {
+                    lookup,
+                    entries: found,
+                } = event
+                {
+                    match self.tagged.iter().position(|(l, _)| *l == lookup) {
+                        Some(at) => {
+                            let (_, tag) = self.tagged.swap_remove(at);
+                            self.tagged_found.push((tag, found));
+                        }
+                        None => entries.extend(found),
+                    }
                 }
             }
             for (to, message) in out {
@@ -1604,6 +1660,8 @@ pub(crate) struct Received {
     pub(crate) acks: Vec<(Fingerprint, Vec<u8>, u64)>,
     /// Something it said about the election.
     pub(crate) election: Option<(Fingerprint, Vote)>,
+    /// What it said about updates (after the kind byte).
+    pub(crate) update: Option<(Fingerprint, Vec<u8>)>,
 }
 
 /// An election message as bytes, after its kind byte.
@@ -2222,7 +2280,11 @@ fn acceptable(change: &Change, scope: usize, from: &Fingerprint, wall: u64) -> b
 }
 
 /// How this device describes itself to its fleet.
-fn me_again(shared: &Shared, fleet: &crate::fleet::Fleet, address: ([u8; 4], u16)) -> Peer {
+pub(crate) fn me_again(
+    shared: &Shared,
+    fleet: &crate::fleet::Fleet,
+    address: ([u8; 4], u16),
+) -> Peer {
     Peer {
         identity: shared.fingerprint,
         transport: TransportPublic(fleet.card.transport),

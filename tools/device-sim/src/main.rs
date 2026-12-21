@@ -351,6 +351,14 @@ impl Sim {
                     self.links.connect(conn, host, ipv4, port);
                 }
                 Action::Close(conn) => self.links.close(conn),
+                // Updates over the air are not simulated: the simulator does
+                // not call `set_firmware`, so the device never asks.
+                Action::PersistUpdates
+                | Action::WriteImage { .. }
+                | Action::ReadImage { .. }
+                | Action::InstallImage
+                | Action::ConfirmImage
+                | Action::RollBack => {}
                 Action::Resolve(name) => {
                     say!("device-sim: looking up {name} for the device");
                     let (done, outcome) = mpsc::channel();

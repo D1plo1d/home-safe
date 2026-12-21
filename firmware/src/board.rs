@@ -3,6 +3,12 @@
 //! The pins are a starting point for a development board with a button and
 //! something to switch. Change them to match the wiring.
 
+/// Which chip, as releases name it.
+#[cfg(feature = "esp32c5")]
+pub const CHIP: hs_device::Chip = hs_device::Chip::C5;
+#[cfg(feature = "esp32s31")]
+pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
+
 /// Heap for the radio driver, the network stack and the device core.
 ///
 /// One browser connection is about 110 kB of it. These figures leave room

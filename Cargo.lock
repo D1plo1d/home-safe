@@ -1413,11 +1413,13 @@ dependencies = [
  "hs-modem",
  "hs-programs",
  "hs-provision",
+ "hs-release",
  "hs-session",
  "hs-tailnet",
  "hs-testcontrol",
  "hs-webtransport",
  "rustls",
+ "sha2 0.11.3",
  "tailscale",
  "tokio",
  "ts_control",
@@ -1465,6 +1467,15 @@ dependencies = [
  "hs-lookup",
  "hs-provision",
  "zeroize",
+]
+
+[[package]]
+name = "hs-release"
+version = "0.0.0"
+dependencies = [
+ "hs-release",
+ "ml-dsa",
+ "sha2 0.11.3",
 ]
 
 [[package]]

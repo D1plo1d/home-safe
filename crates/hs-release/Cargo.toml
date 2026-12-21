@@ -1,0 +1,31 @@
+[package]
+name = "hs-release"
+description = "Home Secure firmware releases: a signed record per release, and hashes that let a device check every piece of an image from anyone."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+ml-dsa = { version = "0.1.3", default-features = false }
+sha2.workspace = true
+
+[features]
+# Making a release key and signing releases: the release tool, never a
+# device.
+sign = []
+# The release tool (`cargo run -p hs-release --features tool -- ...`).
+tool = ["sign"]
+
+[[bin]]
+name = "hs-release"
+path = "src/bin/release.rs"
+required-features = ["tool"]
+
+[dev-dependencies]
+hs-release = { path = ".", features = ["sign"] }
+
+[lints]
+workspace = true

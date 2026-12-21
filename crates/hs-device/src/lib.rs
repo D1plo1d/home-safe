@@ -40,6 +40,7 @@ mod state;
 #[cfg(feature = "tailscale")]
 pub mod tailnet;
 mod transport;
+mod update;
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -63,9 +64,11 @@ pub const MAX_STORE_BYTES: usize = 3584;
 pub use embedded_quic::Instant;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_provision::ProvisionStatus;
+pub use hs_release::{Channel, Chip};
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
+pub use update::{Boot, Firmware, ImageSlot, Refused};
 
 use cluster::Cluster;
 use provision::Provisioning;
@@ -156,6 +159,34 @@ pub enum Action {
     /// Close this TCP connection (feature `tailscale`).
     #[cfg(feature = "tailscale")]
     Close(tailnet::TcpConn),
+    /// Write these bytes at this offset of the idle app slot, erasing each
+    /// 4 kB sector before its first write (writes come in order).
+    WriteImage {
+        /// From the start of the slot.
+        offset: u32,
+        /// At most a kilobyte.
+        bytes: Vec<u8>,
+    },
+    /// Read `len` bytes at `offset` of an app slot and hand them to
+    /// [`Device::image_read`] with `tag`.
+    ReadImage {
+        /// Which slot.
+        slot: ImageSlot,
+        /// From the start of the slot.
+        offset: u32,
+        /// How many.
+        len: u32,
+        /// To hand back.
+        tag: u32,
+    },
+    /// Boot the idle slot next, as a new image on trial, and restart.
+    InstallImage,
+    /// The running image works: keep it.
+    ConfirmImage,
+    /// The running image did not work: boot the other slot and restart.
+    RollBack,
+    /// Store [`Device::updates_bytes`].
+    PersistUpdates,
 }
 
 /// What every connection shares.
@@ -188,6 +219,8 @@ pub(crate) struct Shared {
     tidied: u64,
     /// The fleet, if the owner has made this device part of one.
     fleet: Option<fleet::Fleet>,
+    /// Updates over the air.
+    pub(crate) updates: update::Updates,
     /// Handing out the cell's jobs, while this device leads it.
     claims: claims::Claims,
     /// This device's transport key, raw (X ‖ Y), as cards name it.
@@ -325,6 +358,7 @@ impl<A: Address> Device<A> {
                 outgoing: Vec::new(),
                 tidied: 0,
                 fleet: None,
+                updates: update::Updates::new(),
                 claims: claims::Claims::default(),
                 transport_public: secrets.transport().public().0,
                 leader: None,
@@ -414,6 +448,10 @@ impl<A: Address> Device<A> {
             }
         };
         self.announce_output();
+        // A request may have started or fed an update.
+        while let Some(action) = self.shared.updates.poll_action() {
+            self.shared.actions.push_back(action);
+        }
         reply
     }
 
@@ -502,6 +540,120 @@ impl<A: Address> Device<A> {
             .as_ref()
             .and_then(|fleet| fleet.revocations_bytes.clone())
             .unwrap_or_default()
+    }
+
+    /// Sets what the firmware is, which turns updates on: its chip, its
+    /// version, and the release key it trusts.
+    pub fn set_firmware(&mut self, firmware: Firmware) {
+        self.shared.updates.set_firmware(firmware);
+    }
+
+    /// What [`Action::PersistUpdates`] asks to store.
+    pub fn updates_bytes(&self) -> Vec<u8> {
+        self.shared.updates.to_bytes()
+    }
+
+    /// Takes back what [`Device::updates_bytes`] gave, after
+    /// [`Device::restore_fleet`] (the fleet's policy is checked again).
+    pub fn restore_updates(&mut self, bytes: &[u8]) -> bool {
+        let fleet = self.shared.fleet.as_ref().map(|fleet| &fleet.public);
+        self.shared.updates.restore(bytes, fleet)
+    }
+
+    /// Tells the device whether the image it runs is confirmed or new, at
+    /// boot, after [`Device::restore_updates`].
+    pub fn booted(&mut self, now: Instant, boot: Boot) {
+        self.shared.updates.booted(now.as_micros() / 1000, boot);
+        self.carry_updates(now);
+    }
+
+    /// The bytes read for [`Action::ReadImage`].
+    pub fn image_read(&mut self, now: Instant, tag: u32, bytes: &[u8]) {
+        self.shared.updates.image_read(tag, bytes);
+        self.carry_updates(now);
+    }
+
+    /// The version of the firmware running.
+    pub fn firmware_version(&self) -> u32 {
+        self.shared.updates.version()
+    }
+
+    /// Runs the updates' timers and carries what they want done.
+    fn tend_updates(&mut self, now: Instant) {
+        let shared = &self.shared;
+        let me = match (&shared.fleet, shared.reachable) {
+            (Some(fleet), Some(address)) => Some(cluster::me_again(shared, fleet, address)),
+            _ => None,
+        };
+        let replica: [u8; 8] = shared.fingerprint.0[..8].try_into().expect("eight bytes");
+        let members: Vec<[u8; 8]> = shared
+            .fleet
+            .as_ref()
+            .and_then(|fleet| fleet.roster.as_ref())
+            .map(|roster| roster.members.iter().map(|m| m.0).collect())
+            .unwrap_or_default();
+        let linked = shared
+            .peers_up
+            .iter()
+            .any(|peer| peer.0[..8] != replica && members.iter().any(|m| m[..] == peer.0[..8]));
+        let turns = members
+            .iter()
+            .filter_map(|m| {
+                let key = update::turn_key(m);
+                let value = shared.stores[cluster::scope_of(&key)].get(&key)?;
+                Some((*m, value.to_vec()))
+            })
+            .collect();
+        let ctx = update::Context {
+            now: now.as_micros() / 1000,
+            wall: shared.wall_millis,
+            me,
+            online: shared.reachable.is_some(),
+            fleet: shared.fleet.as_ref().map(|fleet| fleet.public.id()),
+            replica,
+            members,
+            leading: shared.leader == Some(shared.fingerprint),
+            linked,
+            turns,
+        };
+        if let Some(value) = self.shared.updates.tick(&ctx) {
+            let key = update::turn_key(&replica);
+            let wall = self.shared.wall_millis;
+            let change = self.shared.stores[cluster::scope_of(&key)].set(wall, &key, &value);
+            self.shared.outgoing.push(change);
+            self.shared.store_changed = true;
+            self.shared.actions.push_back(Action::PersistStore);
+        }
+        self.carry_updates(now);
+    }
+
+    /// Carries what updates want sent, looked up and done.
+    fn carry_updates(&mut self, now: Instant) {
+        for (tag, entries) in core::mem::take(&mut self.cluster.tagged_found) {
+            self.shared.updates.found(tag, &entries);
+        }
+        if let Some(policy) = self.shared.updates.take_arrived_policy()
+            && let Some(fleet) = &self.shared.fleet
+        {
+            let public = fleet.public.clone();
+            self.shared.updates.take_policy(&policy, &public);
+        }
+        let me = self.shared.fingerprint;
+        let wall = self.shared.wall_millis;
+        while let Some(out) = self.shared.updates.poll() {
+            match out {
+                update::Out::Send(peer, message) => self.cluster.send_to(now, &peer, message),
+                update::Out::Reply(peer, message) => self.cluster.send(&peer, &message),
+                update::Out::Get(key, tag) => self.cluster.dht_get(now, key, tag),
+                update::Out::Put(key, data) => {
+                    self.cluster
+                        .dht_put(now, &me, wall, key, data, update::ANNOUNCE_TTL)
+                }
+            }
+        }
+        while let Some(action) = self.shared.updates.poll_action() {
+            self.shared.actions.push_back(action);
+        }
     }
 
     /// Puts back what [`Device::revocations_bytes`] gave, after
@@ -881,6 +1033,10 @@ impl<A: Address> Device<A> {
             if let Some((peer, vote)) = received.election {
                 self.vote(now, peer, vote);
             }
+            if let Some((peer, message)) = received.update {
+                self.shared.updates.receive(peer, &message);
+                self.carry_updates(now);
+            }
             if let Some((peer, ip, port)) = received.moved
                 && let Some(known) = self
                     .shared
@@ -1107,6 +1263,12 @@ impl<A: Address> Device<A> {
                 &self.shared,
                 self.slots.len() < self.max_connections,
             ))
+            .chain(
+                self.shared
+                    .updates
+                    .next_due()
+                    .map(|ms| Instant::from_micros(ms * 1000)),
+            )
             .chain(self.shared.reachable.map(|_| match &self.election {
                 Some((election, _)) => Instant::from_micros(election.next_due() * 1000),
                 // Not made yet: make it at the next chance.
@@ -1337,6 +1499,7 @@ impl<A: Address> Device<A> {
             self.cluster.push(now, &outgoing);
         }
         self.tidy_store();
+        self.tend_updates(now);
         if self.shared.reachable.is_none() {
             return;
         }

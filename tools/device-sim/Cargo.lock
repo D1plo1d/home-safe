@@ -637,9 +637,11 @@ dependencies = [
  "hs-modem",
  "hs-programs",
  "hs-provision",
+ "hs-release",
  "hs-session",
  "hs-tailnet",
  "hs-webtransport",
+ "sha2",
 ]
 
 [[package]]
@@ -681,6 +683,14 @@ dependencies = [
  "hs-crypto",
  "hs-lookup",
  "zeroize",
+]
+
+[[package]]
+name = "hs-release"
+version = "0.0.0"
+dependencies = [
+ "ml-dsa",
+ "sha2",
 ]
 
 [[package]]

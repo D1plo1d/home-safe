@@ -65,6 +65,25 @@ fits a 1.5 MB slot (`check-size.py`). What `hs` holds is listed in
 firmware falls back to six sectors of `nvs`, keeping the fleet in one copy
 and no revocations.
 
+### Releases and the release key
+
+Updates over the air install only images whose release is signed by the
+key the firmware was built with ([updates](../docs/protocols/updates.md)):
+
+```sh
+cargo run -p hs-release --features tool -- keygen release-key.seed   # once; keep it offline
+HS_RELEASE_KEY=$(cargo run -q -p hs-release --features tool -- public release-key.seed) \
+HS_VERSION=7 firmware/build.sh c5
+espflash save-image --chip esp32c5 firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware image.bin
+cargo run -p hs-release --features tool -- sign release-key.seed c5 stable 7 image.bin release.record
+```
+
+Built without `HS_RELEASE_KEY`, the firmware trusts the development key
+(`development-release-key.hex`), whose seed is public: anyone can sign for
+it. That is for trying things out; such firmware must never reach a device
+in someone's home. `HS_VERSION` is the version the release will carry (0
+when unset).
+
 There is no console output yet; add logging before debugging.
 
 ## Wiring
