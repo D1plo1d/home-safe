@@ -1476,7 +1476,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
                 // becomes the path.
                 let mut targets = [([0u8; 4], 0u16); 2];
                 let mut n = 0;
-                for e in list.chunks_exact(18) {
+                for e in list.as_chunks::<18>().0 {
                     if n < 2 && e[..12] == disco::mapped([0; 4])[..12] {
                         targets[n] = (
                             [e[12], e[13], e[14], e[15]],

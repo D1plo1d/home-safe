@@ -33,9 +33,10 @@ Espressif's crates need Rust 1.100 or newer.
 ### Tailscale (optional)
 
 `--features tailscale` makes the device a node on its owner's tailnet, so a
-phone with Tailscale on reaches it from anywhere. A measured prototype:
-about 62 kB of flash and 28 kB of RAM on the C5, direct paths only, joining
-with keys given at build time. See
+phone with Tailscale on reaches it from anywhere, directly or through
+Tailscale's relay. The owner turns it on from the app. About 103 kB of
+flash and 17 kB of fixed RAM on the C5, and 29 kB of heap while it is on.
+See
 [`docs/tailscale-on-device.md`](../docs/tailscale-on-device.md).
 
 ## Flash

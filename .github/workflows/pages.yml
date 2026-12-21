@@ -78,6 +78,17 @@ jobs:
           rustup default stable
       - name: Build the single-page app
         run: web/bootstrap/build.sh
+      # Tailscale's control server key, given to a device whose owner turns
+      # on access from anywhere (web/bootstrap/www/tailscale.js). Without it
+      # the page would not offer Tailscale, so a failure here stops the
+      # publish.
+      - name: Add Tailscale's control key
+        run: |
+          key="$(curl -fsS --retry 3 'https://controlplane.tailscale.com/key?v=130' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["publicKey"].removeprefix("mkey:"))')"
+          echo "$key" | grep -Eq '^[0-9a-f]{64}$'
+          sed -i "s/key: \"\"/key: \"$key\"/" web/bootstrap/dist/tailscale.js
+          grep -q "$key" web/bootstrap/dist/tailscale.js
       - name: Upload
         uses: actions/upload-pages-artifact@v5
         with:

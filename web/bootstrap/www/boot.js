@@ -10,6 +10,7 @@
 import { ROOTS } from "./roots.js";
 import { capture, compact, merge, stamper, view } from "./changes.js";
 import { rows } from "./rows.js";
+import { CONTROL as BUILT_IN_CONTROL } from "./tailscale.js";
 
 const OP = {
   pairingCheck: 1, identity: 2, certificateHashes: 3, provision: 4, provisionHear: 5,
@@ -548,6 +549,19 @@ const LOOKUP = (() => {
   return DEFAULT_LOOKUP;
 })();
 const LOOKUP_WAIT_MS = 1500;
+
+// Tailscale's control server (tailscale.js). A test on this computer may
+// name its own, with its key: ?tailscale=http://127.0.0.1:port&tailscaleKey=hex.
+const CONTROL = (() => {
+  const params = new URLSearchParams(location.search);
+  const given = params.get("tailscale");
+  if (given && ["localhost", "127.0.0.1"].includes(location.hostname)) {
+    const url = new URL(given);
+    return { host: url.hostname, port: Number(url.port) || 80, key: params.get("tailscaleKey") || "" };
+  }
+  return BUILT_IN_CONTROL;
+})();
+const tailscaleOffered = () => /^[0-9a-f]{64}$/.test(CONTROL.key);
 const signedIn = () => Boolean(LOOKUP && vault.data?.lookup?.session);
 
 // Which sign-ins the server offers.
@@ -788,8 +802,15 @@ async function linkLookup(device, connection) {
 
 const MAX_ADDRESSES = 8;
 const sameAddress = (a, b) => a.host === b.host && a.port === b.port;
-// A name, as against a number.
-const isName = ({ host }) => /[a-z]/i.test(host) && !host.startsWith("[");
+// An address on a Tailscale network: its number (100.64.0.0/10) or its
+// MagicDNS name. It works wherever this phone has Tailscale on, at home
+// and away.
+const isTailnet = ({ host }) => {
+  const number = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
+  return number ? (Number(number[1]) & 0xc0) === 64 : /\.ts\.net$/.test(host);
+};
+// A name on the home network, as against a number.
+const isName = (address) => /[a-z]/i.test(address.host) && !address.host.startsWith("[") && !isTailnet(address);
 
 // Whether this phone can look devices' names up. Some cannot (an Android
 // phone with a VPN on never can), and nothing says so beforehand: it is
@@ -820,21 +841,56 @@ const names = {
   failedFor: null,
 };
 
+// Whether this phone reaches devices through Tailscale: learned the same
+// way. Yes once a tailnet address has worked, for good; no for a day when
+// one failed and a home address worked (Tailscale is off on this phone, or
+// it is at home with Tailscale switched off), so that it is not paid for
+// on every connection; not known before either.
+const TAILNET = "home-secure/tailnet/v1";
+const DAY_MS = 24 * 3600 * 1000;
+const tailnet = {
+  get works() {
+    try {
+      const { works, at } = JSON.parse(localStorage.getItem(TAILNET));
+      return works || Date.now() - at < DAY_MS ? works : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  learn(works) {
+    if (this.works !== works) localStorage.setItem(TAILNET, JSON.stringify({ works, at: Date.now() }));
+  },
+};
+
 // The order to try a device's addresses in. The owner's rule: the name
 // first, wherever names work, because a name is right when a number has
 // gone stale. Where they do not work, numbers first and names last, as a
 // last resort that costs one attempt. Where it is not known yet, the book's
 // own order: whatever worked last.
+//
+// Tailscale's addresses work at home and away alike, so a phone that
+// reaches the tailnet tries them first; any other phone tries them last,
+// for when it is away. Its number before its name: it does not go stale.
 function inOrder(device) {
-  const book = addresses(device);
+  const everything = addresses(device);
+  const named = (address) => (/[a-z]/i.test(address.host) ? 1 : 0);
+  const away = everything.filter(isTailnet).sort((a, b) => named(a) - named(b));
+  const book = everything.filter((address) => !isTailnet(address));
   // A name that has just failed for this very device counts as "no" for
   // it, whatever is believed of names in general.
   const works = names.failedFor === device.pairing ? false : names.works;
-  if (works === undefined) return book;
-  const named = book.filter(isName);
-  const numbered = book.filter((address) => !isName(address));
-  return works ? [...named, ...numbered] : [...numbered, ...named];
+  let home = book;
+  if (works !== undefined) {
+    const named = book.filter(isName);
+    const numbered = book.filter((address) => !isName(address));
+    home = works ? [...named, ...numbered] : [...numbered, ...named];
+  }
+  return tailnet.works ? [...away, ...home] : [...home, ...away];
 }
+
+// Whether a device is on its owner's tailnet, as far as this phone knows:
+// it has said it has an address there.
+const onTailnet = (device) => addresses(device).some(isTailnet);
 
 function addresses(device) {
   if (device.addresses) return device.addresses;
@@ -904,6 +960,7 @@ function dial(device, { host, port }) {
 async function reach(device) {
   await lookUp(device);
   let nameFailed = false;
+  let tailnetFailed = false;
   counters.tried = [];
   for (const address of inOrder(device)) {
     try {
@@ -913,12 +970,15 @@ async function reach(device) {
       reachedAt(device, address);
       // The device is there. If it answered to its name, names work on
       // this phone; if its name was tried first and only a number found
-      // it, they do not.
+      // it, they do not. The same for Tailscale.
+      if (isTailnet(address)) tailnet.learn(true);
+      else if (tailnetFailed) tailnet.learn(false);
       if (isName(address)) names.learn(true);
-      else if (nameFailed) names.learn(false);
+      else if (nameFailed && !isTailnet(address)) names.learn(false);
       return transport;
     } catch {
       nameFailed ||= isName(address);
+      tailnetFailed ||= isTailnet(address);
     }
   }
   throw Object.assign(new Error(`Could not reach ${device.name}. Is this phone on the same network?`), { unreachable: true });
@@ -1085,7 +1145,7 @@ async function open(device, transport, connected = async () => {}) {
   const frame = $("app");
   const toApp = (message) => frame.contentWindow?.postMessage({ homeSecure: 1, ...message }, "*");
   const connection = await connect(device, (event) => toApp({ event }), transport);
-  await connected();
+  await connected(connection);
   const { html, name } = await deviceApp(connection);
 
   addEventListener("message", async (e) => {
@@ -1131,6 +1191,10 @@ const stage = (phase) => `<div class="stage" id="stage" data-phase="${phase}"><s
   <circle class="ring" cx="100" cy="100" r="38"/><circle class="ring" cx="100" cy="100" r="38"/><circle class="ring" cx="100" cy="100" r="38"/>
   <circle class="track" cx="100" cy="100" r="60"/><circle class="played" cx="100" cy="100" r="60"/>
   <circle class="middle" cx="100" cy="100" r="38"/><path class="tick" d="M83 101l12 12 23-25"/></svg></div>`;
+
+// A device's name, kept on one line where it can be: "greenhouse-1" does
+// not break at its hyphen (a word joiner after each one).
+const whole = (name) => name.replaceAll("-", "-\u2060");
 
 // Shows a screen. `handlers` are its buttons, by id; `step` is which of the
 // three steps of setting up it is, if it is one.
@@ -1356,12 +1420,14 @@ function add(pairing, step = 0, details = {}, focus = "") {
   };
   // Being found is not being let in. The device is only this phone's once
   // the handshake has gone through, and only then is it kept.
-  const finish = (device, transport) => open(device, transport, async () => {
+  const finish = (device, transport) => open(device, transport, async (connection) => {
     air("done");
     vault.data.devices.push(device);
     await vault.save();
     // Long enough to see that it worked.
     await new Promise((resolve) => setTimeout(resolve, 900));
+    // Then how it is to be reached: at home, or from anywhere too.
+    await afterSetup(device, connection);
   });
   const again = {
     // The same details, sent again.
@@ -1590,6 +1656,20 @@ function readTheLight(step, { read, back }) {
 // has no way to ask for the new one: then the light can say.
 function lost(device) {
   say("");
+  // A device on the tailnet: away from home, Tailscale is the way in.
+  if (onTailnet(device)) {
+    show(`<h1>Turn on Tailscale to reach <b></b></h1>
+      <p>This phone isn't on <span class="name"></span>'s home network, and can't reach it through Tailscale.</p>
+      ${plan([["Open the Tailscale app.", ""], ["Switch it on, then come back here.", ""]])}
+      <p class="note">Still nothing? Check that <span class="name"></span> has power.</p>
+      <div class="actions"><button id="retry">Try again</button><button id="others" class="quiet">Back to your devices</button></div>`, {
+      retry: () => visit(device),
+      others: () => devices(),
+    });
+    document.querySelector("#panel b").textContent = whole(device.name);
+    for (const span of document.querySelectorAll("#panel .name")) span.textContent = whole(device.name);
+    return;
+  }
   show(`<h1>Could not reach <b></b></h1>
     <p>Check that it has power and that this phone is on the same Wi-Fi network. If the phone uses a VPN, switch it off for a moment.</p>
     <p class="expect">${light("address")}<span>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</span></p>
@@ -1613,7 +1693,329 @@ function lost(device) {
     }),
     others: () => devices(),
   });
-  document.querySelector("#panel b").textContent = device.name;
+  document.querySelector("#panel b").textContent = whole(device.name);
+}
+
+// ------------------------------------------------------------- Tailscale
+//
+// Access from anywhere: the device joins its owner's Tailscale network
+// (docs/protocols/app.md#tailscale). The owner signs in to Tailscale in a
+// window the device's sign-in address opens, and approves it; or gives an
+// auth key. Then this phone checks, once, whether it reaches the device
+// there too. Offered after setup ("Local access only" chosen by default)
+// and in Settings, never pushed.
+
+const TS = { status: 0x40, on: 0x41, off: 0x42 };
+const TS_STATES = ["off", "starting", "sign-in", "joined", "trouble"];
+const TAILSCALE_APP = "https://tailscale.com/download";
+
+// What the device says of Tailscale, or null from one that has no
+// Tailscale (or would not say).
+function tailscaleState(response) {
+  if (response[0] !== 0 || response.length < 2) return null;
+  const state = { state: TS_STATES[response[1]] || "trouble" };
+  if (state.state === "sign-in") state.url = text.decode(response.subarray(3, 3 + response[2]));
+  if (state.state === "joined") {
+    state.ipv4 = Array.from(response.subarray(2, 6)).join(".");
+    state.name = text.decode(response.subarray(7, 7 + response[6]));
+  }
+  return state;
+}
+
+const tailscaleStatus = async (connection) =>
+  tailscaleState(await connection.request(new Uint8Array([TS.status])).catch(() => new Uint8Array([1])));
+
+async function tailscaleOn(device, connection, authKey = "") {
+  const host = utf8.encode(CONTROL.host);
+  const auth = utf8.encode(authKey);
+  const reply = await connection.request(concat(
+    new Uint8Array([TS.on, CONTROL.port >> 8, CONTROL.port & 255]), unhex(CONTROL.key),
+    new Uint8Array([host.length]), host, new Uint8Array([auth.length]), auth));
+  if (reply[0] === 6) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
+  if (reply[0] !== 0) throw new Error(`${device.name} cannot use Tailscale.`);
+}
+
+async function tailscaleOff(device, connection) {
+  const reply = await connection.request(new Uint8Array([TS.off]));
+  if (reply[0] === 6) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
+  await refreshAddresses(device, connection);
+}
+
+// The device's addresses again, now that its tailnet ones have come or
+// gone, kept for next time.
+async function refreshAddresses(device, connection) {
+  const told = reportedAddresses(await connection.request(new Uint8Array([4])));
+  const before = JSON.stringify(device.addresses);
+  device.addresses = [addresses(device)[0], ...told].filter((a, i, all) => a && all.findIndex((b) => sameAddress(a, b)) === i).slice(0, MAX_ADDRESSES);
+  // An address of the tailnet the device has left is not one any more.
+  if (!told.some(isTailnet)) device.addresses = device.addresses.filter((a) => !isTailnet(a));
+  if (JSON.stringify(device.addresses) !== before && vault.data.devices.includes(device)) await vault.save();
+}
+
+// Asks for the device's Tailscale state until `until` likes it, `stop` is
+// set or the time is up. The last state seen.
+async function tailscaleWait(connection, until, { seconds = 30, stop = {} } = {}) {
+  const deadline = Date.now() + seconds * 1000;
+  let state = null;
+  while (!stop.stopped && Date.now() < deadline) {
+    state = await tailscaleStatus(connection);
+    if (!state || until(state)) return state;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+  return state;
+}
+
+// Only Tailscale's own sign-in page, or a test's on this computer.
+const signInPage = (url) => {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol === "https:") return url;
+    return protocol === "http:" && ["127.0.0.1", "localhost"].includes(hostname) && ["127.0.0.1", "localhost"].includes(location.hostname) ? url : null;
+  } catch { return null; }
+};
+
+// Whether this phone reaches the device at its tailnet address: one try.
+async function reachesTailnet(device, ipv4) {
+  const port = addresses(device)[0]?.port || 443;
+  let transport;
+  try {
+    transport = dial(device, { host: ipv4, port });
+    const ok = await Promise.race([transport.ready.then(() => true), new Promise((resolve) => setTimeout(resolve, 8000, false))]);
+    if (ok) tailnet.learn(true);
+    return ok;
+  } catch {
+    return false;
+  } finally {
+    try { transport?.close(); } catch {}
+  }
+}
+
+// The three steps, as they stand: `at` is the one under way.
+const plan = (steps, at = -1) => `<ol class="plan">${steps.map(([title, detail], i) =>
+  `<li data-at="${at < 0 ? "" : i < at ? "done" : i === at ? "now" : "later"}"><span class="n">${at >= 0 && i < at ? TICK : i + 1}</span><span><b>${title}</b><small>${detail}</small></span></li>`).join("")}</ol>`;
+const TICK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5"/></svg>';
+
+// After setting a device up: how it is to be reached. Resolves when the
+// person goes on to the device.
+function afterSetup(device, connection) {
+  return new Promise((resolve) => (async () => {
+    if (!tailscaleOffered()) return resolve();
+    const state = await tailscaleStatus(connection);
+    // A device without Tailscale, or one already on a tailnet: nothing to ask.
+    if (!state || state.state !== "off") return resolve();
+    reachChoice(device, connection, resolve);
+  })().catch(() => resolve()));
+}
+
+function reachChoice(device, connection, done) {
+  say("");
+  show(`<h1><b></b> is set up</h1><p>How do you want to reach it?</p>
+    <div class="choices" role="radiogroup">
+      <label class="choice"><input type="radio" name="reach" value="local" checked><span><b>Local access only</b><small>From phones and computers on your home network.</small></span></label>
+      <label class="choice"><input type="radio" name="reach" value="anywhere"><span><b>Access from anywhere with Tailscale</b><small>For people who use Tailscale already. Can be added later in Settings.</small></span></label>
+    </div>
+    <div class="actions"><button id="go"></button></div>`, {
+    go: () => {
+      if (document.querySelector("[name=reach]:checked").value === "local") return done();
+      addToTailnet(device, connection, { done, back: () => reachChoice(device, connection, done) });
+    },
+  });
+  document.querySelector("#panel h1 b").textContent = whole(device.name);
+  const label = () => {
+    const anywhere = document.querySelector("[name=reach]:checked").value === "anywhere";
+    $("go").textContent = anywhere ? "Set up Tailscale" : `Open ${device.name}`;
+  };
+  for (const radio of document.querySelectorAll("[name=reach]")) radio.addEventListener("change", label);
+  label();
+}
+
+// Puts the device on its owner's tailnet. `done` is where to go once it
+// is, by a button saying `onward`; `back` is where "Not now" and "Cancel" go.
+function addToTailnet(device, connection, { done, back, onward = `Open ${device.name}` }) {
+  const name = device.name;
+  const steps = [
+    ["Sign in to Tailscale", "Or make an account. A Tailscale window opens."],
+    [`Approve ${name}`, "It asks to join. Nothing to copy or type."],
+    ["Use Tailscale on this phone", "Signed in to the same account."],
+  ];
+  const named = (html) => html.replaceAll("{name}", whole(name).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`));
+  let stop = { stopped: true };
+
+  // Joined: the device's new addresses are kept, and this phone checks
+  // whether it reaches it there.
+  const joined = async (state) => {
+    stop.stopped = true;
+    await refreshAddresses(device, connection).catch(() => {});
+    if (await reachesTailnet(device, state.ipv4)) return reachable(state);
+    thisPhone(state);
+  };
+
+  const signIn = () => {
+    say("");
+    show(named(`<h1>Add {name} to your Tailscale network</h1>
+      <p>Tailscale connects your devices privately, wherever they are. It is free for personal use.</p>${plan(steps)}
+      <div class="actions"><button id="continue">Continue with Tailscale</button>
+        <button id="key" class="quiet">Use an auth key instead</button><button id="later" class="quiet">Not now</button></div>`), {
+      continue: async () => {
+        // Opened now, while the tap still counts, and pointed at the
+        // sign-in page once the device has one. Cut off from this page, so
+        // that nothing in it can send this page anywhere; which also means
+        // this page cannot close it, and the person comes back by hand.
+        const page = window.open("about:blank", "tailscale");
+        if (page) page.opener = null;
+        try {
+          await tailscaleOn(device, connection);
+          say(`${name} is asking Tailscale to join…`);
+          const state = await tailscaleWait(connection, (s) => ["sign-in", "joined", "trouble"].includes(s.state), { seconds: 30 });
+          if (state?.state === "joined") { page?.close(); return joined(state); }
+          const url = state?.state === "sign-in" && signInPage(state.url);
+          if (!url) throw new Error(`${name} could not reach Tailscale. Check that it is online, then try again.`);
+          if (page) page.location = url;
+          approve(url, page);
+        } catch (error) {
+          page?.close();
+          throw error;
+        }
+      },
+      key: () => withKey(),
+      later: () => back(),
+    });
+  };
+
+  // `page` is the Tailscale window; none when the browser would not open one.
+  const approve = (url, page = null) => {
+    say(page ? "" : "This browser stopped the Tailscale window from opening. Open it with the button below.");
+    show(named(`<h1>Approve {name} in Tailscale</h1>
+      <p>A Tailscale window has opened. Sign in there and approve the device. This screen moves on by itself.</p>
+      <ol class="plan" id="progress"><li data-at="done"><span class="n">${TICK}</span><span><b>{name} asked to join</b></span></li>
+        <li data-at="now"><span class="n"></span><span><b>Waiting for your approval</b></span></li>
+        <li data-at="later"><span class="n"></span><span><b>Checking this phone</b></span></li></ol>
+      <div class="actions"><button id="reopen" class="quiet" data-meanwhile>Open the Tailscale window again</button>
+        <button id="cancel" class="quiet" data-meanwhile>Cancel</button></div>`), {
+      reopen: () => { page = window.open(url, "tailscale"); if (page) page.opener = null; },
+      cancel: async () => {
+        stop.stopped = true;
+        await tailscaleOff(device, connection).catch(() => {});
+        back();
+      },
+    });
+    stop = { stopped: false };
+    const mine = stop;
+    (async () => {
+      const state = await tailscaleWait(connection, (s) => {
+        if (s.state === "sign-in" && signInPage(s.url)) url = s.url;
+        return s.state === "joined" || s.state === "trouble" || s.state === "off";
+      }, { seconds: 15 * 60, stop: mine });
+      if (mine.stopped) return;
+      if (state?.state === "joined") {
+        const rows = document.querySelectorAll("#progress li");
+        rows[1].dataset.at = "done"; rows[1].querySelector(".n").innerHTML = TICK;
+        rows[1].querySelector("b").textContent = "Approved";
+        rows[2].dataset.at = "now";
+        return joined(state);
+      }
+      signIn();
+      say(`${name} was not approved. Try again when you're ready.`, true);
+    })().catch((error) => say(String(error.message || error), true));
+  };
+
+  const withKey = () => {
+    say("");
+    show(named(`<h1>Add with an auth key</h1>
+      <p>For a tailnet that tags its devices or asks an admin to approve them. Make a key in the Tailscale admin console, under Settings, then Keys. A one-off key is best.</p>
+      <label for="authKey">Auth key</label>${secret("authKey", "off")}
+      <p class="note">It goes to {name} over your encrypted connection and is not kept anywhere else.</p>
+      <div class="actions"><button id="add">Add {name}</button><button id="signin" class="quiet">Sign in to Tailscale instead</button></div>`), {
+      add: async () => {
+        const key = $("authKey").value.trim();
+        if (!/^tskey-/.test(key)) throw new Error("That is not a Tailscale auth key. They start with tskey-.");
+        await tailscaleOn(device, connection, key);
+        say(`${name} is joining your tailnet…`);
+        const state = await tailscaleWait(connection, (s) => ["sign-in", "joined", "trouble"].includes(s.state), { seconds: 45 });
+        if (state?.state === "joined") return joined(state);
+        if (state?.state === "sign-in" && signInPage(state.url)) return approve(state.url);
+        await tailscaleOff(device, connection).catch(() => {});
+        throw new Error(state?.state === "trouble" ? "Tailscale did not accept that key." : `${name} could not reach Tailscale. Check that it is online, then try again.`);
+      },
+      signin: () => signIn(),
+    });
+    $("authKey").focus();
+  };
+
+  // On the tailnet, and this phone does not reach it there yet.
+  const thisPhone = (state) => {
+    say("");
+    show(named(`<h1>Now this phone</h1>
+      <p>{name} is on your Tailscale network. To reach it away from home, this phone needs Tailscale too, signed in to the same account.</p>
+      <div class="app"><span><b>Tailscale app</b><small>Install it, sign in, and switch it on.</small></span><a href="${TAILSCALE_APP}" target="_blank" rel="noopener noreferrer">Get</a></div>
+      <p class="note">Already on? Check, and this phone will use the Tailscale address from now on.</p>
+      <div class="actions"><button id="check">Check this phone</button><button id="home" class="quiet">Only at home on this phone</button></div>`), {
+      check: async () => {
+        say("Checking…");
+        if (await reachesTailnet(device, state.ipv4)) return reachable(state);
+        say("This phone cannot reach it through Tailscale yet. Is Tailscale on, and signed in to the same account?", true);
+      },
+      home: () => done(),
+    });
+  };
+
+  const reachable = (state) => {
+    say("");
+    show(named(`<h1>Reachable from anywhere</h1>
+      <p>{name} now answers on your Tailscale network as well as at home. This phone tries Tailscale first.</p>
+      <dl class="facts"><div><dt>On Tailscale as</dt><dd id="tsName"></dd></div><div><dt>Address</dt><dd id="tsAddress"></dd></div>
+        <div><dt>At home</dt><dd>{name}.local</dd></div></dl>
+      <div class="actions"><button id="open"></button></div>`), { open: () => done() });
+    $("open").textContent = onward;
+    $("tsName").textContent = state.name.split(".")[0] || name;
+    $("tsAddress").textContent = state.ipv4;
+  };
+
+  signIn();
+}
+
+// Settings: which devices are on the tailnet, each with its switch.
+function awayFromHome(message = "", isError = false) {
+  say("");
+  const list = vault.data.devices;
+  show(`<h1>Away from home</h1>
+    <p>Devices on your Tailscale network can be reached from anywhere this phone has Tailscale on.</p>
+    <ul class="switches" id="switches"></ul>
+    <p class="note" id="tsNote"></p>
+    <div class="actions"><button id="done">Done</button></div>`, { done: () => settings() });
+  $("tsNote").textContent = (tailnet.works ? "This phone has reached your tailnet, so it tries Tailscale first. " : "")
+    + "Switching a device on runs the same three steps as at setup. Switching it off takes it off your tailnet.";
+  for (const device of list) {
+    const on = onTailnet(device);
+    const li = document.createElement("li");
+    li.innerHTML = `<label><span><b></b><small></small></span><input type="checkbox" role="switch" class="switch"></label>`;
+    li.querySelector("b").textContent = device.name;
+    li.querySelector("small").textContent = on ? "On your tailnet" : "Home only. Switch on to add it.";
+    const toggle = li.querySelector("input");
+    toggle.checked = on;
+    toggle.setAttribute("aria-label", `Reach ${device.name} from anywhere`);
+    toggle.addEventListener("change", async () => {
+      for (const other of document.querySelectorAll("#switches input")) other.disabled = true;
+      let connection;
+      try {
+        say(`Connecting to ${device.name}…`);
+        connection = await connect(device, () => {});
+        if (toggle.checked) {
+          const back = () => { try { connection.close(); } catch {} awayFromHome(); };
+          return addToTailnet(device, connection, { done: back, back, onward: "Done" });
+        }
+        say(`Taking ${device.name} off your tailnet…`);
+        await tailscaleOff(device, connection);
+        connection.close();
+        awayFromHome(`${device.name} is reachable at home only.`);
+      } catch (error) {
+        try { connection?.close(); } catch {}
+        awayFromHome(error.unreachable ? `Could not reach ${device.name}. Try again at home.` : String(error.message || error), true);
+      }
+    });
+    $("switches").append(li);
+  }
+  say(message, isError);
 }
 
 // Opens a device from the list.
@@ -1642,8 +2044,11 @@ function devices(message = "") {
   let editing = false;
   let undo = null;
   let hide = 0;
+  // Where each can be reached, once any is on a tailnet.
+  const anyAway = list.some(onTailnet);
   const control = rows($("list"), list, {
     label: (device) => device.name,
+    detail: anyAway ? (device) => (onTailnet(device) ? "Anywhere" : "Home only") : null,
     open: (device) => visit(device),
     moved: async (from, to) => {
       list.splice(to, 0, ...list.splice(from, 1));
@@ -1684,7 +2089,11 @@ function devices(message = "") {
 // backup file. Reached from the gear on the list.
 function settings() {
   say("");
-  show(`<h1>Settings</h1>
+  const list = vault.data.devices;
+  const away = list.filter(onTailnet).length;
+  const tailscale = tailscaleOffered() && list.length ? `<h2>Away from home</h2>
+    <button id="away" class="row" type="button"><span><b>Tailscale</b><small>${away ? `On for ${away === list.length ? (list.length === 1 ? "your device" : `all ${list.length} devices`) : `${away} of ${list.length} devices`}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
+  show(`<h1>Settings</h1>${tailscale}
     <h2>Your account</h2>
     <div id="finding"><p class="note">No account server here: this list stays in this browser.</p></div>
     <h2>Backup</h2>
@@ -1693,6 +2102,7 @@ function settings() {
     <div class="actions"><button id="done">Done</button></div>`, {
     download: saveBackupFile,
     done: () => devices(),
+    ...(tailscale ? { away: () => awayFromHome() } : {}),
   });
   offerSignIn($("finding"));
 }
@@ -1732,6 +2142,7 @@ async function boot() {
 // For tests.
 window.homeSecure = {
   counters, devices: () => vault.data?.devices.length ?? 0, names: () => names.works,
+  tailnet: () => tailnet.works, onTailnet: (i = 0) => onTailnet(vault.data?.devices[i] || {}),
   lookup: (i = 0) => vault.data?.devices[i]?.lookup,
   changes: () => vault.data?.changes,
   sync: () => sync.run().then(() => sync.state),
