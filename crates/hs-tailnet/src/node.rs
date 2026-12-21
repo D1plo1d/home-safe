@@ -400,7 +400,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
     /// Asks the control server to log this node out (it leaves the tailnet
     /// and its sign-in is forgotten); the node stops once the server
     /// answers. Without a channel it stops at once.
-    pub fn log_out(&mut self, sink: &mut impl FnMut(Out<'_>)) {
+    pub fn log_out(&mut self, sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         if self.channel.is_some() {
             self.logging_out = true;
             self.register(sink);
@@ -489,7 +489,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         conn: Conn,
         now_ms: u64,
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) {
         match conn {
             Conn::Control => {
@@ -586,7 +586,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         input: &[u8],
         roots: &[hs_chain::Anchors<'_>],
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) -> bool {
         match conn {
             Conn::Control => {
@@ -599,7 +599,12 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
 
     // ---- Control ------------------------------------------------------
 
-    fn control_bytes(&mut self, mut input: &[u8], now_ms: u64, sink: &mut impl FnMut(Out<'_>)) {
+    fn control_bytes(
+        &mut self,
+        mut input: &[u8],
+        now_ms: u64,
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
+    ) {
         while !input.is_empty() {
             let take = (CONTROL_RX - self.rx_len).min(input.len());
             self.rx[self.rx_len..self.rx_len + take].copy_from_slice(&input[..take]);
@@ -612,7 +617,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         }
     }
 
-    fn drain(&mut self, now_ms: u64, sink: &mut impl FnMut(Out<'_>)) {
+    fn drain(&mut self, now_ms: u64, sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         loop {
             if self.control == Control::Upgrading {
                 match control::upgrade_answer(&self.rx[..self.rx_len]) {
@@ -715,7 +720,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         self.rx_len -= n;
     }
 
-    fn send_plain(&mut self, plain: &[u8], sink: &mut impl FnMut(Out<'_>)) {
+    fn send_plain(&mut self, plain: &[u8], sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         let Some(channel) = self.channel.as_mut() else {
             return;
         };
@@ -732,7 +737,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         }
     }
 
-    fn post(&mut self, path: &str, body: &[u8], sink: &mut impl FnMut(Out<'_>)) -> u32 {
+    fn post(&mut self, path: &str, body: &[u8], sink: &mut (impl FnMut(Out<'_>) + ?Sized)) -> u32 {
         let mut frames = [0u8; 1024];
         let Some((stream, n)) = self.http.post("controlplane", path, &mut frames) else {
             return 0;
@@ -744,7 +749,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         stream
     }
 
-    fn register(&mut self, sink: &mut impl FnMut(Out<'_>)) {
+    fn register(&mut self, sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         let mut body = [0u8; 700];
         let mut w = Json::new(&mut body);
         w.raw(b"{\"Version\":");
@@ -773,7 +778,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         self.register_stream = self.post("/machine/register", &body[..len], sink);
     }
 
-    fn map_request(&mut self, stream: bool, sink: &mut impl FnMut(Out<'_>)) {
+    fn map_request(&mut self, stream: bool, sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         let mut body = [0u8; 700];
         let mut w = Json::new(&mut body);
         w.raw(b"{\"Version\":");
@@ -827,7 +832,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         &mut self,
         now_ms: u64,
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) {
         if self.control != Control::Mapped || self.map.region_count == 0 {
             return;
@@ -913,7 +918,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         unix_seconds: u64,
         roots: &[hs_chain::Anchors<'_>],
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) -> bool {
         let Ok(builtin) = hs_chain::Anchors::new(ROOTS) else {
             return false;
@@ -991,7 +996,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         &mut self,
         now_ms: u64,
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) {
         let mut at = 0;
         while at < self.relay_plain_len {
@@ -1066,7 +1071,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
     }
 
     /// Seals plaintext for the relay and sends it.
-    fn relay_send(&mut self, plain: &[u8], sink: &mut impl FnMut(Out<'_>)) {
+    fn relay_send(&mut self, plain: &[u8], sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         let Some(client) = self.tls.as_mut() else {
             return;
         };
@@ -1083,7 +1088,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
 
     /// Sends the packet in `self.tx[RELAY_HEAD..RELAY_HEAD + len]` along
     /// `path`.
-    fn send_tx(&mut self, path: Path, len: usize, sink: &mut impl FnMut(Out<'_>)) {
+    fn send_tx(&mut self, path: Path, len: usize, sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         match path {
             Path::Direct(ip, port) => sink(Out::Udp {
                 to: (ip, port),
@@ -1151,7 +1156,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         from: ([u8; 4], u16),
         packet: &mut [u8],
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) {
         // STUN answers to this node's probes.
         if packet.len() >= 20 && packet[..2] == [0x01, 0x01] {
@@ -1181,7 +1186,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         from: Path,
         packet: &mut [u8],
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) {
         let now = now_ms / 1000;
         if disco::is_disco(packet) {
@@ -1277,7 +1282,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
 
     /// Checks the IPv4/UDP inside: from the peer's own tailnet address, to
     /// this node's address and server port.
-    fn inner(&self, key: &Key, ip: &mut [u8], sink: &mut impl FnMut(Out<'_>)) {
+    fn inner(&self, key: &Key, ip: &mut [u8], sink: &mut (impl FnMut(Out<'_>) + ?Sized)) {
         if ip.is_empty() {
             return; // keepalive
         }
@@ -1317,7 +1322,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         port: u16,
         payload: &[u8],
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) {
         let now = now_ms / 1000;
         let Some(peer) = self.map.peer_by_ip(to) else {
@@ -1377,7 +1382,7 @@ impl<const PEERS: usize, const REGIONS: usize> Node<PEERS, REGIONS> {
         from: Path,
         packet: &mut [u8],
         rand: &mut dyn FnMut(&mut [u8]),
-        sink: &mut impl FnMut(Out<'_>),
+        sink: &mut (impl FnMut(Out<'_>) + ?Sized),
     ) {
         let Some(sender) = disco::sender(packet) else {
             return;
