@@ -30,6 +30,8 @@ status byte (`00` done, `01` not understood) followed by the result.
 `how` is `00` report, `01` on, `02` off, `03` toggle. `output` is `00` off
 or `01` on. Numbers are big endian.
 
+Requests `40` to `42` are about Tailscale ([below](#tailscale)).
+
 ## Addresses
 
 How a browser finds the device next time. The device lists every address
@@ -224,9 +226,43 @@ request already confirmed answers `00` again.
 | `S` | device to client | the shared data changed, here or on another device of the cluster |
 | `P` | client to device | ping; the device answers with `p` and the same bytes |
 | `p` | device to client | answer to a ping |
+| `T` | device to client | the device's Tailscale state changed; ask for it with `40` |
 
 Events are best effort, as datagrams are. A client that needs the current
 state asks for it.
+
+## Tailscale
+
+A device built with Tailscale (feature `tailscale`) can join its owner's
+tailnet, so that phones with Tailscale reach it from anywhere at its
+tailnet address, the same way as at home. One without answers these with
+`01`. See [tailscale-on-device.md](../tailscale-on-device.md).
+
+| Operation | Request | Result |
+|---|---|---|
+| State | `40` | state[1], then what the state has |
+| On | `41` ‖ port[2] ‖ control key[32] ‖ host length[1] ‖ host ‖ auth length[1] ‖ auth key | the state, as for `40`; owner only (`06` for anyone else) |
+| Off | `42` | the state (off); owner only |
+
+The states, with what follows each:
+
+| State | | Followed by |
+|---|---|---|
+| `00` | off | |
+| `01` | starting: reaching the control server | |
+| `02` | waiting for sign-in | length[1] ‖ the sign-in address (UTF-8) |
+| `03` | on the tailnet | IPv4 address[4] ‖ name length[1] ‖ MagicDNS name ‖ relay region[2] (zero for none yet) |
+| `04` | in trouble: the control server refused (an auth key it did not accept, say) or cannot be reached | |
+
+`41` gives the control server (Tailscale's is `controlplane.tailscale.com`,
+port 80) and its public key, which the device keeps and uses to rejoin
+after a restart, and optionally an auth key, which it uses once and does
+not keep. Without an auth key the device asks to join and the state
+becomes `02`: someone signs in at the address and approves it. `42` logs
+the device out of the tailnet and forgets the server.
+
+While on the tailnet the device lists its tailnet address and MagicDNS
+name with its other addresses (`04`), at the same port.
 
 ## The device's app
 

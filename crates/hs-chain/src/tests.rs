@@ -222,3 +222,157 @@ fn the_test_bundle_is_the_test_root() {
         .collect();
     assert_eq!(given, bundle(1, &[ROOT]));
 }
+
+const RSA_ROOT: &[u8] = include_bytes!("../../../tools/test-certs/rsa-root.der");
+const RSA_INTERMEDIATE: &[u8] = include_bytes!("../../../tools/test-certs/rsa-intermediate.der");
+const RSA_SERVER: &[u8] = include_bytes!("../../../tools/test-certs/rsa-server.der");
+
+fn long_bundle(roots: &[&[u8]]) -> Vec<u8> {
+    let mut out = 1u32.to_be_bytes().to_vec();
+    out.push(roots.len() as u8);
+    for root in roots {
+        let mut anchor = [0u8; 1024];
+        let n = anchor_from_root(root, &mut anchor).unwrap();
+        out.extend_from_slice(&anchor[..n]);
+    }
+    out
+}
+
+#[test]
+fn an_rsa_chain_to_an_rsa_root_is_good() {
+    // A 4096-bit root (SHA-384) over a 2048-bit intermediate (SHA-256):
+    // the root's anchor needs the long form.
+    let bytes = long_bundle(&[ROOT, RSA_ROOT]);
+    let anchors = Anchors::new(&bytes).unwrap();
+    let relay = Name::Dns("relay.test");
+    assert_eq!(
+        verify(&[RSA_SERVER, RSA_INTERMEDIATE], &anchors, relay, NOW),
+        Ok(())
+    );
+    assert_eq!(
+        verify(&[RSA_SERVER], &anchors, relay, NOW),
+        Err(Error::UnknownIssuer)
+    );
+    let mut tampered = RSA_SERVER.to_vec();
+    let at = tampered.len() - 10;
+    tampered[at] ^= 1;
+    assert_eq!(
+        verify(&[&tampered, RSA_INTERMEDIATE], &anchors, relay, NOW),
+        Err(Error::UnknownIssuer)
+    );
+    // A bundle without the RSA root.
+    let ecdsa_only = bundle(1, &[ROOT]);
+    let anchors = Anchors::new(&ecdsa_only).unwrap();
+    assert_eq!(
+        verify(&[RSA_SERVER, RSA_INTERMEDIATE], &anchors, relay, NOW),
+        Err(Error::UnknownIssuer)
+    );
+}
+
+/// Real roots of each kind sign themselves: SHA-256 and SHA-384 with RSA
+/// keys of 2048 and 4096 bits, and ECDSA on P-256 and P-384.
+#[test]
+fn the_tailscale_roots_sign_themselves() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/roots/tailscale");
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "der") {
+            continue;
+        }
+        let der = std::fs::read(&path).unwrap();
+        let root = Certificate::parse(&der).unwrap_or_else(|e| panic!("{path:?}: {e:?}"));
+        assert_eq!(root.signed_by(root.spki), Ok(()), "{path:?}");
+        let mut bad = der.clone();
+        let at = bad.len() - 5;
+        bad[at] ^= 0x10;
+        let bad = Certificate::parse(&bad).unwrap();
+        assert!(bad.signed_by(bad.spki).is_err(), "{path:?}");
+        count += 1;
+    }
+    assert_eq!(count, 13);
+}
+
+/// The bundle hs-tailnet is built with is what tools/roots/tailscale makes.
+#[test]
+fn the_tailscale_bundle_is_current() {
+    let built = include_bytes!("../../hs-tailnet/roots.bin");
+    let anchors = Anchors::new(built).unwrap();
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/roots/tailscale");
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "der"))
+        .collect();
+    names.sort();
+    let roots: Vec<Vec<u8>> = names.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    let refs: Vec<&[u8]> = roots.iter().map(|r| r.as_slice()).collect();
+    let mut expected = long_bundle(&refs);
+    expected[..4].copy_from_slice(&anchors.version().to_be_bytes());
+    assert_eq!(
+        &built[..],
+        &expected[..],
+        "run the tailscale_roots example again"
+    );
+}
+
+#[test]
+fn pss_and_pkcs1_signatures_check_against_the_rsa_crate() {
+    use rsa_ref::pkcs8::EncodePublicKey;
+    use rsa_ref::signature::{RandomizedSigner, SignatureEncoding, Signer};
+    let mut rng = rand_ref::thread_rng();
+    for bits in [2048, 3072, 4096] {
+        let private = rsa_ref::RsaPrivateKey::new(&mut rng, bits).unwrap();
+        let spki = private.to_public_key().to_public_key_der().unwrap();
+        let spki = spki.as_bytes();
+        let message = b"TLS 1.3, server CertificateVerify";
+        for (scheme, signature) in [
+            (
+                Scheme::RsaPssSha256,
+                rsa_ref::pss::SigningKey::<sha2_ref::Sha256>::new(private.clone())
+                    .sign_with_rng(&mut rng, message)
+                    .to_vec(),
+            ),
+            (
+                Scheme::RsaPssSha384,
+                rsa_ref::pss::SigningKey::<sha2_ref::Sha384>::new(private.clone())
+                    .sign_with_rng(&mut rng, message)
+                    .to_vec(),
+            ),
+            (
+                Scheme::RsaPssSha512,
+                rsa_ref::pss::SigningKey::<sha2_ref::Sha512>::new(private.clone())
+                    .sign_with_rng(&mut rng, message)
+                    .to_vec(),
+            ),
+        ] {
+            assert_eq!(
+                verify_signed(spki, scheme, message, &signature),
+                Ok(()),
+                "{bits} {scheme:?}"
+            );
+            assert!(verify_signed(spki, scheme, b"something else", &signature).is_err());
+            let mut bad = signature.clone();
+            bad[7] ^= 1;
+            assert!(verify_signed(spki, scheme, message, &bad).is_err());
+        }
+        // ECDSA schemes refuse an RSA key.
+        assert_eq!(
+            verify_signed(spki, Scheme::EcdsaP256Sha256, message, &[0; 8]),
+            Err(Error::Unsupported)
+        );
+        // PKCS#1 v1.5, as certificates are signed.
+        let pkcs1 = rsa_ref::pkcs1v15::SigningKey::<sha2_ref::Sha256>::new(private.clone())
+            .sign(message)
+            .to_vec();
+        let key = Key::from_spki(spki).unwrap();
+        assert_eq!(
+            key.verify(Hash::Rsa(rsa::RsaHash::Sha256), message, &pkcs1),
+            Ok(())
+        );
+        assert!(
+            key.verify(Hash::Rsa(rsa::RsaHash::Sha384), message, &pkcs1)
+                .is_err()
+        );
+    }
+}

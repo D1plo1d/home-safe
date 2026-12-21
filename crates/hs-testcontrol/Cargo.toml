@@ -1,0 +1,38 @@
+[package]
+name = "hs-testcontrol"
+description = "A Tailscale control server and DERP relay for tests: sign-in pages, auth keys, maps, relaying. Never for real use."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-tailnet = { path = "../hs-tailnet" }
+hs-chain.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+h2 = "0.4"
+http = "1"
+bytes = "1"
+serde_json = "1"
+ts_noise = "0.5"
+ts_control_noise = "0.5"
+ts_keys = "0.5"
+tokio-util = { version = "0.7", features = ["codec"] }
+x25519-dalek.workspace = true
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tailscale = "0.5"
+ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }
+
+[[bin]]
+name = "hs-testcontrol"
+path = "src/main.rs"
+
+[lints]
+workspace = true

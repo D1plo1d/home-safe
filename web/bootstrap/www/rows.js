@@ -14,7 +14,7 @@ const SLOP = 8;
 // A swipe this far shows the Remove button; past half the row, it removes.
 const REVEAL = 104;
 
-export function rows(ul, items, { label, open, moved, removed }) {
+export function rows(ul, items, { label, detail = null, open, moved, removed }) {
   ul.classList.add("rows");
   ul.replaceChildren(...items.map((item) => row(item)));
   renumber();
@@ -30,6 +30,13 @@ export function rows(ul, items, { label, open, moved, removed }) {
     li.item = item;
     const name = label(item);
     li.querySelector(".open").textContent = name;
+    // A second line under the name, when there is one to say.
+    const more = detail?.(item);
+    if (more) {
+      const small = document.createElement("small");
+      small.textContent = more;
+      li.querySelector(".open").append(small);
+    }
     li.querySelector(".minus").setAttribute("aria-label", `Remove ${name}`);
     li.querySelector(".handle").setAttribute("aria-label", `Move ${name}. Arrow keys move it up or down.`);
     li.querySelector(".open").addEventListener("click", (event) => {

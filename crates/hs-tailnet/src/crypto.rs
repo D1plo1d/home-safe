@@ -180,3 +180,19 @@ pub fn secretbox_open(key: &Key, nonce: &[u8; 24], buf: &mut [u8], tag: &[u8; TA
 fn poly(key: &Key, data: &[u8]) -> [u8; TAG] {
     Poly1305::new(key.into()).compute_unpadded(data).into()
 }
+
+/// ChaCha20-Poly1305 with a given 12-byte nonce (TLS records).
+pub fn seal_with_nonce(key: &Key, nonce: &[u8; 12], aad: &[u8], buf: &mut [u8]) -> [u8; TAG] {
+    seal_with(key, (*nonce).into(), aad, buf)
+}
+
+/// Opens with a given 12-byte nonce.
+pub fn open_with_nonce(
+    key: &Key,
+    nonce: &[u8; 12],
+    aad: &[u8],
+    buf: &mut [u8],
+    tag: &[u8; TAG],
+) -> bool {
+    open_with(key, (*nonce).into(), aad, buf, tag)
+}

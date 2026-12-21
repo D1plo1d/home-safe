@@ -225,6 +225,61 @@
   #unheard small { display: block; font-weight: 400; color: var(--muted); font-size: .88rem; }
   .lights button { display: flex; align-items: center; gap: .8rem; height: auto; min-height: 3.4rem; padding: .6rem 1rem; font-size: 1rem; line-height: 1.3; }
 
+  /* A choice of two or three, each with a line saying what it means. */
+  .choices { display: grid; gap: .6rem; margin: .5rem 0 0; }
+  .choice {
+    display: flex; gap: .85rem; align-items: flex-start; margin: 0; padding: 1rem 1.1rem; cursor: pointer;
+    background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; font-size: 1rem; font-weight: 400;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .choice:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .choice input { flex: none; width: 1.25rem; height: 1.25rem; margin: .15rem 0 0; accent-color: var(--accent); }
+  .choice b, .plan b, .row b, .switches b, .app b { display: block; font-weight: 600; color: var(--ink); }
+  .choice small, .plan small, .row small, .switches small, .app small { display: block; text-wrap: pretty; margin-top: .1rem; font-size: .9rem; line-height: 1.4; color: var(--muted); }
+  .plan small:empty { display: none; }
+  /* Steps, numbered, and as they go: done, under way, still to come. */
+  .plan { display: grid; gap: 1rem; margin: 1.25rem 0 0; padding: 0; list-style: none; }
+  .plan li { display: flex; gap: .9rem; align-items: flex-start; transition: opacity .3s; }
+  .plan .n {
+    flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center;
+    font-size: .85rem; font-weight: 650; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
+    transition: background .3s, color .3s;
+  }
+  .plan .n svg { width: .8rem; height: .8rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .plan li[data-at] b { line-height: 1.75rem; }
+  .plan li[data-at=done] .n { background: var(--accent); color: var(--on-accent); }
+  .plan li[data-at=now] .n::after { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--accent); animation: breathe 1.6s ease-in-out infinite; }
+  .plan li[data-at=later] { opacity: .5; }
+  /* Facts, a label and its value to a line. */
+  .facts { margin: 1rem 0 0; padding: 0 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; }
+  .facts div { display: flex; justify-content: space-between; gap: 1rem; padding: .75rem 0; }
+  .facts div + div { border-top: 1px solid var(--line); }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; font-weight: 550; text-align: right; overflow-wrap: anywhere; }
+  /* Another app to get, with its button. */
+  .app { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 0; padding: .9rem 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; }
+  .app a { flex: none; padding: .45rem 1rem; border-radius: 1rem; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 650; text-decoration: none; }
+  /* A row in Settings that leads somewhere. */
+  button.row {
+    display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; height: auto; min-height: 4rem; padding: .75rem 1rem .75rem 1.1rem;
+    border-radius: .9rem; text-align: left; font-size: 1rem; font-weight: 400; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  }
+  .chevron { flex: none; width: .55rem; height: .55rem; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-right: .3rem; }
+  /* Switches, one per device. */
+  .switches { display: grid; gap: .5rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+  .switches label { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0; padding: .8rem 1rem .8rem 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; font-size: 1rem; font-weight: 400; cursor: pointer; }
+  input.switch { appearance: none; flex: none; position: relative; width: 3.1rem; height: 1.9rem; margin: 0; border-radius: 1rem; background: var(--line); cursor: pointer; transition: background .2s; }
+  input.switch::after { content: ""; position: absolute; top: .2rem; left: .2rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0004; transition: transform .2s; }
+  input.switch:checked { background: var(--accent); }
+  input.switch:checked::after { transform: translateX(1.2rem); }
+  input.switch:disabled { opacity: .55; cursor: default; }
+  input.switch:focus-visible, .choice input:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+  /* Under a device's name in the list: where it can be reached. */
+  .rows .open small { display: block; margin-top: .05rem; font-size: .85rem; font-weight: 400; color: var(--muted); }
+
+  /* A device's name: moves to the next line whole, and only breaks when
+     it is longer than a line. */
+  .whole { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
   iframe { flex: 1; border: 0; width: 100%; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {

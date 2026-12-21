@@ -135,6 +135,8 @@ pub struct Reader<const N: usize> {
     kind: u8,
     len: usize,
     skip: bool,
+    /// The header is read; the body is being.
+    in_body: bool,
 }
 
 impl<const N: usize> Default for Reader<N> {
@@ -145,13 +147,14 @@ impl<const N: usize> Default for Reader<N> {
 
 impl<const N: usize> Reader<N> {
     /// Ready for the first frame.
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             buf: [0; N],
             have: 0,
             kind: 0,
-            len: usize::MAX,
+            len: 0,
             skip: false,
+            in_body: false,
         }
     }
 
@@ -159,7 +162,7 @@ impl<const N: usize> Reader<N> {
     /// complete, the frame. Call again with the rest.
     pub fn feed<'s>(&'s mut self, input: &[u8]) -> (usize, Option<Frame<'s>>) {
         let mut used = 0;
-        if self.len == usize::MAX {
+        if !self.in_body {
             let take = (HEADER - self.have).min(input.len());
             self.buf[self.have..self.have + take].copy_from_slice(&input[..take]);
             self.have += take;
@@ -172,6 +175,7 @@ impl<const N: usize> Reader<N> {
                 u32::from_be_bytes([self.buf[1], self.buf[2], self.buf[3], self.buf[4]]) as usize;
             self.skip = self.len > N;
             self.have = 0;
+            self.in_body = true;
         }
         let input = &input[used..];
         let take = (self.len - self.have).min(input.len());
@@ -184,7 +188,7 @@ impl<const N: usize> Reader<N> {
             return (used, None);
         }
         let (kind, len, skip) = (self.kind, self.len, self.skip);
-        self.len = usize::MAX;
+        self.in_body = false;
         self.have = 0;
         if skip {
             return (used, Some(Frame::Other(kind)));

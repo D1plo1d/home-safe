@@ -70,6 +70,7 @@
 mod meter;
 mod qr;
 mod sound;
+mod tcp;
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, ErrorKind, IsTerminal, Read, Write};
@@ -142,6 +143,8 @@ struct Options {
     no_speaker: bool,
     /// The link for a phone does not say where the device is.
     no_hint: bool,
+    /// Roots for a test Tailscale relay's certificate (a bundle, in hex).
+    tailnet_roots: Option<Vec<u8>>,
 }
 
 /// Looks a name up for the device: its first IPv4 address.
@@ -177,6 +180,10 @@ fn options() -> Options {
             "--pretend-sound" => options.pretend_sound = true,
             "--no-speaker" => options.no_speaker = true,
             "--no-hint" => options.no_hint = true,
+            "--tailnet-roots" => {
+                options.tailnet_roots =
+                    Some(from_hex(&value()).unwrap_or_else(|| usage("--tailnet-roots needs hex")))
+            }
             "--address" => {
                 options.address = Some(
                     value()
@@ -281,6 +288,8 @@ struct Sim {
     /// Names looked up for the device, as they are: from another thread,
     /// which does the waiting.
     resolved: Option<mpsc::Receiver<(String, Option<[u8; 4]>)>>,
+    /// The Tailscale node's TCP connections.
+    links: tcp::Links,
 }
 
 impl Sim {
@@ -332,6 +341,16 @@ impl Sim {
                     self.save();
                     say!("device-sim: program stored ({channel:?})")
                 }
+                Action::Connect {
+                    conn,
+                    host,
+                    ipv4,
+                    port,
+                } => {
+                    say!("device-sim: Tailscale: connecting to {host}:{port} ({conn:?})");
+                    self.links.connect(conn, host, ipv4, port);
+                }
+                Action::Close(conn) => self.links.close(conn),
                 Action::Resolve(name) => {
                     say!("device-sim: looking up {name} for the device");
                     let (done, outcome) = mpsc::channel();
@@ -431,6 +450,7 @@ impl Sim {
             "/changes.js" => ("changes.js", "text/javascript"),
             "/sw.js" => ("sw.js", "text/javascript"),
             "/rows.js" => ("rows.js", "text/javascript"),
+            "/tailscale.js" => ("tailscale.js", "text/javascript"),
             "/blink.js" => ("blink.js", "text/javascript"),
             "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
             _ => return None,
@@ -705,7 +725,11 @@ fn main() {
         )),
         resolved: None,
         outbound: Default::default(),
+        links: Default::default(),
     };
+    if let Some(roots) = options.tailnet_roots {
+        sim.device.set_tailnet_roots(roots);
+    }
     sim.save();
     // A device that was set up before knows the time, as one with a
     // network would from a time server.
@@ -1031,6 +1055,21 @@ fn main() {
             sim.device.handle_timeout(now);
         }
         sim.act();
+        // The Tailscale node's TCP, both ways.
+        while let Some(event) = sim.links.poll() {
+            idle = false;
+            let now = sim.now();
+            match event {
+                tcp::Event::Connected(conn) => sim.device.tcp_connected(now, conn),
+                tcp::Event::Data(conn, bytes) => sim.device.tcp_received(now, conn, &bytes),
+                tcp::Event::Closed(conn) => sim.device.tcp_closed(now, conn),
+            }
+        }
+        sim.act();
+        while let Some((conn, bytes)) = sim.device.poll_tcp() {
+            idle = false;
+            sim.links.send(conn, bytes);
+        }
         while let Some((n, to)) = sim.device.poll_udp(sim.now(), &mut packet) {
             idle = false;
             // From the address the browser spoke to. If the device has

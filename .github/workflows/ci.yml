@@ -181,12 +181,10 @@ jobs:
         run: firmware/build.sh c5
       - name: Build for the ESP32-S31
         run: firmware/build.sh s31
-      # Tailscale is off by default; keep it building, with a key so the
-      # control task is not optimised away (docs/tailscale-on-device.md).
+      # Tailscale is a build feature; keep it building and fitting
+      # (docs/tailscale-on-device.md).
       - name: Build for the ESP32-C5 with Tailscale
         working-directory: firmware
-        env:
-          HS_TAILSCALE_CONTROL_KEY: abababababababababababababababababababababababababababababababab
         run: cargo build --release --features "esp32c5 tailscale" --target riscv32imac-unknown-none-elf
 
   browser:
@@ -237,6 +235,14 @@ jobs:
         run: |
           google-chrome --version
           node web/bootstrap/tests/e2e.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # Access from anywhere: setting a device up with Tailscale, against a
+      # test control server and relay (crates/hs-testcontrol), sign-in,
+      # approval, the auth key, Settings, and the screen for when away.
+      - name: Set a device up with Tailscale
+        run: |
+          cargo build --release --locked -p hs-testcontrol
+          node web/bootstrap/tests/tailscale.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim target/release/hs-testcontrol \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # The same thing the way a person tries it: the simulator serving the
       # app itself, as ./try-it.sh runs it, kept across a restart.
