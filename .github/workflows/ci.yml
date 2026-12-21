@@ -181,12 +181,10 @@ jobs:
         run: firmware/build.sh c5
       - name: Build for the ESP32-S31
         run: firmware/build.sh s31
-      # Tailscale is off by default; keep it building, with a key so the
-      # control task is not optimised away (docs/tailscale-on-device.md).
+      # Tailscale is a build feature; keep it building and fitting
+      # (docs/tailscale-on-device.md).
       - name: Build for the ESP32-C5 with Tailscale
         working-directory: firmware
-        env:
-          HS_TAILSCALE_CONTROL_KEY: abababababababababababababababababababababababababababababababab
         run: cargo build --release --features "esp32c5 tailscale" --target riscv32imac-unknown-none-elf
 
   browser:

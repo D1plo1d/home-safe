@@ -1560,6 +1560,7 @@ dependencies = [
  "hs-programs",
  "hs-provision",
  "hs-session",
+ "hs-tailnet",
  "hs-webtransport",
 ]
 
@@ -1578,7 +1579,6 @@ dependencies = [
  "esp-radio",
  "esp-rtos",
  "hs-device",
- "hs-tailnet",
  "static_cell",
 ]
 
@@ -1635,9 +1635,13 @@ name = "hs-tailnet"
 version = "0.0.0"
 dependencies = [
  "blake2",
+ "chacha20",
  "chacha20poly1305",
+ "hmac",
+ "hs-chain",
  "poly1305",
  "salsa20",
+ "sha2",
  "subtle",
  "x25519-dalek",
  "zeroize",

@@ -32,16 +32,16 @@ esp32s31 = [
 # heap is in external RAM. Programs are not yet kept across a restart.
 programs = ["hs-device/programs"]
 
-# Tailscale: the device joins its owner's tailnet (a prototype; see
-# src/tailnet.rs and docs/tailscale-on-device.md).
-tailscale = ["dep:hs-tailnet", "embassy-net/tcp"]
+# Tailscale: the device on its owner's tailnet, turned on from the app
+# (src/tailnet.rs and docs/tailscale-on-device.md). About 60 kB of flash
+# and 40 kB of RAM.
+tailscale = ["hs-device/tailscale", "embassy-net/tcp"]
 
 [dependencies]
 # Both chips check the lookup server's certificate chain against roots from
 # browsers (about 35 kB of flash for P-384 and the X.509 reader).
 hs-device = { path = "../crates/hs-device", features = ["certificates"] }
 
-hs-tailnet = { path = "../crates/hs-tailnet", optional = true }
 esp-hal = { version = "1.3.0", features = ["unstable"] }
 esp-radio = { version = "1.0.0-rc.0", features = ["wifi", "unstable"] }
 esp-rtos = { version = "0.5.0", features = ["esp-radio", "esp-alloc", "embassy"] }
