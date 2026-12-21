@@ -2,18 +2,24 @@
 //!
 //! A device that sends its lookup server updates over HTTPS checks the
 //! server the way a browser would, with much less: a chain of X.509
-//! certificates signed with ECDSA (P-256 or P-384, SHA-256 or SHA-384), a
-//! leaf for the server's name or address, and trust anchors that the
-//! device's browsers give it (see `docs/protocols/lookup.md`). No RSA, no
-//! revocation, no name constraints: a certificate that needs them is
-//! refused.
+//! certificates signed with ECDSA (P-256 or P-384, SHA-256 or SHA-384) or
+//! RSA (PKCS#1 v1.5 with SHA-256, -384 or -512, 2048 to 4096 bits), a leaf
+//! for the server's name or address, and trust anchors that the device's
+//! browsers give it (see `docs/protocols/lookup.md`) or that it is built
+//! with. No revocation, no name constraints: a certificate that needs them
+//! is refused. [`verify_signed`] checks a TLS 1.3 handshake signature with
+//! the leaf's key ([`leaf_key`]).
 //!
 //! The anchors travel and are kept as a **bundle**:
 //!
 //! ```text
 //! bundle = version[4, big endian] ‖ count[1] ‖ anchor * count
 //! anchor = SHA-256(subject Name, DER)[32] ‖ len[1] ‖ SubjectPublicKeyInfo[len]
+//!        | SHA-256(subject Name, DER)[32] ‖ 0 ‖ len[2, big endian] ‖ SubjectPublicKeyInfo[len]
 //! ```
+//!
+//! The second form is for keys longer than 255 bytes (RSA); a device from
+//! before it refuses such a bundle whole and keeps the one it has.
 //!
 //! An anchor is a root's name and key; nothing else of the root is used,
 //! not even its dates, as browsers do.
@@ -22,14 +28,16 @@
 #![forbid(unsafe_code)]
 
 mod der;
+mod rsa;
 
 use der::{Element, Reader};
+use rsa::{RsaHash, RsaKey};
 use sha2::{Digest, Sha256, Sha384};
 
 /// The most anchors a bundle may have.
 pub const MAX_ANCHORS: usize = 16;
-/// The largest bundle.
-pub const MAX_BUNDLE_LEN: usize = 5 + MAX_ANCHORS * (32 + 1 + 120);
+/// The largest bundle: every anchor a 4096-bit RSA key.
+pub const MAX_BUNDLE_LEN: usize = 5 + MAX_ANCHORS * (32 + 3 + 550);
 /// The most certificates between the leaf and an anchor.
 const MAX_INTERMEDIATES: usize = 4;
 
@@ -38,7 +46,7 @@ const MAX_INTERMEDIATES: usize = 4;
 pub enum Error {
     /// Not DER, or not a certificate (or bundle) as this crate reads one.
     Malformed,
-    /// A key or signature that is not ECDSA on P-256 or P-384.
+    /// A key or signature this crate does not handle.
     Unsupported,
     /// A critical extension this crate does not know.
     UnknownCritical,
@@ -125,9 +133,13 @@ type Anchor<'a> = (&'a [u8; 32], &'a [u8], &'a [u8]);
 fn anchor(bytes: &[u8]) -> Result<Anchor<'_>, Error> {
     let (name, rest) = bytes.split_first_chunk::<32>().ok_or(Error::Malformed)?;
     let (&len, rest) = rest.split_first().ok_or(Error::Malformed)?;
-    let (spki, rest) = rest
-        .split_at_checked(usize::from(len))
-        .ok_or(Error::Malformed)?;
+    let (len, rest) = if len == 0 {
+        let (long, rest) = rest.split_first_chunk::<2>().ok_or(Error::Malformed)?;
+        (usize::from(u16::from_be_bytes(*long)), rest)
+    } else {
+        (usize::from(len), rest)
+    };
+    let (spki, rest) = rest.split_at_checked(len).ok_or(Error::Malformed)?;
     Ok((name, spki, rest))
 }
 
@@ -136,11 +148,18 @@ fn anchor(bytes: &[u8]) -> Result<Anchor<'_>, Error> {
 pub fn anchor_from_root(root: &[u8], out: &mut [u8]) -> Result<usize, Error> {
     let root = Certificate::parse(root)?;
     Key::from_spki(root.spki)?;
-    let len = 32 + 1 + root.spki.len();
+    let short = root.spki.len() <= 255;
+    let head = if short { 33 } else { 35 };
+    let len = head + root.spki.len();
     let out = out.get_mut(..len).ok_or(Error::Malformed)?;
     out[..32].copy_from_slice(&Sha256::digest(root.subject));
-    out[32] = u8::try_from(root.spki.len()).map_err(|_| Error::Unsupported)?;
-    out[33..].copy_from_slice(root.spki);
+    if short {
+        out[32] = root.spki.len() as u8;
+    } else {
+        out[32] = 0;
+        out[33..35].copy_from_slice(&(root.spki.len() as u16).to_be_bytes());
+    }
+    out[head..].copy_from_slice(root.spki);
     Ok(len)
 }
 
@@ -218,6 +237,10 @@ const KEY_CERT_SIGN: u8 = 0x04;
 
 const OID_ECDSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
 const OID_ECDSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03];
+const OID_RSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+const OID_RSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c];
+const OID_RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d];
+const OID_RSA_ENCRYPTION: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 const OID_EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
 const OID_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 const OID_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
@@ -228,10 +251,69 @@ const OID_SUBJECT_ALT_NAME: &[u8] = &[0x55, 0x1d, 0x11];
 const OID_ANY_EXT_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x25, 0x00];
 const OID_SERVER_AUTH: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01];
 
+/// A certificate's signature algorithm.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hash {
     Sha256,
     Sha384,
+    Rsa(RsaHash),
+}
+
+/// A TLS 1.3 handshake signature scheme this crate checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    /// ecdsa_secp256r1_sha256 (0x0403)
+    EcdsaP256Sha256,
+    /// ecdsa_secp384r1_sha384 (0x0503)
+    EcdsaP384Sha384,
+    /// rsa_pss_rsae_sha256 (0x0804)
+    RsaPssSha256,
+    /// rsa_pss_rsae_sha384 (0x0805)
+    RsaPssSha384,
+    /// rsa_pss_rsae_sha512 (0x0806)
+    RsaPssSha512,
+}
+
+impl Scheme {
+    /// From its TLS code point.
+    pub fn from_code(code: u16) -> Option<Self> {
+        Some(match code {
+            0x0403 => Self::EcdsaP256Sha256,
+            0x0503 => Self::EcdsaP384Sha384,
+            0x0804 => Self::RsaPssSha256,
+            0x0805 => Self::RsaPssSha384,
+            0x0806 => Self::RsaPssSha512,
+            _ => return None,
+        })
+    }
+
+    /// Every scheme, by TLS code point, for a ClientHello.
+    pub const CODES: [u16; 5] = [0x0403, 0x0503, 0x0804, 0x0805, 0x0806];
+}
+
+/// The SubjectPublicKeyInfo of a certificate (the leaf of a chain), to
+/// check a handshake signature with.
+pub fn leaf_key(certificate: &[u8]) -> Result<&[u8], Error> {
+    Ok(Certificate::parse(certificate)?.spki)
+}
+
+/// Checks a TLS 1.3 handshake signature (CertificateVerify) over `message`
+/// with the key in `spki`.
+pub fn verify_signed(
+    spki: &[u8],
+    scheme: Scheme,
+    message: &[u8],
+    signature: &[u8],
+) -> Result<(), Error> {
+    let key = Key::from_spki(spki)?;
+    match (scheme, &key) {
+        (Scheme::EcdsaP256Sha256, Key::P256(_)) => key.verify(Hash::Sha256, message, signature),
+        (Scheme::EcdsaP384Sha384, Key::P384(_)) => key.verify(Hash::Sha384, message, signature),
+        (Scheme::RsaPssSha256, Key::Rsa(k)) => k.verify_pss(RsaHash::Sha256, message, signature),
+        (Scheme::RsaPssSha384, Key::Rsa(k)) => k.verify_pss(RsaHash::Sha384, message, signature),
+        (Scheme::RsaPssSha512, Key::Rsa(k)) => k.verify_pss(RsaHash::Sha512, message, signature),
+        _ => Err(Error::Unsupported),
+    }
 }
 
 /// What this crate reads of a certificate.
@@ -259,13 +341,24 @@ fn algorithm(element: Element<'_>) -> Result<Hash, Error> {
     }
     let mut algorithm = Reader::new(element.contents);
     let oid = algorithm.expect(der::OID)?.contents;
-    // ECDSA's AlgorithmIdentifier has no parameters (RFC 5758 §3.2).
-    algorithm.end()?;
-    match oid {
-        OID_ECDSA_SHA256 => Ok(Hash::Sha256),
-        OID_ECDSA_SHA384 => Ok(Hash::Sha384),
-        _ => Err(Error::Unsupported),
+    let hash = match oid {
+        OID_ECDSA_SHA256 => Hash::Sha256,
+        OID_ECDSA_SHA384 => Hash::Sha384,
+        OID_RSA_SHA256 => Hash::Rsa(RsaHash::Sha256),
+        OID_RSA_SHA384 => Hash::Rsa(RsaHash::Sha384),
+        OID_RSA_SHA512 => Hash::Rsa(RsaHash::Sha512),
+        _ => return Err(Error::Unsupported),
+    };
+    // ECDSA's AlgorithmIdentifier has no parameters (RFC 5758 §3.2); RSA's
+    // has NULL (RFC 4055 §5), which some leave out.
+    if matches!(hash, Hash::Rsa(_))
+        && let Some(null) = algorithm.optional(der::NULL)?
+        && !null.contents.is_empty()
+    {
+        return Err(Error::Malformed);
     }
+    algorithm.end()?;
+    Ok(hash)
 }
 
 impl<'a> Certificate<'a> {
@@ -422,20 +515,38 @@ fn dns_matches(pattern: &[u8], host: &[u8]) -> bool {
     }
 }
 
-enum Key {
+enum Key<'a> {
     P256(p256::ecdsa::VerifyingKey),
     P384(p384::ecdsa::VerifyingKey),
+    Rsa(RsaKey<'a>),
 }
 
-impl Key {
-    fn from_spki(spki: &[u8]) -> Result<Self, Error> {
+impl<'a> Key<'a> {
+    fn from_spki(spki: &'a [u8]) -> Result<Self, Error> {
         let mut outer = Reader::new(spki);
         let mut info = outer.sequence()?;
         outer.end()?;
         let mut algorithm = info.sequence()?;
         let point = der::whole_bits(info.expect(der::BIT_STRING)?)?;
         info.end()?;
-        if algorithm.expect(der::OID)?.contents != OID_EC_PUBLIC_KEY {
+        let kind = algorithm.expect(der::OID)?.contents;
+        if kind == OID_RSA_ENCRYPTION {
+            if let Some(null) = algorithm.optional(der::NULL)?
+                && !null.contents.is_empty()
+            {
+                return Err(Error::Malformed);
+            }
+            algorithm.end()?;
+            // RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }
+            let mut wrapper = Reader::new(point);
+            let mut key = wrapper.sequence()?;
+            wrapper.end()?;
+            let n = key.expect(der::INTEGER)?.contents;
+            let e = key.expect(der::INTEGER)?.contents;
+            key.end()?;
+            return RsaKey::new(n, e).map(Self::Rsa);
+        }
+        if kind != OID_EC_PUBLIC_KEY {
             return Err(Error::Unsupported);
         }
         let curve = algorithm.expect(der::OID)?.contents;
@@ -454,8 +565,14 @@ impl Key {
     fn verify(&self, hash: Hash, message: &[u8], signature: &[u8]) -> Result<(), Error> {
         use p256::ecdsa::signature::hazmat::PrehashVerifier;
 
+        match (self, hash) {
+            (Self::Rsa(key), Hash::Rsa(h)) => return key.verify_pkcs1(h, message, signature),
+            (Self::Rsa(_), _) | (_, Hash::Rsa(_)) => return Err(Error::BadSignature),
+            _ => {}
+        }
         let mut digest = [0u8; 48];
         let digest = match hash {
+            Hash::Rsa(_) => return Err(Error::BadSignature),
             Hash::Sha256 => {
                 digest[..32].copy_from_slice(&Sha256::digest(message));
                 &digest[..32]
@@ -477,6 +594,7 @@ impl Key {
         let width = match self {
             Self::P256(_) => 32,
             Self::P384(_) => 48,
+            Self::Rsa(_) => return Err(Error::BadSignature),
         };
         let mut fixed = [0u8; 96];
         for (at, integer) in [(0, r), (width, s)] {
@@ -499,6 +617,7 @@ impl Key {
             Self::P384(key) => p384::ecdsa::Signature::from_slice(fixed)
                 .ok()
                 .map(|signature| key.verify_prehash(digest, &signature).is_ok()),
+            Self::Rsa(_) => None,
         };
         if verified == Some(true) {
             Ok(())

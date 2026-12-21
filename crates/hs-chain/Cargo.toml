@@ -13,5 +13,10 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 sha2.workspace = true
 
+[dev-dependencies]
+rsa_ref = { package = "rsa", version = "0.9", features = ["sha2"] }
+sha2_ref = { package = "sha2", version = "0.10" }
+rand_ref = { package = "rand", version = "0.8" }
+
 [lints]
 workspace = true

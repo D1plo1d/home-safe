@@ -17,4 +17,5 @@ pub mod netmap;
 pub mod node;
 pub mod noise;
 pub mod stun;
+pub mod tls;
 pub mod wg;
