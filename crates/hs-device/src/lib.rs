@@ -37,6 +37,8 @@ pub mod mdns;
 mod provision;
 pub mod sntp;
 mod state;
+#[cfg(feature = "tailscale")]
+pub mod tailnet;
 mod transport;
 
 use alloc::boxed::Box;
@@ -135,6 +137,25 @@ pub enum Action {
     /// [`Device::resolved`]: the device has something to send its lookup
     /// server, and sends it itself, over its UDP socket.
     Resolve(alloc::string::String),
+    /// Open a TCP connection for Tailscale (feature `tailscale`): to
+    /// `ipv4` if given, otherwise to `host` looked up, at `port`. Report
+    /// with [`Device::tcp_connected`] or [`Device::tcp_closed`]; then pass
+    /// what arrives to [`Device::tcp_received`] and send what
+    /// [`Device::poll_tcp`] gives.
+    #[cfg(feature = "tailscale")]
+    Connect {
+        /// Which connection.
+        conn: tailnet::TcpConn,
+        /// Host name, for looking up and for nothing else.
+        host: alloc::string::String,
+        /// The address, if known.
+        ipv4: Option<[u8; 4]>,
+        /// The port.
+        port: u16,
+    },
+    /// Close this TCP connection (feature `tailscale`).
+    #[cfg(feature = "tailscale")]
+    Close(tailnet::TcpConn),
 }
 
 /// What every connection shares.
@@ -181,6 +202,21 @@ pub(crate) struct Shared {
     wall_millis: u64,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
+    /// The Tailscale node, while Tailscale is on.
+    #[cfg(feature = "tailscale")]
+    tailnet: Option<tailnet::Tailnet>,
+    /// Its keys, from the root secret.
+    #[cfg(feature = "tailscale")]
+    tailnet_keys: hs_tailnet::node::Keys,
+    /// Logging out: drop the node once it has stopped, or at this time.
+    #[cfg(feature = "tailscale")]
+    leaving: Option<u64>,
+    /// Milliseconds as of the last event, for the node's timers.
+    #[cfg(feature = "tailscale")]
+    now_ms: u64,
+    /// Roots given for tests, kept for a node made later.
+    #[cfg(feature = "tailscale")]
+    tailnet_test_roots: Vec<u8>,
 }
 
 impl Shared {
@@ -257,7 +293,8 @@ impl<A: Address> Device<A> {
         let identity = secrets.identity();
         let public = identity.public();
         let state = stored.and_then(State::from_bytes).unwrap_or_default();
-        Self {
+        #[allow(unused_mut)]
+        let mut device = Self {
             listening: state.users.is_empty(),
             // A device that knows a network is on its way back to it.
             link: if state.network.is_some() {
@@ -297,6 +334,16 @@ impl<A: Address> Device<A> {
                 wall_millis: 0,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
+                #[cfg(feature = "tailscale")]
+                tailnet: None,
+                #[cfg(feature = "tailscale")]
+                tailnet_keys: tailnet::keys(root),
+                #[cfg(feature = "tailscale")]
+                leaving: None,
+                #[cfg(feature = "tailscale")]
+                now_ms: 0,
+                #[cfg(feature = "tailscale")]
+                tailnet_test_roots: Vec::new(),
             },
             transport: secrets.transport(),
             secrets,
@@ -307,7 +354,10 @@ impl<A: Address> Device<A> {
             election: None,
             provisioning: Provisioning::new(),
             clock: None,
-        }
+        };
+        #[cfg(feature = "tailscale")]
+        tailnet::start(&mut device.shared);
+        device
     }
 
     /// The pairing code to show as this device's QR code.
@@ -369,6 +419,10 @@ impl<A: Address> Device<A> {
 
     /// The next thing the platform should do, if anything.
     pub fn poll_action(&mut self) -> Option<Action> {
+        #[cfg(feature = "tailscale")]
+        if let Some(action) = tailnet::poll_action(&mut self.shared) {
+            return Some(action);
+        }
         self.shared.actions.pop_front()
     }
 
@@ -668,6 +722,10 @@ impl<A: Address> Device<A> {
     pub fn network_joined(&mut self, now: Instant, ipv4: [u8; 4], port: u16) {
         self.link = Link::Up;
         self.shared.reachable = Some((ipv4, port));
+        #[cfg(feature = "tailscale")]
+        if let Some(tn) = self.shared.tailnet.as_mut() {
+            tn.node.set_lan(ipv4, port);
+        }
         self.telling = Some(now);
         let Some((request, mut sealer)) = self.provisioning.pending.take() else {
             return;
@@ -778,6 +836,21 @@ impl<A: Address> Device<A> {
     /// is decrypted in place.
     pub fn handle_udp(&mut self, now: Instant, from: A, packet: &mut [u8]) {
         self.shared.wall_millis = self.wall_millis(now);
+        #[cfg(feature = "tailscale")]
+        if self.shared.tailnet.is_some() && tailnet::is_tailnet_packet(packet) {
+            if let Some(address) = from.ipv4() {
+                let entropy = self.shared.entropy;
+                let now_ms = tailnet::millis(now);
+                self.shared.now_ms = now_ms;
+                if let Some(tn) = self.shared.tailnet.as_mut() {
+                    tn.with(now_ms, |node, sink| {
+                        node.udp(now_ms, address, packet, &mut |b| entropy(b), sink)
+                    });
+                }
+                self.tailnet_inner(now);
+            }
+            return;
+        }
         // A sealed message from another device of the cluster.
         if packet.first() == Some(&0) {
             let me = self.shared.fingerprint;
@@ -951,6 +1024,10 @@ impl<A: Address> Device<A> {
 
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        #[cfg(feature = "tailscale")]
+        if let Some(sent) = self.tailnet_udp(now, out) {
+            return Some(sent);
+        }
         if let Some((to, packet)) = self.cluster.poll_send()
             && let Some(slot) = out.get_mut(..packet.len())
         {
@@ -961,6 +1038,33 @@ impl<A: Address> Device<A> {
         while index < self.slots.len() {
             let slot = &mut self.slots[index];
             if let Some(n) = slot.conn.poll_transmit(now, out) {
+                // To a tailnet address: through the tunnel.
+                #[cfg(feature = "tailscale")]
+                if let Some((ip, port)) = slot.peer.ipv4()
+                    && tailnet::is_tailnet_address(ip)
+                    && self.shared.tailnet.is_some()
+                {
+                    let unix_nanos = self.unix_time(now).unwrap_or(0) * 1_000_000_000;
+                    let entropy = self.shared.entropy;
+                    let now_ms = tailnet::millis(now);
+                    if let Some(tn) = self.shared.tailnet.as_mut() {
+                        tn.with(now_ms, |node, sink| {
+                            node.send(
+                                now_ms,
+                                unix_nanos,
+                                ip,
+                                port,
+                                &out[..n],
+                                &mut |b| entropy(b),
+                                sink,
+                            )
+                        });
+                    }
+                    if let Some(sent) = self.tailnet_udp(now, out) {
+                        return Some(sent);
+                    }
+                    continue;
+                }
                 return Some((n, slot.peer));
             }
             // A closed connection is kept until its last packet has gone.
@@ -998,6 +1102,7 @@ impl<A: Address> Device<A> {
             // A change to the store is told to peers at once.
             .chain((!self.shared.outgoing.is_empty()).then_some(Instant::from_micros(0)))
             .chain(lookup::due(&self.shared, self.clock.is_some()))
+            .chain(self.tailnet_due())
             .chain(lookup::deadline(
                 &self.shared,
                 self.slots.len() < self.max_connections,
@@ -1036,6 +1141,161 @@ impl<A: Address> Device<A> {
         let wall = self.wall_millis(now);
         lookup::tend(&mut self.shared, now, wall);
         self.tend_upload(now);
+        #[cfg(feature = "tailscale")]
+        self.tend_tailnet(now);
+    }
+
+    /// When the Tailscale node next wants a tick.
+    fn tailnet_due(&self) -> Option<Instant> {
+        #[cfg(feature = "tailscale")]
+        if let Some(tn) = &self.shared.tailnet {
+            return Some(Instant::from_micros((tn.ticked + 1000) * 1000));
+        }
+        None
+    }
+
+    /// The next datagram the Tailscale node has for the wire.
+    #[cfg(feature = "tailscale")]
+    fn tailnet_udp(&mut self, _now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        let tn = self.shared.tailnet.as_mut()?;
+        while let Some((ip, port, bytes)) = tn.udp_out.pop_front() {
+            let (Some(to), Some(slot)) = (A::from_ipv4(ip, port), out.get_mut(..bytes.len()))
+            else {
+                continue;
+            };
+            slot.copy_from_slice(&bytes);
+            return Some((bytes.len(), to));
+        }
+        None
+    }
+
+    /// Datagrams out of the tunnel, handled as from their tailnet
+    /// addresses.
+    #[cfg(feature = "tailscale")]
+    fn tailnet_inner(&mut self, now: Instant) {
+        let inner = match self.shared.tailnet.as_mut() {
+            Some(tn) => core::mem::take(&mut tn.inner),
+            None => return,
+        };
+        for (ip, port, mut payload) in inner {
+            if let Some(from) = A::from_ipv4(ip, port) {
+                self.handle_udp(now, from, &mut payload);
+            }
+        }
+        self.announce_tailscale();
+    }
+
+    /// The node's timers, its state told to browsers, and leaving.
+    #[cfg(feature = "tailscale")]
+    fn tend_tailnet(&mut self, now: Instant) {
+        let now_ms = tailnet::millis(now);
+        self.shared.now_ms = now_ms;
+        let entropy = self.shared.entropy;
+        if let Some(tn) = self.shared.tailnet.as_mut()
+            && now_ms >= tn.ticked + 1000
+        {
+            tn.ticked = now_ms;
+            tn.with(now_ms, |node, sink| {
+                node.tick(now_ms, &mut |b| entropy(b), sink)
+            });
+        }
+        tailnet::tend_leaving(&mut self.shared, now_ms);
+        self.tailnet_inner(now);
+    }
+
+    /// Tells every authenticated connection that the Tailscale state has
+    /// changed, if it has.
+    #[cfg(feature = "tailscale")]
+    fn announce_tailscale(&mut self) {
+        let status = tailnet::status(&self.shared);
+        let Some(tn) = self.shared.tailnet.as_mut() else {
+            return;
+        };
+        if tn.told == status {
+            return;
+        }
+        tn.told = status;
+        for slot in &mut self.slots {
+            if slot.wt.user.is_some() {
+                slot.wt
+                    .send_datagram(&mut slot.conn, &[tailnet::EVENT_TAILSCALE]);
+            }
+        }
+    }
+
+    /// A TCP connection the device asked for ([`Action::Connect`]) is open.
+    #[cfg(feature = "tailscale")]
+    pub fn tcp_connected(&mut self, now: Instant, conn: tailnet::TcpConn) {
+        let now_ms = tailnet::millis(now);
+        let entropy = self.shared.entropy;
+        if let Some(tn) = self.shared.tailnet.as_mut() {
+            tn.with(now_ms, |node, sink| {
+                node.connected(conn.into(), now_ms, &mut |b| entropy(b), sink)
+            });
+        }
+        self.announce_tailscale();
+    }
+
+    /// Bytes arrived on a TCP connection.
+    #[cfg(feature = "tailscale")]
+    pub fn tcp_received(&mut self, now: Instant, conn: tailnet::TcpConn, bytes: &[u8]) {
+        let now_ms = tailnet::millis(now);
+        self.shared.now_ms = now_ms;
+        let unix = self.unix_time(now).unwrap_or(0);
+        let entropy = self.shared.entropy;
+        let device_roots = self.shared.state.roots.clone();
+        let Some(tn) = self.shared.tailnet.as_mut() else {
+            return;
+        };
+        let extra = tn.extra_roots.clone();
+        let mut anchors = Vec::new();
+        for bundle in [&device_roots, &extra] {
+            if let Ok(a) = hs_chain::Anchors::new(bundle) {
+                anchors.push(a);
+            }
+        }
+        let open = tn.with(now_ms, |node, sink| {
+            node.tcp(
+                conn.into(),
+                now_ms,
+                unix,
+                bytes,
+                &anchors,
+                &mut |b| entropy(b),
+                sink,
+            )
+        });
+        if !open {
+            tn.tcp_out.retain(|(c, _)| *c != conn);
+            tn.closes.push_back(conn);
+        }
+        self.tailnet_inner(now);
+    }
+
+    /// A TCP connection closed, or could not be opened.
+    #[cfg(feature = "tailscale")]
+    pub fn tcp_closed(&mut self, now: Instant, conn: tailnet::TcpConn) {
+        let now_ms = tailnet::millis(now);
+        if let Some(tn) = self.shared.tailnet.as_mut() {
+            tn.tcp_out.retain(|(c, _)| *c != conn);
+            tn.with(now_ms, |node, _| node.closed(conn.into(), now_ms));
+        }
+        self.announce_tailscale();
+    }
+
+    /// The next bytes to send on a TCP connection.
+    #[cfg(feature = "tailscale")]
+    pub fn poll_tcp(&mut self) -> Option<(tailnet::TcpConn, Vec<u8>)> {
+        self.shared.tailnet.as_mut()?.tcp_out.pop_front()
+    }
+
+    /// Roots the relay's certificate may also chain to: for tests.
+    #[cfg(feature = "tailscale")]
+    pub fn set_tailnet_roots(&mut self, bundle: Vec<u8>) {
+        if let Some(tn) = self.shared.tailnet.as_mut() {
+            tn.extra_roots = bundle.clone();
+        }
+        self.shared.tailnet_test_roots = bundle;
     }
 
     /// Forgets old deletions, once an hour at most.

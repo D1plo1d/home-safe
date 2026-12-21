@@ -95,6 +95,20 @@ pub(crate) fn addresses(shared: &Shared) -> Vec<u8> {
             &[network.hostname.as_str().as_bytes(), b".local"],
         );
     }
+    // On a tailnet: its address there, then its name there, at the same
+    // port. The app decides when to try them.
+    #[cfg(feature = "tailscale")]
+    if let (Some(tn), None) = (&shared.tailnet, shared.leaving)
+        && let Some((ip, name)) = tn.address()
+    {
+        let port = shared
+            .reachable
+            .map_or(crate::DEFAULT_PORT, |(_, port)| port);
+        entry(crate::app::ADDRESS_IPV4, port, &[&ip]);
+        if !name.is_empty() && name.len() <= 255 {
+            entry(crate::app::ADDRESS_NAME, port, &[name]);
+        }
+    }
     out
 }
 

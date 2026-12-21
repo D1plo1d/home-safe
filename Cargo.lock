@@ -1414,7 +1414,13 @@ dependencies = [
  "hs-programs",
  "hs-provision",
  "hs-session",
+ "hs-tailnet",
+ "hs-testcontrol",
  "hs-webtransport",
+ "rustls",
+ "tailscale",
+ "tokio",
+ "ts_control",
  "wat",
 ]
 

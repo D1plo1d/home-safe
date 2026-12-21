@@ -502,6 +502,10 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
     if let Some(reply) = programs(shared, request) {
         return Reply::Bytes(reply);
     }
+    #[cfg(feature = "tailscale")]
+    if let Some(reply) = crate::tailnet::request(shared, user, request) {
+        return Reply::Bytes(reply);
+    }
     let bad = || Reply::Bytes(alloc::vec![STATUS_BAD_REQUEST]);
     match request {
         [OP_INFO] => {

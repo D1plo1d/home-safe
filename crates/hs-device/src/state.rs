@@ -50,6 +50,28 @@ pub struct State {
     /// bundle (`hs_chain`) from a browser. Empty if none: then the
     /// certificate is not checked.
     pub roots: Vec<u8>,
+    /// The owner's tailnet, if Tailscale is on (feature `tailscale`).
+    pub tailscale: Option<TailscaleSettings>,
+}
+
+/// Where the device's tailnet is: its control server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TailscaleSettings {
+    /// The control server's host name or address.
+    pub host: alloc::string::String,
+    /// Its port (plain HTTP; 80 for Tailscale's own).
+    pub port: u16,
+    /// Its Noise public key.
+    pub key: [u8; 32],
+}
+
+impl TailscaleSettings {
+    fn write(&self, out: &mut Vec<u8>) {
+        out.push(self.host.len() as u8);
+        out.extend_from_slice(self.host.as_bytes());
+        out.extend_from_slice(&self.port.to_be_bytes());
+        out.extend_from_slice(&self.key);
+    }
 }
 
 impl State {
@@ -80,7 +102,8 @@ impl State {
         // Added after the first devices were made, each after the last.
         // State written before one ends where it begins, and reads back
         // without it; a later one needs everything before it written.
-        let roots = !self.roots.is_empty();
+        let tailscale = self.tailscale.is_some();
+        let roots = !self.roots.is_empty() || tailscale;
         let lookup = self.lookup.is_some() || !self.published.is_empty() || roots;
         if !self.peers.is_empty() || self.election_ceiling != 0 || lookup {
             out.push(self.peers.len() as u8);
@@ -104,8 +127,12 @@ impl State {
         }
         if roots {
             // A bundle is at most hs_chain::MAX_BUNDLE_LEN, under 64 kB.
+            // Empty (length zero) only before a later field.
             out.extend_from_slice(&(self.roots.len() as u16).to_be_bytes());
             out.extend_from_slice(&self.roots);
+        }
+        if let Some(settings) = &self.tailscale {
+            settings.write(&mut out);
         }
         out
     }
@@ -165,7 +192,8 @@ impl State {
             Some(ceiling) => (u64::from_be_bytes(ceiling.try_into().ok()?), true),
             None => (0, false),
         };
-        let (mut lookup, mut published, mut roots) = (None, Vec::new(), Vec::new());
+        let (mut lookup, mut published, mut roots, mut tailscale) =
+            (None, Vec::new(), Vec::new(), None);
         // Taking nothing unless the ceiling was whole: what is left over
         // from a ceiling cut short must make the state unreadable.
         if let Some(len) = more.then(|| take(1)).flatten() {
@@ -178,10 +206,22 @@ impl State {
             published = take(len)?.to_vec();
             if let Some(len) = take(2) {
                 let len = u16::from_be_bytes(len.try_into().ok()?);
-                if len == 0 {
-                    return None;
-                }
                 roots = take(usize::from(len))?.to_vec();
+                // Tailscale's settings, if any follow.
+                match take(1) {
+                    Some(host_len) => {
+                        let host = core::str::from_utf8(take(usize::from(host_len[0]))?).ok()?;
+                        let port = u16::from_be_bytes(take(2)?.try_into().ok()?);
+                        let key: [u8; 32] = take(32)?.try_into().ok()?;
+                        tailscale = Some(TailscaleSettings {
+                            host: host.into(),
+                            port,
+                            key,
+                        });
+                    }
+                    None if len == 0 => return None,
+                    None => {}
+                }
             }
         }
         rest.is_empty().then_some(Self {
@@ -194,6 +234,7 @@ impl State {
             lookup,
             published,
             roots,
+            tailscale,
         })
     }
 }
@@ -224,6 +265,7 @@ mod tests {
             }),
             published: alloc::vec![2, 1, 187, 4, 10, 0, 0, 7],
             roots: alloc::vec![0, 0, 0, 1, 0],
+            tailscale: None,
         }
     }
 
