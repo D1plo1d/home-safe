@@ -30,6 +30,14 @@ firmware/build.sh s31    # ESP32-S31
 
 Espressif's crates need Rust 1.100 or newer.
 
+### Tailscale (optional)
+
+`--features tailscale` makes the device a node on its owner's tailnet, so a
+phone with Tailscale on reaches it from anywhere. A measured prototype:
+about 62 kB of flash and 28 kB of RAM on the C5, direct paths only, joining
+with keys given at build time. See
+[`docs/tailscale-on-device.md`](../docs/tailscale-on-device.md).
+
 ## Flash
 
 With [`espflash`](https://github.com/esp-rs/espflash) and the board on USB:

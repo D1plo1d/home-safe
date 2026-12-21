@@ -1,0 +1,40 @@
+[package]
+name = "hs-tailnet"
+description = "A Tailscale node small enough for a device without external RAM: no heap, fixed buffers, sans-IO."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+x25519-dalek.workspace = true
+chacha20poly1305.workspace = true
+blake2 = { version = "0.11", default-features = false }
+salsa20 = { version = "0.11", default-features = false }
+poly1305 = { version = "0.9", default-features = false }
+subtle.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# Tailscale's own Rust implementation, as the other end in tests.
+ts_noise = "0.5"
+ts_control_noise = "0.5"
+tokio-util = { version = "0.7", features = ["codec"] }
+ts_tunnel = "0.5"
+ts_keys = "0.5"
+ts_packet = "0.5"
+ts_disco_protocol = "0.5"
+zerocopy = "0.8"
+ts_control_serde = "0.5"
+serde_json = "1"
+x25519-dalek = { workspace = true }
+h2 = "0.4"
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time"] }
+bytes = "1"
+http = "1"
+stun-rs = "0.1"
+
+[lints]
+workspace = true
