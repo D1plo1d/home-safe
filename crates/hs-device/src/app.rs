@@ -67,6 +67,22 @@ pub const OP_REVOKE: u8 = 0x25;
 /// roster`. The owner only.
 pub const OP_ROSTER: u8 = 0x27;
 
+/// Hand this device a firmware release: `50 ‖ record` (signed by the
+/// project's release key). Answered `00 ‖ what[1] ‖ index[4]`, the piece it
+/// wants first (nothing: it has the whole release), or a status. Any user;
+/// the release key and the fleet's policy decide.
+pub const OP_UPDATE_RECORD: u8 = 0x50;
+/// A piece of the release handed over: `51 ‖ what[1] ‖ index[4] ‖ bytes`
+/// (`docs/protocols/updates.md`). Answered `00 ‖ what[1] ‖ index[4]`, the
+/// next piece it wants, or `00` alone once it has the whole release;
+/// `01` if the piece did not check out.
+pub const OP_UPDATE_PIECE: u8 = 0x51;
+/// The fleet's update policy, signed with the fleet key: `52 ‖ policy`.
+/// The owner only.
+pub const OP_UPDATE_POLICY: u8 = 0x52;
+/// Where updates stand: answered `00 ‖ status` (`docs/protocols/updates.md`).
+pub const OP_UPDATES: u8 = 0x53;
+
 /// Read a key of the data the cluster shares.
 pub const OP_GET: u8 = 0x30;
 /// Set a key of the data the cluster shares.
@@ -123,6 +139,13 @@ pub const STATUS_TAKEN: u8 = 12;
 /// Not yet confirmed by a majority of the cell (or the leader is catching
 /// up): ask again shortly.
 pub const STATUS_NOT_YET: u8 = 13;
+/// A release the fleet's update policy does not take.
+pub const STATUS_NOT_ALLOWED: u8 = 14;
+/// A release no newer than what the device has.
+pub const STATUS_NOT_NEWER: u8 = 15;
+/// Updates are not set up on this device (its firmware did not say what
+/// it is).
+pub const STATUS_NO_UPDATES: u8 = 16;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -254,6 +277,48 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
     let owner = user.is_some() && shared.state.users.first() == user;
     let status = |status: u8| Some(alloc::vec![status]);
     match request {
+        [OP_UPDATE_RECORD, record @ ..] => {
+            use crate::update::Refused;
+            match shared.updates.take_record(record, Vec::new()) {
+                Ok(()) => {
+                    let mut out = alloc::vec![STATUS_OK];
+                    out.extend_from_slice(&shared.updates.next_wanted());
+                    Some(out)
+                }
+                Err(Refused::BadRecord) => status(STATUS_BAD_CARD),
+                Err(Refused::NotAllowed) => status(STATUS_NOT_ALLOWED),
+                Err(Refused::NotNewer) => status(STATUS_NOT_NEWER),
+                Err(Refused::Off) => status(STATUS_NO_UPDATES),
+            }
+        }
+        [OP_UPDATE_PIECE, what, i0, i1, i2, i3, bytes @ ..] => {
+            let index = u32::from_be_bytes([*i0, *i1, *i2, *i3]);
+            if !shared.updates.take_piece(*what, index, bytes) {
+                return status(STATUS_BAD_REQUEST);
+            }
+            let mut out = alloc::vec![STATUS_OK];
+            out.extend_from_slice(&shared.updates.next_wanted());
+            Some(out)
+        }
+        [OP_UPDATE_POLICY, policy @ ..] => {
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            let Some(fleet) = &shared.fleet else {
+                return status(STATUS_BAD_CARD);
+            };
+            let public = fleet.public.clone();
+            if shared.updates.take_policy(policy, &public) {
+                status(STATUS_OK)
+            } else {
+                status(STATUS_BAD_CARD)
+            }
+        }
+        [OP_UPDATES] => {
+            let mut out = alloc::vec![STATUS_OK];
+            out.extend_from_slice(&shared.updates.status());
+            Some(out)
+        }
         [OP_FLEET, rest @ ..] => {
             if !owner {
                 return status(STATUS_NOT_OWNER);

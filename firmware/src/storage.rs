@@ -10,8 +10,8 @@
 //! | 3–4 | the cluster's shared data | 2 |
 //! | 5–8 | the fleet's key, this device's card and its cell's roster (8 kB a copy) | 2 |
 //! | 9–12 | the fleet's revocations (8 kB a copy) | 2 |
-//! | 13–14 | updates over the air: what is being fetched, boots of a new image | 2 |
-//! | 15– | kept for held shards, the device's own branches and programs | |
+//! | 13–20 | updates over the air: releases held and fetched, the policy, boots of a new image (16 kB a copy) | 2 |
+//! | 21– | kept for held shards, the device's own branches and programs | |
 //!
 //! Each kind is written to its copies in turn, each with a counter and a
 //! checksum, so a power cut during a write spoils at most the copy being
@@ -29,12 +29,14 @@
 
 use alloc::vec::Vec;
 
+use esp_bootloader_esp_idf::ota::OtaImageState;
+use esp_bootloader_esp_idf::ota_updater::OtaUpdater;
 use esp_bootloader_esp_idf::partitions::{
     AutoFlashRegion, DataPartitionSubType, FlashStorage, PARTITION_TABLE_MAX_LEN, PartitionType,
     read_partition_table,
 };
 use esp_hal::peripherals::FLASH;
-use hs_device::State;
+use hs_device::{Boot, ImageSlot, State};
 
 const SECTOR: u32 = 4096;
 const ROOT_MAGIC: [u8; 4] = *b"HSR1";
@@ -42,6 +44,7 @@ const STATE_MAGIC: [u8; 4] = *b"HSS1";
 const STORE_MAGIC: [u8; 4] = *b"HSD1";
 const FLEET_MAGIC: [u8; 4] = *b"HSF1";
 const REVOCATIONS_MAGIC: [u8; 4] = *b"HSV1";
+const UPDATES_MAGIC: [u8; 4] = *b"HSU1";
 /// Magic, counter, time, length; then the contents; then the checksum.
 const RECORD_HEADER: usize = 4 + 4 + 8 + 2;
 /// The label of the partition kept for this firmware.
@@ -71,6 +74,7 @@ struct Layout {
     fleet: [Slot; 2],
     /// `None` where there is no room.
     revocations: Option<[Slot; 2]>,
+    updates: Option<[Slot; 2]>,
 }
 
 /// In the `hs` partition.
@@ -79,6 +83,7 @@ const OWN: Layout = Layout {
     store: [slot(3, 1), slot(4, 1)],
     fleet: [slot(5, 2), slot(7, 2)],
     revocations: Some([slot(9, 2), slot(11, 2)]),
+    updates: Some([slot(13, 4), slot(17, 4)]),
 };
 
 /// In the default table's `nvs`, which has six sectors.
@@ -87,6 +92,7 @@ const FALLBACK: Layout = Layout {
     store: [slot(3, 1), slot(4, 1)],
     fleet: [slot(5, 1), slot(5, 1)],
     revocations: None,
+    updates: None,
 };
 
 /// A record read back from flash.
@@ -107,6 +113,8 @@ pub struct Saved {
     pub fleet: Option<Vec<u8>>,
     /// The fleet's revocations, if any were kept.
     pub revocations: Option<Vec<u8>>,
+    /// Where updates stood.
+    pub updates: Option<Vec<u8>>,
     /// The time of day when the state was last saved.
     pub last_known_time: Option<u64>,
 }
@@ -121,6 +129,7 @@ pub struct Storage {
     newest_store: Option<(u32, Slot)>,
     newest_fleet: Option<(u32, Slot)>,
     newest_revocations: Option<(u32, Slot)>,
+    newest_updates: Option<(u32, Slot)>,
 }
 
 /// CRC-32 (the common reflected one), a bit at a time: it runs rarely.
@@ -144,6 +153,7 @@ impl Storage {
             newest_store: None,
             newest_fleet: None,
             newest_revocations: None,
+            newest_updates: None,
         }
     }
 
@@ -240,7 +250,11 @@ impl Storage {
         let revocations = layout
             .revocations
             .and_then(|slots| self.newest_record(REVOCATIONS_MAGIC, slots));
+        let updates = layout
+            .updates
+            .and_then(|slots| self.newest_record(UPDATES_MAGIC, slots));
         let place = |record: &Option<Record>| record.as_ref().map(|r| (r.counter, r.slot));
+        self.newest_updates = place(&updates);
         self.newest = place(&state);
         self.newest_store = place(&store);
         self.newest_fleet = place(&fleet);
@@ -254,6 +268,7 @@ impl Storage {
             store: store.map(|record| record.contents),
             fleet: fleet.map(|record| record.contents),
             revocations: revocations.map(|record| record.contents),
+            updates: updates.map(|record| record.contents),
         }
     }
 
@@ -360,6 +375,102 @@ impl Storage {
             revocations,
             None,
         );
+    }
+
+    /// Stores where updates stand, where there is room.
+    pub fn save_updates(&mut self, updates: &[u8]) {
+        let Some(slots) = self.layout().updates else {
+            return;
+        };
+        self.newest_updates =
+            self.write_record(UPDATES_MAGIC, slots, self.newest_updates, updates, None);
+    }
+
+    /// Writes `bytes` at `offset` of the app slot not running, erasing
+    /// each 4 kB sector as the writing reaches it (writes come in order).
+    pub fn write_image(&mut self, offset: u32, bytes: &[u8]) -> bool {
+        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+        let Ok(mut ota) = OtaUpdater::new(&mut self.flash, &mut table) else {
+            return false;
+        };
+        let Ok((mut region, _)) = ota.next_partition() else {
+            return false;
+        };
+        let end = offset + bytes.len() as u32;
+        let mut at = offset.next_multiple_of(SECTOR);
+        while at < end {
+            if region.erase(at, at + SECTOR).is_err() {
+                return false;
+            }
+            at += SECTOR;
+        }
+        let mut padded = bytes.to_vec();
+        padded.resize(bytes.len().next_multiple_of(4), 0xff);
+        region.write(offset, &padded).is_ok()
+    }
+
+    /// Reads `len` bytes at `offset` of an app slot.
+    pub fn read_image(&mut self, slot: ImageSlot, offset: u32, len: u32) -> Option<Vec<u8>> {
+        let mut out = alloc::vec![0u8; len as usize];
+        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+        match slot {
+            ImageSlot::Idle => {
+                let mut ota = OtaUpdater::new(&mut self.flash, &mut table).ok()?;
+                let (mut region, _) = ota.next_partition().ok()?;
+                region.read(offset, &mut out).ok()?;
+            }
+            ImageSlot::Running => {
+                let table = read_partition_table(&mut self.flash, &mut table).ok()?;
+                let running = table.booted_partition().ok()??;
+                running
+                    .as_auto_flash_region(&mut self.flash)
+                    .read(offset, &mut out)
+                    .ok()?;
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether the image running is new and not yet confirmed. A device
+    /// flashed over USB has no update data, and counts as confirmed.
+    pub fn boot(&mut self) -> Boot {
+        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+        let state = OtaUpdater::new(&mut self.flash, &mut table)
+            .and_then(|mut ota| ota.current_ota_state());
+        match state {
+            Ok(OtaImageState::New | OtaImageState::PendingVerify) => Boot::OnTrial,
+            _ => Boot::Confirmed,
+        }
+    }
+
+    /// Boots the idle slot next, as a new image. The caller restarts.
+    pub fn install(&mut self) -> bool {
+        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+        OtaUpdater::new(&mut self.flash, &mut table)
+            .and_then(|mut ota| {
+                ota.activate_next_partition()?;
+                ota.set_current_ota_state(OtaImageState::New)
+            })
+            .is_ok()
+    }
+
+    /// Keeps the running image.
+    pub fn confirm(&mut self) {
+        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+        let _ = OtaUpdater::new(&mut self.flash, &mut table)
+            .and_then(|mut ota| ota.set_current_ota_state(OtaImageState::Valid));
+    }
+
+    /// Marks the running image bad and boots the other next. The caller
+    /// restarts. (The bootloader espflash flashes cannot roll back by
+    /// itself; the device core decides, and this does it.)
+    pub fn roll_back(&mut self) {
+        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+        let _ = OtaUpdater::new(&mut self.flash, &mut table).and_then(|mut ota| {
+            ota.set_current_ota_state(OtaImageState::Invalid)?;
+            ota.activate_next_partition()?;
+            ota.set_current_ota_state(OtaImageState::Valid)
+        });
     }
 
     /// Stores the device's state and the time. A failure is not reported:

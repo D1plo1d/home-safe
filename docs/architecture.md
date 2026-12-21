@@ -87,6 +87,7 @@ Consequences that shape the design:
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
+| `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
 | `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; kept across a simulated fleet by `hs-cluster`, not yet by devices |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
@@ -348,6 +349,15 @@ devices and networks:
   costs well under a kilobyte once the reader has the checkpoint, and
   every item with a copy left stays readable with the printer off and a
   fifth of the fleet gone. Not yet carried by `hs-device`.
+
+- **Updates over the air** ([updates](protocols/updates.md)). Releases
+  signed by the project's release key; each fleet's admins choose
+  channels in a policy signed with the fleet key. Devices announce what
+  they hold in the DHT, fetch a kilobyte at a time from any holder,
+  checking every piece, write the idle app slot, and in a cell restart
+  one at a time with the leader last. A new image confirms itself or goes
+  back. Tested over a simulated network (`tests/updates.rs`); the firmware
+  side is written against the bootloader crate and has not run on a chip.
 
 Not built: anything that uses the leader; which data is replicated where
 (read replicas per collection); queries across devices; the app issuing cards and rosters; the browser

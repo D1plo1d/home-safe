@@ -17,6 +17,11 @@
 //! once), and up to [`MAX_REVOKED`] identities. Devices keep the newest
 //! list they have seen and pass it on.
 //!
+//! Which firmware releases the fleet installs is an [`UpdatePolicy`], also
+//! signed: releases are signed by the project's release key, and a fleet's
+//! admins choose which channels their devices take and may hold them at a
+//! version.
+//!
 //! A cell's members are named by a [`Roster`], also signed: the cell, a
 //! serial that only goes up, and up to [`MAX_MEMBERS`] identities. The
 //! election and the jobs of a cell count only its roster's members, so
@@ -29,12 +34,13 @@
 //!               ‖ signature[2420]
 //! roster      = 01 ‖ fleet[8] ‖ cell[2] ‖ serial[8] ‖ count[1] ‖ identity[32] × count
 //!               ‖ signature[2420]
+//! policy      = 01 ‖ fleet[8] ‖ serial[8] ‖ channels[1] ‖ hold at[4] ‖ signature[2420]
 //! fleet       = SHA-256("home-safe/fleet/v1" ‖ fleet public key)[..8]
 //! ```
 //!
 //! Signatures are ML-DSA-44 over the bytes before them, with the context
-//! string `home-safe/card/v1`, `home-safe/revocations/v1` or
-//! `home-safe/roster/v1`, made with the
+//! string `home-safe/card/v1`, `home-safe/revocations/v1`,
+//! `home-safe/roster/v1` or `home-safe/update-policy/v1`, made with the
 //! deterministic variant. Times are Unix milliseconds; numbers big endian.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -62,6 +68,9 @@ const VERSION: u8 = 1;
 const CARD_CONTEXT: &[u8] = b"home-safe/card/v1";
 const REVOCATIONS_CONTEXT: &[u8] = b"home-safe/revocations/v1";
 const ROSTER_CONTEXT: &[u8] = b"home-safe/roster/v1";
+const POLICY_CONTEXT: &[u8] = b"home-safe/update-policy/v1";
+/// Bytes in an update policy.
+pub const POLICY_LEN: usize = 1 + 8 + 8 + 1 + 4 + SIGNATURE_LEN;
 /// The most members a cell has.
 pub const MAX_MEMBERS: usize = 16;
 
@@ -157,6 +166,14 @@ impl FleetKey {
     pub fn sign_roster(&self, roster: &Roster) -> Vec<u8> {
         let mut out = roster.body(self.public().id());
         let signature = self.sign(&out, ROSTER_CONTEXT);
+        out.extend_from_slice(&signature);
+        out
+    }
+
+    /// Signs an update policy.
+    pub fn sign_policy(&self, policy: &UpdatePolicy) -> Vec<u8> {
+        let mut out = policy.body(self.public().id());
+        let signature = self.sign(&out, POLICY_CONTEXT);
         out.extend_from_slice(&signature);
         out
     }
@@ -325,9 +342,95 @@ impl Roster {
     }
 }
 
+/// Which firmware releases a fleet's devices install.
+///
+/// Releases come signed by the project's release key, each on a channel.
+/// Without a policy a device takes stable releases and no others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdatePolicy {
+    /// Goes up with each new policy; the highest wins.
+    pub serial: u64,
+    /// Install stable releases.
+    pub stable: bool,
+    /// Install beta releases too (the newer of the two wins).
+    pub beta: bool,
+    /// Install nothing newer than this version; 0: no limit.
+    pub hold_at: u32,
+}
+
+impl UpdatePolicy {
+    /// Stable releases, nothing held: what a device does without a policy.
+    pub const DEFAULT: Self = Self {
+        serial: 0,
+        stable: true,
+        beta: false,
+        hold_at: 0,
+    };
+
+    #[cfg_attr(not(feature = "sign"), allow(dead_code))]
+    fn body(&self, fleet: FleetId) -> Vec<u8> {
+        let mut out = Vec::with_capacity(POLICY_LEN);
+        out.push(VERSION);
+        out.extend_from_slice(&fleet.0);
+        out.extend_from_slice(&self.serial.to_be_bytes());
+        out.push(u8::from(self.stable) | u8::from(self.beta) << 1);
+        out.extend_from_slice(&self.hold_at.to_be_bytes());
+        out
+    }
+
+    /// The policy in `bytes`, if the fleet's key signed it.
+    pub fn verify(bytes: &[u8], fleet: &FleetPublic) -> Option<Self> {
+        if bytes.len() != POLICY_LEN || bytes[0] != VERSION || bytes[1..9] != fleet.id().0 {
+            return None;
+        }
+        let (body, signature) = bytes.split_at(POLICY_LEN - SIGNATURE_LEN);
+        if body[17] > 3 || !fleet.verify(body, signature, POLICY_CONTEXT) {
+            return None;
+        }
+        Some(Self {
+            serial: u64::from_be_bytes(body[9..17].try_into().ok()?),
+            stable: body[17] & 1 != 0,
+            beta: body[17] & 2 != 0,
+            hold_at: u32::from_be_bytes(body[18..22].try_into().ok()?),
+        })
+    }
+
+    /// Whether a release of `version`, on beta or not, may be installed.
+    pub fn allows(&self, version: u32, beta: bool) -> bool {
+        (if beta {
+            self.beta
+        } else {
+            self.stable || self.beta
+        }) && (self.hold_at == 0 || version <= self.hold_at)
+    }
+}
+
 #[cfg(all(test, feature = "sign"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_policies_verify_only_as_signed() {
+        let fleet = FleetKey::from_seed(&[4; 32]);
+        let policy = UpdatePolicy {
+            serial: 3,
+            stable: true,
+            beta: true,
+            hold_at: 41,
+        };
+        let bytes = fleet.sign_policy(&policy);
+        assert_eq!(bytes.len(), POLICY_LEN);
+        assert_eq!(UpdatePolicy::verify(&bytes, &fleet.public()), Some(policy));
+        let other = FleetKey::from_seed(&[5; 32]).public();
+        assert_eq!(UpdatePolicy::verify(&bytes, &other), None);
+        let mut bent = bytes.clone();
+        bent[20] ^= 1;
+        assert_eq!(UpdatePolicy::verify(&bent, &fleet.public()), None);
+        assert!(policy.allows(41, true) && policy.allows(40, false));
+        assert!(!policy.allows(42, false));
+        assert!(UpdatePolicy::DEFAULT.allows(7, false));
+        assert!(!UpdatePolicy::DEFAULT.allows(7, true));
+    }
 
     fn card() -> Card {
         Card {

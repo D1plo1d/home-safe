@@ -26,6 +26,9 @@ compile_error!(
     "programs need the 8 MB partition table (partitions/8mb.csv): the image does not fit a 1.5 MB slot"
 );
 
+/// The release key this firmware trusts (see `build.rs`).
+static RELEASE_KEY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/release-key.bin"));
+
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_net::udp::{PacketMetadata, UdpSocket};
@@ -38,7 +41,9 @@ use esp_hal::rng::{Trng, TrngSource};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
-use hs_device::{AUDIO_RATE, Action, DEFAULT_PORT, Device, Instant, Light, Showing, mdns};
+use hs_device::{
+    AUDIO_RATE, Action, DEFAULT_PORT, Device, Firmware, Instant, Light, Showing, mdns,
+};
 use static_cell::StaticCell;
 
 use network::Radio;
@@ -143,6 +148,18 @@ async fn main(spawner: Spawner) -> ! {
     if let Some(revocations) = &saved.revocations {
         device.restore_revocations(revocations);
     }
+    // Updates over the air: what this firmware is, where updates stood, and
+    // whether this boot is a new image on trial.
+    device.set_firmware(Firmware {
+        chip: board::CHIP,
+        version: env!("HS_FIRMWARE_VERSION").parse().unwrap_or(0),
+        release_key: RELEASE_KEY,
+    });
+    if let Some(updates) = &saved.updates {
+        device.restore_updates(updates);
+    }
+    let boot = storage.boot();
+    device.booted(now(), boot);
     if let Some(unix) = saved.last_known_time {
         // Better than nothing after a power cut: right if the device was
         // off for less than the certificate's three days of tolerance.
@@ -377,6 +394,30 @@ async fn main(spawner: Spawner) -> ! {
                 Action::PersistStore => storage.save_store(&device.store_bytes()),
                 Action::PersistFleet => storage.save_fleet(&device.fleet_bytes()),
                 Action::PersistRevocations => storage.save_revocations(&device.revocations_bytes()),
+                Action::PersistUpdates => storage.save_updates(&device.updates_bytes()),
+                Action::WriteImage { offset, bytes } => {
+                    storage.write_image(offset, &bytes);
+                }
+                Action::ReadImage {
+                    slot,
+                    offset,
+                    len,
+                    tag,
+                } => {
+                    if let Some(bytes) = storage.read_image(slot, offset, len) {
+                        device.image_read(now(), tag, &bytes);
+                    }
+                }
+                Action::InstallImage => {
+                    if storage.install() {
+                        esp_hal::system::software_reset();
+                    }
+                }
+                Action::ConfirmImage => storage.confirm(),
+                Action::RollBack => {
+                    storage.roll_back();
+                    esp_hal::system::software_reset();
+                }
                 Action::SetOutput(on) => output.set_level(on.into()),
                 // Not kept yet: a program has to be installed again after
                 // a restart.

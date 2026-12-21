@@ -27,6 +27,7 @@ hs-lookup = { path = "crates/hs-lookup" }
 hs-chain = { path = "crates/hs-chain" }
 hs-card = { path = "crates/hs-card" }
 hs-proof = { path = "crates/hs-proof" }
+hs-release = { path = "crates/hs-release" }
 hs-sim = { path = "crates/hs-sim" }
 
 # Cryptography: pure Rust, no_std, no C toolchain needed for esp32 or wasm32.
