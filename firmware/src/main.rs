@@ -18,9 +18,11 @@ mod board;
 mod network;
 mod resolve;
 mod storage;
+#[cfg(feature = "tailscale")]
+mod tailnet;
 
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, StackResources};
 use embassy_sync::channel::TrySendError;
@@ -44,6 +46,12 @@ static WEB_APP: &[u8] = include_bytes!("../../web/device-app/index.html");
 
 /// How many sound samples to move at a time.
 const SOUND_CHUNK: usize = 512;
+
+/// Sockets the network stack has room for.
+#[cfg(not(feature = "tailscale"))]
+const SOCKETS: usize = 5;
+#[cfg(feature = "tailscale")]
+const SOCKETS: usize = 7;
 
 /// How often to look for work when nothing has woken the loop.
 const TICK: Duration = Duration::from_millis(20);
@@ -176,8 +184,9 @@ async fn main(spawner: Spawner) -> ! {
     // The radio and the network stack on top of it.
     let mut seed = [0u8; 8];
     entropy(&mut seed);
-    // Browsers, the name service, the time, DNS, and the lookup server.
-    static RESOURCES: StaticCell<StackResources<5>> = StaticCell::new();
+    // Browsers, the name service, the time, DNS, and the lookup server;
+    // with Tailscale, its UDP port and the control connection too.
+    static RESOURCES: StaticCell<StackResources<SOCKETS>> = StaticCell::new();
     let (mut radio, interface) = Radio::new(peripherals.WIFI);
     let (stack, runner) = embassy_net::new(
         interface,
@@ -206,6 +215,41 @@ async fn main(spawner: Spawner) -> ! {
     names.bind(mdns::PORT).expect("a free port");
     let group = IpEndpoint::new(IpAddress::v4(224, 0, 0, 251), mdns::PORT);
 
+    // Tailscale's WireGuard and disco port, and the control connection.
+    #[cfg(feature = "tailscale")]
+    let (mut ts_rx_meta, mut ts_tx_meta) = ([PacketMetadata::EMPTY; 4], [PacketMetadata::EMPTY; 4]);
+    #[cfg(feature = "tailscale")]
+    let (mut ts_rx_buf, mut ts_tx_buf) = ([0u8; 3000], [0u8; 1600]);
+    #[cfg(feature = "tailscale")]
+    let mut tunnel = UdpSocket::new(
+        stack,
+        &mut ts_rx_meta,
+        &mut ts_rx_buf,
+        &mut ts_tx_meta,
+        &mut ts_tx_buf,
+    );
+    #[cfg(feature = "tailscale")]
+    {
+        tunnel.bind(tailnet::PORT).expect("a free port");
+        if tailnet::configured() {
+            let name = device
+                .state()
+                .network
+                .as_ref()
+                .map(|n| alloc::string::String::from(n.hostname.as_str()))
+                .unwrap_or_else(|| "home-secure".into());
+            tailnet::start(
+                &saved.root,
+                alloc::boxed::Box::leak(name.into_boxed_str()),
+                DEFAULT_PORT,
+            )
+            .await;
+            spawner.spawn(tailnet::control(stack).expect("room for the Tailscale task"));
+        }
+    }
+    #[cfg(feature = "tailscale")]
+    let mut sealed = [0u8; 1500];
+
     // A device that has been set up before goes straight back to its
     // network.
     let mut wanted = device.state().network.clone();
@@ -216,23 +260,73 @@ async fn main(spawner: Spawner) -> ! {
     let mut pressed_at: Option<Clock> = None;
     let mut packet = [0u8; 1500];
     let mut question = [0u8; 512];
+    #[cfg(feature = "tailscale")]
+    let mut wire = [0u8; 1500];
 
     loop {
         show(&mut light, device.light(now()));
 
         // Wait for a packet from a browser, a question about our name, or
         // the next tick.
-        let event = select3(
+        #[cfg(feature = "tailscale")]
+        let tunneled = tunnel.recv_from(&mut wire);
+        #[cfg(not(feature = "tailscale"))]
+        let tunneled = core::future::pending::<Result<(usize, ()), ()>>();
+        let event = select4(
             socket.recv_from(&mut packet),
             names.recv_from(&mut question),
+            tunneled,
             Timer::after(TICK),
         )
         .await;
         match event {
-            Either3::First(Ok((n, from))) => {
+            Either4::First(Ok((n, from))) => {
                 device.handle_udp(now(), from.endpoint.into(), &mut packet[..n])
             }
-            Either3::Second(Ok((n, _))) => {
+            #[cfg(feature = "tailscale")]
+            Either4::Third(Ok((n, from))) => {
+                use hs_tailnet::node::{Action as Tunnel, Path};
+                let (ip, port) = tailnet::endpoint(from.endpoint.addr, from.endpoint.port);
+                let mut ephemeral = [0u8; 32];
+                entropy(&mut ephemeral);
+                let seconds = Clock::now().as_secs();
+                let mut node = tailnet::NODE.lock().await;
+                {
+                    match node.receive(
+                        seconds,
+                        Path::Direct(ip, port),
+                        &mut wire[..n],
+                        &ephemeral,
+                        &mut sealed,
+                    ) {
+                        Tunnel::Send(Path::Direct(ip, port), len) => {
+                            let _ = tunnel
+                                .send_to(
+                                    &sealed[..len],
+                                    IpEndpoint::new(
+                                        IpAddress::v4(ip[0], ip[1], ip[2], ip[3]),
+                                        port,
+                                    ),
+                                )
+                                .await;
+                        }
+                        Tunnel::Inner {
+                            from,
+                            port,
+                            payload,
+                        } => {
+                            let from = core::net::SocketAddr::V4(core::net::SocketAddrV4::new(
+                                from.into(),
+                                port,
+                            ));
+                            device.handle_udp(now(), from, &mut wire[payload]);
+                        }
+                        // No relay yet: direct paths only.
+                        _ => {}
+                    }
+                }
+            }
+            Either4::Second(Ok((n, _))) => {
                 if let (Some(ipv4), Some(network)) = (address, &device.state().network) {
                     if let Some(reply) =
                         mdns::answer(&question[..n], network.hostname.as_str(), ipv4)
@@ -369,6 +463,10 @@ async fn main(spawner: Spawner) -> ! {
                         .send_to(&mdns::announcement(network.hostname.as_str(), ipv4), group)
                         .await;
                     device.network_joined(now(), ipv4, DEFAULT_PORT);
+                    #[cfg(feature = "tailscale")]
+                    {
+                        tailnet::NODE.lock().await.endpoints[0] = (ipv4, tailnet::PORT);
+                    }
                     next_time_check = Clock::now();
                 }
                 Err(status) => {
@@ -405,6 +503,37 @@ async fn main(spawner: Spawner) -> ! {
             let core::net::SocketAddr::V4(to) = to else {
                 continue;
             };
+            // To a tailnet address: through the tunnel.
+            #[cfg(feature = "tailscale")]
+            if tailnet::is_tailnet(to.ip().octets()) {
+                use hs_tailnet::node::{Action as Tunnel, Path};
+                type N = tailnet::TailNode;
+                let Some(room) = sealed.get_mut(N::PAYLOAD_AT..N::PAYLOAD_AT + n) else {
+                    continue;
+                };
+                room.copy_from_slice(&packet[..n]);
+                let mut ephemeral = [0u8; 32];
+                entropy(&mut ephemeral);
+                let unix_nanos = device.unix_time(now()).unwrap_or(0) * 1_000_000_000;
+                let action = tailnet::NODE.lock().await.send(
+                    Clock::now().as_secs(),
+                    unix_nanos,
+                    to.ip().octets(),
+                    to.port(),
+                    n,
+                    &ephemeral,
+                    &mut sealed,
+                );
+                if let Tunnel::Send(Path::Direct(ip, port), len) = action {
+                    let _ = tunnel
+                        .send_to(
+                            &sealed[..len],
+                            IpEndpoint::new(IpAddress::v4(ip[0], ip[1], ip[2], ip[3]), port),
+                        )
+                        .await;
+                }
+                continue;
+            }
             if socket
                 .send_to(&packet[..n], IpEndpoint::from(to))
                 .await

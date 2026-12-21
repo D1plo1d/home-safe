@@ -26,6 +26,10 @@ What that has meant so far, as rules to keep:
   app shows the devices; it connects to the one picked.
 - **Gentle motion.** Things fade and slide; nothing flashes. A drawn light
   changes at most about once a second and dims rather than going out.
+- **The simple choice is the default; advanced ones wait to be picked.**
+  After setup the app asks how to reach the device with "Local access
+  only" already chosen; "Access from anywhere with Tailscale" is there for
+  people who use it, and Settings offers it later (the owner, 2026-12-20).
 - **Plain words.** Say what happened and what to do, in the person's terms.
 - **No question the app could answer itself**, and no permission it does not
   need (the microphone was dropped once the device no longer answers by
