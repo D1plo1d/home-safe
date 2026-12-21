@@ -1,0 +1,4 @@
+[env]
+# Tailscale's Rust client (`tailscale-rs`), used as the other end in tests,
+# refuses to run without this.
+TS_RS_EXPERIMENT = "this_is_unstable_software"
