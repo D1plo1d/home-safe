@@ -21,6 +21,11 @@ mod storage;
 #[cfg(feature = "tailscale")]
 mod tailnet;
 
+#[cfg(all(feature = "programs", feature = "flash-4mb"))]
+compile_error!(
+    "programs need the 8 MB partition table (partitions/8mb.csv): the image does not fit a 1.5 MB slot"
+);
+
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_net::udp::{PacketMetadata, UdpSocket};
@@ -134,6 +139,9 @@ async fn main(spawner: Spawner) -> ! {
     }
     if let Some(fleet) = &saved.fleet {
         device.restore_fleet(fleet);
+    }
+    if let Some(revocations) = &saved.revocations {
+        device.restore_revocations(revocations);
     }
     if let Some(unix) = saved.last_known_time {
         // Better than nothing after a power cut: right if the device was
@@ -368,8 +376,7 @@ async fn main(spawner: Spawner) -> ! {
                 Action::Persist => storage.save(device.state(), device.unix_time(now())),
                 Action::PersistStore => storage.save_store(&device.store_bytes()),
                 Action::PersistFleet => storage.save_fleet(&device.fleet_bytes()),
-                // Not kept yet (see `storage`).
-                Action::PersistRevocations => {}
+                Action::PersistRevocations => storage.save_revocations(&device.revocations_bytes()),
                 Action::SetOutput(on) => output.set_level(on.into()),
                 // Not kept yet: a program has to be installed again after
                 // a restart.

@@ -179,8 +179,13 @@ jobs:
       # it fits their memory. It is not run: there is no chip here.
       - name: Build for the ESP32-C5
         run: firmware/build.sh c5
+      # Without programs, the image must fit the 4 MB table's slots too.
+      - name: The ESP32-C5 image fits an app slot
+        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
       - name: Build for the ESP32-S31
         run: firmware/build.sh s31
+      - name: The ESP32-S31 image fits an app slot
+        run: firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
       # Tailscale is a build feature; keep it building and fitting
       # (docs/tailscale-on-device.md).
       - name: Build for the ESP32-C5 with Tailscale
