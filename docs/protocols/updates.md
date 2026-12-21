@@ -25,7 +25,7 @@ channels: bit 0 stable, bit 1 beta; hold at 0: no limit
 ```
 
 Signed with the context `home-safe/update-policy/v1`. The newest serial
-wins. The app gives it to any device (request `42`, the owner only), and
+wins. The app gives it to any device (request `52`, the owner only), and
 devices pass it on (below).
 
 ## Releases
@@ -87,7 +87,7 @@ Chunks are written in order, so the platform erases each 4 kB sector of the
 idle slot as the writing reaches it. Progress is kept in flash a block at a
 time, and fetching resumes after a restart. A holder of a release still
 being fetched serves the blocks it has. A browser can hand a release over
-instead (requests `40` and `41`): the device says which piece it wants
+instead (requests `50` and `51`): the device says which piece it wants
 next.
 
 ## Installing, one at a time
@@ -131,10 +131,10 @@ about 100 kB handed to one of them):
 
 | Request | Asks | Answer |
 |---|---|---|
-| `40 ‖ record` | take this release | `00 ‖ what[1] ‖ index[4]` (the piece wanted first), or a status: `0a` bad record, `0e` not allowed by the policy, `0f` not newer, `10` updates not set up |
-| `41 ‖ what[1] ‖ index[4] ‖ bytes` | a piece of it | `00 ‖ what ‖ index` (the next wanted), `00` (complete), `01` (did not check out) |
-| `42 ‖ policy` | the fleet's policy (owner) | `00`, or `0a` |
-| `43` | where updates stand | `00 ‖ running[4] ‖ staged[4] ‖ blocks written[4] ‖ blocks[4] ‖ state[1] ‖ policy serial[8] ‖ channels[1] ‖ hold at[4]`; state 0 nothing to do, 1 fetching, 2 waiting its turn, 3 on trial |
+| `50 ‖ record` | take this release | `00 ‖ what[1] ‖ index[4]` (the piece wanted first), or a status: `0a` bad record, `0e` not allowed by the policy, `0f` not newer, `10` updates not set up |
+| `51 ‖ what[1] ‖ index[4] ‖ bytes` | a piece of it | `00 ‖ what ‖ index` (the next wanted), `00` (complete), `01` (did not check out) |
+| `52 ‖ policy` | the fleet's policy (owner) | `00`, or `0a` |
+| `53` | where updates stand | `00 ‖ running[4] ‖ staged[4] ‖ blocks written[4] ‖ blocks[4] ‖ state[1] ‖ policy serial[8] ‖ channels[1] ‖ hold at[4]`; state 0 nothing to do, 1 fetching, 2 waiting its turn, 3 on trial |
 
 ## Not built yet
 

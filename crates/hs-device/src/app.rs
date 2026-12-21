@@ -67,21 +67,21 @@ pub const OP_REVOKE: u8 = 0x25;
 /// roster`. The owner only.
 pub const OP_ROSTER: u8 = 0x27;
 
-/// Hand this device a firmware release: `40 ‖ record` (signed by the
+/// Hand this device a firmware release: `50 ‖ record` (signed by the
 /// project's release key). Answered `00 ‖ what[1] ‖ index[4]`, the piece it
 /// wants first (nothing: it has the whole release), or a status. Any user;
 /// the release key and the fleet's policy decide.
-pub const OP_UPDATE_RECORD: u8 = 0x40;
-/// A piece of the release handed over: `41 ‖ what[1] ‖ index[4] ‖ bytes`
+pub const OP_UPDATE_RECORD: u8 = 0x50;
+/// A piece of the release handed over: `51 ‖ what[1] ‖ index[4] ‖ bytes`
 /// (`docs/protocols/updates.md`). Answered `00 ‖ what[1] ‖ index[4]`, the
 /// next piece it wants, or `00` alone once it has the whole release;
 /// `01` if the piece did not check out.
-pub const OP_UPDATE_PIECE: u8 = 0x41;
-/// The fleet's update policy, signed with the fleet key: `42 ‖ policy`.
+pub const OP_UPDATE_PIECE: u8 = 0x51;
+/// The fleet's update policy, signed with the fleet key: `52 ‖ policy`.
 /// The owner only.
-pub const OP_UPDATE_POLICY: u8 = 0x42;
+pub const OP_UPDATE_POLICY: u8 = 0x52;
 /// Where updates stand: answered `00 ‖ status` (`docs/protocols/updates.md`).
-pub const OP_UPDATES: u8 = 0x43;
+pub const OP_UPDATES: u8 = 0x53;
 
 /// Read a key of the data the cluster shares.
 pub const OP_GET: u8 = 0x30;
