@@ -1192,9 +1192,14 @@ const stage = (phase) => `<div class="stage" id="stage" data-phase="${phase}"><s
   <circle class="track" cx="100" cy="100" r="60"/><circle class="played" cx="100" cy="100" r="60"/>
   <circle class="middle" cx="100" cy="100" r="38"/><path class="tick" d="M83 101l12 12 23-25"/></svg></div>`;
 
-// A device's name, kept on one line where it can be: "greenhouse-1" does
-// not break at its hyphen (a word joiner after each one).
-const whole = (name) => name.replaceAll("-", "-\u2060");
+// Puts a device's name in `element`, kept on one line where it fits:
+// "greenhouse-1" does not break at its hyphen (index.html, .whole).
+const whole = (element, name) => {
+  const span = document.createElement("span");
+  span.className = "whole";
+  span.textContent = name;
+  element.replaceChildren(span);
+};
 
 // Shows a screen. `handlers` are its buttons, by id; `step` is which of the
 // three steps of setting up it is, if it is one.
@@ -1659,15 +1664,15 @@ function lost(device) {
   // A device on the tailnet: away from home, Tailscale is the way in.
   if (onTailnet(device)) {
     show(`<h1>Turn on Tailscale to reach <b></b></h1>
-      <p>This phone isn't on <span class="name"></span>'s home network, and can't reach it through Tailscale.</p>
+      <p>This phone isn't on the same network as <span class="name"></span>, and can't reach it through Tailscale.</p>
       ${plan([["Open the Tailscale app.", ""], ["Switch it on, then come back here.", ""]])}
       <p class="note">Still nothing? Check that <span class="name"></span> has power.</p>
       <div class="actions"><button id="retry">Try again</button><button id="others" class="quiet">Back to your devices</button></div>`, {
       retry: () => visit(device),
       others: () => devices(),
     });
-    document.querySelector("#panel b").textContent = whole(device.name);
-    for (const span of document.querySelectorAll("#panel .name")) span.textContent = whole(device.name);
+    whole(document.querySelector("#panel b"), device.name);
+    for (const span of document.querySelectorAll("#panel .name")) whole(span, device.name);
     return;
   }
   show(`<h1>Could not reach <b></b></h1>
@@ -1693,7 +1698,7 @@ function lost(device) {
     }),
     others: () => devices(),
   });
-  document.querySelector("#panel b").textContent = whole(device.name);
+  whole(document.querySelector("#panel b"), device.name);
 }
 
 // ------------------------------------------------------------- Tailscale
@@ -1820,7 +1825,7 @@ function reachChoice(device, connection, done) {
       addToTailnet(device, connection, { done, back: () => reachChoice(device, connection, done) });
     },
   });
-  document.querySelector("#panel h1 b").textContent = whole(device.name);
+  whole(document.querySelector("#panel h1 b"), device.name);
   const label = () => {
     const anywhere = document.querySelector("[name=reach]:checked").value === "anywhere";
     $("go").textContent = anywhere ? "Set up Tailscale" : `Open ${device.name}`;
@@ -1838,7 +1843,7 @@ function addToTailnet(device, connection, { done, back, onward = `Open ${device.
     [`Approve ${name}`, "It asks to join. Nothing to copy or type."],
     ["Use Tailscale on this phone", "Signed in to the same account."],
   ];
-  const named = (html) => html.replaceAll("{name}", whole(name).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`));
+  const named = (html) => html.replaceAll("{name}", `<span class="whole">${name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</span>`);
   let stop = { stopped: true };
 
   // Joined: the device's new addresses are kept, and this phone checks

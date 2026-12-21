@@ -223,7 +223,7 @@ try {
   await page.click("#unlock");
   await page.click("#device0");
   await page.waitForSelector("#retry", { timeout: 90000 });
-  check((await page.textContent("h1")).replaceAll("\u2060", "") === "Turn on Tailscale to reach greenhouse-1", "the page says to turn Tailscale on");
+  check((await page.textContent("h1")) === "Turn on Tailscale to reach greenhouse-1", "the page says to turn Tailscale on");
   await snap(page, "not-reachable");
   step("away and unreachable, the page says to turn Tailscale on");
 } catch (error) {
