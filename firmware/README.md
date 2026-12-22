@@ -178,11 +178,14 @@ which gets what is left. In kB, with one browser connected:
 | Stack | 67 | 69 | 63 | 61 | 64 |
 | Heap | 178 | 204 | 194 | 168 | 167 |
 | of it for the device core | 105 | 105 | 134 | 134 | 105 |
-| in a fleet, 25 more | 130 | 130 | 159 | 159 | 130 |
-| left for the radio, not in a fleet | 73 | 99 | 60 | 34 | 62 |
+| left for the radio | 73 | 99 | 60 | 34 | 62 |
+| the same, in a fleet | 36 | 62 | 23 | none | |
 
 **What the radio needs is not measured**; 50 to 60 is likely, so Tailscale
-and Bluetooth together on a C5 are doubtful.
+and Bluetooth together on a C5 are doubtful, and so are a fleet and either
+of them. A fleet takes 25 kB for its key and 12 kB for what the device keeps
+for others (`ROOM` in `board.rs`). Bluetooth gives most of its heap back
+once the device is set up.
 
 - **The stack has to be at least 60 kB.** ML-KEM and ML-DSA take about 30
   kB in single functions, whatever is under them. `bench/stack` runs real

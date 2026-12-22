@@ -50,7 +50,9 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use hs_crypto::identity::Fingerprint;
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa44, Signature, VerifyingKey};
+use hs_mldsa::VerifyingKey;
+#[cfg(feature = "sign")]
+use ml_dsa::MlDsa44;
 use sha2::{Digest, Sha256};
 
 /// Bytes in a fleet's public key.
@@ -74,32 +76,6 @@ pub const POLICY_LEN: usize = 1 + 8 + 8 + 1 + 4 + SIGNATURE_LEN;
 /// The most members a cell has.
 pub const MAX_MEMBERS: usize = 16;
 
-/// Decodes a key. Its own function, as the two below are: each of the three
-/// steps needs 10 to 25 kB of stack for a moment, and merged into one
-/// function, or into its caller, they would take it all at once.
-#[inline(never)]
-fn decode_key(encoded: &EncodedVerifyingKey<MlDsa44>) -> alloc::sync::Arc<VerifyingKey<MlDsa44>> {
-    alloc::sync::Arc::new(VerifyingKey::<MlDsa44>::decode(encoded))
-}
-
-/// Decodes a signature (see [`decode_key`]).
-#[inline(never)]
-fn decode_signature(bytes: &[u8]) -> Option<alloc::boxed::Box<Signature<MlDsa44>>> {
-    let encoded: &EncodedSignature<MlDsa44> = bytes.try_into().ok()?;
-    Signature::<MlDsa44>::decode(encoded).map(alloc::boxed::Box::new)
-}
-
-/// Whether `key` made `signature` (see [`decode_key`]).
-#[inline(never)]
-fn check(
-    key: &VerifyingKey<MlDsa44>,
-    body: &[u8],
-    context: &[u8],
-    signature: &Signature<MlDsa44>,
-) -> bool {
-    key.verify_with_context(body, context, signature)
-}
-
 /// A fleet's name: eight bytes of the hash of its public key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FleetId(pub [u8; 8]);
@@ -112,7 +88,7 @@ pub struct FleetId(pub [u8; 8]);
 #[derive(Clone)]
 pub struct FleetPublic {
     bytes: [u8; FLEET_PUBLIC_LEN],
-    key: alloc::sync::Arc<VerifyingKey<MlDsa44>>,
+    key: VerifyingKey,
 }
 
 impl FleetPublic {
@@ -121,7 +97,7 @@ impl FleetPublic {
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         Some(Self {
             bytes: bytes.try_into().ok()?,
-            key: decode_key(bytes.try_into().ok()?),
+            key: VerifyingKey::from_bytes(bytes)?,
         })
     }
 
@@ -139,8 +115,7 @@ impl FleetPublic {
     }
 
     fn verify(&self, body: &[u8], signature: &[u8], context: &[u8]) -> bool {
-        decode_signature(signature)
-            .is_some_and(|signature| check(&self.key, body, context, &signature))
+        self.key.verify(body, context, signature)
     }
 }
 

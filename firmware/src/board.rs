@@ -15,8 +15,8 @@ pub const CHIP: hs_device::Chip = hs_device::Chip::Esp32;
 /// left after it is the stack.
 ///
 /// The device core needs about 105 kB with one browser connected (145 kB
-/// without `compact`), and 25 kB more in a fleet; Tailscale 29 kB while it
-/// is on; the radio, 50 to 60 kB as far as is known. The stack has to be at
+/// without `compact`); in a fleet, 25 kB more for its key and [`ROOM`] for
+/// what it keeps for others; Tailscale 29 kB while it is on; the radio, 50 to 60 kB as far as is known. The stack has to be at
 /// least 60 kB (README.md, "Memory"), which CI checks for every build here.
 /// Nothing has measured these on a chip.
 ///

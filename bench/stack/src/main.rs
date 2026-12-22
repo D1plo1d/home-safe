@@ -32,11 +32,11 @@ use hs_device::{Device, Firmware, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_release::{Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_hashes, blocks_hash};
 
-/// What a device may use here: about 51 kB for the core, and 5 kB for this
+/// What a device may use here: about 51 kB for the core, and 7 kB for this
 /// program's own thread. The firmware's main task needs 8 kB below the core
 /// and an interrupt 1 kB above it, so every build has to leave 60 kB
 /// (`firmware/check-size.py`, in CI).
-const STACK_KB: usize = 56;
+const STACK_KB: usize = 58;
 
 const UNIX: u64 = 1_765_000_000;
 

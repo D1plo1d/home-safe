@@ -26,6 +26,7 @@ hs-cluster = { path = "crates/hs-cluster" }
 hs-lookup = { path = "crates/hs-lookup" }
 hs-chain = { path = "crates/hs-chain" }
 hs-card = { path = "crates/hs-card" }
+hs-mldsa = { path = "crates/hs-mldsa" }
 hs-proof = { path = "crates/hs-proof" }
 hs-release = { path = "crates/hs-release" }
 hs-softap = { path = "crates/hs-softap" }
