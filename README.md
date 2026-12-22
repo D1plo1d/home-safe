@@ -149,7 +149,7 @@ cargo run --release -p hs-sim --example song -- piece.wav
 | [`crates/hs-device`](crates/hs-device) | The whole device above its hardware, with no I/O of its own |
 | [`web/bootstrap`](web/bootstrap) | The single-page app: a Rust/WebAssembly core and a page script |
 | [`web/device-app`](web/device-app) | The app a device serves to browsers |
-| [`firmware`](firmware) | Firmware for the ESP32-C5 and ESP32-S31 (built, never run) |
+| [`firmware`](firmware) | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32 (built, never run) |
 | [`tools/device-sim`](tools/device-sim) | The device core on a host, for browser tests |
 | [`crates/hs-programs`](crates/hs-programs) | On-device WebAssembly programs, replaceable while running, on stable and beta channels |
 | [`crates/hs-cluster`](crates/hs-cluster) | For clusters: data that merges without conflict, and leader election (logic only, not yet on the network) |

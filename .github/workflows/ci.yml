@@ -234,10 +234,8 @@ jobs:
         run: HS_FEATURES="--features flash-4mb" firmware/build.sh esp32
       # This chip has the least RAM: the linker gives the stack what is left,
       # so check that it is enough for the cryptography.
-      - name: Frames (temporary)
-        run: python3 firmware/frames.py firmware/target/xtensa-esp32-none-elf/release/hs-firmware
       - name: The image fits an app slot, and the stack is large enough
-        run: firmware/check-size.py firmware/target/xtensa-esp32-none-elf/release/hs-firmware firmware/partitions/4mb.csv 64
+        run: firmware/check-size.py firmware/target/xtensa-esp32-none-elf/release/hs-firmware firmware/partitions/4mb.csv 66
 
   browser:
     name: End to end in Chrome against the simulated device
