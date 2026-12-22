@@ -122,6 +122,20 @@ replacement cannot start or will not take the state, nothing changes.
 Any enrolled user may install a program. A program can read and switch the
 device's output and can do nothing else to the device.
 
+## What a product adds
+
+A device made for something in particular answers further requests from its
+own app (`crates/hs-device/src/extension.rs`):
+
+| Operation | Request | Result |
+|---|---|---|
+| Extension | `60` ‖ whatever that product understands | whatever it answers |
+
+A device without an extension answers `01`. An extension is told which user
+is asking and whether they are the owner, and decides for itself what each
+may do. Its own documentation says what it understands; light strips, for
+one, are in the `rave-secure` repository.
+
 ## Cluster
 
 The owner's browser makes devices part of the owner's fleet, and of a cell
@@ -224,6 +238,7 @@ request already confirmed answers `00` again.
 |---|---|---|
 | `E` | device to client | the output changed; followed by output[1] |
 | `S` | device to client | the shared data changed, here or on another device of the cluster |
+| `X` | device to client | something an extension says to its app (requests `60`) |
 | `P` | client to device | ping; the device answers with `p` and the same bytes |
 | `p` | device to client | answer to a ping |
 | `T` | device to client | the device's Tailscale state changed; ask for it with `40` |

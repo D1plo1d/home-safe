@@ -93,6 +93,10 @@ pub const OP_DELETE: u8 = 0x32;
 /// with their values.
 pub const OP_LIST: u8 = 0x33;
 
+/// A request for what the product adds to the device: `60 ‖ request`
+/// ([`crate::extension`]). Any user; the extension decides what each may.
+pub const OP_EXTENSION: u8 = 0x60;
+
 /// List the programs on the device.
 pub const OP_PROGRAMS: u8 = 0x10;
 /// Install a program on a channel.
@@ -162,6 +166,9 @@ pub const EVENT_OUTPUT: u8 = b'E';
 /// The datagram a device sends when the data the cluster shares has
 /// changed, here or on another device: this byte alone.
 pub const EVENT_STORE: u8 = b'S';
+/// First byte of a datagram from what the product adds to the device
+/// ([`crate::extension`]), followed by whatever it says.
+pub const EVENT_EXTENSION: u8 = b'X';
 /// First byte of a datagram the device answers with the same content
 /// behind [`DATAGRAM_PONG`].
 pub const DATAGRAM_PING: u8 = b'P';
@@ -554,6 +561,15 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Reply {
+    if let [OP_EXTENSION, request @ ..] = request
+        && let Some(extension) = &mut shared.extension
+    {
+        let asker = crate::extension::Asker {
+            user: user.copied(),
+            owner: user.is_some() && shared.state.users.first() == user,
+        };
+        return Reply::Bytes(extension.request(asker, request));
+    }
     if let Some(reply) = cluster(shared, user, request) {
         return Reply::Bytes(reply);
     }

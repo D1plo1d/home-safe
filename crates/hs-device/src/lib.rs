@@ -17,7 +17,8 @@
 //! - **The session.** Nothing is served until the user has been
 //!   authenticated end to end (`hs-session`).
 //! - **The app.** The device's own web app, sent to the browser on request,
-//!   and the requests that app makes (see [`app`]).
+//!   and the requests that app makes (see [`app`]). What a product adds
+//!   (lights, motors) answers requests of its own ([`extension`]).
 //!
 //! Two small helpers for the platform's network code live here too, because
 //! they are protocol logic worth testing on a host: answering for the
@@ -30,6 +31,7 @@ extern crate alloc;
 pub mod app;
 mod claims;
 mod cluster;
+pub mod extension;
 mod fleet;
 mod https;
 mod light;
@@ -247,6 +249,8 @@ pub(crate) struct Shared {
     /// device does not know the time. What changes to the store are
     /// stamped with.
     wall_millis: u64,
+    /// What the product adds, if anything.
+    extension: Option<Box<dyn extension::Extension>>,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
     /// The Tailscale node, while Tailscale is on.
@@ -391,6 +395,7 @@ impl<A: Address> Device<A> {
                 store_changed: false,
                 publishing: lookup::Publishing::default(),
                 wall_millis: 0,
+                extension: None,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -472,6 +477,13 @@ impl<A: Address> Device<A> {
     #[cfg(feature = "programs")]
     pub fn program(&self, channel: hs_programs::Channel) -> Option<&[u8]> {
         self.shared.programs.bytes(channel)
+    }
+
+    /// Gives the device what the product adds to it ([`extension`]). Call it
+    /// before anything else; without it, requests for an extension are
+    /// answered [`app::STATUS_BAD_REQUEST`].
+    pub fn set_extension(&mut self, extension: Box<dyn extension::Extension>) {
+        self.shared.extension = Some(extension);
     }
 
     /// Answers a request as if an authenticated browser had sent it.
@@ -1370,8 +1382,24 @@ impl<A: Address> Device<A> {
         }
     }
 
+    /// Tells every authenticated connection what the extension has to say.
+    fn announce_extension(&mut self) {
+        let Some(extension) = &mut self.shared.extension else {
+            return;
+        };
+        while let Some(said) = extension.event() {
+            let mut event = Vec::with_capacity(1 + said.len());
+            event.push(app::EVENT_EXTENSION);
+            event.extend_from_slice(&said);
+            for slot in &mut self.slots {
+                slot.wt.send_datagram(&mut slot.conn, &event);
+            }
+        }
+    }
+
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        self.announce_extension();
         #[cfg(feature = "tailscale")]
         if let Some(sent) = self.tailnet_udp(now, out) {
             return Some(sent);
