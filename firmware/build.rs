@@ -3,6 +3,11 @@ use std::{env, fs, path::Path};
 fn main() {
     // The chip's memory layout and startup code come from esp-hal.
     println!("cargo:rustc-link-arg=-Tlinkall.x");
+    // The classic ESP32 is linked by Espressif's GCC, which would add a C
+    // program's start-up code.
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("xtensa") {
+        println!("cargo:rustc-link-arg=-nostartfiles");
+    }
 
     // The release key the firmware trusts, as raw bytes: the project's, from
     // HS_RELEASE_KEY (hex), or else the development key, whose seed is

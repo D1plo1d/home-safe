@@ -21,6 +21,8 @@ cpal = { version = "0.18", optional = true }
 
 [features]
 audio = ["dep:cpal"]
+# The smaller connections of chips with little RAM.
+compact = ["hs-device/compact"]
 
 [profile.release]
 opt-level = 2

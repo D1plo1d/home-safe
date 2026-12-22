@@ -7,8 +7,8 @@ use embassy_time::{Duration, with_timeout};
 use esp_hal::peripherals::WIFI;
 use esp_radio::wifi::sta::StationConfig;
 use esp_radio::wifi::{
-    AuthenticationMethodConfig, Config, ConnectionError, DisconnectReason, Interface,
-    WifiController,
+    AuthenticationMethodConfig, Config, ConnectionError, ControllerConfig, DisconnectReason,
+    Interface, WifiController,
 };
 use hs_device::{Network, ProvisionStatus, sntp};
 
@@ -22,8 +22,17 @@ pub struct Radio {
 impl Radio {
     /// Starts the radio. Returns it and the network interface it provides.
     pub fn new(wifi: WIFI<'static>) -> (Self, Interface) {
-        let controller =
-            WifiController::new(wifi, Default::default()).expect("the radio starts once, at boot");
+        let config = ControllerConfig::default();
+        // Fewer frames held at once, where RAM is short: each is up to
+        // 1.6 kB, and the driver's own limits come to over 100 kB.
+        #[cfg(feature = "esp32")]
+        let config = config
+            .with_static_rx_buf_num(6)
+            .with_dynamic_rx_buf_num(10)
+            .with_dynamic_tx_buf_num(10)
+            .with_rx_queue_size(10)
+            .with_tx_queue_size(10);
+        let controller = WifiController::new(wifi, config).expect("the radio starts once, at boot");
         (Self { controller }, Interface::station())
     }
 

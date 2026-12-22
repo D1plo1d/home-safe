@@ -1026,6 +1026,8 @@ dependencies = [
  "rand_core 0.9.5",
  "riscv",
  "sdio",
+ "sha1",
+ "sha2",
  "static_cell",
  "strum",
  "ufmt-write",
@@ -1069,8 +1071,10 @@ dependencies = [
  "esp-hal",
  "esp-metadata-generated",
  "esp-sync",
+ "esp-wifi-sys-esp32",
  "esp-wifi-sys-esp32c5",
  "esp-wifi-sys-esp32s31",
+ "esp32",
  "esp32c5",
  "esp32s31",
 ]
@@ -1109,6 +1113,7 @@ dependencies = [
  "esp-wifi-sys-esp32s2",
  "esp-wifi-sys-esp32s3",
  "esp-wifi-sys-esp32s31",
+ "esp32",
  "esp32c5",
  "esp32s31",
  "instability",
@@ -1117,6 +1122,7 @@ dependencies = [
  "portable-atomic",
  "portable_atomic_enum",
  "xarxa-driver",
+ "xtensa-lx-rt",
 ]
 
 [[package]]
@@ -1148,6 +1154,7 @@ checksum = "42cdf84a2235074b9a03b9effd92d86f71cd6585991d96694f6f2b6f937a6d0b"
 dependencies = [
  "document-features",
  "esp-metadata-generated",
+ "esp32",
  "esp32c5",
  "esp32s31",
 ]
@@ -1190,6 +1197,7 @@ dependencies = [
  "esp-metadata-generated",
  "mutex-traits",
  "riscv",
+ "xtensa-lx",
 ]
 
 [[package]]
@@ -2352,6 +2360,17 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest 0.11.3",
 ]
 
 [[package]]

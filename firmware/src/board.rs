@@ -8,19 +8,40 @@
 pub const CHIP: hs_device::Chip = hs_device::Chip::C5;
 #[cfg(feature = "esp32s31")]
 pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
+#[cfg(feature = "esp32")]
+pub const CHIP: hs_device::Chip = hs_device::Chip::Esp32;
 
 /// Heap for the radio driver, the network stack and the device core.
 ///
 /// One browser connection is about 110 kB of it. These figures leave room
 /// for the radio and are estimates: nothing has measured them on a chip.
+///
+/// The classic ESP32 has the least: its connections are smaller (feature
+/// `compact` of `hs-device`), and what is left after this heap is the
+/// stack, which the cryptography needs about 60 kB of. See README.md,
+/// "Memory on the classic ESP32", before changing it.
 #[cfg(feature = "esp32c5")]
 pub const HEAP_BYTES: usize = 150 * 1024;
 #[cfg(feature = "esp32s31")]
 pub const HEAP_BYTES: usize = 320 * 1024;
+#[cfg(feature = "esp32")]
+pub const HEAP_BYTES: usize = 66 * 1024;
+
+/// More heap, in the memory the bootloader and the ROM have finished with.
+#[cfg(not(feature = "esp32"))]
+pub const RECLAIMED_HEAP_BYTES: usize = 64 * 1024;
+#[cfg(feature = "esp32")]
+pub const RECLAIMED_HEAP_BYTES: usize = 96 * 1024;
+
+/// Room for packets waiting to be handled, and to be sent.
+#[cfg(not(feature = "esp32"))]
+pub const PACKET_BYTES: usize = 6000;
+#[cfg(feature = "esp32")]
+pub const PACKET_BYTES: usize = 4500;
 
 /// How many browsers may be connected at once. Bounded by memory until the
 /// heap is moved to external RAM.
-#[cfg(feature = "esp32c5")]
+#[cfg(not(feature = "esp32s31"))]
 pub const MAX_CONNECTIONS: usize = 1;
 #[cfg(feature = "esp32s31")]
 pub const MAX_CONNECTIONS: usize = 2;
@@ -116,7 +137,84 @@ macro_rules! pin {
         $peripherals.GPIO7
     };
 }
+/// An ESP32-WROOM-32D or -32E, by the pin names on its usual development
+/// boards. GPIO6 to 11 are the module's own flash; 34 to 39 are only inputs;
+/// 0, 2, 5, 12 and 15 are read at reset (12 sets the flash's voltage, and a
+/// module that finds it high does not start), so of those only the BOOT
+/// button's is used.
+#[cfg(feature = "esp32")]
+macro_rules! pin {
+    ($peripherals:ident, output) => {
+        $peripherals.GPIO23
+    };
+    ($peripherals:ident, button) => {
+        $peripherals.GPIO0
+    };
+    ($peripherals:ident, light_red) => {
+        $peripherals.GPIO25
+    };
+    ($peripherals:ident, light_green) => {
+        $peripherals.GPIO26
+    };
+    ($peripherals:ident, light_blue) => {
+        $peripherals.GPIO27
+    };
+    ($peripherals:ident, mic_clock) => {
+        $peripherals.GPIO32
+    };
+    ($peripherals:ident, mic_select) => {
+        $peripherals.GPIO33
+    };
+    ($peripherals:ident, mic_data) => {
+        $peripherals.GPIO34
+    };
+    ($peripherals:ident, amp_clock) => {
+        $peripherals.GPIO18
+    };
+    ($peripherals:ident, amp_select) => {
+        $peripherals.GPIO19
+    };
+    ($peripherals:ident, amp_data) => {
+        $peripherals.GPIO21
+    };
+}
 pub(crate) use pin;
 
-#[cfg(not(any(feature = "esp32c5", feature = "esp32s31")))]
-compile_error!("choose a chip: --features esp32c5 or --features esp32s31");
+/// The sound unit and the channel that moves its samples.
+///
+/// The classic ESP32 has two sound units, and its source of true randomness
+/// at start-up runs on the first, so sound is on the second.
+#[cfg(not(feature = "esp32"))]
+macro_rules! sound_unit {
+    ($peripherals:ident) => {
+        ($peripherals.I2S0, $peripherals.DMA_CH0)
+    };
+}
+#[cfg(feature = "esp32")]
+macro_rules! sound_unit {
+    ($peripherals:ident) => {
+        ($peripherals.I2S1, $peripherals.DMA_I2S1)
+    };
+}
+pub(crate) use sound_unit;
+
+/// Switches on the chip's own source of true randomness. It has to be off
+/// again before sound or the radio start.
+#[cfg(not(feature = "esp32"))]
+macro_rules! randomness {
+    ($peripherals:ident) => {
+        esp_hal::rng::TrngSource::new($peripherals.RNG, $peripherals.ADC1)
+    };
+}
+#[cfg(feature = "esp32")]
+macro_rules! randomness {
+    ($peripherals:ident) => {
+        esp_hal::rng::TrngSource::new($peripherals.RNG, $peripherals.ADC1, $peripherals.I2S0)
+    };
+}
+pub(crate) use randomness;
+
+#[cfg(not(any(feature = "esp32c5", feature = "esp32s31", feature = "esp32")))]
+compile_error!("choose a chip: --features esp32c5, esp32s31 or esp32");
+#[cfg(all(feature = "esp32", any(feature = "programs", feature = "tailscale")))]
+compile_error!("the classic ESP32 has no RAM to spare for programs or Tailscale");
