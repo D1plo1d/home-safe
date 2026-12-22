@@ -146,9 +146,12 @@ kilobyte each way.
 5. **Key expiry.** Tailscale expires node keys (180 days by default)
    unless the device is tagged or expiry is turned off in the admin
    console. The app does not say so yet.
-6. **The sign-in window stays open** after approval: the app cuts it off
-   from itself (so nothing in it can send the app anywhere), which also
-   means the app cannot close it. The app's screen moves on by itself.
+6. **Closing the sign-in window.** Tailscale's sign-in has no way to send
+   the person back to the app, so the app keeps its link to the window it
+   opened and closes it once the device is approved. If Tailscale's page
+   cuts that link (some sign-in pages send a header that does), the window
+   stays open and the person switches back by hand; the app's screen moves
+   on either way. Not yet tried against the real page.
 
 ## Try it
 

@@ -120,7 +120,8 @@ try {
   await page.waitForSelector("#progress");
   await snap(page, "approve");
   await popup.click("#approve");
-  await popup.waitForSelector("#done");
+  // The page closes the Tailscale window once the device is approved.
+  await popup.waitForEvent("close", { timeout: 30000 });
   step("the device's sign-in address opens in a window, and approving it there is all it takes");
 
   // 3. Joined; this Chrome has no Tailscale, so the page says what to do.
@@ -200,6 +201,7 @@ try {
   const [again] = await Promise.all([context.waitForEvent("page"), page.click("#continue")]);
   await again.waitForURL((url) => url.href.startsWith(`${ts.control}/a/`), { timeout: 30000 });
   await again.click("#approve");
+  await again.waitForEvent("close", { timeout: 30000 });
   await page.waitForSelector("#open", { timeout: 40000 });
   check((await page.textContent("h1")) === "Reachable from anywhere", "this phone reaches the device through Tailscale");
   check(/^100\./.test(await page.textContent("#tsAddress")), "the page shows its tailnet address");

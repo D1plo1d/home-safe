@@ -1863,11 +1863,12 @@ function addToTailnet(device, connection, { done, back, onward = `Open ${device.
         <button id="key" class="quiet">Use an auth key instead</button><button id="later" class="quiet">Not now</button></div>`), {
       continue: async () => {
         // Opened now, while the tap still counts, and pointed at the
-        // sign-in page once the device has one. Cut off from this page, so
-        // that nothing in it can send this page anywhere; which also means
-        // this page cannot close it, and the person comes back by hand.
+        // sign-in page once the device has one. Kept linked to this page so
+        // that this page can close it once the device is approved, which
+        // brings the person back here (Tailscale's sign-in has no way to
+        // send them back itself). The link is to Tailscale's own sign-in
+        // page only, which already decides who joins the tailnet.
         const page = window.open("about:blank", "tailscale");
-        if (page) page.opener = null;
         try {
           await tailscaleOn(device, connection);
           say(`${name} is asking Tailscale to join…`);
@@ -1887,7 +1888,8 @@ function addToTailnet(device, connection, { done, back, onward = `Open ${device.
     });
   };
 
-  // `page` is the Tailscale window; none when the browser would not open one.
+  // `page` is the Tailscale window, closed once the device is approved;
+  // none when the browser would not open one.
   const approve = (url, page = null) => {
     say(page ? "" : "This browser stopped the Tailscale window from opening. Open it with the button below.");
     show(named(`<h1>Approve {name} in Tailscale</h1>
@@ -1897,7 +1899,7 @@ function addToTailnet(device, connection, { done, back, onward = `Open ${device.
         <li data-at="later"><span class="n"></span><span><b>Checking this phone</b></span></li></ol>
       <div class="actions"><button id="reopen" class="quiet" data-meanwhile>Open the Tailscale window again</button>
         <button id="cancel" class="quiet" data-meanwhile>Cancel</button></div>`), {
-      reopen: () => { page = window.open(url, "tailscale"); if (page) page.opener = null; },
+      reopen: () => { page = window.open(url, "tailscale") || page; },
       cancel: async () => {
         stop.stopped = true;
         await tailscaleOff(device, connection).catch(() => {});
@@ -1913,6 +1915,9 @@ function addToTailnet(device, connection, { done, back, onward = `Open ${device.
       }, { seconds: 15 * 60, stop: mine });
       if (mine.stopped) return;
       if (state?.state === "joined") {
+        // Back here. Where Tailscale's page has cut the link itself, this
+        // does nothing and the person switches back by hand.
+        try { page?.close(); } catch {}
         const rows = document.querySelectorAll("#progress li");
         rows[1].dataset.at = "done"; rows[1].querySelector(".n").innerHTML = TICK;
         rows[1].querySelector("b").textContent = "Approved";
