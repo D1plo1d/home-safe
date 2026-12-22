@@ -14,6 +14,8 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
+
 #[cfg(feature = "bluetooth")]
 mod bluetooth;
 mod board;
@@ -57,7 +59,7 @@ use hs_device::{
 use static_cell::StaticCell;
 
 use network::Radio;
-use storage::Storage;
+use storage::{Saved, Storage};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -91,6 +93,21 @@ fn entropy(dest: &mut [u8]) {
 
 fn now() -> Instant {
     Instant::from_micros(Clock::now().as_micros())
+}
+
+/// Makes the device core, on the heap. It is 10 kB, and in a function of its
+/// own so that only this call has it on the stack: left in `main`, the room
+/// for it would lie under everything the device ever does, and the
+/// cryptography needs most of the stack.
+#[inline(never)]
+fn new_device(saved: &Saved) -> Box<Device<core::net::SocketAddr>> {
+    Box::new(Device::new(
+        &saved.root,
+        saved.state.as_deref(),
+        WEB_APP,
+        entropy,
+        board::MAX_CONNECTIONS,
+    ))
 }
 
 /// Sets the status light's three pins.
@@ -181,13 +198,7 @@ async fn main(spawner: Spawner) -> ! {
     let saved = storage.load(entropy);
     // The device core keeps addresses as standard socket addresses, which
     // it knows how to dial; they are converted at the socket.
-    let mut device: Device<core::net::SocketAddr> = Device::new(
-        &saved.root,
-        saved.state.as_deref(),
-        WEB_APP,
-        entropy,
-        board::MAX_CONNECTIONS,
-    );
+    let mut device = new_device(&saved);
     device.set_onboarding(board::ONBOARDING);
     if let Some(store) = &saved.store {
         device.restore_store(store);
