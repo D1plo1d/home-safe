@@ -141,11 +141,9 @@ It does what the others do, with these differences:
 
 - **No Bluetooth, programs or Tailscale.** There is no RAM for them, and
   the build refuses them. It is set up by sound or over its own Wi-Fi.
-- **Smaller connections** (feature `compact` of `hs-device`): 1 kB of
-  buffer per stream in place of 2 kB, so moving data is slower.
 - **One browser at a time**, as on the C5.
-- **Not in a fleet.** Checking a fleet card takes about 73 kB of stack by
-  the count below, more than there is; the device would restart.
+- **Probably not in a fleet.** The fleet's key takes 25 kB of heap, which
+  leaves the radio about 35 kB.
 - **Physical attacks.** Published attacks get past this chip's secure boot
   and flash encryption, on revision 3 too ([CVE-2020-15048 and
   CVE-2020-13629](https://documentation.espressif.com/Security%20Advisory%20CVE-2020-15048,%2013629%20EN_1.html),
@@ -154,37 +152,42 @@ It does what the others do, with these differences:
 - **An old module.** Espressif sells the WROOM-32D with 4 MB of flash and
   marks it [not recommended for new designs](https://documentation.espressif.com/esp32-wroom-32d_esp32-wroom-32u_datasheet_en.pdf).
 
-### Memory on the classic ESP32
+## Memory
 
-Its data RAM is about 290 kB: 192 kB, and 96 kB that the ROM and the
-bootloader are finished with. CI builds it and checks the stack that is
-left.
+RAM is divided three ways: what is fixed when the firmware is built, the
+heap (`HEAP_BYTES` and `RECLAIMED_HEAP_BYTES` in `board.rs`), and the stack,
+which gets what is left. In kB, with one browser connected:
 
-| | kB |
-|---|---|
-| Heap (`board.rs`) | 66 + 96 = 162 |
-| Fixed: the drivers, the main task, sound | 57 |
-| Stack: what is left | 69 |
+| | C5 | C5, no Bluetooth | C5, Tailscale, no Bluetooth | C5, Tailscale and Bluetooth | Classic ESP32 |
+|---|---|---|---|---|---|
+| Stack | 67 | 69 | 63 | 61 | 64 |
+| Heap | 178 | 204 | 194 | 168 | 167 |
+| of it for the device core | 105 | 105 | 134 | 134 | 105 |
+| in a fleet, 25 more | 130 | 130 | 159 | 159 | 130 |
+| left for the radio, not in a fleet | 73 | 99 | 60 | 34 | 62 |
 
-What needs it, with one browser connected:
+**What the radio needs is not measured**; 50 to 60 is likely, so Tailscale
+and Bluetooth together on a C5 are doubtful.
 
-| | kB | How it is known |
-|---|---|---|
-| Heap: the device core | 95 at most, and 10 for the `Device` itself | The core built for a 32-bit computer, counting its allocations while Chrome set it up and used it. 136 without `compact` |
-| Heap: the radio | what is left, about 57 | **Not measured.** `network.rs` limits the frames it holds |
-| Stack: starting up, a browser's handshake, checking a release | 60 to 63 | Frames added up (`check-frames.py`). The largest are ML-KEM's and ML-DSA's, about 30 kB each |
+- **The stack has to be at least 60 kB.** ML-KEM and ML-DSA take about 30
+  kB in single functions, whatever is under them. `bench/stack` runs real
+  devices on stacks of that size, starting up, joining a fleet, linking up
+  and checking a release; CI runs it, and checks what every build leaves
+  (`check-size.py`). To see which functions are large, `check-frames.py`
+  lists them for the classic ESP32.
+- **Connections are small** on both chips (feature `compact` of
+  `hs-device`): 1 kB of buffer per stream in place of 2 kB. That is 41 kB
+  less heap for a browser, and slower transfers. The device core's figure is
+  from a build for a 32-bit computer, counting its allocations while Chrome
+  set it up and used it: 95 kB at most, and 10 kB for the `Device`.
 
-If a board restarts when a browser connects, one of these two has run out:
+If a board restarts when a browser connects, one of the two has run out:
 `HEAP_BYTES` moves RAM between them.
 
 ## What to check first on a board
 
 1. **It boots and joins a network.** The memory sizes in `board.rs` are
-   estimates. The C5 build leaves a 47 kB stack (59 kB without Bluetooth, 31 kB
-   with Tailscale as well). By adding up frames, starting up and a
-   browser's handshake each need about 59 kB, so **the default build is
-   short of stack**, and without Bluetooth it is at the limit. Smaller
-   connections (`hs-device/compact`) would free the 40 kB to fix it.
+   estimates: see "Memory" above.
 2. **Sound.** The sample format the microphone delivers, its level, and
    whether the 16 kHz clock is accurate enough for the modem.
 3. **One browser connection** from the single-page app, on the same network.

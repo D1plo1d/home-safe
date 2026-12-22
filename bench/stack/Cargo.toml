@@ -1,0 +1,34 @@
+[package]
+name = "hs-stack-bench"
+description = "Runs the device core on a stack the size of a small chip's."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: it is built for a 32-bit computer, as the chips are.
+[workspace]
+
+[dependencies]
+hs-device = { path = "../../crates/hs-device", features = ["certificates"] }
+hs-card = { path = "../../crates/hs-card", features = ["sign"] }
+hs-release = { path = "../../crates/hs-release", features = ["sign"] }
+hs-crypto = { path = "../../crates/hs-crypto" }
+hs-provision = { path = "../../crates/hs-provision" }
+
+# As the firmware is built (firmware/Cargo.toml).
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+[profile.release.package.embedded-quic]
+opt-level = 3
+[profile.release.package.ml-kem]
+opt-level = 3
+[profile.release.package.chacha20]
+opt-level = 3
+[profile.release.package.poly1305]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3

@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// Where a generated key is kept: on the heap if there is one.
+#[cfg(feature = "alloc")]
+type Kept<T> = alloc::boxed::Box<T>;
+#[cfg(not(feature = "alloc"))]
+type Kept<T> = T;
+
+#[cfg(feature = "alloc")]
+fn keep<T>(key: T) -> Kept<T> {
+    alloc::boxed::Box::new(key)
+}
+#[cfg(not(feature = "alloc"))]
+fn keep<T>(key: T) -> Kept<T> {
+    key
+}
+
 // Standalone ML-KEM, draft-ietf-tls-mlkem-11 §§4.2–4.3. Re-expand the
 // decapsulation key from the per-handshake seed as in the hybrid group.
 // Independent HKDF domains prevent reuse of keygen/encapsulation randomness
@@ -13,11 +28,15 @@ macro_rules! standalone_mlkem {
             use super::*;
             use ml_kem::{B32, Decapsulate, Key, KeyExport, Seed, $kem};
 
-            fn decapsulation_key(seed: &[u8; 32]) -> $kem::DecapsulationKey {
+            /// Generates the key. Its own function, and with `alloc` it
+            /// leaves the key on the heap: generation takes about 30 kB of
+            /// stack, and the caller's room for the key would lie under it.
+            #[inline(never)]
+            fn decapsulation_key(seed: &[u8; 32]) -> Kept<$kem::DecapsulationKey> {
                 let prk = Zeroizing::new(hkdf_extract($domain, seed));
                 let mut key_seed = Zeroizing::new([0u8; 64]);
                 hkdf_expand_label(&*prk, b"mlkem keygen", &[], &mut *key_seed);
-                $kem::DecapsulationKey::from_seed(Seed::from(*key_seed))
+                keep($kem::DecapsulationKey::from_seed(Seed::from(*key_seed)))
             }
 
             /// Write our encapsulation key into `out`.
@@ -30,10 +49,22 @@ macro_rules! standalone_mlkem {
                 reply: &[u8; $ct_len],
                 shared: &mut SharedSecret,
             ) {
+                let key = decapsulation_key(seed);
+                recover(&key, reply, shared);
+            }
+
+            /// Its own function for the same reason: merged into the caller,
+            /// what it needs would lie under the key generation.
+            #[inline(never)]
+            fn recover(
+                key: &$kem::DecapsulationKey,
+                reply: &[u8; $ct_len],
+                shared: &mut SharedSecret,
+            ) {
                 let ct = $kem::Ciphertext::try_from(reply.as_slice()).unwrap();
                 // FIPS 203 implicit rejection returns a replacement secret for
                 // malformed same-length ciphertexts; TLS authentication fails.
-                let mut k = decapsulation_key(seed).decapsulate(&ct);
+                let mut k = key.decapsulate(&ct);
                 shared.push(&mut k);
             }
 

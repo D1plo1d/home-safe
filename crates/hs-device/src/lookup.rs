@@ -233,6 +233,7 @@ pub(crate) fn roots_version(shared: &Shared) -> u32 {
 /// `unix_seconds` (`None` if the device does not know the time). With no
 /// roots, the device does not check.
 #[cfg(feature = "certificates")]
+#[inline(never)]
 pub(crate) fn trusted(shared: &Shared, chain: &[&[u8]], unix_seconds: Option<u64>) -> bool {
     if shared.state.roots.is_empty() {
         return true;

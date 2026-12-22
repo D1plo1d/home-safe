@@ -433,7 +433,7 @@ impl<A: Address> Device<A> {
             max_connections,
             cluster: Cluster::new(),
             election: None,
-            provisioning: Box::new(Provisioning::new()),
+            provisioning: Provisioning::new(),
             clock: None,
         };
         #[cfg(feature = "tailscale")]

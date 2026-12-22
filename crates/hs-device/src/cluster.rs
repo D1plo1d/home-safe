@@ -1806,6 +1806,7 @@ impl Handshake {
         self.expect
     }
 
+    #[inline(never)]
     pub(crate) fn on_event(&mut self, conn: &mut Conn, shared: &mut Shared, event: Event) {
         match event {
             Event::Connected => {

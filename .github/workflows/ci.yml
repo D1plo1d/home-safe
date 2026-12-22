@@ -94,6 +94,35 @@ jobs:
               -p hs-device -p hs-programs -p hs-cluster -p hs-card -p hs-softap
           done
 
+  stack:
+    name: The device core fits a small chip's stack
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust for a 32-bit computer
+        run: |
+          rustup toolchain install stable --profile minimal --target i686-unknown-linux-gnu
+          rustup default stable
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gcc-multilib
+      # Real devices on threads with no more stack than the firmware leaves
+      # them, starting up, joining a fleet, linking up and checking releases.
+      - name: Run devices on small stacks
+        working-directory: bench/stack
+        run: cargo run --release --locked --target i686-unknown-linux-gnu
+
   wasm:
     name: Browser build, self-test and size budget
     runs-on: ubuntu-latest
@@ -183,27 +212,32 @@ jobs:
           rustup toolchain install stable --profile minimal \
             --target riscv32imac-unknown-none-elf --target riscv32imafc-unknown-none-elf
           rustup default stable
+      # Every build must leave the stack the device core needs (bench/stack).
       # The firmware is built and linked for both chips, which checks that
       # it fits their memory. It is not run: there is no chip here.
       - name: Build for the ESP32-C5
         run: firmware/build.sh c5
       - name: The ESP32-C5 image fits an app slot
-        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv
+        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       - name: Build for the ESP32-S31
         run: firmware/build.sh s31
       - name: The ESP32-S31 image fits an app slot
-        run: firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv
+        run: firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       # Without Bluetooth and programs, the image must fit the 4 MB table's
       # slots.
       - name: Build for the ESP32-C5 with 4 MB of flash
         run: HS_FEATURES="--no-default-features --features flash-4mb" firmware/build.sh c5
       - name: That image fits a smaller app slot
-        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
+        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv 60
       # Tailscale is a build feature; keep it building and fitting
       # (docs/tailscale-on-device.md).
       - name: Build for the ESP32-C5 with Tailscale
         working-directory: firmware
-        run: cargo build --release --features "esp32c5 tailscale" --target riscv32imac-unknown-none-elf
+        run: |
+          for bluetooth in --no-default-features ""; do
+            cargo build --release $bluetooth --features "esp32c5 tailscale" --target riscv32imac-unknown-none-elf
+            ./check-size.py target/riscv32imac-unknown-none-elf/release/hs-firmware partitions/8mb.csv 60
+          done
 
   firmware-esp32:
     name: Firmware build (classic ESP32)
@@ -232,10 +266,10 @@ jobs:
           override: false
       - name: Build for the classic ESP32
         run: HS_FEATURES="--features flash-4mb" firmware/build.sh esp32
-      # This chip has the least RAM: the linker gives the stack what is left,
-      # so check that it is enough for the cryptography.
+      # The linker gives the stack what is left; check that it is enough for
+      # the device core (bench/stack).
       - name: The image fits an app slot, and the stack is large enough
-        run: firmware/check-size.py firmware/target/xtensa-esp32-none-elf/release/hs-firmware firmware/partitions/4mb.csv 66
+        run: firmware/check-size.py firmware/target/xtensa-esp32-none-elf/release/hs-firmware firmware/partitions/4mb.csv 60
 
   browser:
     name: End to end in Chrome against the simulated device

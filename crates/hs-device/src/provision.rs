@@ -1,6 +1,7 @@
 //! First contact: a sealed request arriving by sound, over Bluetooth or on
 //! a stream, and answering it the way it came.
 
+use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
@@ -88,8 +89,12 @@ pub(crate) struct Provisioning {
 }
 
 impl Provisioning {
-    pub(crate) fn new() -> Self {
-        Self {
+    /// On the heap, and a function of its own that is never merged into
+    /// [`crate::Device::new`]: this is about 5 kB, which would otherwise lie
+    /// under the key generation.
+    #[inline(never)]
+    pub(crate) fn new() -> Box<Self> {
+        Box::new(Self {
             demodulator: Demodulator::new(AUDIO_RATE).expect("a supported sample rate"),
             pending: None,
             speaking: None,
@@ -101,7 +106,7 @@ impl Provisioning {
             damaged: 0,
             not_for_this_device: 0,
             requests: 0,
-        }
+        })
     }
 
     /// Feeds microphone samples. Returns a request if one has just been

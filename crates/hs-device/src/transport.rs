@@ -165,6 +165,7 @@ impl Wt {
         }
     }
 
+    #[inline(never)]
     pub(crate) fn on_event(&mut self, conn: &mut Conn, shared: &mut Shared, event: Event) {
         match event {
             Event::Connected => self.on_connected(conn),
@@ -203,7 +204,9 @@ impl Wt {
     }
 
     fn on_readable(&mut self, conn: &mut Conn, shared: &mut Shared, id: StreamId) {
-        let mut chunk = [0u8; 2048];
+        // On the heap: a request is answered from inside this, and checking
+        // a signature needs most of a small chip's stack.
+        let mut chunk = alloc::vec![0u8; 2048];
         while let Ok((n, fin)) = conn.stream_read(id, &mut chunk) {
             self.on_data(conn, shared, id.0, &chunk[..n], fin);
             if fin || n == 0 {

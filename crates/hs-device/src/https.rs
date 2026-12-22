@@ -91,6 +91,7 @@ impl Exchange {
     /// Lets the exchange react to what happened to its connection. The
     /// caller checks the server's certificates, if it can, before passing
     /// on [`Event::Connected`].
+    #[inline(never)]
     pub(crate) fn on_event(&mut self, conn: &mut Conn, event: Event) {
         if self.finished() {
             return;
