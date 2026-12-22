@@ -17,11 +17,9 @@
 //! the context `home-safe/checkpoint/v1`, made with the deterministic
 //! variant. Numbers are big endian.
 
-use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use hs_mldsa::VerifyingKey;
-use ml_dsa::MlDsa44;
+use hs_mldsa::{SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 use crate::Hash;
@@ -47,66 +45,60 @@ pub fn branch_of(name: &[u8]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// A device's signing key, which never leaves it.
-///
-/// Expanded, the key takes about 41 kB; a small device can keep only the
-/// seed and make one of these when it signs.
+/// A device's signing key, which never leaves it: about 12 kB on the heap,
+/// and as much again and a half while it signs. A small device keeps only
+/// the seed and makes one of these when it signs.
 pub struct Signer {
-    key: Box<ml_dsa::ExpandedSigningKey<MlDsa44>>,
+    key: SigningKey,
+    public: SignerPublic,
 }
 
 impl Signer {
     /// The key made from a 32-byte seed.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
+        let (key, public) = SigningKey::from_seed(seed);
         Self {
-            key: Box::new(ml_dsa::ExpandedSigningKey::from_seed(&(*seed).into())),
+            key,
+            public: SignerPublic(public),
         }
     }
 
     /// Its public half.
     pub fn public(&self) -> SignerPublic {
-        let encoded = self.key.verifying_key().encode();
-        SignerPublic::from_bytes(&encoded[..]).expect("1312 bytes")
+        self.public.clone()
     }
 
     /// Signs `checkpoint`.
     pub fn sign(&self, checkpoint: &Checkpoint) -> Vec<u8> {
-        let mut out = checkpoint.body().to_vec();
-        let signature = self
-            .key
-            .sign_deterministic(&out, CONTEXT)
-            .expect("a short context always signs");
-        out.extend_from_slice(&signature.encode()[..]);
+        let body = checkpoint.body();
+        let signature = self.key.sign(&body, CONTEXT);
+        let mut out = Vec::with_capacity(CHECKPOINT_LEN);
+        out.extend_from_slice(&body);
+        out.extend_from_slice(&signature);
         out
     }
 }
 
-/// A device's public signing key.
+/// A device's public signing key. Copies share it.
 #[derive(Clone)]
-pub struct SignerPublic {
-    bytes: [u8; PUBLIC_LEN],
-    key: VerifyingKey,
-}
+pub struct SignerPublic(VerifyingKey);
 
 impl SignerPublic {
     /// The key from its bytes.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        Some(Self {
-            bytes: bytes.try_into().ok()?,
-            key: VerifyingKey::from_bytes(bytes)?,
-        })
+        VerifyingKey::from_bytes(bytes).map(Self)
     }
 
     /// The key as bytes.
     pub fn as_bytes(&self) -> &[u8; PUBLIC_LEN] {
-        &self.bytes
+        self.0.as_bytes()
     }
 
     /// What a card says to name this key.
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut hash = Sha256::new();
         hash.update(b"home-safe/signer/v1");
-        hash.update(self.bytes);
+        hash.update(self.as_bytes());
         hash.finalize().into()
     }
 }
@@ -165,7 +157,7 @@ impl Checkpoint {
     pub fn verify(bytes: &[u8], key: &SignerPublic) -> Option<Checkpoint> {
         let checkpoint = Self::read(bytes)?;
         let (body, signature) = bytes.split_at(BODY_LEN);
-        key.key
+        key.0
             .verify(body, CONTEXT, signature)
             .then_some(checkpoint)
     }
