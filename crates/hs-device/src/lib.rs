@@ -207,7 +207,8 @@ pub enum Action {
 
 /// What every connection shares.
 pub(crate) struct Shared {
-    identity: IdentitySecret,
+    /// Boxed: with the matrix it keeps, it is about 8 kB.
+    identity: Box<IdentitySecret>,
     identity_public: Box<[u8; PUBLIC_LEN]>,
     fingerprint: Fingerprint,
     state: State,
@@ -314,7 +315,8 @@ pub struct Device<A> {
     tickets: u32,
     slots: Vec<Slot<A>>,
     max_connections: usize,
-    provisioning: Provisioning,
+    /// Boxed: listening needs about 5 kB.
+    provisioning: Box<Provisioning>,
     listening: bool,
     /// A moment at which the time of day was known.
     clock: Option<(Instant, u64)>,
@@ -335,6 +337,17 @@ pub struct Device<A> {
     election: Option<(hs_cluster::election::Election, Vec<hs_cluster::Replica>)>,
 }
 
+/// The device's identity and its public half as bytes, on the heap. A
+/// function of its own, never merged into [`Device::new`]: what it needs on
+/// the way would otherwise lie under the key generation it calls, which
+/// takes most of a small chip's stack.
+#[inline(never)]
+fn expand_identity(secrets: &DeviceSecrets) -> (Box<IdentitySecret>, Box<[u8; PUBLIC_LEN]>) {
+    let identity = Box::new(secrets.identity());
+    let public = Box::new(identity.public().to_bytes());
+    (identity, public)
+}
+
 impl<A: Address> Device<A> {
     /// Brings a device up.
     ///
@@ -352,8 +365,8 @@ impl<A: Address> Device<A> {
         max_connections: usize,
     ) -> Self {
         let secrets = DeviceSecrets::from_root(root);
-        let identity = secrets.identity();
-        let public = identity.public();
+        let (identity, identity_public) = expand_identity(&secrets);
+        let fingerprint = secrets.pairing_code().identity;
         let state = stored.and_then(State::from_bytes).unwrap_or_default();
         #[allow(unused_mut)]
         let mut device = Self {
@@ -368,8 +381,8 @@ impl<A: Address> Device<A> {
             stumbled: None,
             telling: None,
             shared: Shared {
-                fingerprint: public.fingerprint(),
-                identity_public: Box::new(public.to_bytes()),
+                fingerprint,
+                identity_public,
                 identity,
                 state,
                 app: web_app,
@@ -381,7 +394,7 @@ impl<A: Address> Device<A> {
                 peers_up: Vec::new(),
                 stores: core::array::from_fn(|_| {
                     hs_cluster::store::Store::new(hs_cluster::Replica(
-                        public.fingerprint().0[..8].try_into().expect("eight bytes"),
+                        fingerprint.0[..8].try_into().expect("eight bytes"),
                     ))
                 }),
                 outgoing: Vec::new(),
@@ -420,7 +433,7 @@ impl<A: Address> Device<A> {
             max_connections,
             cluster: Cluster::new(),
             election: None,
-            provisioning: Provisioning::new(),
+            provisioning: Box::new(Provisioning::new()),
             clock: None,
         };
         #[cfg(feature = "tailscale")]

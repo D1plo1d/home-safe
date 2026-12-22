@@ -58,6 +58,32 @@ pub const MAX_SIZE: u32 = 4 << 20;
 const VERSION: u8 = 1;
 const CONTEXT: &[u8] = b"home-safe/release/v1";
 
+/// Decodes a key. Its own function, as the two below are: each of the three
+/// steps needs 10 to 25 kB of stack for a moment, and merged into one
+/// function, or into its caller, they would take it all at once.
+#[inline(never)]
+fn decode_key(encoded: &EncodedVerifyingKey<MlDsa44>) -> Box<VerifyingKey<MlDsa44>> {
+    Box::new(VerifyingKey::<MlDsa44>::decode(encoded))
+}
+
+/// Decodes a signature (see [`decode_key`]).
+#[inline(never)]
+fn decode_signature(bytes: &[u8]) -> Option<Box<Signature<MlDsa44>>> {
+    let encoded: &EncodedSignature<MlDsa44> = bytes.try_into().ok()?;
+    Signature::<MlDsa44>::decode(encoded).map(Box::new)
+}
+
+/// Whether `key` made `signature` (see [`decode_key`]).
+#[inline(never)]
+fn check(
+    key: &VerifyingKey<MlDsa44>,
+    body: &[u8],
+    context: &[u8],
+    signature: &Signature<MlDsa44>,
+) -> bool {
+    key.verify_with_context(body, context, signature)
+}
+
 /// Which chip an image runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Chip {
@@ -179,11 +205,8 @@ impl Release {
     pub fn verify(bytes: &[u8], key: &ReleasePublic) -> Option<Release> {
         let release = Self::read(bytes)?;
         let (body, signature) = bytes.split_at(BODY_LEN);
-        let encoded = EncodedSignature::<MlDsa44>::try_from(signature).ok()?;
-        let signature = Signature::<MlDsa44>::decode(&encoded)?;
-        key.key
-            .verify_with_context(body, CONTEXT, &signature)
-            .then_some(release)
+        let signature = decode_signature(signature)?;
+        check(&key.key, body, CONTEXT, &signature).then_some(release)
     }
 
     /// The release's id: the hash of its record's body, what devices
@@ -261,11 +284,9 @@ pub struct ReleasePublic {
 impl ReleasePublic {
     /// The key from its bytes.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let bytes: [u8; PUBLIC_LEN] = bytes.try_into().ok()?;
-        let encoded = EncodedVerifyingKey::<MlDsa44>::try_from(&bytes[..]).ok()?;
         Some(Self {
-            bytes,
-            key: Box::new(VerifyingKey::<MlDsa44>::decode(&encoded)),
+            bytes: bytes.try_into().ok()?,
+            key: decode_key(bytes.try_into().ok()?),
         })
     }
 
