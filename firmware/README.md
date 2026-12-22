@@ -185,7 +185,10 @@ which gets what is left. In kB, with one browser connected:
 and Bluetooth together on a C5 are doubtful, and so are a fleet and either
 of them. A fleet takes 25 kB for its key and 12 kB for what the device keeps
 for others (`ROOM` in `board.rs`). Bluetooth gives most of its heap back
-once the device is set up.
+once the device is set up. The S31 leaves 64 kB of stack and 302 kB of heap;
+its two connections are the larger kind, and take 255 kB of that with the
+rest of the device core, so it is as tight, unless the product hands over
+external RAM (`psram`).
 
 - **The stack has to be at least 60 kB.** ML-KEM and ML-DSA take about 30
   kB in single functions, whatever is under them. `bench/stack` runs real
@@ -193,7 +196,7 @@ once the device is set up.
   and checking a release; CI runs it, and checks what every build leaves
   (`check-size.py`). To see which functions are large, `check-frames.py`
   lists them for the classic ESP32.
-- **Connections are small** on both chips (feature `compact` of
+- **Connections are small** on the C5 and the classic ESP32 (feature `compact` of
   `hs-device`): 1 kB of buffer per stream in place of 2 kB. That is 41 kB
   less heap for a browser, and slower transfers. The device core's figure is
   from a build for a 32-bit computer, counting its allocations while Chrome
