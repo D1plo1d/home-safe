@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use embedded_quic::{Connection, Event, StreamId};
 use hs_crypto::identity::Fingerprint;
+use hs_provision::MAX_REQUEST_FRAME_LEN;
 use hs_session::{
     CLIENT_FINISH_LEN, CLIENT_HELLO_LEN, DATAGRAM_OVERHEAD, DEVICE_REPLY_LEN, DeviceHandshake,
     Opener, RECORD_OVERHEAD, Sealer, Session, StreamKind, device_accept,
@@ -110,6 +111,8 @@ enum Inner {
     /// The reply is sent; collecting the client's confirmation.
     Finish(Vec<u8>, Option<DeviceHandshake>),
     Records(Records),
+    /// Collecting a sealed request to set the device up.
+    Provision(Vec<u8>),
     /// Nothing more is expected from the client.
     Done,
 }
@@ -139,6 +142,12 @@ pub(crate) struct Wt {
     /// The browser has ended the WebTransport session. Nothing more can
     /// come of the connection, and it is holding memory another could use.
     pub(crate) over: bool,
+    /// A sealed request to set the device up has arrived whole.
+    pub(crate) asked: Option<Vec<u8>>,
+    /// The device's name for that request, while it is to be answered.
+    pub(crate) ticket: Option<u32>,
+    /// The stream it came on.
+    asked_on: Option<u64>,
 }
 
 impl Wt {
@@ -150,6 +159,9 @@ impl Wt {
             session: None,
             user: None,
             over: false,
+            asked: None,
+            ticket: None,
+            asked_on: None,
         }
     }
 
@@ -264,9 +276,11 @@ impl Wt {
             Stream::Inner(stream) => {
                 let (inner, out) = &mut **stream;
                 out.peer_done |= fin;
+                let collecting = self.asked.is_some();
                 let result = Self::on_inner(
                     &mut self.session,
                     &mut self.user,
+                    &mut self.asked,
                     shared,
                     inner,
                     out,
@@ -279,16 +293,43 @@ impl Wt {
                     self.streams.insert(id, Stream::Ignore);
                     return;
                 }
+                if !collecting && self.asked.is_some() {
+                    self.asked_on = Some(id);
+                }
                 self.flush(conn, shared, id);
                 self.forget_if_over(id);
             }
         }
     }
 
+    /// Answers the request to set the device up, and closes its stream.
+    pub(crate) fn answer(&mut self, conn: &mut Conn, shared: &Shared, frame: &[u8]) {
+        self.ticket = None;
+        let Some(id) = self.asked_on.take() else {
+            return;
+        };
+        if let Some(Stream::Inner(stream)) = self.streams.get_mut(&id) {
+            stream.1.pending.extend_from_slice(frame);
+            stream.1.finish = true;
+            self.flush(conn, shared, id);
+        }
+    }
+
+    /// Refuses it: the browser sees its stream reset.
+    pub(crate) fn refuse(&mut self, conn: &mut Conn) {
+        self.ticket = None;
+        if let Some(id) = self.asked_on.take() {
+            let _ = conn.stream_reset(StreamId(id), 0);
+            self.streams.insert(id, Stream::Ignore);
+        }
+    }
+
     /// Handles bytes that arrived on a WebTransport stream.
+    #[allow(clippy::too_many_arguments)]
     fn on_inner(
         session: &mut Option<Session>,
         user: &mut Option<Fingerprint>,
+        asked: &mut Option<Vec<u8>>,
         shared: &mut Shared,
         inner: &mut Inner,
         out: &mut Outgoing,
@@ -311,6 +352,7 @@ impl Wt {
                     // One handshake per connection.
                     StreamKind::Handshake if session.is_none() => Inner::Hello(Vec::new()),
                     StreamKind::Handshake => return Err(Abandon),
+                    StreamKind::Provision => Inner::Provision(Vec::new()),
                     StreamKind::Records(number) => {
                         // Nothing but the handshake is served to a
                         // connection that has not completed it.
@@ -326,7 +368,7 @@ impl Wt {
                         })
                     }
                 };
-                Self::on_inner(session, user, shared, inner, out, &rest, fin)
+                Self::on_inner(session, user, asked, shared, inner, out, &rest, fin)
             }
             Inner::Hello(buf) => {
                 buf.extend_from_slice(data);
@@ -347,7 +389,7 @@ impl Wt {
                 out.pending.extend_from_slice(&reply);
                 let rest = rest.to_vec();
                 *inner = Inner::Finish(Vec::new(), Some(handshake));
-                Self::on_inner(session, user, shared, inner, out, &rest, fin)
+                Self::on_inner(session, user, asked, shared, inner, out, &rest, fin)
             }
             Inner::Finish(buf, handshake) => {
                 buf.extend_from_slice(data);
@@ -398,6 +440,17 @@ impl Wt {
                     // The transport says the client is done. If the client
                     // did not say so itself, the request was cut short.
                     records.opener.end_of_stream().map_err(|_| Abandon)?;
+                }
+                Ok(())
+            }
+            Inner::Provision(buf) => {
+                buf.extend_from_slice(data);
+                if buf.len() > MAX_REQUEST_FRAME_LEN {
+                    return Err(Abandon);
+                }
+                if fin {
+                    *asked = Some(core::mem::take(buf));
+                    *inner = Inner::Done;
                 }
                 Ok(())
             }

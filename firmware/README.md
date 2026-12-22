@@ -14,6 +14,8 @@ Expect the first hours on a board to go into this crate.
 |---|---|
 | `src/main.rs` | Start-up and the one loop that moves packets, sound, button presses and time between the hardware and the device core |
 | `src/network.rs` | Joining Wi-Fi and reporting why not; asking the time |
+| `src/own_wifi.rs` | The network the device makes to be set up over (the frames are `crates/hs-softap`) |
+| `src/bluetooth.rs` | Being set up over Bluetooth (feature `bluetooth`, on by default) |
 | `src/storage.rs` | The root secret and the device's state in flash |
 | `src/board.rs` | Memory sizes and pins |
 
@@ -55,12 +57,12 @@ can):
 | Table | Flash | App slots | The firmware's storage (`hs`) |
 |---|---|---|---|
 | `partitions/8mb.csv` (the baseline) | 8 MB | two of 2.5 MB | 2.9 MB |
-| `partitions/4mb.csv`, built with `--features flash-4mb` | 4 MB | two of 1.5 MB | 960 kB |
+| `partitions/4mb.csv`, built with `HS_FEATURES="--no-default-features --features flash-4mb"` | 4 MB | two of 1.5 MB | 960 kB |
 
 Two slots are for updates over the air: a new image goes into the slot not
 running. Programs make the image about 1.75 MB, so they need the 8 MB
-table; `flash-4mb` refuses them. CI checks that the image without programs
-fits a 1.5 MB slot (`check-size.py`). What `hs` holds is listed in
+table, and so does Bluetooth (1.59 MB); `flash-4mb` refuses both. CI checks
+that the image without them fits a 1.5 MB slot (`check-size.py`). What `hs` holds is listed in
 `src/storage.rs`. Flashed with the chip's default table instead, the
 firmware falls back to six sectors of `nvs`, keeping the fleet in one copy
 and no revocations.
@@ -111,12 +113,19 @@ The S31 pins are placeholders: check them against the board before use.
 ## What to check first on a board
 
 1. **It boots and joins a network.** The memory sizes in `board.rs` are
-   estimates. The C5 build leaves a 58 kB stack; the handshake's stack use
+   estimates. The C5 build leaves a 37 kB stack (50 kB without Bluetooth, 20 kB
+   with Tailscale as well); the handshake's stack use
    has not been measured.
 2. **Sound.** The sample format the microphone delivers, its level, and
    whether the 16 kHz clock is accurate enough for the modem.
 3. **One browser connection** from the single-page app, on the same network.
-4. **The time.** Without a time server and after a power cut longer than
+4. **Being set up over the air.** Over Bluetooth; and over the device's own
+   Wi-Fi, where the questions are whether the phone keeps the network when
+   the device joins one on another channel, and whether the heap holds a
+   browser's connection beside the access point (Bluetooth is switched off
+   as soon as a phone uses the access point). `ONBOARDING` in `board.rs` says
+   which ways the QR code offers.
+5. **The time.** Without a time server and after a power cut longer than
    three days, the device cannot present a certificate browsers accept.
 
 ## Before it is a product

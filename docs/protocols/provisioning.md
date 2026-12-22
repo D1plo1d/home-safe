@@ -2,7 +2,9 @@
 
 How a factory-fresh device, with no network, receives Wi-Fi credentials and
 its first owner from a browser. Implemented in `crates/hs-provision` (messages
-and cryptography) and `crates/hs-modem` (sound). Run it end to end with:
+and cryptography, and what the ways of carrying them need agreed),
+`crates/hs-modem` (sound) and `crates/hs-softap` (the device's own Wi-Fi).
+Run it end to end by sound with:
 
 ```sh
 cargo run -p hs-sim --example provision
@@ -12,11 +14,38 @@ cargo run -p hs-sim --example provision
 
 | Channel | Direction | Capacity | Who else can observe |
 |---|---|---|---|
-| QR code | device to browser | about 100 bytes, static | anyone who sees the device |
+| QR code | device to browser | about 160 bytes, static | anyone who sees the device |
+| Bluetooth | both | a request in under a second | anyone in radio range |
+| The device's own Wi-Fi | both | not a limit | anyone in radio range |
 | Sound | browser to device | about 40 bytes/s | anyone in the room |
 | Sound | device to browser (the app does not listen) | about 40 bytes/s | anyone in the room |
 
+Sound, Bluetooth and the device's own Wi-Fi are three ways to carry the same
+two frames, a sealed request and a sealed reply. None is trusted: which one
+is used changes who might notice, and nothing about who can read, forge or
+replay what.
+
+## Which way is used
+
+The [pairing code](#pairing-code) says which ways the device has. The app
+takes the first of these that the device and the browser both have, without
+asking:
+
+1. **Bluetooth**, whenever the browser has Web Bluetooth (Chrome on Android
+   and on computers; no browser on an iPhone). Nothing to join or to hear,
+   and the device says what went wrong and where it is.
+2. **Sound.** Every browser has it.
+3. **The device's own Wi-Fi**, only when it is the only way both have. The
+   person has to leave the page to join the network, and their phone is off
+   the internet meanwhile.
+
+Another way is offered (a button, "Use sound instead") only after the first
+has let the person down. When there is none in common, the app says so and
+which browsers have one, before asking for anything.
+
 ## Flow
+
+By sound:
 
 ```text
 browser                                              device
@@ -49,23 +78,31 @@ through, and not before.
 
 ## Pairing code
 
-161 bytes, base64url without padding (215 characters), carried in the fragment
+161 or 162 bytes, base64url without padding (215 or 216 characters), carried in the fragment
 of the bootstrap app's URL so that scanning it with a phone camera opens the
 app and the code is never sent to the web server:
 
 ```text
-https://<bootstrap app>/#<215 characters>
+https://<bootstrap app>/#<215 or 216 characters>
 ```
 
 | Offset | Length | Field |
 |---|---|---|
-| 0 | 1 | version = 1 |
+| 0 | 1 | version: 1, or 2 if the last field is there |
 | 1 | 32 | device provisioning key (X25519 public key) |
 | 33 | 32 | pairing secret |
 | 65 | 32 | identity fingerprint: SHA-256("home-safe/identity/v1" ‖ ML-KEM-768 public key) |
 | 97 | 64 | transport key: the X and Y coordinates of a P-256 point, for [certificates](certificates.md) |
 
-All three values are derived on the device from its root secret:
+| 161 | 1 | version 2 only: the ways the device can be set up, added together: 1 sound, 2 its own Wi-Fi, 4 Bluetooth |
+
+A device set up by sound alone has a version 1 code, the same as before there
+were other ways; a version 2 code that says so is refused, so that a code has
+one way of being written. Bits without a meaning are ignored. The ways are
+advice and are not authenticated: changing them can only make the app try a
+way that does not work.
+
+The keys are derived on the device from its root secret:
 
 ```text
 prk             = HKDF-Extract(salt = "home-safe/device-root/v1", ikm = root)
@@ -87,6 +124,83 @@ k_reply(salt)    = HKDF-Expand(prk, "reply" ‖ salt, 32)
 HKDF is HKDF-SHA-256. The AEAD is ChaCha20-Poly1305 with an all-zero nonce:
 every key encrypts exactly one message. X25519 outputs of low-order points are
 rejected by both sides.
+
+## Over Bluetooth
+
+A device waiting to be set up advertises the service
+`7d5c0001-6b1e-4f0a-9a53-486f6d655365`, and answers a scan with its name,
+`Home Secure` and the first four hexadecimal digits of its identity
+fingerprint (`Home Secure 3F2A`). The app asks the browser for a device of
+exactly that name, so the browser's list holds one entry. No pairing or
+bonding: the frames are sealed already.
+
+| Characteristic | Use |
+|---|---|
+| `7d5c0002-…` | the request, by writes with a response |
+| `7d5c0003-…` | the reply, by notifications |
+
+A page is not told how much a write can carry, so frames are cut to what any
+connection can: chunks of at most 20 bytes.
+
+```text
+chunk = header[1] ‖ part[1..19]      header = number from 0, plus 80 on the last
+```
+
+Number 0 starts a frame, whatever came before; a chunk out of order is
+refused. The device refuses the write that completes a request which is not
+for it, and every write while it is not waiting to be set up. An ordinary
+request is eight writes and a reply three notifications.
+
+The app waits 45 seconds for the reply, which is longer than the device takes
+to try a network, then disconnects.
+
+## Over the device's own Wi-Fi
+
+A device waiting to be set up is an access point with that same name and **no
+password**. What crosses it is sealed, so a password would protect nothing
+and would have to be typed. The device is at **10.72.83.1**, an address home
+routers do not use, and gives phones the ones after it (DHCP). The network
+leads nowhere: every name asked of it does not exist, so that a phone quickly
+says "no internet" and asks whether to stay, instead of quietly using mobile
+data.
+
+The app opens a WebTransport session to `https://10.72.83.1:<port>/`, with the
+device's certificate pinned by hash as always, and on it one stream:
+
+```text
+browser: 03 ‖ request, then closes its side
+device:  reply, then closes its side; or resets the stream if the request
+         is not for it or it is not waiting to be set up
+```
+
+**The port says which week it is.** A browser accepts the certificate only
+while it is in date ([certificates](certificates.md)), and a device that has
+never been on a network does not know the date. It cannot be asked for one
+before the certificate is accepted, and a connection to a numbered address
+says nothing before that except where it was made to. So the port is **20000
+plus the certificate period** (22972 in the week of 21 December 2026), good
+until the year 2161, and the device answers at all of them, each with that
+week's certificate. This is not a way to set the device's clock, which only a
+sealed request does. Someone else choosing the port gets a certificate for a
+key only the device holds; the device makes at most eight before a restart,
+because each is kept in memory, and none for weeks its clock knows are past.
+
+**Afterwards.** The device keeps its network while it joins the owner's, then
+for five seconds more so that the reply arrives, and then switches it off. The
+phone goes back to the network it was on by itself. The app waits until it can
+reach its own server again (a question that costs nothing if it fails, unlike
+a connection to a device), then connects at the address in the reply.
+
+Joining a network on another channel moves the device's own network there too,
+and some phones lose it. The app then has no reply: it looks for the device on
+the owner's network, and if it is not there asks what its light is doing, as
+it does after sound.
+
+**Tested:** the device's end of the network with a Linux DHCP client and a
+real Chrome over a virtual Ethernet, with a device that did not know the date;
+and the whole flow in Chrome against the simulator (`nearby.mjs`), where
+Bluetooth is a stand-in for the browser's. Never on a chip, and never with a
+real phone.
 
 ## Request (browser to device)
 
@@ -134,7 +248,8 @@ than any it has accepted in this session.
 The address is a hint for browsers that cannot resolve `.local` names. The
 mDNS name is the stable identifier.
 
-A device with no speaker sends no reply.
+The reply goes back the way the request came. By sound, a device with no
+speaker sends none.
 
 ## The light (device to person)
 
@@ -357,6 +472,8 @@ one did: all of the data is above 4.7 kHz.
 
 ## Security properties
 
+These hold for every way of carrying the frames.
+
 Assuming the pairing code has been seen only by the user:
 
 - **Confidentiality** of the Wi-Fi credentials and owner fingerprint against
@@ -373,7 +490,7 @@ Assuming the pairing code has been seen only by the user:
 If the attacker has also seen the pairing code:
 
 - They can provision the device themselves when it is in provisioning mode
-  and they are within earshot. This is by design the same power as physical
+  and they are within earshot or radio range. This is by design the same power as physical
   access.
 - They can decrypt a recorded request only by also breaking X25519. That is
   the one place a quantum computer helps, and it needs both the recording
@@ -393,5 +510,9 @@ If the attacker has also seen the pairing code:
 - **Elliptic curves.** The request's secrecy against someone who has seen
   the pairing code rests on X25519. If that falls, the pairing secret is the
   only protection, and the code must be treated as a secret outright.
+- **Being in the way.** Anyone in radio range can join the device's own
+  network or connect to it over Bluetooth, and so keep others from doing it
+  for as long as they stay. They learn its name and that it is waiting to be
+  set up, and can send it nothing it will accept.
 - **Presence.** The modem tells a room that provisioning is happening and
   how long the request is, to within 32 bytes.

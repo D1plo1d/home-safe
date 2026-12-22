@@ -28,6 +28,10 @@
 //!   device's address, `turn_ms` is how long that pattern takes to come
 //!   round. A test films this for the page's camera.
 //! - `GET /lamp`: a page that shows the light, big, for a phone's camera.
+//! - `POST /bluetooth`: the body is one value written to the device's
+//!   Bluetooth request characteristic. 400 if the device refuses it, 404
+//!   if it is not offering Bluetooth. `GET /bluetooth` gives its next
+//!   notification, or 204 if it has none.
 //! - `POST /address?ipv4=<loopback address>`: the network gives the device
 //!   a further address. It listens there as well and reports that one as
 //!   its own from then on. `POST /address?drop=<IPv4>` takes an address
@@ -47,6 +51,15 @@
 //! between runs, as flash does on a chip; without it every run is a new
 //! device. While it runs, typing `b` and Enter presses the device's button
 //! and `l` holds it down (listen for a new network).
+//!
+//! # Ways to be set up
+//!
+//! `--onboarding sound,wifi,bluetooth` says which the device has; its
+//! pairing code carries them. Sound alone unless given. There is no radio
+//! here, so the device's own Wi-Fi network is a loopback address, given with
+//! `--setup-address` (127.0.0.1 unless given), at the ports that stand for
+//! last week, this one and the next; and Bluetooth is the two requests
+//! above. Both are there only while a real device would offer them.
 //!
 //! # From another device
 //!
@@ -81,7 +94,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
-use hs_device::{AUDIO_RATE, Action, AddressCode, Device, Instant, ProvisionStatus, Showing};
+use hs_device::{
+    AUDIO_RATE, Action, AddressCode, Device, Instant, Onboarding, ProvisionStatus, Showing, nearby,
+};
 use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
 use hs_sim::rng::SimRng;
@@ -145,6 +160,10 @@ struct Options {
     no_hint: bool,
     /// Roots for a test Tailscale relay's certificate (a bundle, in hex).
     tailnet_roots: Option<Vec<u8>>,
+    /// The ways the device can be set up.
+    onboarding: Option<Onboarding>,
+    /// Where the device is on its own Wi-Fi.
+    setup_address: Option<Ipv4Addr>,
 }
 
 /// Looks a name up for the device: its first IPv4 address.
@@ -180,6 +199,27 @@ fn options() -> Options {
             "--pretend-sound" => options.pretend_sound = true,
             "--no-speaker" => options.no_speaker = true,
             "--no-hint" => options.no_hint = true,
+            "--onboarding" => {
+                let ways = value()
+                    .split(',')
+                    .map(|way| match way {
+                        "sound" => Onboarding::SOUND,
+                        "wifi" => Onboarding::WIFI,
+                        "bluetooth" => Onboarding::BLUETOOTH,
+                        _ => usage("--onboarding takes sound, wifi and bluetooth, with commas"),
+                    })
+                    .reduce(Onboarding::and);
+                options.onboarding = ways;
+            }
+            "--setup-address" => {
+                options.setup_address = Some(
+                    value()
+                        .parse()
+                        .ok()
+                        .filter(Ipv4Addr::is_loopback)
+                        .unwrap_or_else(|| usage("--setup-address needs a loopback address")),
+                )
+            }
             "--tailnet-roots" => {
                 options.tailnet_roots =
                     Some(from_hex(&value()).unwrap_or_else(|| usage("--tailnet-roots needs hex")))
@@ -211,7 +251,8 @@ fn usage(problem: &str) -> ! {
     say!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
     say!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
     say!("                  [--no-speaker] [--no-hint]");
-    say!("                  [--pretend-sound]");
+    say!("                  [--pretend-sound] [--onboarding sound,wifi,bluetooth]");
+    say!("                  [--setup-address <loopback IPv4>]");
     std::process::exit(2)
 }
 
@@ -264,6 +305,8 @@ struct Sim {
     root: [u8; 32],
     site: Option<PathBuf>,
     state_file: Option<PathBuf>,
+    /// Whether it has Bluetooth.
+    bluetooth: bool,
     udp_port: u16,
     /// Whether the device is on its network. Until it is, nothing sent to
     /// it arrives: a device that has not joined cannot be reached.
@@ -274,6 +317,10 @@ struct Sim {
     sockets: Vec<(Ipv4Addr, UdpSocket)>,
     /// Which of those each browser spoke to, to answer from the same one.
     via: HashMap<SocketAddr, Ipv4Addr>,
+    /// Its ports on the Wi-Fi network it makes itself.
+    setup_sockets: Vec<(u16, UdpSocket)>,
+    /// Which of those each browser spoke to.
+    setup_via: HashMap<SocketAddr, u16>,
     /// Who the device spoke to first (its lookup server): sent to from
     /// whatever address the device has at the time, as by a real network
     /// stack.
@@ -459,6 +506,7 @@ impl Sim {
             "/sw.js" => ("sw.js", "text/javascript"),
             "/rows.js" => ("rows.js", "text/javascript"),
             "/tailscale.js" => ("tailscale.js", "text/javascript"),
+            "/nearby.js" => ("nearby.js", "text/javascript"),
             "/blink.js" => ("blink.js", "text/javascript"),
             "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
             _ => return None,
@@ -569,6 +617,22 @@ impl Sim {
                 self.device.set_listening(true);
                 ("200 OK", "application/json", self.state_json().into_bytes())
             }
+            (_, "/bluetooth") if !(self.bluetooth && self.device.offers_setup(self.now())) => {
+                ("404 Not Found", "text/plain", b"no Bluetooth".to_vec())
+            }
+            ("POST", "/bluetooth") => {
+                let now = self.now();
+                let taken = self.device.bluetooth_write(now, &body);
+                self.act();
+                match taken {
+                    true => ("204 No Content", "text/plain", Vec::new()),
+                    false => ("400 Bad Request", "text/plain", b"refused".to_vec()),
+                }
+            }
+            ("GET", "/bluetooth") => match self.device.poll_bluetooth() {
+                Some(value) => ("200 OK", "application/octet-stream", value),
+                None => ("204 No Content", "text/plain", Vec::new()),
+            },
             ("GET", "/state") => ("200 OK", "application/json", self.state_json().into_bytes()),
             ("GET", "/light") => {
                 let ms = query
@@ -701,6 +765,28 @@ fn main() {
 
     let mut device = Device::new(&root, stored.state.as_deref(), WEB_APP, random, 4);
     device.set_speaker(!options.no_speaker);
+    let ways = options.onboarding.unwrap_or(Onboarding::SOUND);
+    device.set_onboarding(ways);
+    let mut setup_sockets = Vec::new();
+    if ways.includes(Onboarding::WIFI) {
+        let at = options.setup_address.unwrap_or(Ipv4Addr::LOCALHOST);
+        let week = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock is after 1970")
+            .as_secs()
+            / (7 * 24 * 3600);
+        for week in week - 1..=week + 1 {
+            let port = nearby::SETUP_PORT_BASE + week as u16;
+            // Taken, if another simulated device is waiting to be set up.
+            match UdpSocket::bind((at, port)) {
+                Ok(socket) => {
+                    socket.set_nonblocking(true).expect("nonblocking UDP");
+                    setup_sockets.push((port, socket));
+                }
+                Err(e) => say!("device-sim: cannot listen at {at}:{port}: {e}"),
+            }
+        }
+    }
     if let Some(store) = &stored.store {
         device.restore_store(store);
     }
@@ -723,6 +809,9 @@ fn main() {
         address,
         sockets: vec![(interface, socket)],
         via: HashMap::new(),
+        setup_sockets,
+        setup_via: HashMap::new(),
+        bluetooth: ways.includes(Onboarding::BLUETOOTH),
         qr: None,
         microphone: None,
         started: StdInstant::now(),
@@ -944,6 +1033,17 @@ fn main() {
                 }
             }
         }
+        // On its own Wi-Fi. The device ignores what arrives when it would
+        // not be offering it.
+        for (port, socket) in &sim.setup_sockets {
+            while let Ok((n, from)) = socket.recv_from(&mut packet) {
+                idle = false;
+                sim.setup_via.insert(from, *port);
+                let now = Instant::from_micros(sim.started.elapsed().as_micros() as u64);
+                sim.device
+                    .handle_setup_udp(now, from, *port, &mut packet[..n]);
+            }
+        }
         if let Ok(key) = pressed.try_recv() {
             match key.trim() {
                 "b" => {
@@ -1080,6 +1180,12 @@ fn main() {
         }
         while let Some((n, to)) = sim.device.poll_udp(sim.now(), &mut packet) {
             idle = false;
+            if let Some(port) = sim.setup_via.get(&to) {
+                if let Some((_, socket)) = sim.setup_sockets.iter().find(|(p, _)| p == port) {
+                    let _ = socket.send_to(&packet[..n], to);
+                }
+                continue;
+            }
             // From the address the browser spoke to. If the device has
             // lost that address, the packet has nowhere to go from. To
             // anyone it spoke to first (its lookup server), from the

@@ -72,6 +72,7 @@ Consequences that shape the design:
 |---|---|---|
 | `crates/hs-crypto` | Identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305, entropy trait | Built |
 | `crates/hs-provision` | Pairing code, sealed Wi-Fi request and status reply | Built |
+| `crates/hs-softap` | The device's own Wi-Fi network, for setting it up: ARP, DHCP, UDP on Ethernet frames | Built, tested against Linux and Chrome, never on a chip |
 | `crates/hs-modem` | Data-over-sound modem | Built, simulated only |
 | `crates/hs-session` | End-to-end session: ML-KEM handshake, records, wire format | Built |
 | `crates/hs-cert` | Weekly transport certificates a paired browser can compute | Built |
@@ -153,6 +154,14 @@ All traffic after provisioning uses ML-KEM. If the modem turns out fast
 enough on real hardware, the audio leg can move to ML-KEM too without
 changing anything else. Until then, this leg is the one place where secrecy
 against someone who has seen the QR code rests on an elliptic curve.
+
+**Three ways to carry it** (the owner, 2026-12-21). The same sealed request
+also goes over Bluetooth or over a Wi-Fi network the device makes itself, as
+the QR code says. The app takes Bluetooth when the browser has it, then
+sound, and the device's own Wi-Fi only when nothing else is common to both.
+See [provisioning](protocols/provisioning.md#which-way-is-used). Bluetooth
+costs about 330 kB of flash and 28 kB of RAM on the C5, so a board with 4 MB
+of flash goes without.
 
 ### 3. Rust everywhere, size first — Decided
 

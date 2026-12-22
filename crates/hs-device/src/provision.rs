@@ -1,6 +1,11 @@
-//! First contact over sound: hearing a sealed request, answering it.
+//! First contact: a sealed request arriving by sound, over Bluetooth or on
+//! a stream, and answering it the way it came.
+
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
 
 use hs_modem::{Demodulator, Modulator, Progress};
+use hs_provision::nearby::{self, Assembler};
 use hs_provision::{DeviceSecrets, ProvisionRequest, ProvisionStatus, ReplySealer};
 
 /// Sample rate of the device's microphone and speaker.
@@ -50,10 +55,19 @@ pub struct Heard {
     pub requests: u32,
 }
 
+/// How a request reached the device, and so where its answer goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Via {
+    Sound,
+    Bluetooth,
+    /// The WebTransport stream given this ticket.
+    Stream(u32),
+}
+
 pub(crate) struct Provisioning {
     demodulator: Demodulator,
     /// The request being acted on, until the network join is settled.
-    pub(crate) pending: Option<(ProvisionRequest, ReplySealer)>,
+    pub(crate) pending: Option<(ProvisionRequest, ReplySealer, Via)>,
     /// The answer being played. Made a sample at a time as it is played:
     /// held whole it would be a hundred kilobytes.
     speaking: Option<Modulator>,
@@ -62,6 +76,12 @@ pub(crate) struct Provisioning {
     waiting: usize,
     /// Whether the device has a speaker to answer through.
     pub(crate) speaker: bool,
+    /// The request arriving over Bluetooth.
+    assembler: Assembler,
+    /// Notifications waiting to go out over Bluetooth.
+    pub(crate) notifications: VecDeque<Vec<u8>>,
+    /// The answer to a request that came on a stream, and its ticket.
+    pub(crate) stream_answer: Option<(u32, Vec<u8>)>,
     damaged: u32,
     not_for_this_device: u32,
     requests: u32,
@@ -75,6 +95,9 @@ impl Provisioning {
             speaking: None,
             waiting: 0,
             speaker: true,
+            assembler: Assembler::new(),
+            notifications: VecDeque::new(),
+            stream_answer: None,
             damaged: 0,
             not_for_this_device: 0,
             requests: 0,
@@ -106,6 +129,29 @@ impl Provisioning {
         heard
     }
 
+    /// Opens a request that arrived whole, not as sound.
+    pub(crate) fn open(
+        &mut self,
+        secrets: &DeviceSecrets,
+        frame: &[u8],
+    ) -> Option<(ProvisionRequest, ReplySealer)> {
+        let opened = secrets.open_request(frame).ok();
+        match opened {
+            Some(_) => self.requests = self.requests.wrapping_add(1),
+            None => self.not_for_this_device = self.not_for_this_device.wrapping_add(1),
+        }
+        opened
+    }
+
+    /// Takes a chunk written over Bluetooth: the whole request, once it has
+    /// all arrived.
+    pub(crate) fn assemble(
+        &mut self,
+        chunk: &[u8],
+    ) -> Result<Option<Vec<u8>>, hs_provision::Error> {
+        Ok(self.assembler.push(chunk)?.map(<[u8]>::to_vec))
+    }
+
     /// What the ear is doing, while it is listening.
     pub(crate) fn hearing(&self) -> Hearing {
         match self.demodulator.progress() {
@@ -126,10 +172,11 @@ impl Provisioning {
         }
     }
 
-    /// Starts playing a sealed status.
+    /// Sends a sealed status back the way the request came.
     pub(crate) fn answer(
         &mut self,
         sealer: &mut ReplySealer,
+        via: Via,
         status: &ProvisionStatus,
         entropy: fn(&mut [u8]),
     ) {
@@ -137,6 +184,19 @@ impl Provisioning {
         let Ok(frame) = sealer.seal(status, &mut entropy) else {
             return;
         };
+        match via {
+            Via::Sound => {}
+            Via::Bluetooth => {
+                self.notifications = nearby::chunks(&frame)
+                    .map(|(chunk, used)| chunk[..used].to_vec())
+                    .collect();
+                return;
+            }
+            Via::Stream(ticket) => {
+                self.stream_answer = Some((ticket, frame.to_vec()));
+                return;
+            }
+        }
         // A device with no speaker answers with its light alone.
         if !self.speaker {
             return;

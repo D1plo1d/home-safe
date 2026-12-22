@@ -1,6 +1,9 @@
 #!/bin/sh
 # Builds the firmware for one chip:  firmware/build.sh c5 | s31 | esp32
 #
+# HS_FEATURES is passed to cargo as it is, for other features; for a board
+# with 4 MB of flash: HS_FEATURES="--no-default-features --features flash-4mb"
+#
 # Needs the chip's Rust target (rustup target add ...). Where that cannot be
 # installed, set HS_BUILD_STD=1 to compile the standard library from source.
 # The classic ESP32 needs Espressif's toolchain instead (espup install, then
@@ -15,14 +18,19 @@ case "${1:-}" in
 esac
 if [ "$feature" = esp32 ]; then
   # No Rust toolchain ships a standard library built for this chip.
-  cargo +esp build --release -Zbuild-std=core,alloc --features "$feature" --target "$target"
+  # And it has no RAM for Bluetooth, which is on by default.
+  # shellcheck disable=SC2086 # several words
+  cargo +esp build --release -Zbuild-std=core,alloc --no-default-features ${HS_FEATURES:-} \
+    --features "$feature" --target "$target"
 elif [ "${HS_BUILD_STD:-}" = 1 ]; then
   # For a toolchain a little older than Espressif's crates ask for (1.100):
   # switch on the few library features they use that were not yet stable.
+  # shellcheck disable=SC2086 # several words
   RUSTC_BOOTSTRAP=1 \
   RUSTFLAGS="-Zcrate-attr=feature(unsafe_cell_access) -Zcrate-attr=feature(bool_to_result) -Zcrate-attr=feature(drop_guard)" \
-    cargo build --release --ignore-rust-version -Zbuild-std=core,alloc --features "$feature" --target "$target"
+    cargo build --release --ignore-rust-version -Zbuild-std=core,alloc ${HS_FEATURES:-} --features "$feature" --target "$target"
 else
-  cargo build --release --features "$feature" --target "$target"
+  # shellcheck disable=SC2086
+  cargo build --release ${HS_FEATURES:-} --features "$feature" --target "$target"
 fi
 ls -l "target/$target/release/hs-firmware"

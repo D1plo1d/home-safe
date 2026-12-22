@@ -160,7 +160,11 @@ fn stream_headers() {
         StreamKind::parse(&StreamKind::IDENTITY_HEADER),
         Ok(Some((StreamKind::Identity, 1)))
     );
-    assert_eq!(StreamKind::parse(&[3, 0, 0]), Err(Error::BadRecord));
+    assert_eq!(
+        StreamKind::parse(&StreamKind::PROVISION_HEADER),
+        Ok(Some((StreamKind::Provision, 1)))
+    );
+    assert_eq!(StreamKind::parse(&[4, 0, 0]), Err(Error::BadRecord));
 }
 
 #[test]
