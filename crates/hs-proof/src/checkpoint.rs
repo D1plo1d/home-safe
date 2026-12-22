@@ -29,6 +29,9 @@ use crate::codec::Reader;
 pub const PUBLIC_LEN: usize = 1312;
 /// Bytes in a signature.
 pub const SIGNATURE_LEN: usize = 2420;
+/// Bytes of heap that making a [`Signer`] and signing with it takes, for a
+/// moment.
+pub const SIGNING_HEAP: usize = hs_mldsa::SIGNING_HEAP;
 /// Bytes in a checkpoint before its signature.
 pub const BODY_LEN: usize = 1 + 32 + 32 + 8 + 8 + 8 + 32;
 /// Bytes in a checkpoint.
@@ -112,7 +115,7 @@ pub struct Checkpoint {
     pub branch: [u8; 32],
     /// Goes up with every checkpoint of the branch.
     pub version: u64,
-    /// When, in Unix milliseconds.
+    /// When, in Unix milliseconds; zero if the writer did not know.
     pub time: u64,
     /// How many items the branch holds.
     pub count: u64,

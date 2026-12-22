@@ -7,6 +7,8 @@
 
 use alloc::vec::Vec;
 
+use crate::own::{NotWritten, Write};
+
 /// The longest request a machine is sent, after the operation byte: room for
 /// sending it a file in pieces.
 pub const MAX_MACHINE_REQUEST: usize = 16 * 1024;
@@ -41,6 +43,17 @@ pub trait Machine {
     /// Takes back what [`Machine::keep`] gave last. Called once, before
     /// anything else.
     fn restore(&mut self, _kept: &[u8]) {}
+
+    /// Something to write to the device's own data, which every device of its
+    /// fleet can read (`docs/protocols/proofs.md`), if anything. Asked often;
+    /// what came of it is told to [`Machine::written`]. Each write wears the
+    /// flash a little, so one every few seconds at most, for a day's work.
+    fn write(&mut self) -> Option<Write> {
+        None
+    }
+
+    /// What came of the last [`Machine::write`].
+    fn written(&mut self, _outcome: Result<(), NotWritten>) {}
 
     /// Whether a restart now would do harm. The device puts off restarting into
     /// new firmware until it would not.

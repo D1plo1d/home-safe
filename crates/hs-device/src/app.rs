@@ -67,6 +67,33 @@ pub const OP_REVOKE: u8 = 0x25;
 /// roster`. The owner only.
 pub const OP_ROSTER: u8 = 0x27;
 
+/// The fingerprint of the key this device signs its data with, for its card
+/// to name: `28`, answered `00 ‖ fingerprint[32]`; zeros: it writes none.
+pub const OP_SIGNER: u8 = 0x28;
+
+/// Write to one branch of this device's own data: `70 ‖ name length[1] ‖
+/// branch ‖ change × n`, all of it or nothing. A change sets an item, `01 ‖
+/// name length[1] ‖ name ‖ value length[2] ‖ value`, or removes one, `00 ‖
+/// name length[1] ‖ name`. Any user. Answered once it is kept.
+pub const OP_WRITE: u8 = 0x70;
+/// Read an item of a device's own data, this one's or any other's of the
+/// fleet: `71 ‖ writer[32] ‖ name length[1] ‖ branch ‖ name`. Answered
+/// `00 ‖ as of ‖ value`, or `08 ‖ as of`: there is no such item. For another
+/// device's it is [`STATUS_NOT_YET`] at first: ask again shortly.
+///
+/// `as of = newest[1] ‖ version[8] ‖ time[8]`: whether this is the newest
+/// the writer is known to have said, which version of the branch, and when
+/// (Unix milliseconds, or zero: unknown).
+pub const OP_READ: u8 = 0x71;
+/// List this device's own branches: answered `00 ‖ (name length[1] ‖ name ‖
+/// version[8] ‖ items[4]) × n`.
+pub const OP_BRANCHES: u8 = 0x72;
+/// List the items of one of them: `73 ‖ name length[1] ‖ branch ‖ after`,
+/// `after` being the last name of the previous answer, or nothing. Answered
+/// `00 ‖ (name length[1] ‖ name ‖ value length[2] ‖ value) × n`, as many as
+/// make a few kilobytes; none: that was all.
+pub const OP_ITEMS: u8 = 0x73;
+
 /// Hand this device a firmware release: `50 ‖ record` (signed by the
 /// project's release key). Answered `00 ‖ what[1] ‖ index[4]`, the piece it
 /// wants first (nothing: it has the whole release), or a status. Any user;
@@ -150,6 +177,11 @@ pub const STATUS_NOT_NEWER: u8 = 15;
 /// Updates are not set up on this device (its firmware did not say what
 /// it is).
 pub const STATUS_NO_UPDATES: u8 = 16;
+
+/// This device has nowhere to keep data of its own.
+pub const STATUS_NOT_KEPT: u8 = 17;
+/// Nobody that has the item answered with anything that checked out.
+pub const STATUS_UNREACHABLE: u8 = 18;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -374,6 +406,7 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 card,
                 &shared.fingerprint,
                 &shared.transport_public,
+                shared.holding.signer(),
             ) {
                 Some(mut fleet) => {
                     // The same fleet keeps its revocations, and its roster
@@ -395,6 +428,11 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 }
                 None => status(STATUS_BAD_CARD),
             }
+        }
+        [OP_SIGNER] => {
+            let mut out = alloc::vec![STATUS_OK];
+            out.extend_from_slice(&shared.holding.signer().unwrap_or_default());
+            Some(out)
         }
         [OP_ROSTER, roster @ ..] => {
             if !owner {
@@ -563,6 +601,94 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// The data devices write each for themselves and keep for each other
+/// ([`crate::own`]): any user of the device may read all of it, and write
+/// this device's.
+#[cfg(feature = "branches")]
+#[inline(never)]
+fn own(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Option<Vec<u8>> {
+    use crate::holding::Answer;
+    use crate::own::{NotWritten, read_item, read_write};
+
+    /// Bytes of items in one answer, about.
+    const PAGE: usize = 3 * 1024;
+
+    let (&op, rest) = request.split_first()?;
+    if !(OP_WRITE..=OP_ITEMS).contains(&op) {
+        return None;
+    }
+    if user.is_none() {
+        return Some(alloc::vec![STATUS_NOT_OWNER]);
+    }
+    match op {
+        OP_WRITE => {
+            let outcome = shared.holding.write(read_write(rest)?);
+            shared.save_own();
+            Some(alloc::vec![match outcome {
+                Ok(()) => STATUS_OK,
+                Err(NotWritten::NotKept) => STATUS_NOT_KEPT,
+                Err(NotWritten::TooLarge) => STATUS_TOO_LARGE,
+                Err(NotWritten::TooMany) => STATUS_TOO_MANY,
+            }])
+        }
+        OP_READ => {
+            let (writer, rest) = rest.split_first_chunk::<32>()?;
+            let (branch, name) = read_item(rest)?;
+            let (now, wall) = (shared.now_ms, shared.wall_millis);
+            let answer = shared.holding.read(now, wall, *writer, branch, name);
+            Some(match answer {
+                Answer::NotYet => alloc::vec![STATUS_NOT_YET],
+                Answer::Unreachable => alloc::vec![STATUS_UNREACHABLE],
+                Answer::Found {
+                    value,
+                    newest,
+                    version,
+                    time,
+                } => {
+                    let status = if value.is_some() {
+                        STATUS_OK
+                    } else {
+                        STATUS_NOT_FOUND
+                    };
+                    let mut out = alloc::vec![status, u8::from(newest)];
+                    out.extend_from_slice(&version.to_be_bytes());
+                    out.extend_from_slice(&time.to_be_bytes());
+                    out.extend_from_slice(value.as_deref().unwrap_or_default());
+                    out
+                }
+            })
+        }
+        OP_BRANCHES if rest.is_empty() => {
+            let mut out = alloc::vec![STATUS_OK];
+            for (name, version, items) in shared.holding.branches() {
+                out.push(name.len() as u8);
+                out.extend_from_slice(name);
+                out.extend_from_slice(&version.to_be_bytes());
+                out.extend_from_slice(&(items as u32).to_be_bytes());
+            }
+            Some(out)
+        }
+        OP_ITEMS => {
+            let (branch, after) = read_item(rest)?;
+            let Some(items) = shared.holding.items(branch, after) else {
+                return Some(alloc::vec![STATUS_NOT_FOUND]);
+            };
+            let mut out = alloc::vec![STATUS_OK];
+            for (name, value) in items {
+                if out.len() > 1 && out.len() + 3 + name.len() + value.len() > PAGE {
+                    break;
+                }
+                out.push(name.len() as u8);
+                out.extend_from_slice(name);
+                out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+                out.extend_from_slice(value);
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 /// Answers one request from an authenticated browser.
 ///
 /// The groups of requests are functions of their own that are never merged
@@ -576,6 +702,10 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
         return Reply::Bytes(reply);
     }
     if let Some(reply) = store(shared, request) {
+        return Reply::Bytes(reply);
+    }
+    #[cfg(feature = "branches")]
+    if let Some(reply) = own(shared, user, request) {
         return Reply::Bytes(reply);
     }
     #[cfg(feature = "programs")]

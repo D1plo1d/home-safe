@@ -207,6 +207,7 @@ fn card_for(device: &Device<SocketAddr>, key: &hs_card::FleetKey, cell: u16) -> 
     key.sign_card(&hs_card::Card {
         identity: code.identity,
         transport: code.transport.0,
+        signer: [0; 32],
         cell,
         issued: UNIX * 1000,
     })
