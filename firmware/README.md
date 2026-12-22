@@ -19,6 +19,7 @@ Expect the first hours on a board to go into this crate.
 | `src/own_wifi.rs` | The network the device makes to be set up over (the frames are `crates/hs-softap`) |
 | `src/bluetooth.rs` | Being set up over Bluetooth (feature `bluetooth`, on by default) |
 | `src/storage.rs` | The root secret and the device's state in flash |
+| `src/card.rs` | An SD card (feature `sd-card`) |
 | `src/board.rs` | Memory sizes and pins |
 
 It is built on Espressif's bare-metal Rust crates (`esp-hal`, `esp-radio`,
@@ -54,6 +55,19 @@ Tailscale's relay. The owner turns it on from the app. About 103 kB of
 flash and 17 kB of fixed RAM on the C5, and 29 kB of heap while it is on.
 See
 [`docs/tailscale-on-device.md`](../docs/tailscale-on-device.md).
+
+### An SD card (optional)
+
+`HS_FEATURES="--features sd-card"` lets the device keep what it holds for
+others of its fleet on an SD card, where it outlasts a restart; without a
+card in the holder the same firmware keeps a little in memory
+([how](../docs/protocols/card.md)). Any plain SPI card holder will do; the
+pins are below. The card has to be formatted as FAT16 or FAT32 (cards over
+32 GB come as exFAT), and keeps its other files. About 55 kB of flash and
+1 kB of fixed RAM, and 300 bytes of heap for each thing kept
+(`ROOM` in `board.rs`). Not on the classic ESP32, which cannot be in a
+fleet. It fits a 4 MB C5 too:
+`HS_FEATURES="--no-default-features --features flash-4mb --features sd-card"`.
 
 ## Flash
 
@@ -119,6 +133,7 @@ Set in `src/board.rs`. The defaults:
 | Button, to ground | GPIO28 (C5), GPIO9 (S31) | GPIO0, the BOOT button | press: flip the output; hold five seconds: listen for a new network |
 | Microphone clock, select, data | GPIO2, GPIO3, GPIO4 | GPIO32, GPIO33, GPIO34 | I2S microphone such as an INMP441 |
 | Amplifier clock, select, data | GPIO5, GPIO6, GPIO7 | GPIO18, GPIO19, GPIO21 | I2S amplifier such as a MAX98357A, and a speaker. Optional: set `SPEAKER` in `board.rs` to `true` if fitted |
+| SD card clock, data in (to the card), data out (from it), select | GPIO8, GPIO9, GPIO1, GPIO0 (C5); GPIO14, GPIO15, GPIO16, GPIO17 (S31) | none | an SD card holder wired for SPI, at 3.3 V. Optional, with `sd-card` |
 | Status light: red, green, blue | GPIO23, GPIO24, GPIO25 (C5); GPIO11, GPIO12, GPIO13 (S31) | GPIO25, GPIO26, GPIO27 | a common-cathode RGB LED with a resistor on each leg, or three LEDs; high is on |
 
 The status light is how the device answers a person: what it shows is in
@@ -197,7 +212,10 @@ If a board restarts when a browser connects, one of the two has run out:
    browser's connection beside the access point (Bluetooth is switched off
    as soon as a phone uses the access point). `ONBOARDING` in `board.rs` says
    which ways the QR code offers.
-5. **The time.** Without a time server and after a power cut longer than
+5. **The SD card**, if the board has one. Whether it starts at all (400 kHz,
+   then 20 MHz), whether `HOMESAFE.DAT` appears on it and other files stay,
+   and how long the main loop stands still while a shard is written.
+6. **The time.** Without a time server and after a power cut longer than
    three days, the device cannot present a certificate browsers accept.
 
 ## Before it is a product

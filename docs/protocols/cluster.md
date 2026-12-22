@@ -149,6 +149,8 @@ ignores kinds it does not know.
 | `08` | kind[1] ‖ … | broadcast: passing changes on (below) |
 | `0a` | kind[1] ‖ … | the DHT (below) |
 | `0b` | device × n | where the sender's cell's members are |
+| `0c` | … | firmware updates ([updates](updates.md)) |
+| `0d` | kind[1] ‖ … | data kept for others (below) |
 | `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |
 
 A hello is sent every thirty seconds, and at once as the first word under
@@ -492,6 +494,28 @@ counting every byte as the device would send it, with links of 2–20 ms:
 | A 60-byte change | reaches all 10,000; 1.000 whole copies per device; 144 bytes per device in all |
 | Depth | 12.8 hops on average, 23 at most |
 | A fifth drop off at once | survivors stay one network; 0.05% of deliveries missed while links fail (made up by hellos); everything after reaches all |
+
+## Data kept for others
+
+Copies of other devices' branches, and questions about them, are the
+messages of [proofs](proofs.md#across-the-fleet), carried as kind `0d`:
+
+```text
+0d 00 ‖ message                      one that fits a packet
+0d 01 ‖ id[4] ‖ length[4]            I have one of this many bytes for you
+0d 02 ‖ id[4] ‖ index[2]             its piece
+0d 03 ‖ id[4] ‖ index[2] ‖ bytes     the piece
+0d 04 ‖ id[4]                        that is all, or: I do not want it
+```
+
+A copy to keep is always offered (`01`), even if it would fit, so that it
+is known to have arrived; so is an answer too large for a packet. Whoever
+it is for asks for the pieces, at most four at once of everything arriving
+and three of one message, and again after a second for what did not come.
+An offer is made again every second until something is asked for or `04`
+comes, and given up after twelve seconds of silence. A device too busy to
+take one says nothing and is offered it again; one that would have to be
+larger than it takes is refused with `04`.
 
 ## Costs
 

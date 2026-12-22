@@ -448,6 +448,7 @@ dependencies = [
  "hs-crypto",
  "hs-lookup",
  "hs-modem",
+ "hs-proof",
  "hs-provision",
  "hs-release",
  "hs-session",
