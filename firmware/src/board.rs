@@ -85,6 +85,7 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         bluetooth: p.BT,
         rng: p.RNG,
         adc1: p.ADC1,
+        psram: None,
     }
 }
 
@@ -122,6 +123,7 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         bluetooth: p.BT,
         rng: p.RNG,
         adc1: p.ADC1,
+        psram: None,
     }
 }
 

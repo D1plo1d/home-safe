@@ -50,7 +50,7 @@ use embassy_sync::channel::TrySendError;
 use embassy_time::{Duration, Instant as Clock, Timer};
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
-use esp_hal::peripherals::{ADC1, DMA_CH0, FLASH, I2S0, RNG, TIMG0, WIFI};
+use esp_hal::peripherals::{ADC1, DMA_CH0, FLASH, I2S0, PSRAM, RNG, TIMG0, WIFI};
 use esp_hal::rng::{Trng, TrngSource};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
@@ -187,6 +187,8 @@ pub struct Parts {
     pub rng: RNG<'static>,
     /// See `rng`.
     pub adc1: ADC1<'static>,
+    /// External RAM, for a machine that needs a lot of it.
+    pub psram: Option<PSRAM<'static>>,
 }
 
 /// An I2S microphone and amplifier, each with its own clocks.
@@ -219,6 +221,10 @@ where
 {
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
     esp_alloc::heap_allocator!(size: board::HEAP_BYTES);
+    if let Some(psram) = parts.psram {
+        // Used once internal memory is full, and for what does not fit there.
+        esp_alloc::psram_allocator!(psram, esp_hal::psram);
+    }
 
     let timers = TimerGroup::new(parts.timer);
     esp_rtos::start(timers.timer0);
