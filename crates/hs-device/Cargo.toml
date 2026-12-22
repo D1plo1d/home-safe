@@ -17,6 +17,9 @@ programs = ["dep:hs-programs"]
 certificates = ["dep:hs-chain"]
 # Tailscale: the device as a node on its owner's tailnet (src/tailnet.rs).
 tailscale = ["dep:hs-tailnet", "dep:hs-chain"]
+# Smaller connections, for chips with little RAM: about 40 kB less heap for
+# each browser, and slower transfers (src/transport.rs).
+compact = []
 
 # Branches of the device's own, signed: for tests until devices have a use
 # for them. Holding other devices' copies needs none of it. Costs the

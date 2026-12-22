@@ -14,6 +14,8 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
+
 #[cfg(feature = "bluetooth")]
 mod bluetooth;
 mod board;
@@ -36,6 +38,11 @@ compile_error!(
     "Bluetooth needs the 8 MB partition table (partitions/8mb.csv): the image does not fit a 1.5 MB slot. Build with --no-default-features"
 );
 
+#[cfg(all(feature = "sd-card", feature = "esp32"))]
+compile_error!(
+    "an SD card holds data for the device's fleet, and the classic ESP32 cannot be in one (README.md)"
+);
+
 /// The release key this firmware trusts (see `build.rs`).
 static RELEASE_KEY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/release-key.bin"));
 
@@ -45,9 +52,10 @@ use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, StackResources};
 use embassy_sync::channel::TrySendError;
 use embassy_time::{Duration, Instant as Clock, Timer};
+use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
-use esp_hal::rng::{Trng, TrngSource};
+use esp_hal::rng::Trng;
 #[cfg(feature = "sd-card")]
 use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
@@ -60,7 +68,7 @@ use hs_device::{
 use static_cell::StaticCell;
 
 use network::Radio;
-use storage::Storage;
+use storage::{Saved, Storage};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -88,12 +96,27 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 /// Random bytes from the chip's hardware generator.
 fn entropy(dest: &mut [u8]) {
     Trng::try_new()
-        .expect("the entropy source is switched on at start-up and never off")
+        .expect("a source of entropy: the chip's own at start-up, then the radio")
         .read(dest);
 }
 
 fn now() -> Instant {
     Instant::from_micros(Clock::now().as_micros())
+}
+
+/// Makes the device core, on the heap. It is 10 kB, and in a function of its
+/// own so that only this call has it on the stack: left in `main`, the room
+/// for it would lie under everything the device ever does, and the
+/// cryptography needs most of the stack.
+#[inline(never)]
+fn new_device(saved: &Saved) -> Box<Device<core::net::SocketAddr>> {
+    Box::new(Device::new(
+        &saved.root,
+        saved.state.as_deref(),
+        WEB_APP,
+        entropy,
+        board::MAX_CONNECTIONS,
+    ))
 }
 
 /// Sets the status light's three pins.
@@ -165,15 +188,18 @@ async fn run_network(mut runner: embassy_net::Runner<'static, esp_radio::wifi::I
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
-    let peripherals = esp_hal::init(esp_hal::Config::default());
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
+    // At full speed: the default is 80 MHz, a third of it.
+    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: board::RECLAIMED_HEAP_BYTES);
     esp_alloc::heap_allocator!(size: board::HEAP_BYTES);
 
     let timers = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timers.timer0);
 
-    // True randomness needs this source running. It stays on for good.
-    core::mem::forget(TrngSource::new(peripherals.RNG, peripherals.ADC1));
+    // True randomness needs a source: this one until the radio is about to
+    // start, and the radio from then on. Between the two, asking for
+    // randomness is a panic, never a guess.
+    let randomness = board::randomness!(peripherals);
 
     // What the device remembers: its root secret, made on first boot, and
     // its state.
@@ -181,13 +207,7 @@ async fn main(spawner: Spawner) -> ! {
     let saved = storage.load(entropy);
     // The device core keeps addresses as standard socket addresses, which
     // it knows how to dial; they are converted at the socket.
-    let mut device: Device<core::net::SocketAddr> = Device::new(
-        &saved.root,
-        saved.state.as_deref(),
-        WEB_APP,
-        entropy,
-        board::MAX_CONNECTIONS,
-    );
+    let mut device = new_device(&saved);
     device.set_onboarding(board::ONBOARDING);
     device.set_room(board::ROOM);
     if let Some(store) = &saved.store {
@@ -248,13 +268,21 @@ async fn main(spawner: Spawner) -> ! {
         ),
     ];
 
+    // The last randomness needed before the radio runs: for the network
+    // stack. The source has to be off before sound and the radio start: they
+    // use the same converter and, on the classic ESP32, the same sound unit.
+    let mut seed = [0u8; 8];
+    entropy(&mut seed);
+    drop(randomness);
+
     // The microphone and the speaker, for first contact. Sound is sent as
     // 16-bit stereo frames; the device core works in mono.
     let sound = TdmConfig::new_tdm_philips()
         .with_sample_rate(Rate::from_hz(AUDIO_RATE))
         .with_data_format(DataFormat::Data16Channel16)
         .with_channels(Channels::STEREO);
-    let i2s = I2s::new(peripherals.I2S0, peripherals.DMA_CH0, sound).expect("a valid sound format");
+    let (unit, channel) = board::sound_unit!(peripherals);
+    let i2s = I2s::new(unit, channel, sound).expect("a valid sound format");
     let microphone = i2s
         .i2s_rx
         .with_bclk(board::pin!(peripherals, mic_clock))
@@ -296,9 +324,8 @@ async fn main(spawner: Spawner) -> ! {
         card::Slot::new(bus, select)
     };
 
-    // The radio and the network stack on top of it.
-    let mut seed = [0u8; 8];
-    entropy(&mut seed);
+    // The radio, which is the source of randomness from here on, and the
+    // network stack on top of it.
     // Browsers, the name service, the time, DNS, and the lookup server;
     // with Tailscale, its UDP port and the control connection too.
     static RESOURCES: StaticCell<StackResources<SOCKETS>> = StaticCell::new();
@@ -327,7 +354,7 @@ async fn main(spawner: Spawner) -> ! {
 
     // One socket for browsers, one for the local name service.
     let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 8], [PacketMetadata::EMPTY; 8]);
-    let (mut rx_buf, mut tx_buf) = ([0u8; 6000], [0u8; 6000]);
+    let (mut rx_buf, mut tx_buf) = ([0u8; board::PACKET_BYTES], [0u8; board::PACKET_BYTES]);
     let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx_buf, &mut tx_meta, &mut tx_buf);
     socket.bind(DEFAULT_PORT).expect("a free port");
     let (mut mdns_rx_meta, mut mdns_tx_meta) =

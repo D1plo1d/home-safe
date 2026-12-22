@@ -51,6 +51,14 @@ jobs:
       - run: cargo test --workspace --locked
       # The SD card's file, on pretend cards; not a default feature.
       - run: cargo test -p hs-shelf --features card --locked
+      # The smaller connections of chips with little RAM. The test left out is
+      # sensitive to the exact packets sent: whichever way connections are
+      # built, one run in ten or so of it does not settle in its three
+      # minutes, and it is written for the usual ones.
+      - name: Test the device with compact connections
+        run: >
+          cargo test --locked -p hs-device --features compact --
+          --skip a_fleet_of_twelve_finds_itself_from_one_device_each
       - run: cargo doc --workspace --no-deps --locked
 
   embedded:
@@ -206,6 +214,38 @@ jobs:
         working-directory: firmware
         run: cargo build --release --features "esp32c5 tailscale" --target riscv32imac-unknown-none-elf
 
+  firmware-esp32:
+    name: Firmware build (classic ESP32)
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      # An Xtensa chip: Rust's own compiler cannot build for it, so this one
+      # needs Espressif's.
+      - name: Install Espressif's Rust toolchain
+        uses: esp-rs/xtensa-toolchain@ec6d36527049a7f4fb2cb0c1a644668c1bb8a2a4 # v1.7.0
+        with:
+          buildtargets: esp32
+          version: 1.100.0.0
+          override: false
+      - name: Build for the classic ESP32
+        run: HS_FEATURES="--features flash-4mb" firmware/build.sh esp32
+      # This chip has the least RAM: the linker gives the stack what is left,
+      # so check that it is enough for the cryptography.
+      - name: The image fits an app slot, and the stack is large enough
+        run: firmware/check-size.py firmware/target/xtensa-esp32-none-elf/release/hs-firmware firmware/partitions/4mb.csv 66
+
   browser:
     name: End to end in Chrome against the simulated device
     runs-on: ubuntu-latest
@@ -274,6 +314,14 @@ jobs:
       - name: Set up a device that has no speaker
         run: |
           node web/bootstrap/tests/light.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # The same with the smaller connections of chips with little RAM (the
+      # classic ESP32).
+      - name: Set up a device with compact connections
+        run: |
+          cargo build --release --locked --features compact \
+            --manifest-path tools/device-sim/Cargo.toml --target-dir target/compact
+          node web/bootstrap/tests/light.mjs web/bootstrap/dist target/compact/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # The list of devices: how edits on two browsers merge, then the
       # screen with two simulated devices (nothing opens by itself; order
