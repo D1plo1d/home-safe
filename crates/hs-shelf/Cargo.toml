@@ -1,0 +1,30 @@
+[package]
+name = "hs-shelf"
+description = "Home Secure removable storage: sealed records in a log on an SD card, safe against power cuts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-crypto.workspace = true
+# FAT, and SD cards over SPI.
+embedded-sdmmc = { version = "0.10", default-features = false, optional = true }
+
+[features]
+# The shelf in a file on a FAT-formatted SD card (src/card.rs).
+card = ["dep:embedded-sdmmc"]
+
+[dev-dependencies]
+# Another implementation of FAT, to format pretend cards and look at them
+# afterwards.
+fatfs = "0.3.6"
+
+[[test]]
+name = "card"
+required-features = ["card"]
+
+[lints]
+workspace = true
