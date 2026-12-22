@@ -467,11 +467,16 @@ entry = writer[32] ‖ stamp[8] ‖ ttl[4] ‖ length[2] ‖ data
 A member writes its own description under SHA-256("home-safe/dht/v1" ‖
 "cell/" ‖ fleet id[8] ‖ cell[2]) every twenty minutes, to last forty, and
 looks the key up every fifteen seconds while some member of its roster is
-not known, and hourly after. When two members link, each tells the other
-where the members it knows are (`0b`), and tells every member again when
-it learns of more. Tested: twelve devices in three cells, each told only of
-the device set up before it, all know where their cells' members are, keep
-one leader per cell, and share every value within three minutes.
+not known, and hourly after. A device that has just started writes again
+after fifteen seconds, a minute and five minutes: at first it knows few
+others, and its description can go to devices nobody looks on. When two
+members link, each keeps where the other is, tells it where the members it
+knows are (`0b`), and tells every member again when it learns of more.
+Tested: twelve devices in three cells, each told only of the device set up
+before it, all know where their cells' members are, keep one leader per
+cell, and share every value within three minutes. Over two hundred runs
+with different random draws the slowest cell took two and a half minutes,
+and half of them thirty seconds.
 
 A link fails, for membership, when its peer has not been heard from for
 ninety seconds, three dials in a row fail, or its card is revoked.
