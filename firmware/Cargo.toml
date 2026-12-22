@@ -48,6 +48,12 @@ flash-4mb = []
 # and 40 kB of RAM.
 tailscale = ["hs-device/tailscale", "embassy-net/tcp"]
 
+# An SD card for what the device keeps for others of its fleet
+# (src/card.rs): on a card there is room for many times what fits in memory,
+# and it outlasts a restart. FAT, on the second SPI bus. A board built with
+# this works without a card too.
+sd-card = ["dep:hs-shelf", "dep:embedded-hal-bus"]
+
 [dependencies]
 # Both chips check the lookup server's certificate chain against roots from
 # browsers (about 35 kB of flash for P-384 and the X.509 reader).
@@ -66,6 +72,8 @@ embassy-time = "0.5.2"
 embassy-futures = "0.1"
 static_cell = "2"
 hs-softap = { path = "../crates/hs-softap" }
+hs-shelf = { path = "../crates/hs-shelf", features = ["card"], optional = true }
+embedded-hal-bus = { version = "0.3", optional = true }
 # The Bluetooth host, above the controller in esp-radio.
 trouble-host = { version = "0.7", default-features = false, features = [
     "peripheral",

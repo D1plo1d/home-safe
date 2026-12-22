@@ -17,6 +17,8 @@ extern crate alloc;
 #[cfg(feature = "bluetooth")]
 mod bluetooth;
 mod board;
+#[cfg(feature = "sd-card")]
+mod card;
 mod network;
 mod own_wifi;
 mod resolve;
@@ -46,6 +48,8 @@ use embassy_time::{Duration, Instant as Clock, Timer};
 use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
 use esp_hal::rng::{Trng, TrngSource};
+#[cfg(feature = "sd-card")]
+use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
@@ -185,6 +189,7 @@ async fn main(spawner: Spawner) -> ! {
         board::MAX_CONNECTIONS,
     );
     device.set_onboarding(board::ONBOARDING);
+    device.set_room(board::ROOM);
     if let Some(store) = &saved.store {
         device.restore_store(store);
     }
@@ -270,6 +275,26 @@ async fn main(spawner: Spawner) -> ! {
         .expect("the speaker starts");
     let mut frames = [0u8; 4 * SOUND_CHUNK];
     let mut samples = [0i16; SOUND_CHUNK];
+
+    // The SD card, if there is one: looked for when the device core first
+    // has a use for it.
+    #[cfg(feature = "sd-card")]
+    let mut card = {
+        let bus = Spi::new(peripherals.SPI2, card::config(card::START))
+            .expect("a valid speed")
+            .with_sck(board::pin!(peripherals, card_clock))
+            .with_mosi(board::pin!(peripherals, card_to))
+            .with_miso(Input::new(
+                board::pin!(peripherals, card_from),
+                InputConfig::default().with_pull(Pull::Up),
+            ));
+        let select = Output::new(
+            board::pin!(peripherals, card_select),
+            Level::High,
+            OutputConfig::default(),
+        );
+        card::Slot::new(bus, select)
+    };
 
     // The radio and the network stack on top of it.
     let mut seed = [0u8; 8];
@@ -486,6 +511,18 @@ async fn main(spawner: Spawner) -> ! {
                     if storage.install() {
                         esp_hal::system::software_reset();
                     }
+                }
+                // Without a card, what the device keeps for others stays in
+                // memory, and nothing but the first of these comes.
+                action @ (Action::OpenCard
+                | Action::CloseCard
+                | Action::CardKeep { .. }
+                | Action::CardForget(_)
+                | Action::CardRead(_)) => {
+                    #[cfg(feature = "sd-card")]
+                    card.act(&mut device, now(), entropy, action);
+                    #[cfg(not(feature = "sd-card"))]
+                    let _ = action;
                 }
                 Action::ConfirmImage => storage.confirm(),
                 Action::RollBack => {

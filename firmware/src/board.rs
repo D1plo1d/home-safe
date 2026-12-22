@@ -33,6 +33,32 @@ pub const MAX_CONNECTIONS: usize = 1;
 #[cfg(feature = "esp32s31")]
 pub const MAX_CONNECTIONS: usize = 2;
 
+/// What the device keeps for others of its fleet: how much memory it takes,
+/// and with an SD card (feature `sd-card`) how many things it keeps there.
+/// Each takes about 300 bytes of memory wherever it is, so memory and not
+/// the card sets how many, until the heap is moved to external RAM. Like
+/// the rest here, estimates.
+#[cfg(feature = "esp32c5")]
+pub const ROOM: hs_device::Room = hs_device::Room {
+    memory: 12 * 1024,
+    copies: 48,
+    largest: 12 * 1024,
+};
+#[cfg(feature = "esp32s31")]
+pub const ROOM: hs_device::Room = hs_device::Room {
+    memory: 32 * 1024,
+    copies: 128,
+    largest: 24 * 1024,
+};
+
+/// How large the file on an SD card may grow: enough for as many of the
+/// largest things as may be kept, with the room that moving them about
+/// takes. The larger, the longer a start takes, which looks through it all.
+#[cfg(all(feature = "sd-card", feature = "esp32c5"))]
+pub const CARD_BYTES: u32 = 4 * 1024 * 1024;
+#[cfg(all(feature = "sd-card", feature = "esp32s31"))]
+pub const CARD_BYTES: u32 = 12 * 1024 * 1024;
+
 /// Whether the board has an amplifier and speaker. Most products will not:
 /// the device then answers a request with its light alone, and the browser
 /// finds it on the network. With one, it also says how joining went.
@@ -62,6 +88,9 @@ pub const ONBOARDING: hs_device::Onboarding = {
 ///   development boards, needs a driver this firmware does not have yet.
 /// - `mic_*`: an I2S microphone (for example an INMP441).
 /// - `amp_*`: an I2S amplifier and speaker (for example a MAX98357A).
+///
+/// - `card_*`: an SD card on SPI (feature `sd-card`): clock, data to the
+///   card, data from it (pulled up), and select.
 ///
 /// The microphone and the amplifier each get their own clock pins, so
 /// neither depends on how the other is wired.
@@ -100,6 +129,18 @@ macro_rules! pin {
     ($peripherals:ident, amp_data) => {
         $peripherals.GPIO7
     };
+    ($peripherals:ident, card_clock) => {
+        $peripherals.GPIO8
+    };
+    ($peripherals:ident, card_to) => {
+        $peripherals.GPIO9
+    };
+    ($peripherals:ident, card_from) => {
+        $peripherals.GPIO1
+    };
+    ($peripherals:ident, card_select) => {
+        $peripherals.GPIO0
+    };
 }
 #[cfg(feature = "esp32s31")]
 macro_rules! pin {
@@ -135,6 +176,18 @@ macro_rules! pin {
     };
     ($peripherals:ident, amp_data) => {
         $peripherals.GPIO7
+    };
+    ($peripherals:ident, card_clock) => {
+        $peripherals.GPIO14
+    };
+    ($peripherals:ident, card_to) => {
+        $peripherals.GPIO15
+    };
+    ($peripherals:ident, card_from) => {
+        $peripherals.GPIO16
+    };
+    ($peripherals:ident, card_select) => {
+        $peripherals.GPIO17
     };
 }
 pub(crate) use pin;

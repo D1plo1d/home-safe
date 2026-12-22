@@ -38,6 +38,7 @@
 //! goes ([`Shards::unshelve`]), what was only there is no longer held, and
 //! the fleet makes the copies good as it does for a device that left.
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
@@ -896,7 +897,7 @@ impl Held {
 struct HeldShard {
     held: Held,
     /// `None`: only on the shelf.
-    body: Option<ShardBody>,
+    body: Option<Box<ShardBody>>,
 }
 
 struct ShardBody {
@@ -929,7 +930,7 @@ impl ShardBody {
 struct HeldHead {
     held: Held,
     /// `None`: only on the shelf.
-    body: Option<Head>,
+    body: Option<Box<Head>>,
 }
 
 /// A holder bringing a shard up to date before answering.
@@ -1786,7 +1787,7 @@ impl Shards {
                 let head = self.heads.get_mut(branch).expect("held");
                 if head.body.is_none() {
                     head.body = Head::decode(&contents)
-                        .map(|(head, _)| head)
+                        .map(|(head, _)| Box::new(head))
                         .filter(|head| head.says().is_some_and(|c| c.version == version));
                 }
                 head.body.is_some()
@@ -1796,7 +1797,8 @@ impl Shards {
                 if shard.body.is_none() {
                     shard.body = ShardBody::decode(&contents)
                         .filter(|body| body.shard.prefix() == *prefix)
-                        .filter(|body| body.checkpoint.is_some() == shard.held.signed);
+                        .filter(|body| body.checkpoint.is_some() == shard.held.signed)
+                        .map(Box::new);
                 }
                 shard.body.is_some()
             }
@@ -1918,7 +1920,7 @@ impl Shards {
                 .shards
                 .get(&(*branch, *prefix))
                 .and_then(|shard| shard.body.as_ref())
-                .map(ShardBody::encode),
+                .map(|body| body.encode()),
         };
         let (Some(contents), Some(held)) = (contents, self.held(name)) else {
             return;
@@ -2026,7 +2028,7 @@ impl Shards {
             branch,
             HeldHead {
                 held: Held::new(says.version, bytes, self.pushed, now + every),
-                body: Some(head),
+                body: Some(Box::new(head)),
             },
         );
         self.take_in(now, old.map(|old| old.held), &Name::Head(branch));
@@ -2077,10 +2079,10 @@ impl Shards {
             key,
             HeldShard {
                 held: Held::new(says.version, bytes, self.pushed, now + every),
-                body: Some(ShardBody {
+                body: Some(Box::new(ShardBody {
                     checkpoint: Some(checkpoint),
                     shard,
-                }),
+                })),
             },
         );
         self.take_in(now, old.map(|old| old.held), &Name::Shard(key.0, key.1));
@@ -2243,7 +2245,10 @@ impl Shards {
             return;
         }
         // Behind: catch up from a head held here, or ask for one.
-        if let Some(head) = self.heads.get(&branch).and_then(|h| h.body.clone())
+        if let Some(head) = self
+            .heads
+            .get(&branch)
+            .and_then(|h| h.body.as_deref().cloned())
             && Checkpoint::read(&head.checkpoint)
                 .is_some_and(|c| c.version >= version.max(held_version))
             && self.catch_up(now, branch, prefix, &head)
@@ -2439,7 +2444,9 @@ impl Shards {
                 let head = if branch.writer == self.me {
                     self.owned.get(&branch.branch).and_then(Owned::head)
                 } else {
-                    self.heads.get(&branch).and_then(|held| held.body.clone())
+                    self.heads
+                        .get(&branch)
+                        .and_then(|held| held.body.as_deref().cloned())
                 };
                 let (head, same) = match head {
                     Some(head)
@@ -2640,8 +2647,8 @@ impl Shards {
             }
             let (key, message) = match &name {
                 Name::Head(branch) => {
-                    let head = self.heads[branch].body.clone().expect("in memory");
-                    (branch.head_key(), Message::PushHead(head))
+                    let head = self.heads[branch].body.as_deref().expect("in memory");
+                    (branch.head_key(), Message::PushHead(head.clone()))
                 }
                 Name::Shard(branch, prefix) => {
                     let shard = &self.shards[&(*branch, *prefix)];

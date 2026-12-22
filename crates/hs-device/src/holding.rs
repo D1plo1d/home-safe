@@ -70,8 +70,8 @@ pub struct Room {
     /// How many things, shelf or not; each takes about 300 bytes of memory
     /// wherever it is kept.
     pub copies: usize,
-    /// The largest single thing it takes, in bytes. Up to twice that is in
-    /// memory while such things arrive, and again while they are sent.
+    /// The largest single thing it takes, in bytes. As much again is in
+    /// memory while such things arrive, and twice that while they are sent.
     pub largest: usize,
 }
 
@@ -490,7 +490,7 @@ impl Holding {
         }
         // Too busy: it will offer again.
         let arriving: usize = self.receiving.iter().map(|r| r.bytes.len()).sum();
-        if self.receiving.len() >= RECEIVING_AT_MOST || arriving + len > 2 * self.room.largest {
+        if self.receiving.len() >= RECEIVING_AT_MOST || arriving + len > self.room.largest {
             return;
         }
         self.receiving.push(Receiving {
