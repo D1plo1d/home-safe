@@ -33,6 +33,10 @@ esp32s31 = [
     "esp-bootloader-esp-idf/esp32s31",
 ]
 
+# The product hands over external RAM (`Parts::psram`): most of the heap goes
+# there, and more internal memory is left to the product.
+psram = []
+
 # Programs installed at run time (WebAssembly). Adds about 600 kB of flash
 # for the interpreter, and each running program needs at least 64 kB of
 # heap, twice that while one replaces another. Do not turn it on before the

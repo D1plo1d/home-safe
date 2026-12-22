@@ -21,10 +21,13 @@ pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
 pub const HEAP_BYTES: usize = 150 * 1024;
 #[cfg(all(feature = "esp32c5", feature = "bluetooth"))]
 pub const HEAP_BYTES: usize = 134 * 1024;
-#[cfg(all(feature = "esp32s31", not(feature = "bluetooth")))]
+#[cfg(all(feature = "esp32s31", not(feature = "bluetooth"), not(feature = "psram")))]
 pub const HEAP_BYTES: usize = 320 * 1024;
-#[cfg(all(feature = "esp32s31", feature = "bluetooth"))]
+#[cfg(all(feature = "esp32s31", feature = "bluetooth", not(feature = "psram")))]
 pub const HEAP_BYTES: usize = 256 * 1024;
+/// With external RAM for the rest, internal memory is left to the product.
+#[cfg(all(feature = "esp32s31", feature = "psram"))]
+pub const HEAP_BYTES: usize = 160 * 1024;
 
 /// How many browsers may be connected at once. Bounded by memory until the
 /// heap is moved to external RAM.
