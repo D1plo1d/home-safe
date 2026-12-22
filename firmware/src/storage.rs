@@ -11,7 +11,8 @@
 //! | 5–8 | the fleet's key, this device's card and its cell's roster (8 kB a copy) | 2 |
 //! | 9–12 | the fleet's revocations (8 kB a copy) | 2 |
 //! | 13–20 | updates over the air: releases held and fetched, the policy, boots of a new image (16 kB a copy) | 2 |
-//! | 21– | kept for held shards, the device's own branches and programs | |
+//! | 21–255 | kept for held shards, the device's own branches and programs | |
+//! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them | as it likes |
 //!
 //! Each kind is written to its copies in turn, each with a counter and a
 //! checksum, so a power cut during a write spoils at most the copy being
@@ -45,6 +46,9 @@ const STORE_MAGIC: [u8; 4] = *b"HSD1";
 const FLEET_MAGIC: [u8; 4] = *b"HSF1";
 const REVOCATIONS_MAGIC: [u8; 4] = *b"HSV1";
 const UPDATES_MAGIC: [u8; 4] = *b"HSU1";
+const PRODUCT_MAGIC: [u8; 4] = *b"HSP1";
+/// The first sector a product may use for itself.
+const PRODUCT_FIRST: u32 = 256;
 /// Magic, counter, time, length; then the contents; then the checksum.
 const RECORD_HEADER: usize = 4 + 4 + 8 + 2;
 /// The label of the partition kept for this firmware.
@@ -52,7 +56,7 @@ const LABEL: &str = "hs";
 
 /// Where a record may go: a first sector and how many follow.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Slot {
+pub struct Slot {
     first: u32,
     sectors: u32,
 }
@@ -65,6 +69,12 @@ impl Slot {
     fn len(&self) -> usize {
         (self.sectors * SECTOR) as usize
     }
+}
+
+/// `sectors` sectors of a product's own, counting from the first of those.
+#[allow(dead_code, reason = "for products built on this firmware")]
+pub const fn product_slot(first: u32, sectors: u32) -> Slot {
+    slot(PRODUCT_FIRST + first, sectors)
 }
 
 /// Where each kind of record goes.
@@ -375,6 +385,31 @@ impl Storage {
             revocations,
             None,
         );
+    }
+
+    /// Reads back what a product stored in a pair of slots (from
+    /// [`product_slot`]). The two may be the same: then there is one copy,
+    /// which a power cut while it is written loses.
+    #[allow(dead_code, reason = "for products built on this firmware")]
+    pub fn load_product(&mut self, slots: [Slot; 2]) -> Option<Vec<u8>> {
+        if !self.own {
+            return None;
+        }
+        self.newest_record(PRODUCT_MAGIC, slots)
+            .map(|record| record.contents)
+    }
+
+    /// Stores something of a product's own there: at most 65,535 bytes, in
+    /// 22 bytes less than the slot has. A failure is not reported.
+    #[allow(dead_code, reason = "for products built on this firmware")]
+    pub fn save_product(&mut self, slots: [Slot; 2], contents: &[u8]) {
+        if !self.own {
+            return;
+        }
+        let newest = self
+            .newest_record(PRODUCT_MAGIC, slots)
+            .map(|record| (record.counter, record.slot));
+        self.write_record(PRODUCT_MAGIC, slots, newest, contents, None);
     }
 
     /// Stores where updates stand, where there is room.
