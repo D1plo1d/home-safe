@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the single-page app into web/bootstrap/dist: the page, its script,
-# the roots it gives devices, and the WebAssembly module, and one more script that is fetched only when
-# a device's address has to be read from its light. Static files; host them
+# the roots it gives devices, and the WebAssembly module, and two more scripts that are fetched only when
+# needed: to read a device's address from its light, and to set a device up
+# over Bluetooth or its own Wi-Fi. Static files; host them
 # anywhere.
 #
 # Needs the wasm32-unknown-unknown target (rustup target add ...). Where
@@ -17,7 +18,7 @@ else
 fi
 rm -rf web/bootstrap/dist
 mkdir -p web/bootstrap/dist
-cp web/bootstrap/www/index.html web/bootstrap/www/boot.js web/bootstrap/www/roots.js web/bootstrap/www/changes.js web/bootstrap/www/rows.js web/bootstrap/www/tailscale.js web/bootstrap/www/sw.js web/bootstrap/www/blink.js \
+cp web/bootstrap/www/index.html web/bootstrap/www/boot.js web/bootstrap/www/roots.js web/bootstrap/www/changes.js web/bootstrap/www/rows.js web/bootstrap/www/tailscale.js web/bootstrap/www/sw.js web/bootstrap/www/blink.js web/bootstrap/www/nearby.js \
   web/bootstrap/dist/
 cp target/wasm32-unknown-unknown/release/hs_bootstrap.wasm web/bootstrap/dist/
 ls -l web/bootstrap/dist

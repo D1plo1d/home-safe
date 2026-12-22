@@ -16,6 +16,7 @@ use hs_crypto::identity::{IdentityPublic, IdentitySecret, PUBLIC_LEN, SEED_LEN};
 use hs_crypto::kdf::Prk;
 use hs_lookup::{Keys, Lookup};
 use hs_modem::Demodulator;
+use hs_provision::nearby::local_name;
 use hs_provision::{
     Hostname, MAX_REQUEST_FRAME_LEN, PairingCode, ProvisionRequest, ProvisionStatus, ReplyOpener,
     Ssid, WifiSecret, seal_request,
@@ -25,14 +26,17 @@ use hs_session::{
     RECORD_OVERHEAD, Sealer, Session, client_start,
 };
 
-/// Checks a pairing code. In: the code's text. Out: nothing.
+/// Checks a pairing code. In: the code's text. Out: the ways the device can
+/// be set up (1; `hs_provision::Onboarding`), then what it calls itself
+/// while it waits to be (16).
 pub const OP_PAIRING_CHECK: u32 = 1;
 /// The fingerprint of a user identity. In: its 64-byte seed. Out: 32 bytes.
 pub const OP_IDENTITY: u32 = 2;
 /// The certificate hashes to pin. In: Unix time (8), the pairing text.
 /// Out: three 32-byte hashes.
 pub const OP_CERTIFICATE_HASHES: u32 = 3;
-/// Seals a provisioning request and turns it into sound.
+/// Seals a provisioning request and turns it into sound, or, for a sample
+/// rate of zero, leaves it as the sealed frame, to go some other way.
 /// In: sample rate (4), Unix time (8), 32 fresh random bytes, the user's
 /// identity seed (64), then four fields: pairing text, network name,
 /// network password, device name. Out: 16-bit little-endian samples.
@@ -41,7 +45,8 @@ pub const OP_PROVISION: u32 = 4;
 /// the rate given to [`OP_PROVISION`]. Out: nothing yet, or one status byte
 /// (0 joined, 1 network not found, 2 wrong password, 3 no address,
 /// 4 already owned) followed, when joined, by the device's IPv4 address (4)
-/// and UDP port (2).
+/// and UDP port (2). For a rate of zero, the answer is taken as the sealed
+/// frame itself, and one that is not the device's is refused.
 pub const OP_PROVISION_HEAR: u32 = 5;
 /// Checks the device's identity key against its pairing code.
 /// In: the key (1184), the pairing text. Out: nothing.
@@ -150,8 +155,24 @@ fn samples(bytes: &[u8]) -> impl Iterator<Item = i16> + '_ {
         .map(|pair| i16::from_le_bytes(*pair))
 }
 
+/// A status as [`OP_PROVISION_HEAR`] gives it.
+fn write_status(out: &mut Vec<u8>, status: ProvisionStatus) {
+    out.push(match status {
+        ProvisionStatus::Joined { .. } => 0,
+        ProvisionStatus::NetworkNotFound => 1,
+        ProvisionStatus::AuthenticationFailed => 2,
+        ProvisionStatus::NoAddress => 3,
+        ProvisionStatus::AlreadyOwned => 4,
+    });
+    if let ProvisionStatus::Joined { ipv4, port } = status {
+        out.extend_from_slice(&ipv4);
+        out.extend_from_slice(&port.to_be_bytes());
+    }
+}
+
 struct Listening {
-    demodulator: Demodulator,
+    /// None when the request did not go as sound.
+    demodulator: Option<Demodulator>,
     opener: ReplyOpener,
 }
 
@@ -188,7 +209,12 @@ impl Core {
     pub fn call(&mut self, op: u32, input: &[u8]) -> Result<Vec<u8>, Refused> {
         let mut input = Input(input);
         match op {
-            OP_PAIRING_CHECK => pairing(input.rest()).map(|_| Vec::new()),
+            OP_PAIRING_CHECK => {
+                let code = pairing(input.rest())?;
+                let mut out = alloc::vec![code.onboarding.bits()];
+                out.extend_from_slice(&local_name(&code.identity));
+                Ok(out)
+            }
             OP_IDENTITY => {
                 let seed: [u8; SEED_LEN] = input.array()?;
                 Ok(IdentitySecret::from_seed(seed)
@@ -231,11 +257,18 @@ impl Core {
                 let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
                 let (len, opener) =
                     seal_request(&code, &request, &mut entropy, &mut frame).map_err(|_| Refused)?;
+                if rate == 0 {
+                    self.listening = Some(Listening {
+                        demodulator: None,
+                        opener,
+                    });
+                    return Ok(frame[..len].to_vec());
+                }
                 // The request is the hi-hat of a short piece of music; the
                 // rest of the piece is there for whoever is in the room.
                 let piece = hs_song::render(rate, &frame[..len]).map_err(|_| Refused)?;
                 self.listening = Some(Listening {
-                    demodulator: Demodulator::new(rate).map_err(|_| Refused)?,
+                    demodulator: Some(Demodulator::new(rate).map_err(|_| Refused)?),
                     opener,
                 });
                 // How many samples the hi-hat lasts, then the samples. Once
@@ -250,12 +283,17 @@ impl Core {
             OP_PROVISION_HEAR => {
                 let listening = self.listening.as_mut().ok_or(Refused)?;
                 let mut out = Vec::new();
+                let Some(demodulator) = &mut listening.demodulator else {
+                    let status = listening.opener.open(input.rest()).map_err(|_| Refused)?;
+                    write_status(&mut out, status);
+                    return Ok(out);
+                };
                 // In pieces, so that a long recording does not need one
                 // large buffer of samples.
                 for piece in input.rest().chunks(2 * 960) {
                     let piece: Vec<i16> = samples(piece).collect();
-                    listening.demodulator.push_i16(&piece);
-                    while let Some(frame) = listening.demodulator.poll() {
+                    demodulator.push_i16(&piece);
+                    while let Some(frame) = demodulator.poll() {
                         let Ok(status) = frame
                             .map_err(|_| Refused)
                             .and_then(|frame| listening.opener.open(&frame).map_err(|_| Refused))
@@ -263,17 +301,7 @@ impl Core {
                             continue;
                         };
                         out.clear();
-                        match status {
-                            ProvisionStatus::Joined { ipv4, port } => {
-                                out.push(0);
-                                out.extend_from_slice(&ipv4);
-                                out.extend_from_slice(&port.to_be_bytes());
-                            }
-                            ProvisionStatus::NetworkNotFound => out.push(1),
-                            ProvisionStatus::AuthenticationFailed => out.push(2),
-                            ProvisionStatus::NoAddress => out.push(3),
-                            ProvisionStatus::AlreadyOwned => out.push(4),
-                        }
+                        write_status(&mut out, status);
                     }
                 }
                 Ok(out)

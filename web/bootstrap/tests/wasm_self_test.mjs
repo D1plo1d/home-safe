@@ -42,7 +42,9 @@ const transportKey = Buffer.from(
   "84928bd3491ffde7ad42a11aa13f1d5870b1966234ef02f7fe427b242c5fde45" +
   "fb5da83741a48081a7ae2f7451fa0154a786e846485e73e52bb9e145d0e05993", "hex");
 const pairing = Buffer.from(Buffer.concat([Buffer.from([1]), Buffer.alloc(96, 7), transportKey]).toString("base64url"));
-expect("a well-formed pairing code is accepted", call(1, pairing)?.length === 0);
+expect("a pairing code from before there were other ways says sound", call(1, pairing)?.toString() === "\x01Home Secure 0707");
+const everyWay = Buffer.from(Buffer.concat([Buffer.from([2]), Buffer.alloc(96, 7), transportKey, Buffer.from([7])]).toString("base64url"));
+expect("one that lists the ways to set a device up", call(1, everyWay)?.toString() === "\x07Home Secure 0707");
 expect("a malformed pairing code is refused", call(1, pairing.subarray(1)) === null);
 expect("an unknown operation is refused", call(999, Buffer.alloc(0)) === null);
 
@@ -75,6 +77,11 @@ const samples = sound && new Int16Array(sound.buffer.slice(sound.byteOffset + 4,
 const loudest = samples && samples.reduce((m, s) => Math.max(m, Math.abs(s)), 0);
 expect("at a sensible level, ending in silence", samples && loudest > 20000 && loudest < 27000 && samples.at(-1) === 0);
 expect("silence is not an answer", call(5, Buffer.alloc(9600))?.length === 0);
+// At a rate of zero it stays a sealed frame; only the device could answer.
+const frame = call(4, Buffer.concat([Buffer.alloc(4), time, Buffer.alloc(32, 3), Buffer.alloc(64, 1),
+  field(everyWay), field("Attic Network"), field("correct horse battery"), field("greenhouse-1")]));
+expect("a provisioning request as it is", frame?.length === 144);
+expect("a forged answer is refused", call(5, Buffer.alloc(41)) === null);
 
 // No session yet: nothing that needs one works.
 expect("no streams without a session", call(9, Buffer.alloc(0)) === null);

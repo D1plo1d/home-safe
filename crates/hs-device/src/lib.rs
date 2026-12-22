@@ -8,9 +8,10 @@
 //!
 //! Inside:
 //!
-//! - **First contact over sound.** A sealed request heard on the microphone
-//!   gives the device its network, its name and its owner; the answer is
-//!   played back (`hs-provision`, `hs-modem`).
+//! - **First contact.** A sealed request gives the device its network, its
+//!   name and its owner. It arrives as sound on the microphone, over
+//!   Bluetooth, or over a Wi-Fi network the device makes itself, and the
+//!   answer goes back the same way (`hs-provision`, `hs-modem`).
 //! - **Connections.** QUIC, HTTP/3 and WebTransport, with the certificate
 //!   the browser has pinned (`embedded-quic`, `hs-webtransport`, `hs-cert`).
 //! - **The session.** Nothing is served until the user has been
@@ -50,7 +51,7 @@ use embedded_quic::{Config, Event, Identity};
 use hs_cert::{Period, TransportSecret};
 use hs_crypto::identity::{Fingerprint, IdentitySecret, PUBLIC_LEN};
 use hs_crypto::kdf::sha256;
-use hs_provision::{DeviceSecrets, PairingCode};
+use hs_provision::{DeviceSecrets, PairingCode, ProvisionRequest, ReplySealer};
 
 pub use cluster::{Address, MAX_PEERS, PEER_ALPN, Peer, PeerStatus};
 pub use fleet::FLEET_BYTES;
@@ -63,7 +64,7 @@ pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 pub const MAX_STORE_BYTES: usize = 3584;
 pub use embedded_quic::Instant;
 pub use hs_lookup::{Host, Lookup};
-pub use hs_provision::ProvisionStatus;
+pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
@@ -71,7 +72,7 @@ pub use state::{Network, State};
 pub use update::{Boot, Firmware, ImageSlot, Refused};
 
 use cluster::Cluster;
-use provision::Provisioning;
+use provision::{Provisioning, Via};
 use transport::{Conn, MAX_REMOTE_BIDI_STREAMS, MAX_REMOTE_UNI_STREAMS, Wt};
 
 /// The UDP port a device listens on unless told otherwise: the port a
@@ -80,6 +81,19 @@ pub const DEFAULT_PORT: u16 = 443;
 
 /// How long a connection may take to authenticate before it is dropped.
 const AUTHENTICATION_DEADLINE_MICROS: u64 = 10_000_000;
+
+/// How long a connection that has asked for the device to be set up may
+/// wait for the answer: longer than joining a network can take.
+const SETUP_DEADLINE_MICROS: u64 = 60_000_000;
+
+/// How long the device goes on offering its own Wi-Fi and Bluetooth after
+/// it has been set up, so that its answer arrives.
+const SETUP_LINGER_MICROS: u64 = 5_000_000;
+
+/// How many different weeks' certificates the device will make for
+/// connections over its own Wi-Fi while it does not know the date. Each
+/// stays in memory until it restarts, and anyone near can ask.
+const MAX_SETUP_PERIODS: usize = 8;
 
 /// A device's name in the store and the election: the start of its
 /// identity fingerprint.
@@ -273,6 +287,8 @@ struct Slot<A> {
     /// The request to the lookup server, when that is what this connection
     /// is for.
     upload: Option<https::Exchange>,
+    /// Over the device's own Wi-Fi, to set it up.
+    setup: bool,
     /// When an unauthenticated connection is given up on.
     deadline: Instant,
 }
@@ -283,6 +299,15 @@ pub struct Device<A> {
     secrets: DeviceSecrets,
     transport: TransportSecret,
     tls: Option<(Period, &'static Config<'static>)>,
+    /// The key all its certificates are for, once needed.
+    tls_identity: Option<&'static Identity>,
+    /// Certificates for connections over its own Wi-Fi, by week.
+    setup_tls: Vec<(Period, &'static Config<'static>)>,
+    /// Until when the device goes on offering its own Wi-Fi and Bluetooth,
+    /// having just been set up.
+    lingering: Option<Instant>,
+    /// The next ticket for a request on a stream.
+    tickets: u32,
     slots: Vec<Slot<A>>,
     max_connections: usize,
     provisioning: Provisioning,
@@ -382,6 +407,10 @@ impl<A: Address> Device<A> {
             transport: secrets.transport(),
             secrets,
             tls: None,
+            tls_identity: None,
+            setup_tls: Vec::new(),
+            lingering: None,
+            tickets: 0,
             slots: Vec::new(),
             max_connections,
             cluster: Cluster::new(),
@@ -392,6 +421,27 @@ impl<A: Address> Device<A> {
         #[cfg(feature = "tailscale")]
         tailnet::start(&mut device.shared);
         device
+    }
+
+    /// Says how this device can be set up: which of a microphone, Wi-Fi of
+    /// its own and Bluetooth the platform has. The pairing code carries it.
+    /// Sound alone unless this is called. Call it before
+    /// [`Device::pairing_code`].
+    pub fn set_onboarding(&mut self, ways: Onboarding) {
+        self.secrets.set_onboarding(ways);
+    }
+
+    /// What the device calls itself while it waits to be set up: its Wi-Fi
+    /// network's name and its Bluetooth name.
+    pub fn local_name(&self) -> [u8; nearby::LOCAL_NAME_LEN] {
+        nearby::local_name(&self.shared.fingerprint)
+    }
+
+    /// Whether the platform should be offering the device's own Wi-Fi and
+    /// Bluetooth now: while it listens for a request, and for a moment
+    /// after one has worked, so that the answer arrives.
+    pub fn offers_setup(&self, now: Instant) -> bool {
+        self.listening || self.lingering.is_some_and(|until| now < until)
     }
 
     /// The pairing code to show as this device's QR code.
@@ -794,9 +844,55 @@ impl<A: Address> Device<A> {
             self.stumble(now, Showing::Garbled);
         }
 
-        let Some((request, mut sealer)) = heard else {
-            return;
-        };
+        if let Some((request, sealer)) = heard {
+            self.take_request(now, request, sealer, Via::Sound);
+        }
+    }
+
+    /// Takes a value written to the Bluetooth characteristic
+    /// [`nearby::BLUETOOTH_REQUEST`]. `false` means it is refused, which
+    /// the platform reports as a failed write: the device is not listening,
+    /// or the request was not for it.
+    pub fn bluetooth_write(&mut self, now: Instant, value: &[u8]) -> bool {
+        if !self.listening {
+            return false;
+        }
+        match self.provisioning.assemble(value) {
+            Ok(Some(frame)) => self.take_frame(now, &frame, Via::Bluetooth),
+            Ok(None) => true,
+            Err(_) => false,
+        }
+    }
+
+    /// The next notification to send from [`nearby::BLUETOOTH_REPLY`].
+    pub fn poll_bluetooth(&mut self) -> Option<Vec<u8>> {
+        self.provisioning.notifications.pop_front()
+    }
+
+    /// Takes a sealed request that arrived whole. Returns whether it was
+    /// for this device.
+    fn take_frame(&mut self, now: Instant, frame: &[u8], via: Via) -> bool {
+        match self.provisioning.open(&self.secrets, frame) {
+            Some((request, sealer)) => {
+                self.stumbled = None;
+                self.take_request(now, request, sealer, via);
+                true
+            }
+            None => {
+                self.stumble(now, Showing::NotForThisDevice);
+                false
+            }
+        }
+    }
+
+    /// Acts on a request sealed for this device, however it came.
+    fn take_request(
+        &mut self,
+        now: Instant,
+        request: ProvisionRequest,
+        mut sealer: ReplySealer,
+        via: Via,
+    ) {
         // A device belongs to its first owner until it is reset.
         if self
             .shared
@@ -807,7 +903,7 @@ impl<A: Address> Device<A> {
         {
             let status = ProvisionStatus::AlreadyOwned;
             self.provisioning
-                .answer(&mut sealer, &status, self.shared.entropy);
+                .answer(&mut sealer, via, &status, self.shared.entropy);
             self.stumble(now, Showing::NotForThisDevice);
             return;
         }
@@ -824,7 +920,7 @@ impl<A: Address> Device<A> {
             secret: request.wifi_secret.clone(),
             hostname: request.hostname,
         }));
-        self.provisioning.pending = Some((request, sealer));
+        self.provisioning.pending = Some((request, sealer, via));
         self.link = Link::Joining;
     }
 
@@ -879,7 +975,7 @@ impl<A: Address> Device<A> {
             tn.node.set_lan(ipv4, port);
         }
         self.telling = Some(now);
-        let Some((request, mut sealer)) = self.provisioning.pending.take() else {
+        let Some((request, mut sealer, via)) = self.provisioning.pending.take() else {
             return;
         };
         let state = &mut self.shared.state;
@@ -900,9 +996,10 @@ impl<A: Address> Device<A> {
         }
         self.shared.actions.push_back(Action::Persist);
         self.listening = false;
+        self.lingering = Some(now.add_us(SETUP_LINGER_MICROS));
         let status = ProvisionStatus::Joined { ipv4, port };
         self.provisioning
-            .answer(&mut sealer, &status, self.shared.entropy);
+            .answer(&mut sealer, via, &status, self.shared.entropy);
     }
 
     /// Reports that the network could not be joined, and why. The device
@@ -910,9 +1007,9 @@ impl<A: Address> Device<A> {
     /// keeps listening.
     pub fn network_failed(&mut self, status: ProvisionStatus) {
         self.link = Link::Refused(status);
-        if let Some((_, mut sealer)) = self.provisioning.pending.take() {
+        if let Some((_, mut sealer, via)) = self.provisioning.pending.take() {
             self.provisioning
-                .answer(&mut sealer, &status, self.shared.entropy);
+                .answer(&mut sealer, via, &status, self.shared.entropy);
         }
     }
 
@@ -948,6 +1045,7 @@ impl<A: Address> Device<A> {
             wt: Wt::new(),
             link: None,
             upload: Some(exchange),
+            setup: false,
             deadline: Instant::from_micros(now.as_micros() + lookup::ATTEMPT_MICROS),
         });
     }
@@ -965,11 +1063,46 @@ impl<A: Address> Device<A> {
         {
             return Some(config);
         }
+        let config = self.tls_for(period)?;
+        self.tls = Some((period, config));
+        Some(config)
+    }
+
+    /// The TLS configuration for a connection over the device's own Wi-Fi,
+    /// made to the port that asks for `period`'s certificate.
+    fn setup_tls(&mut self, now: Instant, period: Period) -> Option<&'static Config<'static>> {
+        // The device's clock can be behind (it may have been unplugged for
+        // months) but not ahead, so a week long past is not a browser's.
+        if self
+            .unix_time(now)
+            .is_some_and(|unix| period.0 + 1 < Period::at(unix).0)
+        {
+            return None;
+        }
+        if let Some((_, config)) = self.setup_tls.iter().find(|(made, _)| *made == period) {
+            return Some(config);
+        }
+        if self.setup_tls.len() >= MAX_SETUP_PERIODS {
+            return None;
+        }
+        let config = self.tls_for(period)?;
+        self.setup_tls.push((period, config));
+        Some(config)
+    }
+
+    fn tls_for(&mut self, period: Period) -> Option<&'static Config<'static>> {
         // A connection borrows its configuration for as long as it lives,
         // and connections outlive the week they started in. Each week's
         // configuration (under 1 kB) is therefore never freed.
-        let identity = Identity::from_p256_secret(self.transport.expose())?;
-        let identity: &'static Identity = Box::leak(Box::new(identity));
+        let identity = match self.tls_identity {
+            Some(identity) => identity,
+            None => {
+                let identity = Identity::from_p256_secret(self.transport.expose())?;
+                let identity: &'static Identity = Box::leak(Box::new(identity));
+                self.tls_identity = Some(identity);
+                identity
+            }
+        };
         let certificate = hs_cert::certificate(&self.transport.public(), period);
         let certificate: &'static [u8] = Box::leak(certificate.as_der().into());
         let mut config = Config::new(&ALPN);
@@ -979,9 +1112,7 @@ impl<A: Address> Device<A> {
         // HTTP/3 unidirectional streams.
         config.max_remote_uni_streams = MAX_REMOTE_UNI_STREAMS;
         config.max_remote_bidi_streams = MAX_REMOTE_BIDI_STREAMS;
-        let config: &'static Config<'static> = Box::leak(Box::new(config));
-        self.tls = Some((period, config));
-        Some(config)
+        Some(Box::leak(Box::new(config)))
     }
 
     /// Handles a UDP packet that arrived on the device's port. The packet
@@ -1053,6 +1184,36 @@ impl<A: Address> Device<A> {
             self.shared.peers_up = self.cluster.up(now);
             return;
         }
+        self.connection_packet(now, from, packet, None);
+    }
+
+    /// Handles a UDP packet that arrived over the device's own Wi-Fi, at
+    /// `port`, which says which week's certificate the browser will accept
+    /// ([`nearby::setup_port`]). What the device sends back must come from
+    /// the same port.
+    ///
+    /// Only a request to set the device up can come of such a connection
+    /// while the device is new; for its owner it is a connection like any
+    /// other.
+    pub fn handle_setup_udp(&mut self, now: Instant, from: A, port: u16, packet: &mut [u8]) {
+        if !self.offers_setup(now) {
+            return;
+        }
+        if let Some(period) = nearby::setup_period(port) {
+            self.shared.wall_millis = self.wall_millis(now);
+            self.connection_packet(now, from, packet, Some(period));
+        }
+    }
+
+    /// Hands a packet to its connection, or opens one. `setup` is the week
+    /// asked for by a browser on the device's own Wi-Fi.
+    fn connection_packet(
+        &mut self,
+        now: Instant,
+        from: A,
+        packet: &mut [u8],
+        setup: Option<Period>,
+    ) {
         // The newest connection with this peer: an older one may still be
         // closing (a request to the lookup server, sent again from a new
         // address before the last one's connection is quite gone).
@@ -1065,7 +1226,11 @@ impl<A: Address> Device<A> {
                 if self.slots.len() >= self.max_connections {
                     return;
                 }
-                let Some(config) = self.tls(now) else {
+                let config = match setup {
+                    Some(period) => self.setup_tls(now, period),
+                    None => self.tls(now),
+                };
+                let Some(config) = config else {
                     return;
                 };
                 let mut conn = Conn::new_boxed();
@@ -1079,6 +1244,7 @@ impl<A: Address> Device<A> {
                     wt: Wt::new(),
                     link: None,
                     upload: None,
+                    setup: setup.is_some(),
                     deadline: Instant::from_micros(
                         now.as_micros() + AUTHENTICATION_DEADLINE_MICROS,
                     ),
@@ -1151,8 +1317,34 @@ impl<A: Address> Device<A> {
         if slot.wt.user.is_some() {
             self.telling = None;
         }
+        // A request to set the device up. The answer comes when the network
+        // has been tried.
+        if let Some(frame) = slot.wt.asked.take() {
+            let ticket = self.tickets;
+            self.tickets = self.tickets.wrapping_add(1);
+            slot.wt.ticket = Some(ticket);
+            slot.deadline = now.add_us(SETUP_DEADLINE_MICROS);
+            if !self.listening || !self.take_frame(now, &frame, Via::Stream(ticket)) {
+                let slot = &mut self.slots[index];
+                slot.wt.refuse(&mut slot.conn);
+            }
+        }
+        self.answer_streams(now);
         self.announce_output();
         self.announce_store();
+    }
+
+    /// Sends the answer to a request that came on a stream.
+    fn answer_streams(&mut self, now: Instant) {
+        let Some((ticket, frame)) = self.provisioning.stream_answer.take() else {
+            return;
+        };
+        for slot in &mut self.slots {
+            if slot.wt.ticket == Some(ticket) {
+                slot.wt.answer(&mut slot.conn, &self.shared, &frame);
+                slot.deadline = now.add_us(AUTHENTICATION_DEADLINE_MICROS);
+            }
+        }
     }
 
     /// Tells every authenticated connection that the shared store has
@@ -1190,6 +1382,7 @@ impl<A: Address> Device<A> {
             slot.copy_from_slice(&packet);
             return Some((packet.len(), to));
         }
+        self.answer_streams(now);
         let mut index = 0;
         while index < self.slots.len() {
             let slot = &mut self.slots[index];
@@ -1255,6 +1448,7 @@ impl<A: Address> Device<A> {
             })
             .flatten()
             .chain(cluster)
+            .chain(self.lingering)
             // A change to the store is told to peers at once.
             .chain((!self.shared.outgoing.is_empty()).then_some(Instant::from_micros(0)))
             .chain(lookup::due(&self.shared, self.clock.is_some()))
@@ -1280,6 +1474,13 @@ impl<A: Address> Device<A> {
     /// Runs whatever timers are due.
     pub fn handle_timeout(&mut self, now: Instant) {
         self.shared.wall_millis = self.wall_millis(now);
+        // Its own Wi-Fi is about to go, and with it the connections there.
+        if self.lingering.is_some_and(|until| until <= now) {
+            self.lingering = None;
+            for slot in self.slots.iter_mut().filter(|slot| slot.setup) {
+                slot.conn.close(now, 0, "the device is set up");
+            }
+        }
         for index in 0..self.slots.len() {
             let slot = &mut self.slots[index];
             if slot.wt.user.is_none() && slot.deadline.as_micros() <= now.as_micros() {
@@ -1518,6 +1719,7 @@ impl<A: Address> Device<A> {
             wt: Wt::new(),
             link: Some(cluster::Handshake::dialler(dial.peer)),
             upload: None,
+            setup: false,
             deadline: Instant::from_micros(now.as_micros() + AUTHENTICATION_DEADLINE_MICROS),
         });
     }

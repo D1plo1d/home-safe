@@ -1,7 +1,9 @@
 //! First contact, through the device core: sound in, actions and sound out.
 
 use hs_crypto::identity::{Fingerprint, IdentitySecret};
-use hs_device::{AUDIO_RATE, Action, Colour, Device, Heard, Hearing, Instant, Showing, State};
+use hs_device::{
+    AUDIO_RATE, Action, Colour, Device, Heard, Hearing, Instant, Onboarding, Showing, State, nearby,
+};
 use hs_modem::{Demodulator, Modulator};
 use hs_provision::{
     Hostname, MAX_REQUEST_FRAME_LEN, PairingCode, ProvisionRequest, ProvisionStatus, ReplyOpener,
@@ -127,6 +129,114 @@ fn a_new_device_is_provisioned_over_sound() {
     assert_eq!(restarted.state(), &State::from_bytes(&stored).unwrap());
     assert!(!restarted.is_listening());
     assert_eq!(restarted.pairing_code(), &code);
+}
+
+/// What a browser with Bluetooth does: seal the request and write it a
+/// chunk at a time. Returns whether every write was accepted.
+fn write_to(
+    device: &mut Device<u8>,
+    code: &PairingCode,
+    request: &ProvisionRequest,
+) -> (bool, ReplyOpener) {
+    let mut frame = [0u8; MAX_REQUEST_FRAME_LEN];
+    let (len, opener) = seal_request(code, request, &mut entropy, &mut frame).unwrap();
+    let accepted = nearby::chunks(&frame[..len])
+        .all(|(chunk, used)| device.bluetooth_write(NOW, &chunk[..used]));
+    (accepted, opener)
+}
+
+/// What the device then notifies, put together and opened.
+fn notified(device: &mut Device<u8>, opener: &mut ReplyOpener) -> Option<ProvisionStatus> {
+    let mut assembler = nearby::Assembler::new();
+    while let Some(chunk) = device.poll_bluetooth() {
+        assert!(chunk.len() <= nearby::CHUNK_LEN);
+        if let Some(frame) = assembler.push(&chunk).unwrap() {
+            return Some(opener.open(frame).unwrap());
+        }
+    }
+    None
+}
+
+#[test]
+fn a_new_device_is_provisioned_over_bluetooth() {
+    let mut device = device(None);
+    device.set_onboarding(Onboarding::SOUND.and(Onboarding::BLUETOOTH));
+    let code = device.pairing_code().clone();
+    assert!(code.onboarding.includes(Onboarding::BLUETOOTH));
+    assert!(!code.onboarding.includes(Onboarding::WIFI));
+    assert_eq!(device.local_name(), nearby::local_name(&code.identity));
+    assert!(device.offers_setup(NOW));
+
+    // The wrong password first: the answer says so, and the device goes on
+    // listening.
+    let (accepted, mut opener) = write_to(&mut device, &code, &request(owner()));
+    assert!(accepted);
+    assert!(
+        actions(&mut device)
+            .iter()
+            .any(|a| matches!(a, Action::JoinNetwork(_)))
+    );
+    assert_eq!(device.light(NOW).showing, Showing::Joining);
+    assert_eq!(notified(&mut device, &mut opener), None);
+    device.network_failed(ProvisionStatus::AuthenticationFailed);
+    assert_eq!(
+        notified(&mut device, &mut opener),
+        Some(ProvisionStatus::AuthenticationFailed)
+    );
+    assert!(device.offers_setup(NOW));
+
+    // Then the right one. Nothing is said aloud.
+    let (accepted, mut opener) = write_to(&mut device, &code, &request(owner()));
+    assert!(accepted);
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
+    assert_eq!(
+        notified(&mut device, &mut opener),
+        Some(ProvisionStatus::Joined {
+            ipv4: [192, 168, 1, 23],
+            port: 443
+        })
+    );
+    assert!(!device.speaking());
+    assert_eq!(device.state().users, [owner()]);
+
+    // It goes on offering for a moment, so that the answer gets there, but
+    // takes no more requests.
+    assert!(!device.is_listening());
+    assert!(device.offers_setup(NOW));
+    let (accepted, _) = write_to(&mut device, &code, &request(owner()));
+    assert!(!accepted);
+    let later = NOW.add_us(10_000_000);
+    assert!(!device.offers_setup(later));
+    device.handle_timeout(later);
+    assert!(!device.offers_setup(later));
+}
+
+#[test]
+fn a_bluetooth_request_for_another_device_is_refused_at_its_last_write() {
+    let mut device = device(None);
+    let other = hs_provision::DeviceSecrets::from_root(&[4; 32]);
+    let (accepted, _) = write_to(&mut device, other.pairing_code(), &request(owner()));
+    assert!(!accepted);
+    assert_eq!(device.light(NOW).showing, Showing::NotForThisDevice);
+    assert!(actions(&mut device).is_empty());
+    assert_eq!(device.poll_bluetooth(), None);
+}
+
+#[test]
+fn an_owned_device_tells_a_stranger_so_over_bluetooth() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    write_to(&mut device, &code, &request(owner()));
+    device.network_joined(NOW, [192, 168, 1, 23], 443);
+    while device.poll_bluetooth().is_some() {}
+    device.set_listening(true);
+    let (accepted, mut opener) = write_to(&mut device, &code, &request(Fingerprint([9; 32])));
+    assert!(accepted);
+    assert_eq!(
+        notified(&mut device, &mut opener),
+        Some(ProvisionStatus::AlreadyOwned)
+    );
+    assert_eq!(device.state().users, [owner()]);
 }
 
 #[test]

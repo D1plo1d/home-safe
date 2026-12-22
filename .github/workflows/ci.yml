@@ -83,7 +83,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-programs -p hs-cluster -p hs-card
+              -p hs-device -p hs-programs -p hs-cluster -p hs-card -p hs-softap
           done
 
   wasm:
@@ -179,13 +179,18 @@ jobs:
       # it fits their memory. It is not run: there is no chip here.
       - name: Build for the ESP32-C5
         run: firmware/build.sh c5
-      # Without programs, the image must fit the 4 MB table's slots too.
       - name: The ESP32-C5 image fits an app slot
-        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
+        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv
       - name: Build for the ESP32-S31
         run: firmware/build.sh s31
       - name: The ESP32-S31 image fits an app slot
-        run: firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
+        run: firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv
+      # Without Bluetooth and programs, the image must fit the 4 MB table's
+      # slots.
+      - name: Build for the ESP32-C5 with 4 MB of flash
+        run: HS_FEATURES="--no-default-features --features flash-4mb" firmware/build.sh c5
+      - name: That image fits a smaller app slot
+        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
       # Tailscale is a build feature; keep it building and fitting
       # (docs/tailscale-on-device.md).
       - name: Build for the ESP32-C5 with Tailscale
@@ -268,6 +273,12 @@ jobs:
         run: |
           node web/bootstrap/tests/changes.mjs | tee -a "$GITHUB_STEP_SUMMARY"
           node web/bootstrap/tests/devices.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # The other ways to set a device up: over Bluetooth, and over the
+      # device's own Wi-Fi, and which of them is taken when.
+      - name: Set a device up over Bluetooth and over its own Wi-Fi
+        run: |
+          node web/bootstrap/tests/nearby.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # A phone that cannot look the device's name up: the device's light
       # tells its address. First the page's reader against a model of a

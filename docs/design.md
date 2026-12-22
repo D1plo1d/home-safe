@@ -30,6 +30,10 @@ What that has meant so far, as rules to keep:
   After setup the app asks how to reach the device with "Local access
   only" already chosen; "Access from anywhere with Tailscale" is there for
   people who use it, and Settings offers it later (the owner, 2026-12-20).
+- **Take the best way, do not ask which.** A device may be set up over
+  Bluetooth, by sound or over its own Wi-Fi. The app takes the best one the
+  phone has and says nothing of the others until that one has let the person
+  down; then one button offers the next.
 - **Plain words.** Say what happened and what to do, in the person's terms.
 - **No question the app could answer itself**, and no permission it does not
   need (the microphone was dropped once the device no longer answers by

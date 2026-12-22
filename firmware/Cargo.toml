@@ -10,6 +10,13 @@ publish = false
 [workspace]
 
 [features]
+default = ["bluetooth"]
+
+# Being set up over Bluetooth (src/bluetooth.rs), beside sound and the
+# device's own Wi-Fi. About 330 kB of flash, so not with `flash-4mb`: build
+# that with --no-default-features.
+bluetooth = ["dep:trouble-host", "dep:embassy-sync-for-trouble", "esp-radio/ble", "esp-radio/coex"]
+
 # Exactly one chip. See README.md for the target that goes with each.
 esp32c5 = [
     "esp-hal/esp32c5",
@@ -33,7 +40,7 @@ esp32s31 = [
 programs = ["hs-device/programs"]
 
 # Built for 4 MB of flash (partitions/4mb.csv, 1.5 MB app slots): refuses
-# programs, which need the 8 MB table's 2.5 MB slots.
+# programs and Bluetooth, which need the 8 MB table's 2.5 MB slots.
 flash-4mb = []
 
 # Tailscale: the device on its owner's tailnet, turned on from the app
@@ -52,11 +59,23 @@ esp-rtos = { version = "0.5.0", features = ["esp-radio", "esp-alloc", "embassy"]
 esp-alloc = "0.12.0"
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }
 embassy-executor = "0.10.0"
+embassy-net-driver = "0.2"
 embassy-net = { version = "0.9.1", features = ["udp", "dhcpv4", "dns", "medium-ethernet", "multicast", "proto-ipv4"] }
 embassy-sync = "0.9"
 embassy-time = "0.5.2"
 embassy-futures = "0.1"
 static_cell = "2"
+hs-softap = { path = "../crates/hs-softap" }
+# The Bluetooth host, above the controller in esp-radio.
+trouble-host = { version = "0.7", default-features = false, features = [
+    "peripheral",
+    "gatt",
+    "default-packet-pool",
+    "default-packet-pool-mtu-251",
+    "default-packet-pool-size-8",
+], optional = true }
+# The version whose lock types trouble-host takes.
+embassy-sync-for-trouble = { package = "embassy-sync", version = "0.8", optional = true }
 
 [profile.release]
 opt-level = "s"

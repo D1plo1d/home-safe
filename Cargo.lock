@@ -1497,6 +1497,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-softap"
+version = "0.0.0"
+
+[[package]]
 name = "hs-song"
 version = "0.0.0"
 dependencies = [

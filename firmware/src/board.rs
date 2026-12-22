@@ -13,10 +13,18 @@ pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
 ///
 /// One browser connection is about 110 kB of it. These figures leave room
 /// for the radio and are estimates: nothing has measured them on a chip.
-#[cfg(feature = "esp32c5")]
+///
+/// Bluetooth takes about 28 kB of the C5's RAM for good, most of it code
+/// that has to run from there, and more of the S31's. Much of that comes out of the heap, so that
+/// the stack does not bear all of it.
+#[cfg(all(feature = "esp32c5", not(feature = "bluetooth")))]
 pub const HEAP_BYTES: usize = 150 * 1024;
-#[cfg(feature = "esp32s31")]
+#[cfg(all(feature = "esp32c5", feature = "bluetooth"))]
+pub const HEAP_BYTES: usize = 134 * 1024;
+#[cfg(all(feature = "esp32s31", not(feature = "bluetooth")))]
 pub const HEAP_BYTES: usize = 320 * 1024;
+#[cfg(all(feature = "esp32s31", feature = "bluetooth"))]
+pub const HEAP_BYTES: usize = 256 * 1024;
 
 /// How many browsers may be connected at once. Bounded by memory until the
 /// heap is moved to external RAM.
@@ -29,6 +37,19 @@ pub const MAX_CONNECTIONS: usize = 2;
 /// the device then answers a request with its light alone, and the browser
 /// finds it on the network. With one, it also says how joining went.
 pub const SPEAKER: bool = false;
+
+/// The ways this board can be set up, which its QR code carries: by sound
+/// if it has a microphone, over a Wi-Fi network of its own, and over
+/// Bluetooth if that is built in. Leave out what the product does not have.
+pub const ONBOARDING: hs_device::Onboarding = {
+    use hs_device::Onboarding;
+    let ways = Onboarding::SOUND.and(Onboarding::WIFI);
+    if cfg!(feature = "bluetooth") {
+        ways.and(Onboarding::BLUETOOTH)
+    } else {
+        ways
+    }
+};
 
 /// Names the board's pins. Each use takes the pin out of `$peripherals`.
 ///

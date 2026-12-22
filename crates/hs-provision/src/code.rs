@@ -6,19 +6,28 @@ use hs_crypto::identity::Fingerprint;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Error;
+use crate::nearby::Onboarding;
 
-/// Length of the binary pairing code.
+/// Length of the binary pairing code of a device set up by sound alone
+/// (version 1).
 pub const PAIRING_CODE_LEN: usize = 1 + 32 + 32 + 32 + TRANSPORT_PUBLIC_LEN;
-/// Length of the pairing code as URL-safe text (unpadded base64url).
-pub const PAIRING_TEXT_LEN: usize = (PAIRING_CODE_LEN * 4).div_ceil(3);
+/// Length of the longest binary pairing code: version 2, which ends with
+/// the ways the device can be set up.
+pub const MAX_PAIRING_CODE_LEN: usize = PAIRING_CODE_LEN + 1;
+/// Length of the longest pairing code as URL-safe text (unpadded
+/// base64url). A version 1 code is one character shorter.
+pub const MAX_PAIRING_TEXT_LEN: usize = (MAX_PAIRING_CODE_LEN * 4).div_ceil(3);
 
-const VERSION: u8 = 1;
+/// Sound is the only way to set the device up.
+const VERSION_SOUND: u8 = 1;
+/// The ways to set the device up are the last byte.
+const VERSION_ROUTES: u8 = 2;
 
-const _: () = assert!(PAIRING_CODE_LEN == 161 && PAIRING_TEXT_LEN == 215);
+const _: () = assert!(PAIRING_CODE_LEN == 161 && MAX_PAIRING_TEXT_LEN == 216);
 
 /// Everything a browser needs to provision a device and later recognise it.
 ///
-/// It is small enough (161 bytes) for a low-density QR code. The intended QR
+/// It is small enough (161 or 162 bytes) for a low-density QR code. The intended QR
 /// content is a URL to the static bootstrap app with the code in the
 /// *fragment* (`https://<app>/#<text>`), so a phone camera opens the app
 /// directly and the code is never sent to the web server.
@@ -42,6 +51,10 @@ pub struct PairingCode {
     /// device's current WebTransport certificate.
     #[zeroize(skip)]
     pub transport: TransportPublic,
+    /// The ways this device can be set up. Advice, not a secret and not
+    /// authenticated: every way carries the same sealed request.
+    #[zeroize(skip)]
+    pub onboarding: Onboarding,
 }
 
 impl core::fmt::Debug for PairingCode {
@@ -53,48 +66,66 @@ impl core::fmt::Debug for PairingCode {
 }
 
 impl PairingCode {
-    /// Binary encoding.
-    pub fn to_bytes(&self) -> [u8; PAIRING_CODE_LEN] {
-        let mut out = [0u8; PAIRING_CODE_LEN];
-        out[0] = VERSION;
+    /// Binary encoding: how many bytes of the buffer are the code, and the
+    /// buffer.
+    fn encode(&self) -> (usize, [u8; MAX_PAIRING_CODE_LEN]) {
+        let mut out = [0u8; MAX_PAIRING_CODE_LEN];
         out[1..33].copy_from_slice(&self.provision_key.0);
         out[33..65].copy_from_slice(&self.pairing_secret);
         out[65..97].copy_from_slice(&self.identity.0);
-        out[97..].copy_from_slice(&self.transport.0);
-        out
+        out[97..161].copy_from_slice(&self.transport.0);
+        // A device set up by sound alone keeps the code it always had, so
+        // that apps from before there were other ways can read it.
+        if self.onboarding == Onboarding::SOUND {
+            out[0] = VERSION_SOUND;
+            (PAIRING_CODE_LEN, out)
+        } else {
+            out[0] = VERSION_ROUTES;
+            out[161] = self.onboarding.bits();
+            (MAX_PAIRING_CODE_LEN, out)
+        }
     }
 
     /// Parses the binary encoding.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-        let bytes: &[u8; PAIRING_CODE_LEN] = bytes.try_into().map_err(|_| Error::InvalidCode)?;
-        if bytes[0] != VERSION {
-            return Err(Error::InvalidCode);
-        }
+        let onboarding = match (bytes.first(), bytes.len()) {
+            (Some(&VERSION_SOUND), PAIRING_CODE_LEN) => Onboarding::SOUND,
+            // Sound alone is written as version 1, so that a code has one
+            // way of being written. Ways this version does not know are
+            // kept and ignored.
+            (Some(&VERSION_ROUTES), MAX_PAIRING_CODE_LEN) => {
+                match Onboarding::from_bits(bytes[161]) {
+                    Onboarding::SOUND => return Err(Error::InvalidCode),
+                    routes => routes,
+                }
+            }
+            _ => return Err(Error::InvalidCode),
+        };
         let field = |i: usize| -> [u8; 32] { bytes[1 + 32 * i..33 + 32 * i].try_into().unwrap() };
         Ok(Self {
             provision_key: DhPublic(field(0)),
             pairing_secret: field(1),
             identity: Fingerprint(field(2)),
-            transport: TransportPublic(bytes[97..].try_into().unwrap()),
+            transport: TransportPublic(bytes[97..161].try_into().unwrap()),
+            onboarding,
         })
     }
 
     /// URL-safe text encoding (unpadded base64url), for the QR code.
     pub fn to_text(&self) -> PairingText {
-        let mut bytes = self.to_bytes();
-        let mut out = [0u8; PAIRING_TEXT_LEN];
-        base64url_encode(&bytes, &mut out);
+        let (len, mut bytes) = self.encode();
+        let mut out = [0u8; MAX_PAIRING_TEXT_LEN];
+        let len = base64url_encode(&bytes[..len], &mut out);
         bytes.zeroize();
-        PairingText(out)
+        PairingText { len, text: out }
     }
 
     /// Parses the text encoding. Rejects anything that is not the canonical
     /// encoding of a pairing code.
     pub fn from_text(text: &str) -> Result<Self, Error> {
-        let text: &[u8; PAIRING_TEXT_LEN] =
-            text.as_bytes().try_into().map_err(|_| Error::InvalidCode)?;
-        let mut bytes = [0u8; PAIRING_CODE_LEN];
-        let result = base64url_decode(text, &mut bytes).and_then(|()| Self::from_bytes(&bytes));
+        let mut bytes = [0u8; MAX_PAIRING_CODE_LEN];
+        let result = base64url_decode(text.as_bytes(), &mut bytes)
+            .and_then(|len| Self::from_bytes(&bytes[..len]));
         bytes.zeroize();
         result
     }
@@ -102,18 +133,22 @@ impl PairingCode {
 
 /// A pairing code in its text form. Wiped when dropped.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
-pub struct PairingText([u8; PAIRING_TEXT_LEN]);
+pub struct PairingText {
+    len: usize,
+    text: [u8; MAX_PAIRING_TEXT_LEN],
+}
 
 impl PairingText {
     /// The text, guaranteed to be ASCII from the base64url alphabet.
     pub fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.0).expect("base64url output is ASCII")
+        core::str::from_utf8(&self.text[..self.len]).expect("base64url output is ASCII")
     }
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-fn base64url_encode(input: &[u8; PAIRING_CODE_LEN], out: &mut [u8; PAIRING_TEXT_LEN]) {
+/// Returns how many characters it wrote.
+fn base64url_encode(input: &[u8], out: &mut [u8; MAX_PAIRING_TEXT_LEN]) -> usize {
     let mut o = 0;
     for chunk in input.chunks(3) {
         let b = [
@@ -128,7 +163,7 @@ fn base64url_encode(input: &[u8; PAIRING_CODE_LEN], out: &mut [u8; PAIRING_TEXT_
             o += 1;
         }
     }
-    debug_assert_eq!(o, PAIRING_TEXT_LEN);
+    o
 }
 
 fn sextet(c: u8) -> Result<u32, Error> {
@@ -142,10 +177,12 @@ fn sextet(c: u8) -> Result<u32, Error> {
     }))
 }
 
-fn base64url_decode(
-    text: &[u8; PAIRING_TEXT_LEN],
-    out: &mut [u8; PAIRING_CODE_LEN],
-) -> Result<(), Error> {
+/// Returns how many bytes it wrote.
+fn base64url_decode(text: &[u8], out: &mut [u8; MAX_PAIRING_CODE_LEN]) -> Result<usize, Error> {
+    // One character over a multiple of four carries no whole byte.
+    if text.len() > MAX_PAIRING_TEXT_LEN || text.len() % 4 == 1 {
+        return Err(Error::InvalidCode);
+    }
     let mut o = 0;
     for chunk in text.chunks(4) {
         let mut n = 0u32;
@@ -162,8 +199,7 @@ fn base64url_decode(
             o += 1;
         }
     }
-    debug_assert_eq!(o, PAIRING_CODE_LEN);
-    Ok(())
+    Ok(o)
 }
 
 #[cfg(test)]
@@ -184,13 +220,44 @@ mod tests {
             pairing_secret: s,
             identity: Fingerprint(f),
             transport: TransportPublic(core::array::from_fn(|i| (i as u8).wrapping_mul(91))),
+            onboarding: Onboarding::SOUND,
         }
     }
 
     #[test]
     fn binary_round_trip() {
         let code = sample();
-        assert_eq!(PairingCode::from_bytes(&code.to_bytes()).unwrap(), code);
+        let (len, bytes) = code.encode();
+        assert_eq!((len, bytes[0]), (161, 1));
+        assert_eq!(PairingCode::from_bytes(&bytes[..len]).unwrap(), code);
+    }
+
+    #[test]
+    fn the_ways_to_set_a_device_up_travel_in_the_code() {
+        let sound = sample();
+        for bits in 0..=255u8 {
+            let mut code = sample();
+            code.onboarding = Onboarding::from_bits(bits);
+            let text = code.to_text();
+            assert_eq!(PairingCode::from_text(text.as_str()).unwrap(), code);
+            if bits != 1 {
+                assert_eq!(text.as_str().len(), 216);
+                // The keys are written the same whatever the ways: the app
+                // relies on it to tell that two codes are of one device.
+                assert_eq!(text.as_str()[4..212], sound.to_text().as_str()[4..212]);
+            }
+        }
+        // Sound alone has one way of being written.
+        let (_, mut bytes) = sound.encode();
+        bytes[0] = 2;
+        bytes[161] = 1;
+        assert!(PairingCode::from_bytes(&bytes).is_err());
+        // Neither version in the other's length.
+        bytes[161] = 7;
+        assert!(PairingCode::from_bytes(&bytes).is_ok());
+        assert!(PairingCode::from_bytes(&bytes[..161]).is_err());
+        bytes[0] = 1;
+        assert!(PairingCode::from_bytes(&bytes).is_err());
     }
 
     #[test]
@@ -212,7 +279,7 @@ mod tests {
         // by embedding them at the start of a pairing-code-sized buffer.
         let mut input = [0u8; PAIRING_CODE_LEN];
         input[..6].copy_from_slice(b"foobar");
-        let mut out = [0u8; PAIRING_TEXT_LEN];
+        let mut out = [0u8; MAX_PAIRING_TEXT_LEN];
         base64url_encode(&input, &mut out);
         assert_eq!(&out[..8], b"Zm9vYmFy");
         // 0xfb 0xff exercises the URL-safe characters '-' and '_'.
@@ -224,9 +291,12 @@ mod tests {
     #[test]
     fn rejects_malformed() {
         let code = sample();
-        let mut bytes = code.to_bytes();
-        bytes[0] = 2;
-        assert_eq!(PairingCode::from_bytes(&bytes), Err(Error::InvalidCode));
+        let (len, mut bytes) = code.encode();
+        bytes[0] = 3;
+        assert_eq!(
+            PairingCode::from_bytes(&bytes[..len]),
+            Err(Error::InvalidCode)
+        );
         assert_eq!(
             PairingCode::from_bytes(&bytes[..160]),
             Err(Error::InvalidCode)
