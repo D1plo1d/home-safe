@@ -679,6 +679,15 @@ impl<A: Address> Cluster<A> {
         self.link(peer, now).back_off(now);
     }
 
+    /// A dial was dropped before it was answered, for someone who is there.
+    /// That says nothing against the peer: it is tried again shortly.
+    pub(crate) fn dial_gave_way(&mut self, peer: &Fingerprint, now: Instant) {
+        if self.dialing.is_some_and(|(dialing, _)| dialing == *peer) {
+            self.dialing = None;
+        }
+        self.link(peer, now).retry_at = now.add_us(SECOND);
+    }
+
     /// Handles a packet that starts with a zero byte. Returns the peer and
     /// its new address if it has moved, so that the move can be kept.
     // Everything a packet may touch, passed in rather than held.

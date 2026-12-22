@@ -474,9 +474,10 @@ members link, each keeps where the other is, tells it where the members it
 knows are (`0b`), and tells every member again when it learns of more.
 Tested: twelve devices in three cells, each told only of the device set up
 before it, all know where their cells' members are, keep one leader per
-cell, and share every value within three minutes. Over two hundred runs
-with different random draws the slowest cell took two and a half minutes,
-and half of them thirty seconds.
+cell, and share every value within two minutes. Over a hundred runs with
+different random draws all were settled within thirty seconds, or eighty
+with the smaller connections of a C5; with packets delayed by up to 60 ms
+and 3% of them lost, within a hundred.
 
 A link fails, for membership, when its peer has not been heard from for
 ninety seconds, three dials in a row fail, or its card is revoked.
@@ -503,10 +504,15 @@ about 170 bytes for the group digests, 130 for each group that differs,
 and the entries of each bucket that differs, each way. The leader's
 heartbeat and its answer are 44 bytes each way every second.
 
-While a device is dialling, its connection is taken; a browser that tries
-to connect in that second is not answered and tries again. A device with
-its one connection taken by a browser does not dial, and does not answer a
-dial.
+A dial that nobody has answered yet gives way: if a browser or another
+device opens a connection meanwhile and there is no room for it, the dial is
+dropped and tried again a second later, without counting as a failure.
+Otherwise devices with room for one connection that dialled one another in a
+circle would all wait until every dial had failed, and a browser would not
+be heard while a device dialled one that is switched off. While another
+device is answering, which takes a fraction of a second, the connection is
+taken, and a browser tries again. A device with its one connection taken by
+a browser does not dial, and does not answer a dial.
 
 ## Not yet
 
