@@ -278,6 +278,7 @@ fn first_ipv4(mut list: &[u8]) -> Result<Option<([u8; 4], u16)>, ()> {
     if list.is_empty() { Ok(found) } else { Err(()) }
 }
 
+#[inline(never)]
 fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Option<Vec<u8>> {
     use crate::{Action, MAX_PEERS, Peer};
     use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
@@ -460,6 +461,7 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
 
 /// The data the cluster shares: any user of the device may read and write
 /// it. Every device of the cluster holds a copy.
+#[inline(never)]
 fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
     use crate::{Action, MAX_KEY_LEN, MAX_STORE_BYTES, MAX_VALUE_LEN};
 
@@ -561,6 +563,11 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// Answers one request from an authenticated browser.
+///
+/// The groups of requests are functions of their own that are never merged
+/// into this one: some check signatures, which needs most of a small chip's
+/// stack, and should not have the others' variables under them.
 pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Reply {
     if let Some(reply) = cluster(shared, user, request) {
         return Reply::Bytes(reply);
@@ -674,6 +681,7 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
 }
 
 /// Jobs the cell hands out exactly once ([`crate::claims`]).
+#[inline(never)]
 fn jobs(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Option<Vec<u8>> {
     use crate::claims::{Answer, MAX_JOB_ID};
 

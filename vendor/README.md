@@ -3,7 +3,7 @@
 ## embedded-quic
 
 `embedded-quic` 0.5.0 from crates.io (https://github.com/microtun/embedded-quic,
-MIT OR Apache-2.0), with two changes: **a server can present an X.509
+MIT OR Apache-2.0), with three changes. The two that matter: **a server can present an X.509
 certificate**, and **a client can talk to an ordinary X.509 server**.
 
 Upstream authenticates with raw public keys only (RFC 7250) and refuses a
@@ -29,6 +29,11 @@ The second, for a device sending to its lookup server over HTTP/3:
   `tls/certificate.rs` (reading the chain and the leaf's key with a small
   DER walk), `tls/mod.rs` (keeping it), `connection/mod.rs` (the accessor,
   and refusing the mode on a server), `config.rs` (the mode).
+
+A third, small one, in `tls/kex/mlkem.rs`: a client generating its ML-KEM key
+and using it are separate functions, and with `alloc` the key between them is
+on the heap. That takes 11 kB off the deepest stack of a handshake
+(`bench/stack`).
 
 Clients that offer raw public keys behave exactly as before, and the crate's
 own tests pass unchanged (`RUST_MIN_STACK=33554432 cargo test`; the larger

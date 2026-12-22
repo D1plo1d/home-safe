@@ -11,36 +11,38 @@ pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
 #[cfg(feature = "esp32")]
 pub const CHIP: hs_device::Chip = hs_device::Chip::Esp32;
 
-/// Heap for the radio driver, the network stack and the device core.
+/// Heap for the radio driver, the network stack and the device core. What is
+/// left after it is the stack.
 ///
-/// One browser connection is about 110 kB of it. These figures leave room
-/// for the radio and are estimates: nothing has measured them on a chip.
+/// The device core needs about 105 kB with one browser connected (145 kB
+/// without `compact`); in a fleet, 25 kB more for its key and [`ROOM`] for
+/// what it keeps for others; Tailscale 29 kB while it is on; the radio, 50 to 60 kB as far as is known. The stack has to be at
+/// least 60 kB (README.md, "Memory"), which CI checks for every build here.
+/// Nothing has measured these on a chip.
 ///
 /// Bluetooth takes about 28 kB of the C5's RAM for good, most of it code
-/// that has to run from there, and more of the S31's. Much of that comes out of the heap, so that
-/// the stack does not bear all of it.
-///
-/// The classic ESP32 has the least: its connections are smaller (feature
-/// `compact` of `hs-device`), and what is left after this heap is the
-/// stack, which the cryptography needs about 60 kB of. See README.md,
-/// "Memory on the classic ESP32", before changing it.
-#[cfg(all(feature = "esp32c5", not(feature = "bluetooth")))]
-pub const HEAP_BYTES: usize = 150 * 1024;
-#[cfg(all(feature = "esp32c5", feature = "bluetooth"))]
-pub const HEAP_BYTES: usize = 134 * 1024;
+/// that has to run from there, and more of the S31's; Tailscale 17 kB.
+#[cfg(feature = "esp32c5")]
+pub const HEAP_BYTES: usize = 1024
+    * match (cfg!(feature = "bluetooth"), cfg!(feature = "tailscale")) {
+        (false, false) => 140,
+        (true, false) => 114,
+        (false, true) => 130,
+        (true, true) => 104,
+    };
 #[cfg(all(
     feature = "esp32s31",
     not(feature = "bluetooth"),
     not(feature = "psram")
 ))]
-pub const HEAP_BYTES: usize = 320 * 1024;
+pub const HEAP_BYTES: usize = 300 * 1024;
 #[cfg(all(feature = "esp32s31", feature = "bluetooth", not(feature = "psram")))]
-pub const HEAP_BYTES: usize = 256 * 1024;
+pub const HEAP_BYTES: usize = 238 * 1024;
 /// With external RAM for the rest, internal memory is left to the product.
 #[cfg(all(feature = "esp32s31", feature = "psram"))]
 pub const HEAP_BYTES: usize = 96 * 1024;
 #[cfg(feature = "esp32")]
-pub const HEAP_BYTES: usize = 66 * 1024;
+pub const HEAP_BYTES: usize = 71 * 1024;
 
 /// More heap, in the memory the bootloader and the ROM have finished with.
 #[cfg(not(feature = "esp32"))]

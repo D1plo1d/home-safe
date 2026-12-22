@@ -50,7 +50,9 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use hs_crypto::identity::Fingerprint;
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa44, Signature, VerifyingKey};
+use hs_mldsa::VerifyingKey;
+#[cfg(feature = "sign")]
+use ml_dsa::MlDsa44;
 use sha2::{Digest, Sha256};
 
 /// Bytes in a fleet's public key.
@@ -82,22 +84,20 @@ pub struct FleetId(pub [u8; 8]);
 ///
 /// Decoded once, when made, and kept on the heap: decoded, an ML-DSA-44
 /// key takes about 25 kB, too much to build on a small chip's stack each
-/// time a card is checked deep inside a handshake.
+/// time a card is checked deep inside a handshake. Copies share it.
 #[derive(Clone)]
 pub struct FleetPublic {
     bytes: [u8; FLEET_PUBLIC_LEN],
-    key: alloc::boxed::Box<VerifyingKey<MlDsa44>>,
+    key: VerifyingKey,
 }
 
 impl FleetPublic {
     /// The key from its bytes. Any bytes of the right length decode; a
     /// wrong key just verifies nothing.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let bytes: [u8; FLEET_PUBLIC_LEN] = bytes.try_into().ok()?;
-        let encoded = EncodedVerifyingKey::<MlDsa44>::try_from(&bytes[..]).ok()?;
         Some(Self {
-            bytes,
-            key: alloc::boxed::Box::new(VerifyingKey::<MlDsa44>::decode(&encoded)),
+            bytes: bytes.try_into().ok()?,
+            key: VerifyingKey::from_bytes(bytes)?,
         })
     }
 
@@ -115,13 +115,7 @@ impl FleetPublic {
     }
 
     fn verify(&self, body: &[u8], signature: &[u8], context: &[u8]) -> bool {
-        let Ok(encoded) = EncodedSignature::<MlDsa44>::try_from(signature) else {
-            return false;
-        };
-        let Some(signature) = Signature::<MlDsa44>::decode(&encoded) else {
-            return false;
-        };
-        self.key.verify_with_context(body, context, &signature)
+        self.key.verify(body, context, signature)
     }
 }
 

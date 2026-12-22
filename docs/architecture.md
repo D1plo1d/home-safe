@@ -86,6 +86,7 @@ Consequences that shape the design:
 | `tools/wt-probe` | Probe of which pinned certificates a browser accepts | Built |
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
+| `bench/stack` | Real devices on stacks the size of a small chip's | Built, run in CI |
 | `firmware/` | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the hardware under the device core | Built and linked for all three chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
@@ -562,7 +563,10 @@ What follows from this:
   S31's second core and FPU are headroom, not a requirement.
 - **RAM is the constraint.** One WebTransport connection is about 107 kB of
   QUIC state. Both chips take PSRAM, which is where more than a couple of
-  connections, and the on-device programs, will have to live.
+  connections, and the on-device programs, will have to live. The C5 and the
+  classic ESP32 use smaller buffers: 69 kB a connection. The stack is the
+  other half: the post-quantum arithmetic needs 30 kB in single functions,
+  and the device 60 kB in all (`bench/stack`).
 - **Timings.** The benchmark runs the C5's instruction set under QEMU; see
   [device-timings.md](device-timings.md). The S31 is faster per instruction
   and has not been modelled separately.
@@ -572,9 +576,8 @@ has no PSRAM and is not a target.
 
 **The classic ESP32** is there for the many boards that have one. It needs
 Espressif's own build of the Rust compiler, and it has the least RAM for
-data, so it goes without Bluetooth, programs, Tailscale and fleets, and its
-connections are smaller. The sums are in
-[the firmware's README](../firmware/README.md#memory-on-the-classic-esp32).
+data, so it goes without Bluetooth, programs and Tailscale. The sums are in
+[the firmware's README](../firmware/README.md#memory).
 Published attacks get past its secure boot and flash encryption, on its
 latest revision too, so a person who has the board should be assumed able to
 read its secrets. The other Xtensa chips are not targets.

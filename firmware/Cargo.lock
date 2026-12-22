@@ -1680,6 +1680,7 @@ name = "hs-card"
 version = "0.0.0"
 dependencies = [
  "hs-crypto",
+ "hs-mldsa",
  "ml-dsa",
  "sha2",
 ]
@@ -1777,6 +1778,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-mldsa"
+version = "0.0.0"
+dependencies = [
+ "ml-dsa",
+]
+
+[[package]]
 name = "hs-modem"
 version = "0.0.0"
 dependencies = [
@@ -1796,6 +1804,7 @@ dependencies = [
 name = "hs-proof"
 version = "0.0.0"
 dependencies = [
+ "hs-mldsa",
  "ml-dsa",
  "sha2",
 ]
@@ -1814,6 +1823,7 @@ dependencies = [
 name = "hs-release"
 version = "0.0.0"
 dependencies = [
+ "hs-mldsa",
  "ml-dsa",
  "sha2",
 ]

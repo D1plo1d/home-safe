@@ -20,7 +20,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa44, Signature, VerifyingKey};
+use hs_mldsa::VerifyingKey;
+use ml_dsa::MlDsa44;
 use sha2::{Digest, Sha256};
 
 use crate::Hash;
@@ -84,17 +85,15 @@ impl Signer {
 #[derive(Clone)]
 pub struct SignerPublic {
     bytes: [u8; PUBLIC_LEN],
-    key: Box<VerifyingKey<MlDsa44>>,
+    key: VerifyingKey,
 }
 
 impl SignerPublic {
     /// The key from its bytes.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let bytes: [u8; PUBLIC_LEN] = bytes.try_into().ok()?;
-        let encoded = EncodedVerifyingKey::<MlDsa44>::try_from(&bytes[..]).ok()?;
         Some(Self {
-            bytes,
-            key: Box::new(VerifyingKey::<MlDsa44>::decode(&encoded)),
+            bytes: bytes.try_into().ok()?,
+            key: VerifyingKey::from_bytes(bytes)?,
         })
     }
 
@@ -166,10 +165,8 @@ impl Checkpoint {
     pub fn verify(bytes: &[u8], key: &SignerPublic) -> Option<Checkpoint> {
         let checkpoint = Self::read(bytes)?;
         let (body, signature) = bytes.split_at(BODY_LEN);
-        let encoded = EncodedSignature::<MlDsa44>::try_from(signature).ok()?;
-        let signature = Signature::<MlDsa44>::decode(&encoded)?;
         key.key
-            .verify_with_context(body, CONTEXT, &signature)
+            .verify(body, CONTEXT, signature)
             .then_some(checkpoint)
     }
 }

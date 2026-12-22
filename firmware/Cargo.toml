@@ -18,12 +18,14 @@ default = ["bluetooth"]
 bluetooth = ["dep:trouble-host", "dep:embassy-sync-for-trouble", "esp-radio/ble", "esp-radio/coex"]
 
 # Exactly one chip. See README.md for the target that goes with each.
+# Those with little RAM have smaller connections (`compact` in hs-device).
 esp32c5 = [
     "esp-hal/esp32c5",
     "esp-radio/esp32c5",
     "esp-rtos/esp32c5",
     "esp-alloc/esp32c5",
     "esp-bootloader-esp-idf/esp32c5",
+    "hs-device/compact",
 ]
 esp32s31 = [
     "esp-hal/esp32s31",

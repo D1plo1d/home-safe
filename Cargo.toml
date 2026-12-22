@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "web/bootstrap"]
 # Standalone packages with their own targets, profiles and lockfiles.
-exclude = ["bench/device", "firmware", "tools/wt-probe", "tools/device-sim", "vendor/embedded-quic"]
+exclude = ["bench/device", "bench/stack", "firmware", "tools/wt-probe", "tools/device-sim", "vendor/embedded-quic"]
 
 [workspace.package]
 version = "0.0.0"
@@ -26,6 +26,7 @@ hs-cluster = { path = "crates/hs-cluster" }
 hs-lookup = { path = "crates/hs-lookup" }
 hs-chain = { path = "crates/hs-chain" }
 hs-card = { path = "crates/hs-card" }
+hs-mldsa = { path = "crates/hs-mldsa" }
 hs-proof = { path = "crates/hs-proof" }
 hs-release = { path = "crates/hs-release" }
 hs-softap = { path = "crates/hs-softap" }

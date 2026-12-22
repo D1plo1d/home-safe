@@ -1,0 +1,322 @@
+//! How much stack a device needs.
+//!
+//! ```sh
+//! cargo run --release --target i686-unknown-linux-gnu          # what the firmware promises
+//! cargo run --release --target i686-unknown-linux-gnu -- 48    # another size, in kB
+//! ```
+//!
+//! A small chip gives the device 60 to 70 kB of stack, and the
+//! post-quantum arithmetic takes about 30 kB of it in single functions. So
+//! here each device lives on a thread with no more stack than the firmware
+//! promises it, and is taken through what goes deepest: starting up,
+//! joining a fleet, both ends of a handshake, checking revocations, a
+//! policy and a release. Signing, which only the owner's browser does, is
+//! done outside. A device that needs more aborts the program with "has
+//! overflowed its stack"; the last line before says during what.
+//!
+//! Built as the firmware is, and for a 32-bit computer, whose frames are
+//! close to the chips' (`firmware/check-frames.py`).
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::thread;
+
+use hs_card::{Card, FleetKey, Revocations, Roster, UpdatePolicy};
+use hs_crypto::identity::Fingerprint;
+use hs_device::app::{
+    ADDRESS_IPV4, OP_FLEET, OP_REVOKE, OP_ROSTER, OP_SET, OP_UPDATE_POLICY, OP_UPDATE_RECORD,
+    STATUS_OK,
+};
+use hs_device::{Device, Firmware, Instant, Network, State};
+use hs_provision::{Hostname, Ssid, WifiSecret};
+use hs_release::{Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_hashes, blocks_hash};
+
+/// What a device may use here: about 50 kB for the core, and 7 kB for this
+/// program's own thread. The firmware's main task needs 8 kB below the core
+/// and an interrupt 1 kB above it, so every build has to leave 60 kB
+/// (`firmware/check-size.py`, in CI).
+const STACK_KB: usize = 57;
+
+const UNIX: u64 = 1_765_000_000;
+
+fn entropy(dest: &mut [u8]) {
+    static DRAWN: AtomicU64 = AtomicU64::new(1);
+    for byte in dest {
+        let n = DRAWN.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+        *byte = (n.wrapping_mul(0xbf58_476d_1ce4_e5b9) >> 56) as u8;
+    }
+}
+
+type Core = Device<SocketAddr>;
+type Call = Box<dyn FnOnce(&mut Core) + Send>;
+
+/// A device on a stack of its own, as on a chip.
+struct OnAChip {
+    calls: mpsc::Sender<Call>,
+    at: SocketAddr,
+}
+
+impl OnAChip {
+    /// Starts one, from what an earlier one kept.
+    fn start(number: u8, kept: Kept) -> Self {
+        let at = SocketAddr::from(([192, 168, 1, 20 + number], 443));
+        let kb = std::env::args().nth(1);
+        let kb = kb.map_or(STACK_KB, |kb| kb.parse().expect("a size in kB"));
+        let (calls, received) = mpsc::channel::<Call>();
+        thread::Builder::new()
+            .name(format!("device {number} with {kb} kB of stack"))
+            .stack_size(kb * 1024)
+            .spawn(move || {
+                eprintln!("device {number}: starting up");
+                let mut device = boot(number, &kept);
+                while let Ok(call) = received.recv() {
+                    call(&mut device);
+                }
+            })
+            .unwrap();
+        let device = Self { calls, at };
+        device.call("joining its network", move |device| {
+            device.set_unix_time(Instant::from_micros(0), UNIX);
+            let SocketAddr::V4(v4) = at else {
+                unreachable!()
+            };
+            device.network_joined(Instant::from_micros(0), v4.ip().octets(), v4.port());
+        });
+        device
+    }
+
+    fn call<R: Send + 'static>(
+        &self,
+        what: &str,
+        f: impl FnOnce(&mut Core) -> R + Send + 'static,
+    ) -> R {
+        if !what.is_empty() {
+            eprintln!("{}: {what}", self.at);
+        }
+        let (answer, answered) = mpsc::channel();
+        let call = Box::new(move |device: &mut Core| answer.send(f(device)).unwrap());
+        self.calls.send(call).unwrap();
+        answered.recv().expect("the device is still running")
+    }
+
+    fn request(&self, what: &str, request: Vec<u8>) {
+        let answer = self.call(what, move |device| device.request(&request));
+        assert_eq!(answer[0], STATUS_OK, "{what}");
+    }
+
+    /// What it would keep in flash.
+    fn kept(&self) -> Kept {
+        self.call("saving", |device| Kept {
+            state: Some(device.state().to_bytes()),
+            store: Some(device.store_bytes()),
+            fleet: Some(device.fleet_bytes()),
+            revocations: Some(device.revocations_bytes()),
+            updates: Some(device.updates_bytes()),
+        })
+    }
+
+    /// Who it is: identity and transport key.
+    fn names(&self) -> (Fingerprint, [u8; 64]) {
+        self.call("", |device| {
+            let code = device.pairing_code();
+            (code.identity, code.transport.0)
+        })
+    }
+}
+
+#[derive(Default)]
+struct Kept {
+    state: Option<Vec<u8>>,
+    store: Option<Vec<u8>>,
+    fleet: Option<Vec<u8>>,
+    revocations: Option<Vec<u8>>,
+    updates: Option<Vec<u8>>,
+}
+
+/// As the firmware does it (`firmware/src/main.rs`): on the heap, in a
+/// function of its own.
+#[inline(never)]
+fn new_device(number: u8, state: Option<&[u8]>) -> Box<Core> {
+    Box::new(Device::new(&[number; 32], state, b"<p>app</p>", entropy, 1))
+}
+
+fn boot(number: u8, kept: &Kept) -> Box<Core> {
+    let mut device = new_device(number, kept.state.as_deref());
+    if let Some(store) = &kept.store {
+        assert!(device.restore_store(store));
+    }
+    if let Some(fleet) = &kept.fleet {
+        assert!(device.restore_fleet(fleet));
+    }
+    if let Some(revocations) = &kept.revocations {
+        assert!(device.restore_revocations(revocations));
+    }
+    device.set_firmware(Firmware {
+        chip: Chip::Simulator,
+        version: 1,
+        release_key: release_public(),
+    });
+    if let Some(updates) = &kept.updates {
+        device.restore_updates(updates);
+    }
+    device
+}
+
+/// Set up by its owner.
+fn owned(number: u8) -> Kept {
+    let state = State {
+        network: Some(Network {
+            ssid: Ssid::new(b"Attic Network").unwrap(),
+            secret: WifiSecret::new(b"correct horse battery").unwrap(),
+            hostname: Hostname::new(&format!("greenhouse-{number}")).unwrap(),
+        }),
+        users: vec![Fingerprint([5; 32])],
+        ..State::default()
+    };
+    Kept {
+        state: Some(state.to_bytes()),
+        ..Kept::default()
+    }
+}
+
+/// Worked out on the main thread, before any device starts: it takes the
+/// stack that signing does.
+fn release_public() -> &'static [u8] {
+    static PUBLIC: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    PUBLIC.get_or_init(|| {
+        ReleaseKey::from_seed(&DEVELOPMENT_SEED)
+            .public()
+            .as_bytes()
+            .to_vec()
+    })
+}
+
+/// Lets two devices talk for `seconds`.
+fn run(devices: &[&OnAChip; 2], from: u64, seconds: u64) -> u64 {
+    let mut now = from;
+    while now < from + seconds * 1_000_000 {
+        let at = Instant::from_micros(now);
+        for device in devices {
+            device.call("", move |device| {
+                if device.poll_timeout().is_some_and(|due| due <= at) {
+                    device.handle_timeout(at);
+                }
+            });
+        }
+        loop {
+            let mut quiet = true;
+            for (sender, receiver) in [(devices[0], devices[1]), (devices[1], devices[0])] {
+                while let Some(mut packet) = sender.call("", move |device| {
+                    let mut buf = [0u8; 1500];
+                    let (n, _) = device.poll_udp(at, &mut buf)?;
+                    Some(buf[..n].to_vec())
+                }) {
+                    quiet = false;
+                    let from = sender.at;
+                    receiver.call("", move |device| device.handle_udp(at, from, &mut packet));
+                }
+            }
+            if quiet {
+                break;
+            }
+        }
+        now += 20_000;
+    }
+    now
+}
+
+fn main() {
+    release_public();
+    let key = FleetKey::from_seed(&[42; 32]);
+    // New, never set up.
+    drop(OnAChip::start(9, Kept::default()));
+
+    // Two devices of one fleet and one cell.
+    let devices = [OnAChip::start(1, owned(1)), OnAChip::start(2, owned(2))];
+    let names = devices.each_ref().map(OnAChip::names);
+    for (i, device) in devices.iter().enumerate() {
+        let (identity, transport) = names[i];
+        let card = key.sign_card(&Card {
+            identity,
+            transport,
+            cell: 0,
+            issued: UNIX * 1000,
+        });
+        let mut request = vec![OP_FLEET];
+        request.extend_from_slice(key.public().as_bytes());
+        request.extend_from_slice(&card);
+        device.request("joining a fleet", request.clone());
+        // Where the other is.
+        let (other, transport) = names[1 - i];
+        let SocketAddr::V4(at) = devices[1 - i].at else {
+            unreachable!()
+        };
+        request.extend_from_slice(&other.0);
+        request.extend_from_slice(&transport);
+        request.push(ADDRESS_IPV4);
+        request.extend_from_slice(&at.port().to_be_bytes());
+        request.push(4);
+        request.extend_from_slice(&at.ip().octets());
+        device.request("being told of another device", request);
+        let mut request = vec![OP_ROSTER];
+        request.extend_from_slice(&key.sign_roster(&Roster {
+            cell: 0,
+            serial: 1,
+            members: vec![names[0].0, names[1].0],
+        }));
+        device.request("taking its cell's roster", request);
+    }
+
+    // One dials, the other answers: both ends of the QUIC handshake, and
+    // of the session inside it.
+    eprintln!("the two link up");
+    let both = [&devices[0], &devices[1]];
+    let now = run(&both, 5_000_000, 20);
+    for device in &devices {
+        let up = device.call("", |device| device.fleet_links());
+        assert_eq!(up, 1, "linked");
+    }
+    let mut request = vec![OP_SET, 5];
+    request.extend_from_slice(b"light\x01");
+    devices[0].call("writing shared data", move |device| {
+        device.request(&request);
+    });
+    run(&both, now, 5);
+
+    // What the owner's app hands over.
+    let mut request = vec![OP_REVOKE];
+    request.extend_from_slice(&key.sign_revocations(&Revocations {
+        serial: 1,
+        not_before: 0,
+        revoked: vec![Fingerprint([7; 32]); 32],
+    }));
+    devices[0].request("taking revocations", request);
+    let mut request = vec![OP_UPDATE_POLICY];
+    request.extend_from_slice(&key.sign_policy(&UpdatePolicy {
+        serial: 1,
+        stable: true,
+        beta: true,
+        hold_at: 0,
+    }));
+    devices[0].request("taking a policy on updates", request);
+    let image = vec![3u8; 40_000];
+    let mut request = vec![OP_UPDATE_RECORD];
+    request.extend_from_slice(&ReleaseKey::from_seed(&DEVELOPMENT_SEED).sign(&Release {
+        chip: Chip::Simulator,
+        channel: Channel::Stable,
+        version: 2,
+        size: image.len() as u32,
+        blocks: blocks_hash(image.len() as u32, &block_hashes(&image)),
+        lowest: 3,
+        highest: 3,
+        time: UNIX * 1000,
+    }));
+    devices[0].request("checking a release", request);
+
+    // Everything at once, after a restart.
+    let kept = devices[0].kept();
+    drop(devices);
+    OnAChip::start(1, kept).call("", |_| ());
+    println!("it fits");
+}
