@@ -56,6 +56,15 @@ flash and 17 kB of fixed RAM on the C5, and 29 kB of heap while it is on.
 See
 [`docs/tailscale-on-device.md`](../docs/tailscale-on-device.md).
 
+### Data of the device's own (on by default)
+
+What the app or the product's machine writes is kept in flash, and copies of
+it by other devices of the fleet
+([how](../docs/protocols/proofs.md#what-devices-write)). About 40 kB of
+flash. It is part of the default features; a build with
+`--no-default-features` has to name it (`--features data`). Not on the
+classic ESP32, which cannot be in a fleet.
+
 ### An SD card (optional)
 
 `HS_FEATURES="--features sd-card"` lets the device keep what it holds for
@@ -67,7 +76,7 @@ pins are below. The card has to be formatted as FAT16 or FAT32 (cards over
 1 kB of fixed RAM, and 300 bytes of heap for each thing kept
 (`ROOM` in `board.rs`). Not on the classic ESP32, which cannot be in a
 fleet. It fits a 4 MB C5 too:
-`HS_FEATURES="--no-default-features --features flash-4mb --features sd-card"`.
+`HS_FEATURES="--no-default-features --features flash-4mb --features data --features sd-card"`.
 
 ## Flash
 
@@ -157,8 +166,8 @@ It does what the others do, with these differences:
 - **No Bluetooth, programs or Tailscale.** There is no RAM for them, and
   the build refuses them. It is set up by sound or over its own Wi-Fi.
 - **One browser at a time**, as on the C5.
-- **Probably not in a fleet.** The fleet's key takes 25 kB of heap, which
-  leaves the radio about 35 kB.
+- **Not in a fleet.** There is too little stack and heap to try, so it is
+  built to keep nothing for others and no data of its own.
 - **Physical attacks.** Published attacks get past this chip's secure boot
   and flash encryption, on revision 3 too ([CVE-2020-15048 and
   CVE-2020-13629](https://documentation.espressif.com/Security%20Advisory%20CVE-2020-15048,%2013629%20EN_1.html),
@@ -179,19 +188,22 @@ which gets what is left. In kB, with one browser connected:
 | Heap | 178 | 204 | 194 | 168 | 167 |
 | of it for the device core | 105 | 105 | 134 | 134 | 105 |
 | left for the radio | 73 | 99 | 60 | 34 | 62 |
-| the same, in a fleet | 36 | 62 | 23 | none | |
+| the same, in a fleet | 44 | 70 | 31 | 5 | |
 
 **What the radio needs is not measured**; 50 to 60 is likely, so Tailscale
 and Bluetooth together on a C5 are doubtful, and so are a fleet and either
-of them. A fleet takes 25 kB for its key and 12 kB for what the device keeps
-for others (`ROOM` in `board.rs`). Bluetooth gives most of its heap back
+of them. A fleet takes 1 kB for its key, 16 kB for what the device keeps
+for others and 12 kB for data of its own (`ROOM` in `board.rs`). Signing that
+data takes 42 kB more for a moment; the C5 has it only while no browser is
+connected, and waits until then. Bluetooth gives most of its heap back
 once the device is set up. The S31 leaves 64 kB of stack and 302 kB of heap;
 its two connections are the larger kind, and take 255 kB of that with the
 rest of the device core, so it is as tight, unless the product hands over
 external RAM (`psram`).
 
 - **The stack has to be at least 60 kB.** ML-KEM and ML-DSA take about 30
-  kB in single functions, whatever is under them. `bench/stack` runs real
+  kB in one call, whatever is under them (signing and checking are split up
+  for it, `vendor/ml-dsa/src/small.rs`). `bench/stack` runs real
   devices on stacks of that size, starting up, joining a fleet, linking up
   and checking a release; CI runs it, and checks what every build leaves
   (`check-size.py`). To see which functions are large, `check-frames.py`

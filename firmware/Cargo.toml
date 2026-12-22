@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [features]
-default = ["bluetooth"]
+default = ["bluetooth", "data"]
 
 # Being set up over Bluetooth (src/bluetooth.rs), beside sound and the
 # device's own Wi-Fi. About 330 kB of flash, so not with `flash-4mb`: build
@@ -64,6 +64,12 @@ flash-4mb = []
 # (src/tailnet.rs and docs/tailscale-on-device.md). About 60 kB of flash
 # and 40 kB of RAM.
 tailscale = ["hs-device/tailscale", "embassy-net/tcp"]
+
+# Data of the device's own (src/storage.rs, docs/protocols/proofs.md): what
+# the app or the product's machine writes is kept in flash, and held for it by
+# others of its fleet. About 40 kB of flash. Without it a device still keeps
+# others' data.
+data = ["hs-device/branches"]
 
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,

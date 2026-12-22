@@ -35,6 +35,7 @@ pub mod dht;
 pub mod election;
 pub mod membership;
 pub mod shards;
+pub mod small;
 pub mod store;
 pub mod wire;
 

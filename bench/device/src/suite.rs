@@ -70,6 +70,7 @@ fn cards(p: &mut impl Platform) {
     let card = Card {
         identity: Fingerprint([3; 32]),
         transport: [4; 64],
+        signer: [5; 32],
         cell: 1,
         issued: 1_765_000_000_000,
     };

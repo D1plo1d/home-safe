@@ -25,8 +25,10 @@
 //! owner-signed cards, checked when they link, so a device cannot choose
 //! its id or flood the table with made-up ones.
 
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+
+use crate::small::Map;
 
 use sha2::{Digest, Sha256};
 
@@ -66,6 +68,10 @@ pub struct Config {
     pub copies: usize,
     /// How long to wait for an answer, in milliseconds.
     pub answer_within: u64,
+    /// Until then a lookup's question is asked again this often, in
+    /// milliseconds, as packets get lost: a device that does not answer is
+    /// left out of what the lookup finds, and forgotten.
+    pub again_after: u64,
     /// How often to look up a random id in each band, to keep contacts
     /// fresh, in milliseconds.
     pub refresh_every: u64,
@@ -83,6 +89,7 @@ impl Config {
         parallel: 3,
         copies: 3,
         answer_within: 2_000,
+        again_after: 700,
         refresh_every: 3_600_000,
         keys_at_most: 64,
         entries_at_most: 16,
@@ -169,7 +176,8 @@ pub enum Event<N: Node> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Not,
-    Waiting(u64),
+    /// Asked first at one time and last at another.
+    Waiting(u64, u64),
     Answered,
     Failed,
 }
@@ -210,8 +218,8 @@ pub struct Dht<N: Node<Id = Key>> {
     waiting: Vec<N>,
     lookups: Vec<Lookup<N>>,
     /// Questions out: (to, question id) → lookup id.
-    questions: BTreeMap<(Key, u32), u32>,
-    held: BTreeMap<Key, Vec<Held>>,
+    questions: Map<(Key, u32), u32>,
+    held: Map<Key, Vec<Held>>,
     next_id: u32,
     random: u64,
     next_refresh: u64,
@@ -228,8 +236,8 @@ impl<N: Node<Id = Key>> Dht<N> {
             contacts: Vec::new(),
             waiting: Vec::new(),
             lookups: Vec::new(),
-            questions: BTreeMap::new(),
-            held: BTreeMap::new(),
+            questions: Map::new(),
+            held: Map::new(),
             next_id: (seed as u32) | 1,
             random: seed | 1,
             next_refresh: 0,
@@ -297,12 +305,14 @@ impl<N: Node<Id = Key>> Dht<N> {
     /// stays for comparison.
     pub fn spread(&mut self, height: u16, per_band: usize) -> Vec<(N, u16)> {
         let me = self.me.id();
-        let mut by_band: BTreeMap<u8, Vec<N>> = BTreeMap::new();
+        let mut by_band: Map<u8, Vec<N>> = Map::new();
         for contact in &self.contacts {
             if let Some(b) = band(&me, &contact.node.id())
                 && u16::from(b) < height
             {
-                by_band.entry(b).or_default().push(contact.node.clone());
+                by_band
+                    .or_insert_with(b, Vec::new)
+                    .push(contact.node.clone());
             }
         }
         let mut out = Vec::new();
@@ -374,7 +384,7 @@ impl<N: Node<Id = Key>> Dht<N> {
                     }
                     let target = l.target;
                     l.candidates
-                        .sort_by_key(|(n, _)| distance(&n.id(), &target));
+                        .sort_unstable_by_key(|(n, _)| distance(&n.id(), &target));
                     self.advance(now, at);
                 }
             }
@@ -414,7 +424,9 @@ impl<N: Node<Id = Key>> Dht<N> {
             .iter()
             .flat_map(|l| l.candidates.iter())
             .filter_map(|(_, asked)| match asked {
-                Asked::Waiting(at) => Some(at + self.config.answer_within),
+                Asked::Waiting(first, last) => {
+                    Some((first + self.config.answer_within).min(last + self.config.again_after))
+                }
                 _ => None,
             });
         let pings = self
@@ -437,12 +449,31 @@ impl<N: Node<Id = Key>> Dht<N> {
         let wait = self.config.answer_within;
         // Unanswered questions.
         let mut late = Vec::new();
-        for lookup in &self.lookups {
-            for (node, asked) in &lookup.candidates {
-                if let Asked::Waiting(at) = asked
-                    && now >= at + wait
-                {
+        for lookup in &mut self.lookups {
+            for (node, asked) in &mut lookup.candidates {
+                let Asked::Waiting(first, last) = asked else {
+                    continue;
+                };
+                if now >= *first + wait {
                     late.push(node.id());
+                } else if now >= *last + self.config.again_after {
+                    *last = now;
+                    let id = node.id();
+                    let question = self
+                        .questions
+                        .starting(&(id, 0))
+                        .take_while(|((to, _), _)| *to == id)
+                        .find(|(_, asked_for)| **asked_for == lookup.id);
+                    if let Some(((_, question), _)) = question {
+                        self.outbox.push_back((
+                            node.clone(),
+                            Message::Find {
+                                id: *question,
+                                target: lookup.target,
+                                value: matches!(lookup.purpose, Purpose::Get),
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -557,7 +588,7 @@ impl<N: Node<Id = Key>> Dht<N> {
         let waiting = lookup
             .candidates
             .iter()
-            .filter(|(_, asked)| matches!(asked, Asked::Waiting(_)))
+            .filter(|(_, asked)| matches!(asked, Asked::Waiting(..)))
             .count();
         let value = matches!(lookup.purpose, Purpose::Get);
         let mut ask = Vec::new();
@@ -566,7 +597,7 @@ impl<N: Node<Id = Key>> Dht<N> {
                 break;
             }
             if lookup.candidates[i].1 == Asked::Not {
-                lookup.candidates[i].1 = Asked::Waiting(now);
+                lookup.candidates[i].1 = Asked::Waiting(now, now);
                 ask.push(lookup.candidates[i].0.clone());
             }
         }
@@ -646,7 +677,7 @@ impl<N: Node<Id = Key>> Dht<N> {
     fn keep(&mut self, now: u64, key: Key, entry: Entry) {
         let expires = now + u64::from(entry.ttl) * 1000;
         let at_most = self.config.entries_at_most;
-        let held = self.held.entry(key).or_default();
+        let held = self.held.or_insert_with(key, Vec::new);
         match held.iter_mut().find(|h| h.entry.writer == entry.writer) {
             Some(h) if h.entry.stamp > entry.stamp => {}
             Some(h) => {
@@ -684,7 +715,7 @@ impl<N: Node<Id = Key>> Dht<N> {
             .iter()
             .filter(|c| Some(&c.node.id()) != except)
             .collect();
-        all.sort_by_key(|c| distance(&c.node.id(), target));
+        all.sort_unstable_by_key(|c| distance(&c.node.id(), target));
         all.into_iter()
             .take(count)
             .map(|c| c.node.clone())

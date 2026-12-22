@@ -34,9 +34,9 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use hs_mldsa::VerifyingKey;
 #[cfg(feature = "sign")]
-use ml_dsa::MlDsa44;
+use hs_mldsa::SigningKey;
+use hs_mldsa::VerifyingKey;
 use sha2::{Digest, Sha256};
 
 /// Bytes in a chunk: the most that moves at once.
@@ -251,7 +251,6 @@ pub fn block_hashes(image: &[u8]) -> Vec<u8> {
 /// The project's public release key, which devices have built in.
 #[derive(Clone)]
 pub struct ReleasePublic {
-    bytes: [u8; PUBLIC_LEN],
     key: VerifyingKey,
 }
 
@@ -259,46 +258,44 @@ impl ReleasePublic {
     /// The key from its bytes.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         Some(Self {
-            bytes: bytes.try_into().ok()?,
             key: VerifyingKey::from_bytes(bytes)?,
         })
     }
 
     /// The key as bytes.
     pub fn as_bytes(&self) -> &[u8; PUBLIC_LEN] {
-        &self.bytes
+        self.key.as_bytes()
     }
 }
 
 /// The project's release key, kept offline.
 #[cfg(feature = "sign")]
 pub struct ReleaseKey {
-    key: ml_dsa::ExpandedSigningKey<MlDsa44>,
+    key: SigningKey,
+    public: ReleasePublic,
 }
 
 #[cfg(feature = "sign")]
 impl ReleaseKey {
     /// The key made from 32 random bytes, which are all that need keeping.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
+        let (key, public) = SigningKey::from_seed(seed);
         Self {
-            key: ml_dsa::ExpandedSigningKey::from_seed(&(*seed).into()),
+            key,
+            public: ReleasePublic { key: public },
         }
     }
 
     /// Its public half.
     pub fn public(&self) -> ReleasePublic {
-        let encoded = self.key.verifying_key().encode();
-        ReleasePublic::from_bytes(&encoded[..]).expect("1312 bytes")
+        self.public.clone()
     }
 
     /// The signed record of `release`.
     pub fn sign(&self, release: &Release) -> Vec<u8> {
         let mut out = release.body().to_vec();
-        let signature = self
-            .key
-            .sign_deterministic(&out, CONTEXT)
-            .expect("a short context always signs");
-        out.extend_from_slice(&signature.encode()[..]);
+        let signature = self.key.sign(&out, CONTEXT);
+        out.extend_from_slice(&signature);
         out
     }
 }

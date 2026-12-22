@@ -483,6 +483,8 @@ pub(crate) struct Cluster<A> {
     pub(crate) found: Vec<Peer>,
     /// When a device alone in its fleet's membership next joins again.
     next_rejoin: u64,
+    /// When to see to it that the DHT has contacts.
+    next_table_join: u64,
     /// How many members of its cell this device knew when it last told
     /// the cell.
     members_told: usize,
@@ -554,6 +556,7 @@ impl<A: Address> Cluster<A> {
             next_look_up: 0,
             found: Vec::new(),
             next_rejoin: 0,
+            next_table_join: 0,
             members_told: 0,
             cell_links: Vec::new(),
             tagged: Vec::new(),
@@ -1314,6 +1317,7 @@ impl<A: Address> Cluster<A> {
                 // A question may need a dial and a handshake first.
                 let config = dht::Config {
                     answer_within: 10_000,
+                    again_after: 2_000,
                     ..dht::Config::DEFAULT
                 };
                 let mut table = Dht::new(
@@ -1392,12 +1396,26 @@ impl<A: Address> Cluster<A> {
             if table.next_due() <= ms {
                 table.tick(ms);
             }
-            // Lost every contact: start again from the devices known.
-            if table.contacts().next().is_none()
-                && let Some(start) = shared.state.peers.first()
-                && ms >= self.next_look_up
-            {
-                table.join(ms, start.clone());
+            // Few contacts left: start again from the devices linked with,
+            // or, without any, from one after the other of those known.
+            if ms >= self.next_table_join {
+                self.next_table_join = ms + 30_000;
+                let known: Vec<[u8; 32]> = table.contacts().map(|p| p.identity.0).collect();
+                if known.len() < dht::Config::DEFAULT.bucket {
+                    let linked = self.membership.iter().flat_map(|m| m.active());
+                    let linked: Vec<Peer> = linked
+                        .filter(|peer| !known.contains(&peer.identity.0))
+                        .cloned()
+                        .collect();
+                    let peers = &shared.state.peers;
+                    if linked.is_empty() && known.is_empty() && !peers.is_empty() {
+                        let at = (ms / 30_000) as usize % peers.len();
+                        table.join(ms, peers[at].clone());
+                    }
+                    for peer in linked {
+                        table.join(ms, peer);
+                    }
+                }
             }
             let key = cell_key(fleet);
             if ms >= self.next_register {

@@ -1,9 +1,13 @@
-//! What a device keeps for others of its fleet: copies of their branches'
-//! heads and shards, each checked against its writer's signed root
-//! (`hs_cluster::shards`, `docs/protocols/proofs.md`), in a little memory,
-//! or on an SD card if there is one (`docs/protocols/card.md`).
+//! The data a fleet's devices keep for each other: this one's own branches
+//! ([`crate::own`]), signed and handed to others, and copies of theirs,
+//! each checked against its writer's signed root (`hs_cluster::shards`,
+//! `docs/protocols/proofs.md`), in a little memory, or on an SD card if
+//! there is one (`docs/protocols/card.md`).
 //!
-//! This carries those messages between devices. Questions fit a packet, and
+//! A writer's *signer record* is its membership card, which names its
+//! signing key, and the key: whoever has both can check what it signed.
+//!
+//! This carries the messages between devices. Questions fit a packet, and
 //! are asked again elsewhere if nothing comes back. A copy to keep, and an
 //! answer too large for a packet, is offered, and the device it is for asks
 //! for its pieces a few at a time, at its own pace, and again for what got
@@ -25,13 +29,19 @@ use alloc::vec::Vec;
 
 use hs_cluster::dht;
 use hs_cluster::shards::{self, Message, Shards, Shelved};
-use hs_crypto::identity::Fingerprint;
-use hs_crypto::kdf::{Prk, SymmetricKey};
 #[cfg(feature = "branches")]
-use hs_proof::checkpoint::Signer;
+use hs_cluster::shards::{BranchRef, Read};
+use hs_crypto::identity::Fingerprint;
+use hs_crypto::kdf::{Prk, SymmetricKey, sha256};
+use hs_proof::checkpoint::SignerPublic;
+#[cfg(feature = "branches")]
+use hs_proof::checkpoint::{Signer, branch_of};
 
 use crate::Action;
 use crate::cluster::{MAX_MESSAGE_LEN, Peer};
+use crate::fleet::Fleet;
+#[cfg(feature = "branches")]
+use crate::own::{NotWritten, Own, Write, read_item};
 
 /// The cluster message kind of what this carries.
 pub(crate) const MESSAGE_SHARDS: u8 = 13;
@@ -57,12 +67,43 @@ const AGAIN_AFTER: u64 = 1_000;
 /// A message is given up on after this long without a sign of the other
 /// device.
 const GIVE_UP_AFTER: u64 = 12_000;
+/// Messages offered to one device at once: it takes few in at a time, and has
+/// room for few packets.
+const SENDING_EACH: usize = 3;
+/// Lookups under way at once: each asks several devices, and in a small
+/// fleet those are the same ones.
+const FINDING_AT_MOST: usize = 4;
+/// A lookup is counted as over after this long whatever became of it.
+const FIND_WITHIN: u64 = 15_000;
 /// Messages waiting to go, past which nobody's questions are taken.
 const QUEUE_AT_MOST: usize = 64;
 /// Where devices found lately are, at most.
 const KNOWN_AT_MOST: usize = 64;
 
-/// How much a device keeps for others of its fleet.
+/// Bytes a shard of this device's branches is cut to hold, about. With its
+/// checkpoint a shard twice as large still fits what the smallest device
+/// takes ([`Room::largest`]).
+#[cfg(feature = "branches")]
+const SHARD_BYTES: usize = 4096;
+/// Heap to leave free while signing, for whatever else goes on.
+#[cfg(feature = "branches")]
+const SPARE: usize = 8 * 1024;
+/// With too little memory free to sign, it is tried again after this long,
+/// in milliseconds.
+#[cfg(feature = "branches")]
+const SIGN_AGAIN: u64 = 1_000;
+/// Items of others' being read for the app, at most.
+#[cfg(feature = "branches")]
+const READS_AT_MOST: usize = 8;
+/// What a read came to is kept this long for the app to ask again, in
+/// milliseconds; then it is read anew.
+#[cfg(feature = "branches")]
+const READ_KEPT: u64 = 5_000;
+/// A read nobody asks about any more is dropped after this long.
+#[cfg(feature = "branches")]
+const READ_WANTED: u64 = 60_000;
+
+/// How much memory a device has for its fleet's data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Room {
     /// Bytes of memory: all it keeps, or with a card what it keeps in
@@ -73,7 +114,11 @@ pub struct Room {
     pub copies: usize,
     /// The largest single thing it takes, in bytes. As much again is in
     /// memory while such things arrive, and twice that while they are sent.
+    /// At least 12 kB, or some of what others write does not fit.
     pub largest: usize,
+    /// Bytes of memory for data of its own: every item there is takes about
+    /// 220 bytes and its name and value.
+    pub own: usize,
 }
 
 impl Room {
@@ -82,6 +127,7 @@ impl Room {
         memory: 256 * 1024,
         copies: 1024,
         largest: 96 * 1024,
+        own: 256 * 1024,
     };
 }
 
@@ -103,6 +149,8 @@ struct Sending {
     bytes: Vec<u8>,
     offer_at: u64,
     until: u64,
+    /// It has asked for some of it.
+    answered: bool,
 }
 
 /// A message arriving in pieces.
@@ -142,12 +190,62 @@ impl Receiving {
     }
 }
 
+/// An item of another device's being read for the app.
+#[cfg(feature = "branches")]
+struct Asked {
+    branch: BranchRef,
+    item: Vec<u8>,
+    id: u32,
+    /// What it came to, once it has.
+    result: Option<Option<Read>>,
+    until: u64,
+}
+
+/// What reading an item came to.
+#[cfg(feature = "branches")]
+pub(crate) enum Answer {
+    /// Still asking others.
+    NotYet,
+    /// Nobody that has it answered with anything that checked out.
+    Unreachable,
+    /// This, or proof that there is none.
+    Found {
+        value: Option<Vec<u8>>,
+        newest: bool,
+        version: u64,
+        time: u64,
+    },
+}
+
 /// A device's part in keeping its fleet's data.
 pub(crate) struct Holding {
     root: SymmetricKey,
+    me: Fingerprint,
     room: Room,
-    /// The fleet it is for, by the hash of its key, and the copies.
-    held: Option<([u8; 32], Shards)>,
+    /// The fleet it is in, by the hash of its key. In none, it only writes.
+    fleet: Option<[u8; 32]>,
+    /// The revocations its fleet's writers were last checked against.
+    revocations: (u64, u64),
+    shards: Shards,
+    #[cfg(feature = "branches")]
+    own: Own,
+    /// The fingerprint of the key it signs its branches with.
+    #[cfg(feature = "branches")]
+    signer: [u8; 32],
+    /// Its card names that key: what it signs can be checked.
+    #[cfg(feature = "branches")]
+    named: bool,
+    /// Says how much heap is free, if the platform knows.
+    #[cfg(feature = "branches")]
+    spare: Option<fn() -> usize>,
+    /// Signing waits until then for memory.
+    #[cfg(feature = "branches")]
+    sign_at: u64,
+    #[cfg(feature = "branches")]
+    asked: Vec<Asked>,
+    /// A read has started, whose questions are to be carried.
+    #[cfg(feature = "branches")]
+    stirred: bool,
     next_id: u32,
     /// Messages to send, before they are bytes.
     queue: VecDeque<([u8; 32], Message)>,
@@ -155,6 +253,9 @@ pub(crate) struct Holding {
     receiving: Vec<Receiving>,
     /// Messages all arrived, in case "that is all" got lost.
     finished: VecDeque<(Fingerprint, u32)>,
+    /// Lookups to start, and those under way: until when they count.
+    to_find: VecDeque<(dht::Key, u32)>,
+    finding: Vec<(u32, u64)>,
     /// Where devices found lately are.
     known: VecDeque<Peer>,
     outbox: VecDeque<Out>,
@@ -162,50 +263,71 @@ pub(crate) struct Holding {
 }
 
 impl Holding {
-    pub(crate) fn new(root: &[u8; 32], entropy: fn(&mut [u8])) -> Self {
+    pub(crate) fn new(root: &[u8; 32], me: Fingerprint, entropy: fn(&mut [u8])) -> Self {
         let mut id = [0; 4];
         entropy(&mut id);
+        let root = Prk::extract(b"home-safe/holding/v1", &[root]).key(b"root");
         Self {
-            root: Prk::extract(b"home-safe/holding/v1", &[root]).key(b"root"),
+            #[cfg(feature = "branches")]
+            signer: signer(&root).public().fingerprint(),
+            #[cfg(feature = "branches")]
+            own: Own::default(),
+            #[cfg(feature = "branches")]
+            named: false,
+            #[cfg(feature = "branches")]
+            spare: None,
+            #[cfg(feature = "branches")]
+            sign_at: 0,
+            #[cfg(feature = "branches")]
+            asked: Vec::new(),
+            #[cfg(feature = "branches")]
+            stirred: false,
+            root,
+            me,
             room: Room::DEFAULT,
-            held: None,
+            fleet: None,
+            revocations: (0, 0),
+            shards: Shards::new(me.0, config(&Room::DEFAULT)),
             next_id: u32::from_le_bytes(id),
             queue: VecDeque::new(),
             sending: Vec::new(),
             receiving: Vec::new(),
             finished: VecDeque::new(),
+            to_find: VecDeque::new(),
+            finding: Vec::new(),
             known: VecDeque::new(),
             outbox: VecDeque::new(),
             actions: VecDeque::new(),
         }
     }
 
+    /// To be called before anything else.
     pub(crate) fn set_room(&mut self, room: Room) {
         self.room = room;
+        self.shards = Shards::new(self.me.0, config(&room));
+        #[cfg(feature = "branches")]
+        self.own.set_room(room.own);
     }
 
-    /// The key this device signs its branches with.
-    #[cfg(feature = "branches")]
-    fn signer(&self) -> Signer {
-        let seed = Prk::extract(b"home-safe/signer/seed/v1", &[self.root.expose()]).key(b"seed");
-        Signer::from_seed(seed.expose())
-    }
-
-    /// Its public half.
-    #[cfg(feature = "branches")]
-    pub(crate) fn signer_public(&self) -> hs_proof::checkpoint::SignerPublic {
-        self.signer().public()
+    /// The fingerprint of the key this device signs its data with, for its
+    /// card to name; `None`: this firmware writes none.
+    pub(crate) fn signer(&self) -> Option<[u8; 32]> {
+        #[cfg(feature = "branches")]
+        return Some(self.signer);
+        #[cfg(not(feature = "branches"))]
+        None
     }
 
     /// What the card is sealed with: another key for each fleet, so that a
     /// device given to somebody else cannot open what it kept before.
     pub(crate) fn card_key(&self) -> Option<SymmetricKey> {
-        let (fleet, _) = self.held.as_ref()?;
+        let fleet = self.fleet.as_ref()?;
         Some(Prk::extract(fleet, &[self.root.expose()]).key(b"home-safe/card/v1"))
     }
 
+    /// Its part in the fleet's data, while it is in one.
     pub(crate) fn shards(&mut self) -> Option<&mut Shards> {
-        self.held.as_mut().map(|(_, shards)| shards)
+        self.fleet.is_some().then_some(&mut self.shards)
     }
 
     pub(crate) fn poll(&mut self) -> Option<Out> {
@@ -216,46 +338,64 @@ impl Holding {
         self.actions.pop_front()
     }
 
-    /// Starts afresh when the device joins a fleet, or another one.
-    pub(crate) fn tend(&mut self, me: &Fingerprint, fleet: Option<[u8; 32]>) {
-        if self.held.as_ref().map(|(id, _)| *id) == fleet {
-            return;
-        }
-        let had = self.held.take().is_some();
-        self.queue.clear();
-        self.sending.clear();
-        self.receiving.clear();
-        self.known.clear();
-        self.outbox.clear();
-        self.actions.clear();
-        match fleet {
-            None if had => self.actions.push_back(Action::CloseCard),
-            None => {}
-            Some(fleet) => {
-                let defaults = shards::Config::DEFAULT;
-                let config = shards::Config {
-                    hold_at_most: self.room.memory,
-                    in_memory_at_most: self.room.memory,
-                    copies_at_most: self.room.copies,
-                    // A question may need a dial and a handshake first, and
-                    // a lookup waits ten seconds for a device just gone.
-                    answer_within: 15_000,
-                    // A head, its signature included, is to fit too.
-                    updates_at_most: defaults
-                        .updates_at_most
-                        .min(self.room.largest.saturating_sub(4096)),
-                    ..defaults
-                };
-                self.held = Some((fleet, Shards::new(me.0, config)));
+    /// Starts afresh when the device joins a fleet, or another one. Data of
+    /// its own stays, unless it was for another fleet.
+    pub(crate) fn tend(&mut self, now: u64, fleet: Option<&Fleet>) {
+        let id = fleet.map(|fleet| sha256(&[fleet.public.as_bytes()]));
+        if self.fleet == id {
+            let revocations = fleet.map_or((0, 0), |fleet| {
+                let list = &fleet.revocations;
+                (list.serial, list.not_before)
+            });
+            if core::mem::replace(&mut self.revocations, revocations) != revocations {
+                self.shards.doubt_signers();
+            }
+        } else {
+            let had = core::mem::replace(&mut self.fleet, id).is_some();
+            self.queue.clear();
+            self.sending.clear();
+            self.receiving.clear();
+            self.to_find.clear();
+            self.finding.clear();
+            self.known.clear();
+            self.outbox.clear();
+            self.actions.clear();
+            #[allow(unused_mut)]
+            let mut stays = true;
+            #[cfg(feature = "branches")]
+            {
+                self.asked.clear();
+                if let Some(id) = id {
+                    stays = self.own.joined(id, &self.shards);
+                }
+            }
+            let new = Shards::new(self.me.0, config(&self.room));
+            let old = core::mem::replace(&mut self.shards, new);
+            if stays {
+                for (branch, version, tree) in old.into_branches() {
+                    self.shards.restore(branch, version, tree);
+                }
+            }
+            if id.is_some() {
                 self.actions.push_back(Action::OpenCard);
+            } else if had {
+                self.actions.push_back(Action::CloseCard);
             }
         }
+        #[cfg(feature = "branches")]
+        {
+            self.named = fleet.is_some_and(|fleet| fleet.card.signer == self.signer);
+            self.own.tick(now);
+            self.asked.retain(|asked| asked.until > now);
+        }
+        #[cfg(not(feature = "branches"))]
+        let _ = now;
     }
 
     /// There is a card, with this on it. (It may have been there before,
     /// and opened again.)
     pub(crate) fn card_opened(&mut self, now: u64, room: usize, found: Vec<Shelved>) {
-        if let Some((_, shards)) = &mut self.held {
+        if let Some(shards) = self.shards() {
             shards.unshelve(now);
             shards.shelve(now, room, found);
         }
@@ -263,8 +403,19 @@ impl Holding {
 
     /// Runs timers and moves things on. `wall` is the time of day in
     /// milliseconds, or zero.
-    pub(crate) fn tick(&mut self, now: u64, wall: u64) {
+    pub(crate) fn tick(&mut self, now: u64, wall: u64, fleet: Option<&Fleet>) {
+        let gone: Vec<[u8; 32]> = self
+            .sending
+            .iter()
+            .filter(|s| s.until <= now && !s.answered)
+            .map(|s| s.to)
+            .collect();
         self.sending.retain(|s| s.until > now);
+        if !gone.is_empty() {
+            // Nor would it answer to what else there is for it; the copies
+            // go out again in time.
+            self.queue.retain(|(to, _)| !gone.contains(to));
+        }
         self.receiving.retain(|r| r.until > now);
         for at in 0..self.sending.len() {
             let sending = &mut self.sending[at];
@@ -278,12 +429,56 @@ impl Holding {
             }
         }
         self.ask(now);
-        if let Some((_, shards)) = &mut self.held
+        if let Some(shards) = self.shards()
             && shards.next_due() <= now
         {
             shards.tick(now);
         }
-        self.pump(now, wall);
+        self.pump(now, wall, fleet);
+    }
+
+    /// Whether a checkpoint can be signed as soon as there is memory for
+    /// it: what it is of has to be in flash first.
+    #[cfg(feature = "branches")]
+    fn can_sign(&self) -> bool {
+        self.fleet.is_some() && self.named && self.own.is_saved() && self.shards.wants_signature()
+    }
+
+    /// Signs what there is to sign: all of it at once, since the key takes
+    /// longer to make than a signature.
+    #[cfg(feature = "branches")]
+    fn sign(&mut self, now: u64, wall: u64) {
+        if !self.can_sign() || now < self.sign_at {
+            return;
+        }
+        if let Some(spare) = self.spare
+            && spare() < hs_proof::checkpoint::SIGNING_HEAP + SPARE
+        {
+            self.sign_at = now + SIGN_AGAIN;
+            return;
+        }
+        let signer = signer(&self.root);
+        let mut signed = Vec::new();
+        while let Some(mut checkpoint) = self.shards.poll_sign() {
+            checkpoint.time = wall;
+            signed.push(signer.sign(&checkpoint));
+        }
+        drop(signer);
+        for signed in signed {
+            self.shards.signed(now, signed);
+        }
+    }
+
+    /// This device's signer record, for whoever wants to check what it
+    /// signed.
+    fn record(&self, _fleet: &Fleet) -> Option<Vec<u8>> {
+        #[cfg(feature = "branches")]
+        if self.named {
+            let mut record = _fleet.card_bytes.clone();
+            record.extend_from_slice(signer(&self.root).public().as_bytes());
+            return Some(record);
+        }
+        None
     }
 
     /// Asks for more pieces of what is arriving.
@@ -315,23 +510,28 @@ impl Holding {
             });
     }
 
-    /// Carries what the copies have to say and to have done.
+    /// Carries what the copies have to say and to have done. `fleet` as for
+    /// [`Holding::tend`].
     #[cfg_attr(not(feature = "branches"), allow(unused_variables))]
-    pub(crate) fn pump(&mut self, now: u64, wall: u64) {
+    pub(crate) fn pump(&mut self, now: u64, wall: u64, fleet: Option<&Fleet>) {
+        let Some(fleet) = fleet.filter(|_| self.fleet.is_some()) else {
+            return;
+        };
         #[cfg(feature = "branches")]
-        while let Some(mut checkpoint) = self.shards().and_then(Shards::poll_sign) {
-            if wall != 0 {
-                checkpoint.time = wall;
-            }
-            let signed = self.signer().sign(&checkpoint);
-            if let Some(shards) = self.shards() {
-                shards.signed(now, signed);
+        {
+            self.stirred = false;
+            self.sign(now, wall);
+            while let Some(shards::Event::Read { id, result }) = self.shards.poll_event() {
+                if let Some(asked) = self.asked.iter_mut().find(|asked| asked.id == id) {
+                    asked.result = Some(result);
+                    asked.until = now + READ_KEPT;
+                }
             }
         }
-        while let Some(out) = self.held.as_mut().and_then(|(_, shards)| shards.poll()) {
+        while let Some(out) = self.shards.poll() {
             match out {
                 shards::Out::Send { to, message } => self.queue.push_back((to, message)),
-                shards::Out::Find { tag, key } => self.outbox.push_back(Out::Find(key, tag)),
+                shards::Out::Find { tag, key } => self.to_find.push_back((key, tag)),
                 shards::Out::Keep {
                     name,
                     note,
@@ -345,13 +545,31 @@ impl Holding {
                     self.actions.push_back(Action::CardForget(name));
                 }
                 shards::Out::Fetch { name } => self.actions.push_back(Action::CardRead(name)),
+                shards::Out::OwnSigner { to } => {
+                    if let Some(record) = self.record(fleet) {
+                        self.shards.give_signer(to, record);
+                    }
+                }
+                shards::Out::CheckSigner { writer, record } => {
+                    let key = check_record(fleet, &writer, &record);
+                    self.shards.signer_checked(now, writer, record, key);
+                }
             }
         }
-        // Only so much is made into bytes at a time.
-        while !self.queue.is_empty()
-            && self.sending.iter().map(|s| s.bytes.len()).sum::<usize>() <= self.room.largest
+        self.finding.retain(|(_, until)| *until > now);
+        while self.finding.len() < FINDING_AT_MOST
+            && let Some((key, tag)) = self.to_find.pop_front()
         {
-            let (to, message) = self.queue.pop_front().expect("not empty");
+            self.finding.push((tag, now + FIND_WITHIN));
+            self.outbox.push_back(Out::Find(key, tag));
+        }
+        // Only so much is made into bytes at a time.
+        while self.sending.iter().map(|s| s.bytes.len()).sum::<usize>() <= self.room.largest
+            && let Some(at) = self.queue.iter().position(|(to, _)| {
+                self.sending.iter().filter(|s| s.to == *to).count() < SENDING_EACH
+            })
+        {
+            let (to, message) = self.queue.remove(at).expect("it is there");
             let bytes = message.encode();
             // A copy that got lost would not be missed until somebody asks
             // for it, when its writer may be gone: those are always offered.
@@ -375,6 +593,7 @@ impl Holding {
                 bytes,
                 offer_at: now + AGAIN_AFTER,
                 until: now + GIVE_UP_AFTER,
+                answered: false,
             });
             self.send(to, offer);
         }
@@ -382,6 +601,7 @@ impl Holding {
 
     /// The devices nearest a key, for the [`Out::Find`] with this tag.
     pub(crate) fn found(&mut self, now: u64, tag: u32, nodes: Vec<Peer>) {
+        self.finding.retain(|(finding, _)| *finding != tag);
         let ids: Vec<[u8; 32]> = nodes.iter().map(|peer| peer.identity.0).collect();
         for peer in nodes {
             self.known.retain(|p| p.identity != peer.identity);
@@ -390,7 +610,7 @@ impl Holding {
         while self.known.len() > KNOWN_AT_MOST {
             self.known.pop_front();
         }
-        if let Some((_, shards)) = &mut self.held {
+        if let Some(shards) = self.shards() {
             shards.found(now, tag, &ids);
         }
     }
@@ -423,7 +643,10 @@ impl Holding {
                     return;
                 };
                 sending.until = now + GIVE_UP_AFTER;
-                sending.offer_at = now + GIVE_UP_AFTER;
+                // It asks again for what gets lost. If it has gone quiet,
+                // its "that is all" may be what was.
+                sending.offer_at = now + 3 * AGAIN_AFTER;
+                sending.answered = true;
                 let start = usize::from(index) * PIECE_LEN;
                 if start >= sending.bytes.len() {
                     return;
@@ -479,7 +702,7 @@ impl Holding {
             self.done(from, id);
             return;
         }
-        if self.held.is_none()
+        if self.fleet.is_none()
             || self
                 .receiving
                 .iter()
@@ -513,11 +736,12 @@ impl Holding {
                 | Message::Read { .. }
                 | Message::Witness { .. }
                 | Message::Fresh { .. }
+                | Message::GetSigner { .. }
         );
         if asks && self.queue.len() >= QUEUE_AT_MOST {
             return;
         }
-        if let Some((_, shards)) = &mut self.held {
+        if let Some(shards) = self.shards() {
             shards.receive(now, from.0, message);
         }
     }
@@ -525,7 +749,7 @@ impl Holding {
     /// When [`Holding::tick`] next has something to do, in milliseconds.
     /// `fleet` as for [`Holding::tend`].
     pub(crate) fn next_due(&self, in_fleet: bool) -> Option<u64> {
-        if self.held.is_some() != in_fleet {
+        if self.fleet.is_some() != in_fleet {
             return Some(0);
         }
         let sending = self.sending.iter().map(|s| s.offer_at.min(s.until));
@@ -537,11 +761,219 @@ impl Holding {
                 .unwrap_or(r.until)
                 .min(r.until)
         });
-        let shards = self
-            .held
-            .iter()
-            .map(|(_, shards)| shards.next_due())
+        let finding = self.finding.iter().map(|(_, until)| *until).min();
+        let finding = finding.filter(|_| !self.to_find.is_empty());
+        let shards = in_fleet
+            .then(|| self.shards.next_due())
             .filter(|due| *due != u64::MAX);
-        sending.chain(receiving).chain(shards).min()
+        #[cfg(feature = "branches")]
+        let own = {
+            let sign = self.can_sign().then_some(self.sign_at);
+            [sign, self.own.next_due(), self.stirred.then_some(0)]
+        };
+        #[cfg(not(feature = "branches"))]
+        let own = [None; 3];
+        sending
+            .chain(receiving)
+            .chain(shards)
+            .chain(finding)
+            .chain(own.into_iter().flatten())
+            .min()
     }
+}
+
+/// Data of the device's own, and reading that of others.
+#[cfg(feature = "branches")]
+impl Holding {
+    pub(crate) fn set_spare(&mut self, spare: fn() -> usize) {
+        self.spare = Some(spare);
+    }
+
+    /// Reads back what [`Holding::save`] kept in `flash`, and keeps it
+    /// there from now on.
+    pub(crate) fn restore(&mut self, flash: &mut impl crate::journal::Flash) {
+        self.own.restore(&mut self.shards, flash);
+    }
+
+    /// Whether the device can keep data of its own.
+    pub(crate) fn keeps_own(&self) -> bool {
+        self.own.is_kept()
+    }
+
+    /// Whether the platform is to be asked to save, once.
+    pub(crate) fn asks_to_save(&mut self) -> bool {
+        self.own.asks_to_save()
+    }
+
+    pub(crate) fn save(&mut self, now: u64, flash: &mut impl crate::journal::Flash) -> bool {
+        self.own.save(now, &self.shards, flash)
+    }
+
+    pub(crate) fn write(&mut self, write: Write) -> Result<(), NotWritten> {
+        self.own.write(&mut self.shards, write)
+    }
+
+    /// This device's branches: name, version and items.
+    pub(crate) fn branches(&self) -> impl Iterator<Item = (&[u8], u64, usize)> {
+        self.own.names().filter_map(|(id, name)| {
+            let (_, version, tree) = self
+                .shards
+                .branches()
+                .find(|(branch, _, _)| *branch == id)?;
+            Some((name, version, tree.len()))
+        })
+    }
+
+    /// The items of one of this device's branches after the one called
+    /// `after` (nothing: from the first), in an order of their own.
+    pub(crate) fn items(
+        &self,
+        branch: &[u8],
+        after: &[u8],
+    ) -> Option<impl Iterator<Item = (&[u8], &[u8])>> {
+        let tree = self.shards.branch(&branch_of(branch))?;
+        let after = (!after.is_empty()).then(|| hs_proof::key_of(after));
+        Some(
+            tree.items()
+                .filter(move |(key, _)| after.is_none_or(|after| **key > after))
+                .filter_map(|(_, item)| read_item(item)),
+        )
+    }
+
+    /// An item of a branch of `writer`'s. One of another device's is asked
+    /// for, and the answer had by asking again.
+    pub(crate) fn read(
+        &mut self,
+        now: u64,
+        wall: u64,
+        writer: [u8; 32],
+        branch: &[u8],
+        name: &[u8],
+    ) -> Answer {
+        let branch = BranchRef {
+            writer,
+            branch: branch_of(branch),
+        };
+        let key = hs_proof::key_of(name);
+        // Its own name is in every item, so it cannot pass for another.
+        let value = |item: &[u8]| {
+            read_item(item)
+                .filter(|(named, _)| *named == name)
+                .map(|(_, value)| value.to_vec())
+        };
+        if writer == self.me.0 {
+            let Some((_, version, tree)) = self
+                .shards
+                .branches()
+                .find(|(id, _, _)| **id == branch.branch)
+            else {
+                return Answer::Found {
+                    value: None,
+                    newest: true,
+                    version: 0,
+                    time: wall,
+                };
+            };
+            return Answer::Found {
+                value: tree.get(&key).and_then(value),
+                newest: true,
+                version,
+                time: wall,
+            };
+        }
+        if self.fleet.is_none() {
+            return Answer::Unreachable;
+        }
+        let there = self
+            .asked
+            .iter_mut()
+            .find(|asked| asked.branch == branch && asked.item == name);
+        let Some(asked) = there else {
+            if self.asked.len() >= READS_AT_MOST {
+                // One that has been answered makes room, or none does.
+                let Some(at) = self.asked.iter().position(|a| a.result.is_some()) else {
+                    return Answer::NotYet;
+                };
+                self.asked.swap_remove(at);
+            }
+            let id = self.shards.read(now, branch, key);
+            self.stirred = true;
+            self.asked.push(Asked {
+                branch,
+                item: name.to_vec(),
+                id,
+                result: None,
+                until: now + READ_WANTED,
+            });
+            return Answer::NotYet;
+        };
+        match &asked.result {
+            None => {
+                asked.until = now + READ_WANTED;
+                Answer::NotYet
+            }
+            Some(None) => Answer::Unreachable,
+            Some(Some(read)) => {
+                let found = match &read.value {
+                    None => None,
+                    Some(item) => match value(item) {
+                        Some(value) => Some(value),
+                        // Not something a device writes.
+                        None => return Answer::Unreachable,
+                    },
+                };
+                Answer::Found {
+                    value: found,
+                    newest: read.newest,
+                    version: read.version,
+                    time: read.time,
+                }
+            }
+        }
+    }
+}
+
+/// How this device plays its part, given its room.
+fn config(room: &Room) -> shards::Config {
+    let defaults = shards::Config::DEFAULT;
+    // A head, its signature included, is to fit too.
+    let updates = defaults
+        .updates_at_most
+        .min(room.largest.saturating_sub(4096));
+    shards::Config {
+        hold_at_most: room.memory,
+        in_memory_at_most: room.memory,
+        copies_at_most: room.copies,
+        // A question may need a dial and a handshake first, and
+        // a lookup waits ten seconds for a device just gone.
+        answer_within: 15_000,
+        #[cfg(feature = "branches")]
+        updates_at_most: updates.min((room.own / 8).max(1024)),
+        #[cfg(not(feature = "branches"))]
+        updates_at_most: updates,
+        #[cfg(feature = "branches")]
+        shard_bytes: SHARD_BYTES,
+        views_at_most: (room.memory / 4096).clamp(2, defaults.views_at_most),
+        known_at_most: (room.memory / 256).clamp(32, defaults.known_at_most),
+        ..defaults
+    }
+}
+
+/// The key a device signs its branches with, from its root secret for this
+/// purpose. Made each time it is needed: it takes about 12 kB, and 20 ms.
+#[cfg(feature = "branches")]
+#[inline(never)]
+fn signer(root: &SymmetricKey) -> Signer {
+    let seed = Prk::extract(b"home-safe/signer/seed/v1", &[root.expose()]).key(b"seed");
+    Signer::from_seed(seed.expose())
+}
+
+/// The key `writer` signs with, if `record` is its good card of this fleet
+/// and the key that names.
+#[inline(never)]
+fn check_record(fleet: &Fleet, writer: &[u8; 32], record: &[u8]) -> Option<SignerPublic> {
+    let (card, key) = record.split_at_checked(hs_card::CARD_LEN)?;
+    let key = SignerPublic::from_bytes(key)?;
+    let card = fleet.admits(card, &Fingerprint(*writer))?;
+    (card.signer == key.fingerprint()).then_some(key)
 }

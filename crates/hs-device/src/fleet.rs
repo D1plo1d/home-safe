@@ -8,7 +8,7 @@ use hs_card::{CARD_LEN, Card, FLEET_PUBLIC_LEN, FleetPublic, MAX_MEMBERS, Revoca
 use hs_cluster::Replica;
 use hs_crypto::identity::Fingerprint;
 
-const STORED_VERSION: u8 = 1;
+const STORED_VERSION: u8 = 2;
 
 /// Bytes the fleet takes in its stored form, at most.
 pub const FLEET_BYTES: usize = 1 + FLEET_PUBLIC_LEN + CARD_LEN + ROSTER_BYTES;
@@ -38,16 +38,23 @@ pub(crate) struct Fleet {
 
 impl Fleet {
     /// The fleet from its public key and this device's card, if the card
-    /// is signed by that key and names this device.
+    /// is signed by that key and names this device: its identity, its
+    /// transport key and the key it signs its data with.
     pub(crate) fn new(
         public: &[u8],
         card: &[u8],
         identity: &Fingerprint,
         transport: &[u8; 64],
+        signer: Option<[u8; 32]>,
     ) -> Option<Self> {
         let public = FleetPublic::from_bytes(public)?;
         let verified = Card::verify(card, &public)?;
         if verified.identity != *identity || verified.transport != *transport {
+            return None;
+        }
+        // Zeros, or a firmware that signs nothing: the device can be of the
+        // fleet all the same, but nobody takes data from it.
+        if signer.is_some_and(|signer| verified.signer != signer) && verified.signer != [0; 32] {
             return None;
         }
         Some(Self {
@@ -60,7 +67,7 @@ impl Fleet {
         })
     }
 
-    /// The stored form: `01 ‖ fleet public key ‖ card ‖ roster`, the
+    /// The stored form: `02 ‖ fleet public key ‖ card ‖ roster`, the
     /// roster as above, or `00 00 ‖ 0[8] ‖ 00` for none yet.
     pub(crate) fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(FLEET_BYTES);
@@ -86,6 +93,7 @@ impl Fleet {
         bytes: &[u8],
         identity: &Fingerprint,
         transport: &[u8; 64],
+        signer: Option<[u8; 32]>,
     ) -> Option<Self> {
         let (&version, rest) = bytes.split_first()?;
         if version != STORED_VERSION || rest.len() < FLEET_PUBLIC_LEN + CARD_LEN + 11 {
@@ -93,7 +101,7 @@ impl Fleet {
         }
         let (public, rest) = rest.split_at(FLEET_PUBLIC_LEN);
         let (card, rest) = rest.split_at(CARD_LEN);
-        let mut fleet = Self::new(public, card, identity, transport)?;
+        let mut fleet = Self::new(public, card, identity, transport, signer)?;
         let (head, members) = rest.split_at(11);
         let serial = u64::from_be_bytes(head[2..10].try_into().ok()?);
         let count = usize::from(head[10]);

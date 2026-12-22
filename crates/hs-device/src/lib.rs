@@ -33,10 +33,12 @@ mod cluster;
 mod fleet;
 mod holding;
 mod https;
+pub mod journal;
 mod light;
 mod lookup;
 mod machine;
 pub mod mdns;
+mod own;
 mod provision;
 pub mod sntp;
 mod state;
@@ -70,8 +72,10 @@ pub use embedded_quic::Instant;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
+pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::{MAX_MACHINE_EVENT, MAX_MACHINE_REQUEST, Machine};
+pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 pub use update::{Boot, Firmware, ImageSlot, Refused};
@@ -206,6 +210,10 @@ pub enum Action {
     RollBack,
     /// Store [`Device::updates_bytes`].
     PersistUpdates,
+    /// Save the device's own data with [`Device::save_data`]. Before
+    /// anything is sent: it may say that something was written.
+    #[cfg(feature = "branches")]
+    SaveData,
     /// If there is an SD card, open the store on it with
     /// [`Device::card_key`] and say what is there with
     /// [`Device::card_opened`]. Without one, do nothing; none of the other
@@ -263,6 +271,9 @@ pub(crate) struct Shared {
     fleet: Option<fleet::Fleet>,
     /// Updates over the air.
     pub(crate) updates: update::Updates,
+    /// Its part in the data the fleet's devices keep: its own, and what it
+    /// holds for others.
+    pub(crate) holding: holding::Holding,
     /// Handing out the cell's jobs, while this device leads it.
     claims: claims::Claims,
     /// This device's transport key, raw (X ‖ Y), as cards name it.
@@ -288,8 +299,7 @@ pub(crate) struct Shared {
     /// Logging out: drop the node once it has stopped, or at this time.
     #[cfg(feature = "tailscale")]
     leaving: Option<u64>,
-    /// Milliseconds as of the last event, for the node's timers.
-    #[cfg(feature = "tailscale")]
+    /// Milliseconds as of the last event.
     now_ms: u64,
     /// Roots given for tests, kept for a node made later.
     #[cfg(feature = "tailscale")]
@@ -297,6 +307,15 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// Asks the platform to save the device's own data, if there is
+    /// something to.
+    pub(crate) fn save_own(&mut self) {
+        #[cfg(feature = "branches")]
+        if self.holding.asks_to_save() {
+            self.actions.push_back(Action::SaveData);
+        }
+    }
+
     fn set_output(&mut self, on: bool) {
         if self.state.output != on {
             self.state.output = on;
@@ -357,8 +376,6 @@ pub struct Device<A> {
     telling: Option<Instant>,
     /// The other devices of its cluster, while it runs.
     cluster: Cluster<A>,
-    /// What it keeps for others of its fleet.
-    holding: holding::Holding,
     /// Its part in choosing the cluster's leader, and the members it was
     /// made for.
     election: Option<(hs_cluster::election::Election, Vec<hs_cluster::Replica>)>,
@@ -428,6 +445,7 @@ impl<A: Address> Device<A> {
                 tidied: 0,
                 fleet: None,
                 updates: update::Updates::new(),
+                holding: holding::Holding::new(root, fingerprint, entropy),
                 claims: claims::Claims::default(),
                 transport_public: secrets.transport().public().0,
                 leader: None,
@@ -444,7 +462,6 @@ impl<A: Address> Device<A> {
                 tailnet_keys: tailnet::keys(root),
                 #[cfg(feature = "tailscale")]
                 leaving: None,
-                #[cfg(feature = "tailscale")]
                 now_ms: 0,
                 #[cfg(feature = "tailscale")]
                 tailnet_test_roots: Vec::new(),
@@ -459,7 +476,6 @@ impl<A: Address> Device<A> {
             slots: Vec::new(),
             max_connections,
             cluster: Cluster::new(),
-            holding: holding::Holding::new(root, entropy),
             election: None,
             provisioning: Provisioning::new(),
             clock: None,
@@ -566,6 +582,7 @@ impl<A: Address> Device<A> {
     pub fn set_unix_time(&mut self, now: Instant, unix_seconds: u64) {
         self.clock = Some((now, unix_seconds));
         self.shared.wall_millis = self.wall_millis(now);
+        self.shared.now_ms = now.as_micros() / 1000;
     }
 
     /// The time of day, if the device knows it.
@@ -611,8 +628,12 @@ impl<A: Address> Device<A> {
     /// bytes were a fleet with a good card for this device.
     pub fn restore_fleet(&mut self, bytes: &[u8]) -> bool {
         let shared = &mut self.shared;
-        shared.fleet =
-            fleet::Fleet::from_bytes(bytes, &shared.fingerprint, &shared.transport_public);
+        shared.fleet = fleet::Fleet::from_bytes(
+            bytes,
+            &shared.fingerprint,
+            &shared.transport_public,
+            shared.holding.signer(),
+        );
         shared.fleet.is_some()
     }
 
@@ -677,20 +698,21 @@ impl<A: Address> Device<A> {
     /// Sets how much the device keeps for others of its fleet, before
     /// anything else is done with it. [`Room::DEFAULT`] unless set.
     pub fn set_room(&mut self, room: Room) {
-        self.holding.set_room(room);
+        self.shared.holding.set_room(room);
     }
 
     /// What the store on an SD card is to be sealed with; `None`: the
     /// device is in no fleet and has no use for one. It differs from
     /// device to device and from fleet to fleet.
     pub fn card_key(&self) -> Option<hs_crypto::kdf::SymmetricKey> {
-        self.holding.card_key()
+        self.shared.holding.card_key()
     }
 
     /// The card is open, after [`Action::OpenCard`] or because one was put
     /// in: it has `room` bytes, and this is on it.
     pub fn card_opened(&mut self, now: Instant, room: usize, found: Vec<Shelved>) {
-        self.holding
+        self.shared
+            .holding
             .card_opened(now.as_micros() / 1000, room, found);
         self.carry_holding(now);
     }
@@ -698,7 +720,7 @@ impl<A: Address> Device<A> {
     /// The card has only this much room after all; the device takes what is
     /// too much off it.
     pub fn card_room(&mut self, now: Instant, room: usize) {
-        if let Some(shards) = self.holding.shards() {
+        if let Some(shards) = self.shared.holding.shards() {
             shards.shelf_room(room);
         }
         self.carry_holding(now);
@@ -707,7 +729,7 @@ impl<A: Address> Device<A> {
     /// The card was taken out, or no longer works. The device goes on with
     /// what it has in memory.
     pub fn card_lost(&mut self, now: Instant) {
-        if let Some(shards) = self.holding.shards() {
+        if let Some(shards) = self.shared.holding.shards() {
             shards.unshelve(now.as_micros() / 1000);
         }
         self.carry_holding(now);
@@ -715,43 +737,85 @@ impl<A: Address> Device<A> {
 
     /// What [`Action::CardRead`] asked for; `None`: it is not there.
     pub fn card_read(&mut self, now: Instant, name: &[u8], contents: Option<Vec<u8>>) {
-        if let Some(shards) = self.holding.shards() {
+        if let Some(shards) = self.shared.holding.shards() {
             shards.fetched(now.as_micros() / 1000, name, contents);
         }
         self.carry_holding(now);
     }
 
-    /// This device's part in keeping its fleet's data: what it holds for
-    /// others, and its own branches. `None`: it is in no fleet.
-    ///
-    /// Holding is all a device does with it so far. Nothing writes branches
-    /// or reads them yet but tests: a branch written here is lost when the
-    /// device restarts, and the keys that branches are signed with are not
-    /// yet named in devices' cards. After using it, call
+    /// This device's part in keeping its fleet's data, to look at. `None`:
+    /// it is in no fleet. After changing anything there, call
     /// [`Device::handle_timeout`].
     #[cfg(feature = "branches")]
     pub fn shards(&mut self) -> Option<&mut shards::Shards> {
-        self.holding.shards()
+        self.shared.holding.shards()
     }
 
-    /// The public half of the key this device signs its branches with. It
-    /// is worked out afresh each time, which takes a chip about a tenth of
-    /// a second.
+    /// The fingerprint of the key this device signs its data with, which
+    /// its card has to name for other devices to take that data; zeros if
+    /// this firmware writes none.
+    pub fn signer(&self) -> [u8; 32] {
+        self.shared.holding.signer().unwrap_or_default()
+    }
+
+    /// Gives the device somewhere to keep data of its own, and reads back
+    /// what is there. Call it before anything else; without it, the device
+    /// keeps none and refuses to be given any.
     #[cfg(feature = "branches")]
-    pub fn signer_public(&self) -> hs_proof::checkpoint::SignerPublic {
-        self.holding.signer_public()
+    pub fn restore_data(&mut self, flash: &mut impl Flash) {
+        self.shared.holding.restore(flash);
     }
 
-    /// Runs the timers of what is kept for others.
+    /// Saves the device's own data, when [`Action::SaveData`] asks, in the
+    /// flash it was restored from. Returns whether it worked; if not, the
+    /// device asks again later.
+    #[cfg(feature = "branches")]
+    pub fn save_data(&mut self, now: Instant, flash: &mut impl Flash) -> bool {
+        self.shared.holding.save(now.as_micros() / 1000, flash)
+    }
+
+    /// Tells the device how to find out how many bytes of heap are free, so
+    /// that it signs its data only when there is room to: that takes about
+    /// 34 kB for a moment.
+    #[cfg(feature = "branches")]
+    pub fn set_spare(&mut self, spare: fn() -> usize) {
+        self.shared.holding.set_spare(spare);
+    }
+
+    /// Writes to the device's own data, as the app does with `70`.
+    #[cfg(feature = "branches")]
+    pub fn write(&mut self, write: Write) -> Result<(), NotWritten> {
+        let result = self.shared.holding.write(write);
+        self.shared.save_own();
+        result
+    }
+
+    /// Writes what the machine has to.
+    fn write_for_machine(&mut self) {
+        #[cfg(feature = "branches")]
+        if self.shared.holding.keeps_own() {
+            // A bound, in case it never runs out.
+            for _ in 0..4 {
+                let Some(write) = self.shared.machine.as_mut().and_then(|m| m.write()) else {
+                    return;
+                };
+                let outcome = self.write(write);
+                if let Some(machine) = &mut self.shared.machine {
+                    machine.written(outcome);
+                }
+            }
+        }
+    }
+
+    /// Runs the timers of the data the fleet's devices keep.
     fn tend_holding(&mut self, now: Instant) {
-        let fleet = self
-            .shared
-            .fleet
-            .as_ref()
-            .map(|fleet| sha256(&[fleet.public.as_bytes()]));
-        self.holding.tend(&self.shared.fingerprint, fleet);
-        self.holding
-            .tick(now.as_micros() / 1000, self.shared.wall_millis);
+        self.write_for_machine();
+        let (ms, shared) = (now.as_micros() / 1000, &mut self.shared);
+        shared.holding.tend(ms, shared.fleet.as_ref());
+        shared
+            .holding
+            .tick(ms, shared.wall_millis, shared.fleet.as_ref());
+        shared.save_own();
         self.carry_holding(now);
     }
 
@@ -759,17 +823,22 @@ impl<A: Address> Device<A> {
     fn carry_holding(&mut self, now: Instant) {
         let ms = now.as_micros() / 1000;
         for (tag, nodes) in core::mem::take(&mut self.cluster.nearest) {
-            self.holding.found(ms, tag, nodes);
+            self.shared.holding.found(ms, tag, nodes);
         }
-        self.holding.pump(ms, self.shared.wall_millis);
-        while let Some(out) = self.holding.poll() {
+        {
+            let shared = &mut self.shared;
+            shared
+                .holding
+                .pump(ms, shared.wall_millis, shared.fleet.as_ref());
+        }
+        while let Some(out) = self.shared.holding.poll() {
             match out {
                 holding::Out::Send(peer, message) => self.cluster.send_to(now, &peer, message),
                 holding::Out::Reply(peer, message) => self.cluster.send(&peer, &message),
                 holding::Out::Find(key, tag) => self.cluster.dht_find(now, key, tag),
             }
         }
-        while let Some(action) = self.holding.poll_action() {
+        while let Some(action) = self.shared.holding.poll_action() {
             self.shared.actions.push_back(action);
         }
     }
@@ -1266,6 +1335,7 @@ impl<A: Address> Device<A> {
     /// is decrypted in place.
     pub fn handle_udp(&mut self, now: Instant, from: A, packet: &mut [u8]) {
         self.shared.wall_millis = self.wall_millis(now);
+        self.shared.now_ms = now.as_micros() / 1000;
         #[cfg(feature = "tailscale")]
         if self.shared.tailnet.is_some() && tailnet::is_tailnet_packet(packet) {
             if let Some(address) = from.ipv4() {
@@ -1285,6 +1355,7 @@ impl<A: Address> Device<A> {
         if packet.first() == Some(&0) {
             let me = self.shared.fingerprint;
             self.shared.wall_millis = self.wall_millis(now);
+            self.shared.now_ms = now.as_micros() / 1000;
             let received = self.cluster.receive(
                 now,
                 &me,
@@ -1316,7 +1387,9 @@ impl<A: Address> Device<A> {
                 self.carry_updates(now);
             }
             if let Some((peer, message)) = received.shards {
-                self.holding.receive(now.as_micros() / 1000, peer, &message);
+                self.shared
+                    .holding
+                    .receive(now.as_micros() / 1000, peer, &message);
                 self.carry_holding(now);
             } else if !self.cluster.nearest.is_empty() {
                 self.carry_holding(now);
@@ -1354,6 +1427,7 @@ impl<A: Address> Device<A> {
         }
         if let Some(period) = nearby::setup_period(port) {
             self.shared.wall_millis = self.wall_millis(now);
+            self.shared.now_ms = now.as_micros() / 1000;
             self.connection_packet(now, from, packet, Some(period));
         }
     }
@@ -1671,7 +1745,8 @@ impl<A: Address> Device<A> {
                     .map(|ms| Instant::from_micros(ms * 1000)),
             )
             .chain(
-                self.holding
+                self.shared
+                    .holding
                     .next_due(self.shared.fleet.is_some())
                     .map(|ms| Instant::from_micros(ms * 1000)),
             )
@@ -1687,6 +1762,7 @@ impl<A: Address> Device<A> {
     /// Runs whatever timers are due.
     pub fn handle_timeout(&mut self, now: Instant) {
         self.shared.wall_millis = self.wall_millis(now);
+        self.shared.now_ms = now.as_micros() / 1000;
         // Its own Wi-Fi is about to go, and with it the connections there.
         if self.lingering.is_some_and(|until| until <= now) {
             self.lingering = None;
@@ -2004,7 +2080,7 @@ impl<A: Address> Device<A> {
         if !members.contains(&me) {
             members.push(me);
         }
-        members.sort();
+        members.sort_unstable();
         let current = self.election.as_ref().map(|(election, made_for)| {
             (*made_for == members)
                 .then_some(())

@@ -226,6 +226,7 @@ impl Rig {
             let card = key.sign_card(&hs_card::Card {
                 identity: code.identity,
                 transport: code.transport.0,
+                signer: [0; 32],
                 cell: 0,
                 issued: UNIX * 1000,
             });

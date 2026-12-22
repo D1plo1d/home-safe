@@ -4,8 +4,8 @@
 //! The owner has a fleet key (ML-DSA-44, FIPS 204), made in their browser
 //! and kept with their other secrets. Each device of the fleet holds the
 //! fleet's public key and its own card: the owner's signature over the
-//! device's identity fingerprint, its transport key, its cell and when the
-//! card was issued. Two devices that meet show each other their cards; a
+//! device's identity fingerprint, its transport key, the key it signs its
+//! data with, its cell and when the card was issued. Two devices that meet show each other their cards; a
 //! device links only with one whose card is signed by its fleet key, names
 //! the identity it proved in the handshake, and has not been revoked.
 //!
@@ -28,8 +28,8 @@
 //! every member agrees on who they are.
 //!
 //! ```text
-//! card        = 01 ‖ fleet[8] ‖ identity[32] ‖ transport[64] ‖ cell[2] ‖ issued[8]
-//!               ‖ signature[2420]
+//! card        = 02 ‖ fleet[8] ‖ identity[32] ‖ transport[64] ‖ signer[32] ‖ cell[2]
+//!               ‖ issued[8] ‖ signature[2420]
 //! revocations = 01 ‖ fleet[8] ‖ serial[8] ‖ not before[8] ‖ count[1] ‖ identity[32] × count
 //!               ‖ signature[2420]
 //! roster      = 01 ‖ fleet[8] ‖ cell[2] ‖ serial[8] ‖ count[1] ‖ identity[32] × count
@@ -50,9 +50,9 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use hs_crypto::identity::Fingerprint;
-use hs_mldsa::VerifyingKey;
 #[cfg(feature = "sign")]
-use ml_dsa::MlDsa44;
+use hs_mldsa::SigningKey;
+use hs_mldsa::VerifyingKey;
 use sha2::{Digest, Sha256};
 
 /// Bytes in a fleet's public key.
@@ -60,13 +60,14 @@ pub const FLEET_PUBLIC_LEN: usize = 1312;
 /// Bytes in a signature.
 pub const SIGNATURE_LEN: usize = 2420;
 /// Bytes in a card's content, before its signature.
-pub const CARD_BODY_LEN: usize = 1 + 8 + 32 + 64 + 2 + 8;
+pub const CARD_BODY_LEN: usize = 1 + 8 + 32 + 64 + 32 + 2 + 8;
 /// Bytes in a card.
 pub const CARD_LEN: usize = CARD_BODY_LEN + SIGNATURE_LEN;
 /// The most identities one list of revocations names.
 pub const MAX_REVOKED: usize = 32;
 
 const VERSION: u8 = 1;
+const CARD_VERSION: u8 = 2;
 const CARD_CONTEXT: &[u8] = b"home-safe/card/v1";
 const REVOCATIONS_CONTEXT: &[u8] = b"home-safe/revocations/v1";
 const ROSTER_CONTEXT: &[u8] = b"home-safe/roster/v1";
@@ -82,12 +83,9 @@ pub struct FleetId(pub [u8; 8]);
 
 /// A fleet's public key, which every device of the fleet holds.
 ///
-/// Decoded once, when made, and kept on the heap: decoded, an ML-DSA-44
-/// key takes about 25 kB, too much to build on a small chip's stack each
-/// time a card is checked deep inside a handshake. Copies share it.
+/// Copies share it.
 #[derive(Clone)]
 pub struct FleetPublic {
-    bytes: [u8; FLEET_PUBLIC_LEN],
     key: VerifyingKey,
 }
 
@@ -96,21 +94,20 @@ impl FleetPublic {
     /// wrong key just verifies nothing.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         Some(Self {
-            bytes: bytes.try_into().ok()?,
             key: VerifyingKey::from_bytes(bytes)?,
         })
     }
 
     /// The key as bytes.
     pub fn as_bytes(&self) -> &[u8; FLEET_PUBLIC_LEN] {
-        &self.bytes
+        self.key.as_bytes()
     }
 
     /// The fleet's name.
     pub fn id(&self) -> FleetId {
         let mut hash = Sha256::new();
         hash.update(b"home-safe/fleet/v1");
-        hash.update(self.bytes);
+        hash.update(self.as_bytes());
         FleetId(hash.finalize()[..8].try_into().expect("eight bytes"))
     }
 
@@ -122,36 +119,30 @@ impl FleetPublic {
 /// The owner's fleet key, which only their browser holds.
 #[cfg(feature = "sign")]
 pub struct FleetKey {
-    key: ml_dsa::ExpandedSigningKey<MlDsa44>,
+    key: SigningKey,
+    public: FleetPublic,
 }
 
 #[cfg(feature = "sign")]
 impl FleetKey {
     /// The key made from 32 random bytes, which are all that need keeping.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
+        let (key, public) = SigningKey::from_seed(seed);
         Self {
-            key: ml_dsa::ExpandedSigningKey::from_seed(&(*seed).into()),
+            key,
+            public: FleetPublic { key: public },
         }
     }
 
     /// Its public half.
     pub fn public(&self) -> FleetPublic {
-        let encoded = self.key.verifying_key().encode();
-        FleetPublic::from_bytes(&encoded[..]).expect("1312 bytes")
-    }
-
-    fn sign(&self, body: &[u8], context: &[u8]) -> [u8; SIGNATURE_LEN] {
-        let signature = self
-            .key
-            .sign_deterministic(body, context)
-            .expect("a short context always signs");
-        signature.encode()[..].try_into().expect("2420 bytes")
+        self.public.clone()
     }
 
     /// Signs a card.
     pub fn sign_card(&self, card: &Card) -> Vec<u8> {
         let mut out = card.body(self.public().id());
-        let signature = self.sign(&out, CARD_CONTEXT);
+        let signature = self.key.sign(&out, CARD_CONTEXT);
         out.extend_from_slice(&signature);
         out
     }
@@ -159,7 +150,7 @@ impl FleetKey {
     /// Signs a cell's roster.
     pub fn sign_roster(&self, roster: &Roster) -> Vec<u8> {
         let mut out = roster.body(self.public().id());
-        let signature = self.sign(&out, ROSTER_CONTEXT);
+        let signature = self.key.sign(&out, ROSTER_CONTEXT);
         out.extend_from_slice(&signature);
         out
     }
@@ -167,7 +158,7 @@ impl FleetKey {
     /// Signs an update policy.
     pub fn sign_policy(&self, policy: &UpdatePolicy) -> Vec<u8> {
         let mut out = policy.body(self.public().id());
-        let signature = self.sign(&out, POLICY_CONTEXT);
+        let signature = self.key.sign(&out, POLICY_CONTEXT);
         out.extend_from_slice(&signature);
         out
     }
@@ -175,7 +166,7 @@ impl FleetKey {
     /// Signs a list of revocations.
     pub fn sign_revocations(&self, revocations: &Revocations) -> Vec<u8> {
         let mut out = revocations.body(self.public().id());
-        let signature = self.sign(&out, REVOCATIONS_CONTEXT);
+        let signature = self.key.sign(&out, REVOCATIONS_CONTEXT);
         out.extend_from_slice(&signature);
         out
     }
@@ -188,6 +179,9 @@ pub struct Card {
     pub identity: Fingerprint,
     /// The device's transport key (raw P-256, X ‖ Y), which peers pin.
     pub transport: [u8; 64],
+    /// The fingerprint of the key it signs its data with
+    /// (`hs_proof::checkpoint`), or zeros: it writes none.
+    pub signer: [u8; 32],
     /// The cell the owner put it in.
     pub cell: u16,
     /// When it was issued.
@@ -198,10 +192,11 @@ impl Card {
     #[cfg_attr(not(feature = "sign"), allow(dead_code))]
     fn body(&self, fleet: FleetId) -> Vec<u8> {
         let mut out = Vec::with_capacity(CARD_LEN);
-        out.push(VERSION);
+        out.push(CARD_VERSION);
         out.extend_from_slice(&fleet.0);
         out.extend_from_slice(&self.identity.0);
         out.extend_from_slice(&self.transport);
+        out.extend_from_slice(&self.signer);
         out.extend_from_slice(&self.cell.to_be_bytes());
         out.extend_from_slice(&self.issued.to_be_bytes());
         out
@@ -210,7 +205,8 @@ impl Card {
     /// The card in `bytes`, if the fleet's key signed it.
     pub fn verify(bytes: &[u8], fleet: &FleetPublic) -> Option<Self> {
         let (body, signature) = bytes.split_at_checked(CARD_BODY_LEN)?;
-        if signature.len() != SIGNATURE_LEN || body[0] != VERSION || body[1..9] != fleet.id().0 {
+        if signature.len() != SIGNATURE_LEN || body[0] != CARD_VERSION || body[1..9] != fleet.id().0
+        {
             return None;
         }
         if !fleet.verify(body, signature, CARD_CONTEXT) {
@@ -219,8 +215,9 @@ impl Card {
         Some(Self {
             identity: Fingerprint(body[9..41].try_into().ok()?),
             transport: body[41..105].try_into().ok()?,
-            cell: u16::from_be_bytes([body[105], body[106]]),
-            issued: u64::from_be_bytes(body[107..115].try_into().ok()?),
+            signer: body[105..137].try_into().ok()?,
+            cell: u16::from_be_bytes([body[137], body[138]]),
+            issued: u64::from_be_bytes(body[139..147].try_into().ok()?),
         })
     }
 }
@@ -430,6 +427,7 @@ mod tests {
         Card {
             identity: Fingerprint([7; 32]),
             transport: [9; 64],
+            signer: [8; 32],
             cell: 3,
             issued: 1_765_000_000_000,
         }
@@ -446,7 +444,7 @@ mod tests {
         assert_eq!(owner.sign_card(&card()), bytes);
 
         // Any change to the card breaks it.
-        for at in [0, 5, 20, 60, 106, 110, CARD_BODY_LEN + 100] {
+        for at in [0, 5, 20, 60, 120, 138, 142, CARD_BODY_LEN + 100] {
             let mut changed = bytes.clone();
             changed[at] ^= 1;
             assert_eq!(Card::verify(&changed, &fleet), None, "byte {at}");

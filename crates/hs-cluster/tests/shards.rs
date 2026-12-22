@@ -130,6 +130,15 @@ struct Sim {
     /// Of `sent`, what went on DHT lookups and upkeep.
     sent_dht: u64,
     reads: BTreeMap<(u32, u32), Option<Read>>,
+    /// The writers whose signer records are good, and their keys.
+    good: BTreeMap<Key, SignerPublic>,
+}
+
+/// As long as one is: a card and a key.
+fn record(public: &SignerPublic) -> Vec<u8> {
+    let mut record = public.as_bytes().to_vec();
+    record.resize(3879, 0);
+    record
 }
 
 impl Sim {
@@ -193,6 +202,19 @@ impl Sim {
                         shelf.remove(&name).expect("it was there");
                     }
                     Out::Fetch { name } => fetches.push(name),
+                    Out::OwnSigner { to } => {
+                        let public = device.signer.as_ref().expect("a writer").public();
+                        device.shards.give_signer(to, record(&public));
+                    }
+                    Out::CheckSigner {
+                        writer,
+                        record: given,
+                    } => {
+                        let good = self.good.get(&writer).filter(|key| record(key) == given);
+                        device
+                            .shards
+                            .signer_checked(now, writer, given, good.cloned());
+                    }
                 }
             }
             while let Some((to, message)) = device.dht.poll() {
@@ -292,7 +314,7 @@ impl Sim {
     }
 
     /// A device's power goes and comes back: only its shelf is left.
-    fn restart(&mut self, id: u32, signers: &[(Key, SignerPublic)]) {
+    fn restart(&mut self, id: u32) {
         let now = self.now;
         let device = &mut self.devices[id as usize];
         let config = if device.shelf.is_some() {
@@ -302,9 +324,6 @@ impl Sim {
         };
         device.shards = Shards::new(self.peers[id as usize].1, config);
         device.finding.clear();
-        for (writer, key) in signers {
-            device.shards.add_signer(*writer, key.clone());
-        }
         if let Some(shelf) = &device.shelf {
             let found = shelf
                 .iter()
@@ -390,6 +409,7 @@ fn fleet(devices: usize, shelves: bool) -> Sim {
         sent: 0,
         sent_dht: 0,
         reads: BTreeMap::new(),
+        good: BTreeMap::new(),
     };
     let config = dht::Config {
         // Shard holders are found by lookup only; nothing is stored in the
@@ -451,15 +471,12 @@ fn and_so_does_one_that_keeps_it_on_cards() {
     busy_day(true);
 }
 
-fn writer(sim: &mut Sim, id: u32) -> (Key, SignerPublic) {
+/// Makes a device one that writes. Nobody is told its key: they have to
+/// come by its record.
+fn writer(sim: &mut Sim, id: u32) {
     let signer = Signer::from_seed(&[id as u8; 32]);
-    let public = signer.public();
-    let name = sim.peers[id as usize].1;
-    for device in &mut sim.devices {
-        device.shards.add_signer(name, public.clone());
-    }
+    sim.good.insert(sim.peers[id as usize].1, signer.public());
     sim.devices[id as usize].signer = Some(signer);
-    (name, public)
 }
 
 /// The power goes in the whole house, and the printer never comes back:
@@ -469,7 +486,7 @@ fn cards_outlast_a_power_cut_that_takes_the_writer() {
     for cards in [true, false] {
         let mut sim = fleet(60, cards);
         let printer = 7;
-        let signers = [writer(&mut sim, printer)];
+        writer(&mut sim, printer);
         let jobs = 1000;
         for round in 0..3 {
             let changes = (0..jobs)
@@ -483,7 +500,7 @@ fn cards_outlast_a_power_cut_that_takes_the_writer() {
         sim.devices[printer as usize].alive = false;
         for id in 0..60 {
             if id != printer {
-                sim.restart(id, &signers);
+                sim.restart(id);
             }
         }
         let mut there = 0;
@@ -527,13 +544,13 @@ fn a_shelf_that_shrinks_and_one_that_goes() {
         held, 32,
         "all 32 shards, with three holders of four devices"
     );
-    assert_eq!(kept(&sim), held + 1, "and the head");
+    assert_eq!(kept(&sim), held + 2, "the head, and the signer record");
 
     sim.devices[2].shards.shelf_room(100_000);
     sim.flush(2);
     let fewer = sim.devices[2].shards.shards_held();
     assert!((5..held).contains(&fewer), "{fewer}");
-    assert!(kept(&sim) - fewer <= 1);
+    assert!(kept(&sim) - fewer <= 2);
     let bytes: usize = sim.devices[2]
         .shelf
         .as_ref()
@@ -589,6 +606,121 @@ fn a_shelf_that_shrinks_and_one_that_goes() {
     let until = sim.now + 10 * SECOND;
     sim.run_until(until);
     assert_eq!(sim.devices[2].shards.shards_held(), 1);
+}
+
+/// A copy counts only while its writer's key does: not under another key,
+/// and no longer once the writer may not write any more.
+#[test]
+fn copies_count_only_while_their_writers_key_does() {
+    for cards in [false, true] {
+        let mut sim = fleet(30, cards);
+        let printer = 3;
+        writer(&mut sim, printer);
+        sim.write(
+            printer,
+            b"day",
+            vec![Change::Set(key_of(b"job"), value(1, 0))],
+        );
+        let until = sim.now + 10 * SECOND;
+        sim.run_until(until);
+        sim.devices[printer as usize].alive = false;
+        let (read, _) = sim.read(20, printer, b"day", b"job");
+        assert_eq!(read.unwrap().value, Some(value(1, 0)));
+
+        // Another key in its card, or the card revoked, once everybody has
+        // heard.
+        let name = sim.peers[printer as usize].1;
+        let good = sim.good.remove(&name).unwrap();
+        for device in &mut sim.devices {
+            device.shards.doubt_signers();
+        }
+        for reader in [20, 21] {
+            let (read, _) = sim.read(reader, printer, b"day", b"job");
+            assert_eq!(read, None);
+        }
+        let other = Signer::from_seed(&[99; 32]).public();
+        sim.good.insert(name, other);
+        assert_eq!(sim.read(22, printer, b"day", b"job").0, None);
+
+        // The writer is back, and so is its key: so is what it wrote.
+        sim.good.insert(name, good);
+        sim.devices[printer as usize].alive = true;
+        sim.flush(printer);
+        let until = sim.now + MINUTE;
+        sim.run_until(until);
+        let (read, _) = sim.read(23, printer, b"day", b"job");
+        assert_eq!(read.unwrap().value, Some(value(1, 0)));
+    }
+}
+
+/// A writer that restarts goes on from the version it had: others take
+/// what it writes next, and what it wrote just before the power went.
+#[test]
+fn a_writer_goes_on_after_a_restart() {
+    let mut sim = fleet(30, false);
+    let printer = 3;
+    writer(&mut sim, printer);
+    let set = |i: usize, round| Change::Set(key_of(format!("job {i}").as_bytes()), value(i, round));
+    sim.write(printer, b"day", (0..300).map(|i| set(i, 0)).collect());
+    let until = sim.now + 10 * SECOND;
+    sim.run_until(until);
+    // Written, but the power goes before it is signed.
+    let shards = &mut sim.devices[printer as usize].shards;
+    assert_eq!(shards.write(branch_of(b"day"), [set(5, 1)]), Some(2));
+    assert_eq!(shards.write(branch_of(b"day"), [set(5, 1)]), None);
+    let kept: Vec<_> = shards
+        .branches()
+        .map(|(branch, version, tree)| (*branch, version, tree.clone()))
+        .collect();
+    sim.restart(printer);
+    for (branch, version, tree) in kept {
+        let shards = &mut sim.devices[printer as usize].shards;
+        shards.restore(branch, version, tree);
+    }
+    sim.flush(printer);
+    let until = sim.now + 10 * SECOND;
+    sim.run_until(until);
+    let read = sim.read(20, printer, b"day", b"job 5").0.unwrap();
+    assert_eq!((read.value, read.version), (Some(value(5, 1)), 2));
+    sim.write(printer, b"day", vec![set(6, 2)]);
+    let until = sim.now + 10 * SECOND;
+    sim.run_until(until);
+    sim.devices[printer as usize].alive = false;
+    let read = sim.read(21, printer, b"day", b"job 6").0.unwrap();
+    assert_eq!((read.value, read.version), (Some(value(6, 2)), 3));
+}
+
+/// Large items are cut finer, so that no shard is more than a small device
+/// takes.
+#[test]
+fn large_items_make_for_more_shards() {
+    let me = [1; 32];
+    let mut shards = Shards::new(
+        me,
+        Config {
+            shard_bytes: 4096,
+            ..Config::DEFAULT
+        },
+    );
+    let signer = Signer::from_seed(&[1; 32]);
+    let items = (0..40u8).map(|i| Change::Set(key_of(&[i]), vec![i; 1000]));
+    shards.write(branch_of(b"notes"), items);
+    shards.tick(10_000);
+    let checkpoint = shards.poll_sign().unwrap();
+    shards.signed(10_000, signer.sign(&checkpoint));
+    let (mut largest, mut pushed) = (0, 0);
+    while let Some(out) = shards.poll() {
+        if let Out::Find { tag, .. } = out {
+            shards.found(10_000, tag, &[[2; 32]]);
+        } else if let Out::Send { message, .. } = out
+            && matches!(message, Message::PushShard { .. })
+        {
+            largest = largest.max(message.encode().len());
+            pushed += 1;
+        }
+    }
+    assert_eq!(pushed, 16);
+    assert!(largest < 12 * 1024, "{largest}");
 }
 
 fn busy_day(shelves: bool) {

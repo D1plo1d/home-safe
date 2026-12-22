@@ -131,13 +131,16 @@ within it ([cluster protocol](cluster.md)).
 |---|---|---|
 | Peers | `22` | for each device known: identity[32] ‖ up[1] ‖ address |
 | Leader | `23` | term[8] ‖ `00` (none known), `01` (this device), or `02` ‖ identity[32] |
-| Fleet | `24` ‖ fleet public key[1312] ‖ card[2535] (‖ start), or `24` alone to leave | none |
+| Fleet | `24` ‖ fleet public key[1312] ‖ card[2567] (‖ start), or `24` alone to leave | none |
 | Revoke | `25` ‖ revocations | none |
 | Roster | `27` ‖ roster | none |
+| Signer | `28` | the fingerprint of the key this device signs its data with[32]; zeros if it writes none |
 
 Fleet gives the device its owner's fleet key and its own membership card
-(`crates/hs-card`); the card must name this device's identity and
-transport key, and says which cell it is in. From then on the device links
+(`crates/hs-card`); the card must name this device's identity, its
+transport key and the key Signer answers with (or zeros in place of that:
+the device is then of the fleet, but nobody takes
+[data it writes](#data-of-the-devices-own)), and says which cell it is in. From then on the device links
 with any device that shows a card of the same fleet, and with nobody else.
 `start` names a device of the fleet to start from: identity[32] ‖ transport
 key[64] ‖ addresses, the identity and key from that device's pairing code
@@ -190,6 +193,58 @@ cluster has a store of its own all the same.
 | `08` | the key has no value |
 | `09` | the key is empty or longer than 64 bytes, the value longer than 512, or the store has no room |
 
+## Data of the device's own
+
+What a device records itself: its settings, its history, the jobs it has
+done. Unlike the shared data above there is room for more than a few
+kilobytes, only this device writes it, and not every device has all of it:
+it is in this device's flash, and others of the fleet hold copies, so it
+can be read while this device is off
+([how](proofs.md#what-devices-write)). It is in named branches of named
+items.
+
+| Operation | Request | Result |
+|---|---|---|
+| Write | `70` ‖ branch ‖ change × n | none |
+| Read | `71` ‖ writer[32] ‖ branch ‖ item's name | as of ‖ value |
+| Branches | `72` | for each branch of this device's: name length[1] ‖ name ‖ version[8] ‖ items[4] |
+| Items | `73` ‖ branch ‖ after | for each item: name length[1] ‖ name ‖ value length[2] ‖ value |
+
+```text
+branch = name length[1] ‖ name
+change = 01 ‖ name length[1] ‖ name ‖ value length[2] ‖ value    set an item
+       | 00 ‖ name length[1] ‖ name                              remove it
+as of  = newest[1] ‖ version[8] ‖ time[8]
+```
+
+A write changes one branch, all of it or nothing, and is answered once it
+would outlast a power cut. A branch is made by the first write to it. Names
+are 1 to 64 bytes, values at most 2,048, and there are at most eight
+branches.
+
+`writer` is a device's identity: this one's, or any other's of the fleet,
+whose items this device finds, checks and hands on. That takes a moment, so
+the first answer is `0d`; ask again shortly. The browser takes the device's
+word for having checked. `as of` says whether this is the newest the writer
+is known to have said, the branch's version, and when the writer signed it
+in Unix milliseconds (zero: it did not know the time); with the writer off,
+show it as of then.
+
+Items come in an order of their own, about three kilobytes at a time.
+`after` is empty at first and then the last name received; an answer with
+no items is the end.
+
+Any user of the device may read all of it and write this device's.
+
+| Status | Meaning |
+|---|---|
+| `07` | there are eight branches already |
+| `08` | there is no such item, or (Items) branch. For Read, `as of` follows |
+| `09` | a name or value is empty or too long, or there is no room |
+| `0d` | still asking other devices: ask again (the same request) shortly |
+| `11` | this device has nowhere to keep data of its own |
+| `12` | nobody that has the item answered with anything that checked out |
+
 ## Jobs
 
 Jobs a cell hands out exactly once, such as print jobs for its printers
@@ -229,7 +284,8 @@ other is their own affair; the device carries it.
 | Machine | `60` ‖ the machine's request, up to 16 kB | the machine's answer, whole: its first byte is a status as elsewhere |
 
 A device that is no more than a switch answers `01`. Any user may ask; the
-machine is told whether it is the owner. While a machine says that it is busy
+machine is told whether it is the owner. A machine can also write
+[data of the device's own](#data-of-the-devices-own). While a machine says that it is busy
 (printing, say) the device does not restart into new firmware.
 
 ## Datagrams

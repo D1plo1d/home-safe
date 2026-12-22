@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "web/bootstrap"]
 # Standalone packages with their own targets, profiles and lockfiles.
-exclude = ["bench/device", "bench/stack", "firmware", "tools/wt-probe", "tools/device-sim", "vendor/embedded-quic"]
+exclude = ["bench/device", "bench/stack", "firmware", "tools/wt-probe", "tools/device-sim", "vendor/embedded-quic", "vendor/ml-dsa"]
 
 [workspace.package]
 version = "0.0.0"

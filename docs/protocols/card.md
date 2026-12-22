@@ -2,7 +2,8 @@
 
 A device keeps copies of other devices' data for its fleet: heads and
 shards of their branches ([proofs](proofs.md)). Without a card it keeps a
-few in memory, and forgets them when it restarts. With one it keeps many
+few in memory, and forgets them when it restarts. (Its own data is in its
+flash, card or no card.) With one it keeps many
 times as many, and they outlast a power cut. A card is optional: a board
 built for one works without, and goes on working if it is taken out.
 
@@ -85,10 +86,12 @@ short.
 
 ```text
 name            = kind[1] ‖ writer[32] ‖ branch[32] ‖ bits[1] ‖ prefix[32]
-kind            : 00 a head, 01 a shard (bits and prefix are zero for a head)
+kind            : 00 a head, 01 a shard, 02 a writer's signer record (what
+                  does not apply is zero)
 note            = version[8] ‖ signed[1]
 head contents   = head, as in proofs.md
 shard contents  = (00 | 01 ‖ checkpoint) ‖ shard
+signer contents = signer record, as in proofs.md
 ```
 
 Memory has an index of all of it and the few used last. A message that
@@ -97,7 +100,8 @@ about the same thing wait behind it. A change is written half a minute
 after it arrives, or at once when memory is short, so that a busy branch is
 not written with every change; one lost to a power cut before that is
 caught up on like any other. When there are too many or too much, what was
-pushed longest ago goes. Copies are republished from the card one at a
+pushed longest ago goes, and a writer's signer record with the last of its
+copies. Copies are republished from the card one at a
 time.
 
 If the card fails or is taken out, what was only there is no longer held.

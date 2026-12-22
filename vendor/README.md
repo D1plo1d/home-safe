@@ -1,5 +1,24 @@
 # Vendored code
 
+## ml-dsa
+
+`ml-dsa` 0.1.3 from crates.io (https://github.com/RustCrypto/signatures, MIT
+OR Apache-2.0), with one addition: `src/small.rs`, the same key generation,
+signing and checking in steps that are never merged into one function, with
+what passes between them on the heap in pieces of 4 kB and the public matrix
+made a row at a time. For ML-DSA-44, making a key takes about 28 kB of stack
+in place of 124 (76 with `alloc`), signing 16 in place of 72, and a key kept
+for checking 1.3 kB in place of 25. The arithmetic is upstream's, called in
+the same order; the module's test compares keys, signatures and verdicts with
+upstream's for all three parameter sets
+(`cargo test --lib --no-default-features --features alloc`).
+
+Outside that file: `lib.rs` declares it, `signing_nonces` and `rej_ntt_poly`
+are visible to it, and `Cargo.toml` lacks upstream's integration tests and
+benches with what only they need.
+
+To update: replace the directory with the new release and put those back.
+
 ## embedded-quic
 
 `embedded-quic` 0.5.0 from crates.io (https://github.com/microtun/embedded-quic,

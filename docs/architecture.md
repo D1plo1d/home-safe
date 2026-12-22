@@ -90,7 +90,8 @@ Consequences that shape the design:
 | `firmware/` | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the hardware under the device core | Built and linked for all three chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
-| `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices hold copies for others (`hs-device`), nothing writes branches yet |
+| `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices write them, hold copies for others and read them back (`hs-device`) |
+| `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
@@ -360,8 +361,16 @@ devices and networks:
   costs well under a kilobyte once the reader has the checkpoint, and
   every item with a copy left stays readable with the printer off and a
   fifth of the fleet gone. Devices hold such copies for each other, in
-  memory or on an SD card if they have one ([card](protocols/card.md));
-  writing branches from a device, and the app's side, are not built.
+  memory or on an SD card if they have one ([card](protocols/card.md)).
+  What a device writes itself, by app request or from the product's
+  machine, is in its flash before it is signed, so that no version is ever
+  signed twice for different contents; its card names the key it signs
+  with, and whoever holds its copies can hand on that card and key. Tested
+  with six whole devices on a network losing one packet in twenty: every
+  copy arrives, and with the writer gone and the power cut everywhere,
+  every device reads everything. The app's side is not built. Neither is
+  encrypting copies from the devices that hold them: any device of the
+  fleet can read them, as it can the shared data.
 
 - **Updates over the air** ([updates](protocols/updates.md)). Releases
   signed by the project's release key; each fleet's admins choose
