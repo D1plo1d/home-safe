@@ -21,6 +21,11 @@ tailscale = ["dep:hs-tailnet", "dep:hs-chain"]
 # each browser, and slower transfers (src/transport.rs).
 compact = []
 
+# Branches of the device's own, signed: for tests until devices have a use
+# for them. Holding other devices' copies needs none of it. Costs the
+# signing half of ML-DSA in flash.
+branches = []
+
 [dependencies]
 hs-programs = { workspace = true, optional = true }
 hs-chain = { workspace = true, optional = true }
@@ -44,11 +49,12 @@ hs-modem.workspace = true
 hs-provision = { workspace = true, features = ["device"] }
 hs-session.workspace = true
 hs-cluster.workspace = true
+hs-proof.workspace = true
 hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs", "certificates", "tailscale"] }
+hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches"] }
 hs-testcontrol = { path = "../hs-testcontrol" }
 tailscale = "0.5"
 ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }
@@ -58,6 +64,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 hs-chain.workspace = true
 hs-card = { workspace = true, features = ["sign"] }
 hs-release = { workspace = true, features = ["sign"] }
+hs-shelf.workspace = true
 wat = "1"
 
 [lints]

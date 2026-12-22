@@ -21,6 +21,8 @@ extern crate alloc;
 #[cfg(feature = "bluetooth")]
 mod bluetooth;
 pub mod board;
+#[cfg(feature = "sd-card")]
+mod card;
 mod network;
 mod own_wifi;
 mod resolve;
@@ -38,6 +40,11 @@ compile_error!(
     "Bluetooth needs the 8 MB partition table (partitions/8mb.csv): the image does not fit a 1.5 MB slot. Build with --no-default-features"
 );
 
+#[cfg(all(feature = "sd-card", feature = "esp32"))]
+compile_error!(
+    "an SD card holds data for the device's fleet, and the classic ESP32 cannot be in one (README.md)"
+);
+
 /// The release key this firmware trusts (see `build.rs`).
 static RELEASE_KEY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/release-key.bin"));
 
@@ -53,6 +60,8 @@ use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pul
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
 use esp_hal::peripherals::{ADC1, FLASH, RNG, TIMG0, WIFI};
 use esp_hal::rng::{Trng, TrngSource};
+#[cfg(feature = "sd-card")]
+use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
@@ -200,6 +209,10 @@ pub struct Parts {
     pub light: [AnyPin<'static>; 3],
     /// A microphone and speaker, if the board has them.
     pub sound: Option<Sound>,
+    /// Where an SD card may be put, if the board has a holder: for what the
+    /// device keeps for others of its fleet.
+    #[cfg(feature = "sd-card")]
+    pub card: Option<CardHolder>,
     /// What the device remembers is here.
     pub flash: FLASH<'static>,
     /// Keeps time.
@@ -245,6 +258,21 @@ pub struct Sound {
     pub speaker: [AnyPin<'static>; 3],
 }
 
+/// An SD card holder wired for SPI.
+#[cfg(feature = "sd-card")]
+pub struct CardHolder {
+    /// The controller, which drives nothing else.
+    pub spi: esp_hal::peripherals::SPI2<'static>,
+    /// The clock.
+    pub clock: AnyPin<'static>,
+    /// Data to the card.
+    pub to: AnyPin<'static>,
+    /// Data from the card.
+    pub from: AnyPin<'static>,
+    /// Low while the card is spoken to.
+    pub select: AnyPin<'static>,
+}
+
 /// What makes a device a product.
 pub struct Product<F> {
     /// The web app it serves to browsers.
@@ -287,6 +315,7 @@ where
     // it knows how to dial; they are converted at the socket.
     let mut device = new_device(&saved, product.app);
     device.set_onboarding(product.onboarding);
+    device.set_room(board::ROOM);
     if let Some(mut machine) = (product.machine)() {
         if let Some(kept) = storage.load_product(KEPT) {
             machine.restore(&kept);
@@ -369,6 +398,25 @@ where
     });
     let mut frames = [0u8; 4 * SOUND_CHUNK];
     let mut samples = [0i16; SOUND_CHUNK];
+
+    // The SD card, if there is one: looked for when the device core first
+    // has a use for it.
+    #[cfg(feature = "sd-card")]
+    let mut card = match parts.card {
+        None => card::Slot::Empty,
+        Some(holder) => {
+            let bus = Spi::new(holder.spi, card::config(card::START))
+                .expect("a valid speed")
+                .with_sck(holder.clock)
+                .with_mosi(holder.to)
+                .with_miso(Input::new(
+                    holder.from,
+                    InputConfig::default().with_pull(Pull::Up),
+                ));
+            let select = Output::new(holder.select, Level::High, OutputConfig::default());
+            card::Slot::new(bus, select)
+        }
+    };
 
     // The radio, which is the source of randomness from here on, and the
     // network stack on top of it.
@@ -593,6 +641,18 @@ where
                     if storage.install() {
                         esp_hal::system::software_reset();
                     }
+                }
+                // Without a card, what the device keeps for others stays in
+                // memory, and nothing but the first of these comes.
+                action @ (Action::OpenCard
+                | Action::CloseCard
+                | Action::CardKeep { .. }
+                | Action::CardForget(_)
+                | Action::CardRead(_)) => {
+                    #[cfg(feature = "sd-card")]
+                    card.act(&mut device, now(), entropy, action);
+                    #[cfg(not(feature = "sd-card"))]
+                    let _ = action;
                 }
                 Action::ConfirmImage => storage.confirm(),
                 Action::RollBack => {

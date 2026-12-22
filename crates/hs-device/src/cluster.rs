@@ -489,6 +489,10 @@ pub(crate) struct Cluster<A> {
     tagged: Vec<(u32, u32)>,
     /// What those lookups found, since last asked: tag, entries.
     pub(crate) tagged_found: Vec<(u32, Vec<dht::Entry>)>,
+    /// Lookups for the devices nearest a key made for others (holding):
+    /// lookup → their tag; and what they found, since last asked.
+    finding: Vec<(u32, u32)>,
+    pub(crate) nearest: Vec<(u32, Vec<Peer>)>,
 }
 
 impl membership::Node for Peer {
@@ -547,6 +551,20 @@ impl<A: Address> Cluster<A> {
             cell_links: Vec::new(),
             tagged: Vec::new(),
             tagged_found: Vec::new(),
+            finding: Vec::new(),
+            nearest: Vec::new(),
+        }
+    }
+
+    /// Looks the devices nearest `key` up in the fleet's DHT; they come
+    /// back in [`Cluster::nearest`] with `tag`.
+    pub(crate) fn dht_find(&mut self, now: Instant, key: dht::Key, tag: u32) {
+        match &mut self.dht {
+            Some(table) => {
+                let lookup = table.find(millis(now), key);
+                self.finding.push((lookup, tag));
+            }
+            None => self.nearest.push((tag, Vec::new())),
         }
     }
 
@@ -884,6 +902,9 @@ impl<A: Address> Cluster<A> {
             [crate::update::MESSAGE_UPDATE, rest @ ..] => {
                 received.update = Some((peer, rest.to_vec()));
             }
+            [crate::holding::MESSAGE_SHARDS, rest @ ..] => {
+                received.shards = Some((peer, rest.to_vec()));
+            }
             // Kinds from later versions are ignored.
             _ => {}
         }
@@ -1210,18 +1231,24 @@ impl<A: Address> Cluster<A> {
             }
             let mut entries = Vec::new();
             while let Some(event) = table.poll_event() {
-                if let dht::Event::Entries {
-                    lookup,
-                    entries: found,
-                } = event
-                {
-                    match self.tagged.iter().position(|(l, _)| *l == lookup) {
+                match event {
+                    dht::Event::Entries {
+                        lookup,
+                        entries: found,
+                    } => match self.tagged.iter().position(|(l, _)| *l == lookup) {
                         Some(at) => {
                             let (_, tag) = self.tagged.swap_remove(at);
                             self.tagged_found.push((tag, found));
                         }
                         None => entries.extend(found),
+                    },
+                    dht::Event::Nodes { lookup, nodes } => {
+                        if let Some(at) = self.finding.iter().position(|(l, _)| *l == lookup) {
+                            let (_, tag) = self.finding.swap_remove(at);
+                            self.nearest.push((tag, nodes));
+                        }
                     }
+                    dht::Event::Up(_) | dht::Event::Down(_) => {}
                 }
             }
             for (to, message) in out {
@@ -1288,6 +1315,8 @@ impl<A: Address> Cluster<A> {
             (None, Some(_), _) => {
                 self.membership = None;
                 self.dht = None;
+                self.finding.clear();
+                self.nearest.clear();
                 self.fleet_peers.clear();
                 self.waiting.clear();
             }
@@ -1662,6 +1691,8 @@ pub(crate) struct Received {
     pub(crate) election: Option<(Fingerprint, Vote)>,
     /// What it said about updates (after the kind byte).
     pub(crate) update: Option<(Fingerprint, Vec<u8>)>,
+    /// What it said about data kept for others (after the kind byte).
+    pub(crate) shards: Option<(Fingerprint, Vec<u8>)>,
 }
 
 /// An election message as bytes, after its kind byte.

@@ -31,6 +31,7 @@ pub mod app;
 mod claims;
 mod cluster;
 mod fleet;
+mod holding;
 mod https;
 mod light;
 mod lookup;
@@ -56,7 +57,9 @@ use hs_provision::{DeviceSecrets, PairingCode, ProvisionRequest, ReplySealer};
 
 pub use cluster::{Address, MAX_PEERS, PEER_ALPN, Peer, PeerStatus};
 pub use fleet::FLEET_BYTES;
+pub use holding::Room;
 pub use hs_card::FleetId;
+pub use hs_cluster::shards::{self, Shelved};
 pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 
 /// The most bytes the shared store may take in its stored form
@@ -203,6 +206,28 @@ pub enum Action {
     RollBack,
     /// Store [`Device::updates_bytes`].
     PersistUpdates,
+    /// If there is an SD card, open the store on it with
+    /// [`Device::card_key`] and say what is there with
+    /// [`Device::card_opened`]. Without one, do nothing; none of the other
+    /// card actions come then.
+    OpenCard,
+    /// The device has left its fleet: it has no more use for the card.
+    CloseCard,
+    /// Keep this on the card under `name`, in place of what is there. If
+    /// there turns out to be less room, say so with [`Device::card_room`];
+    /// if the card is gone, with [`Device::card_lost`].
+    CardKeep {
+        /// Under which name.
+        name: Vec<u8>,
+        /// To give back with the name when the card is next opened.
+        note: Vec<u8>,
+        /// What to keep.
+        contents: Vec<u8>,
+    },
+    /// Take what is under this name off the card.
+    CardForget(Vec<u8>),
+    /// Hand what the card has under this name to [`Device::card_read`].
+    CardRead(Vec<u8>),
 }
 
 /// What every connection shares.
@@ -330,6 +355,8 @@ pub struct Device<A> {
     telling: Option<Instant>,
     /// The other devices of its cluster, while it runs.
     cluster: Cluster<A>,
+    /// What it keeps for others of its fleet.
+    holding: holding::Holding,
     /// Its part in choosing the cluster's leader, and the members it was
     /// made for.
     election: Option<(hs_cluster::election::Election, Vec<hs_cluster::Replica>)>,
@@ -419,6 +446,7 @@ impl<A: Address> Device<A> {
             slots: Vec::new(),
             max_connections,
             cluster: Cluster::new(),
+            holding: holding::Holding::new(root, entropy),
             election: None,
             provisioning: Provisioning::new(),
             clock: None,
@@ -631,6 +659,106 @@ impl<A: Address> Device<A> {
     /// The version of the firmware running.
     pub fn firmware_version(&self) -> u32 {
         self.shared.updates.version()
+    }
+
+    /// Sets how much the device keeps for others of its fleet, before
+    /// anything else is done with it. [`Room::DEFAULT`] unless set.
+    pub fn set_room(&mut self, room: Room) {
+        self.holding.set_room(room);
+    }
+
+    /// What the store on an SD card is to be sealed with; `None`: the
+    /// device is in no fleet and has no use for one. It differs from
+    /// device to device and from fleet to fleet.
+    pub fn card_key(&self) -> Option<hs_crypto::kdf::SymmetricKey> {
+        self.holding.card_key()
+    }
+
+    /// The card is open, after [`Action::OpenCard`] or because one was put
+    /// in: it has `room` bytes, and this is on it.
+    pub fn card_opened(&mut self, now: Instant, room: usize, found: Vec<Shelved>) {
+        self.holding
+            .card_opened(now.as_micros() / 1000, room, found);
+        self.carry_holding(now);
+    }
+
+    /// The card has only this much room after all; the device takes what is
+    /// too much off it.
+    pub fn card_room(&mut self, now: Instant, room: usize) {
+        if let Some(shards) = self.holding.shards() {
+            shards.shelf_room(room);
+        }
+        self.carry_holding(now);
+    }
+
+    /// The card was taken out, or no longer works. The device goes on with
+    /// what it has in memory.
+    pub fn card_lost(&mut self, now: Instant) {
+        if let Some(shards) = self.holding.shards() {
+            shards.unshelve(now.as_micros() / 1000);
+        }
+        self.carry_holding(now);
+    }
+
+    /// What [`Action::CardRead`] asked for; `None`: it is not there.
+    pub fn card_read(&mut self, now: Instant, name: &[u8], contents: Option<Vec<u8>>) {
+        if let Some(shards) = self.holding.shards() {
+            shards.fetched(now.as_micros() / 1000, name, contents);
+        }
+        self.carry_holding(now);
+    }
+
+    /// This device's part in keeping its fleet's data: what it holds for
+    /// others, and its own branches. `None`: it is in no fleet.
+    ///
+    /// Holding is all a device does with it so far. Nothing writes branches
+    /// or reads them yet but tests: a branch written here is lost when the
+    /// device restarts, and the keys that branches are signed with are not
+    /// yet named in devices' cards. After using it, call
+    /// [`Device::handle_timeout`].
+    #[cfg(feature = "branches")]
+    pub fn shards(&mut self) -> Option<&mut shards::Shards> {
+        self.holding.shards()
+    }
+
+    /// The public half of the key this device signs its branches with. It
+    /// is worked out afresh each time, which takes a chip about a tenth of
+    /// a second.
+    #[cfg(feature = "branches")]
+    pub fn signer_public(&self) -> hs_proof::checkpoint::SignerPublic {
+        self.holding.signer_public()
+    }
+
+    /// Runs the timers of what is kept for others.
+    fn tend_holding(&mut self, now: Instant) {
+        let fleet = self
+            .shared
+            .fleet
+            .as_ref()
+            .map(|fleet| sha256(&[fleet.public.as_bytes()]));
+        self.holding.tend(&self.shared.fingerprint, fleet);
+        self.holding
+            .tick(now.as_micros() / 1000, self.shared.wall_millis);
+        self.carry_holding(now);
+    }
+
+    /// Carries what holding wants sent, looked up and done.
+    fn carry_holding(&mut self, now: Instant) {
+        let ms = now.as_micros() / 1000;
+        for (tag, nodes) in core::mem::take(&mut self.cluster.nearest) {
+            self.holding.found(ms, tag, nodes);
+        }
+        self.holding.pump(ms, self.shared.wall_millis);
+        while let Some(out) = self.holding.poll() {
+            match out {
+                holding::Out::Send(peer, message) => self.cluster.send_to(now, &peer, message),
+                holding::Out::Reply(peer, message) => self.cluster.send(&peer, &message),
+                holding::Out::Find(key, tag) => self.cluster.dht_find(now, key, tag),
+            }
+        }
+        while let Some(action) = self.holding.poll_action() {
+            self.shared.actions.push_back(action);
+        }
     }
 
     /// Runs the updates' timers and carries what they want done.
@@ -1174,6 +1302,12 @@ impl<A: Address> Device<A> {
                 self.shared.updates.receive(peer, &message);
                 self.carry_updates(now);
             }
+            if let Some((peer, message)) = received.shards {
+                self.holding.receive(now.as_micros() / 1000, peer, &message);
+                self.carry_holding(now);
+            } else if !self.cluster.nearest.is_empty() {
+                self.carry_holding(now);
+            }
             if let Some((peer, ip, port)) = received.moved
                 && let Some(known) = self
                     .shared
@@ -1499,6 +1633,12 @@ impl<A: Address> Device<A> {
                     .next_due()
                     .map(|ms| Instant::from_micros(ms * 1000)),
             )
+            .chain(
+                self.holding
+                    .next_due(self.shared.fleet.is_some())
+                    .map(|ms| Instant::from_micros(ms * 1000)),
+            )
+            .chain((!self.cluster.nearest.is_empty()).then_some(Instant::from_micros(0)))
             .chain(self.shared.reachable.map(|_| match &self.election {
                 Some((election, _)) => Instant::from_micros(election.next_due() * 1000),
                 // Not made yet: make it at the next chance.
@@ -1737,6 +1877,7 @@ impl<A: Address> Device<A> {
         }
         self.tidy_store();
         self.tend_updates(now);
+        self.tend_holding(now);
         if self.shared.reachable.is_none() {
             return;
         }

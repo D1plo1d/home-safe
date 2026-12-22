@@ -61,6 +61,41 @@ pub const MAX_CONNECTIONS: usize = 1;
 #[cfg(feature = "esp32s31")]
 pub const MAX_CONNECTIONS: usize = 2;
 
+/// What the device keeps for others of its fleet: how much memory it takes,
+/// and with an SD card (feature `sd-card`) how many things it keeps there.
+/// Each takes about 300 bytes of memory wherever it is, so memory and not
+/// the card sets how many, until the heap is moved to external RAM. Like
+/// the rest here, estimates.
+#[cfg(feature = "esp32c5")]
+pub const ROOM: hs_device::Room = hs_device::Room {
+    memory: 12 * 1024,
+    copies: 48,
+    largest: 12 * 1024,
+};
+#[cfg(feature = "esp32s31")]
+pub const ROOM: hs_device::Room = hs_device::Room {
+    memory: 32 * 1024,
+    copies: 128,
+    largest: 24 * 1024,
+};
+
+/// The classic ESP32 cannot be in a fleet, for lack of stack, so it has
+/// nobody to keep anything for.
+#[cfg(feature = "esp32")]
+pub const ROOM: hs_device::Room = hs_device::Room {
+    memory: 0,
+    copies: 0,
+    largest: 0,
+};
+
+/// How large the file on an SD card may grow: enough for as many of the
+/// largest things as may be kept, with the room that moving them about
+/// takes. The larger, the longer a start takes, which looks through it all.
+#[cfg(all(feature = "sd-card", feature = "esp32c5"))]
+pub const CARD_BYTES: u32 = 4 * 1024 * 1024;
+#[cfg(all(feature = "sd-card", feature = "esp32s31"))]
+pub const CARD_BYTES: u32 = 12 * 1024 * 1024;
+
 /// Whether the board has an amplifier and speaker. Most products will not:
 /// the device then answers a request with its light alone, and the browser
 /// finds it on the network. With one, it also says how joining went.
@@ -92,6 +127,9 @@ pub const ONBOARDING: hs_device::Onboarding = {
 /// - `mic_*`: an I2S microphone (for example an INMP441).
 /// - `amp_*`: an I2S amplifier and speaker (for example a MAX98357A).
 ///
+/// - `card_*`: an SD card on SPI (feature `sd-card`): clock, data to the
+///   card, data from it (pulled up), and select.
+///
 /// The microphone and the amplifier each get their own clock pins, so
 /// neither depends on how the other is wired.
 #[cfg(feature = "esp32c5")]
@@ -105,6 +143,14 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
             dma: p.DMA_CH0,
             microphone: [p.GPIO2.into(), p.GPIO3.into(), p.GPIO4.into()],
             speaker: [p.GPIO5.into(), p.GPIO6.into(), p.GPIO7.into()],
+        }),
+        #[cfg(feature = "sd-card")]
+        card: Some(crate::CardHolder {
+            spi: p.SPI2,
+            clock: p.GPIO8.into(),
+            to: p.GPIO9.into(),
+            from: p.GPIO1.into(),
+            select: p.GPIO0.into(),
         }),
         flash: p.FLASH,
         timer: p.TIMG0,
@@ -130,6 +176,14 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
             dma: p.DMA_CH0,
             microphone: [p.GPIO2.into(), p.GPIO3.into(), p.GPIO4.into()],
             speaker: [p.GPIO5.into(), p.GPIO6.into(), p.GPIO7.into()],
+        }),
+        #[cfg(feature = "sd-card")]
+        card: Some(crate::CardHolder {
+            spi: p.SPI2,
+            clock: p.GPIO14.into(),
+            to: p.GPIO15.into(),
+            from: p.GPIO16.into(),
+            select: p.GPIO17.into(),
         }),
         flash: p.FLASH,
         timer: p.TIMG0,
