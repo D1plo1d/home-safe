@@ -42,7 +42,7 @@ impl Disk for Card {
         Ok(())
     }
     fn write(&mut self, sector: u32, bytes: &[u8]) -> Result<(), Dead> {
-        for (i, chunk) in bytes.chunks_exact(SECTOR).enumerate() {
+        for (i, chunk) in bytes.as_chunks::<SECTOR>().0.iter().enumerate() {
             if let Some(power) = &mut self.power {
                 if *power == 0 {
                     return Err(Dead);
