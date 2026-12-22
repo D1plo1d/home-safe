@@ -1242,7 +1242,7 @@ impl<A: Address> Device<A> {
                 index
             }
             None => {
-                if self.slots.len() >= self.max_connections {
+                if self.slots.len() >= self.max_connections && !self.give_way(now, packet) {
                     return;
                 }
                 let config = match setup {
@@ -1272,6 +1272,30 @@ impl<A: Address> Device<A> {
             }
         };
         self.pump(now, index);
+    }
+
+    /// Frees a connection for whoever sent `packet`, if it opens one and
+    /// one here is only a dial that nobody has answered. Whether it was.
+    ///
+    /// Without this, devices with one connection each that dial one another
+    /// in a circle all wait for a device that is waiting itself, until every
+    /// dial has failed; and a browser is not heard while a device dials one
+    /// that is switched off.
+    fn give_way(&mut self, now: Instant, packet: &[u8]) -> bool {
+        // The start of a QUIC connection: a long header of type Initial, in
+        // a datagram as large as the first always is.
+        if packet.len() < 1200 || packet[0] & 0xf0 != 0xc0 {
+            return false;
+        }
+        let Some((index, peer)) = self.slots.iter().enumerate().find_map(|(index, slot)| {
+            let peer = slot.link.as_ref()?.dialled()?;
+            (slot.conn.stats().packets_received == 0).then_some((index, peer))
+        }) else {
+            return false;
+        };
+        self.slots.remove(index);
+        self.cluster.dial_gave_way(&peer, now);
+        true
     }
 
     /// Lets one connection react to what has happened to it.

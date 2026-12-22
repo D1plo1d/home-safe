@@ -49,14 +49,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
-      # The smaller connections of chips with little RAM. The test left out is
-      # sensitive to the exact packets sent: whichever way connections are
-      # built, one run in ten or so of it does not settle in its three
-      # minutes, and it is written for the usual ones.
+      # The smaller connections of chips with little RAM.
       - name: Test the device with compact connections
-        run: >
-          cargo test --locked -p hs-device --features compact --
-          --skip a_fleet_of_twelve_finds_itself_from_one_device_each
+        run: cargo test --locked -p hs-device --features compact
       - run: cargo doc --workspace --no-deps --locked
 
   embedded:

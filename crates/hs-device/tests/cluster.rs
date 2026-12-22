@@ -787,54 +787,84 @@ fn a_revoked_device_is_cut_off() {
     assert_eq!(get(&mut network, 1, b"after"), None);
 }
 
+/// A device with room for one connection, dialling one that is switched
+/// off, still answers one that is there: the dial gives way.
+#[test]
+fn a_dial_nobody_answers_does_not_keep_others_out() {
+    let mut network = cells(&[4], true);
+    let off = network.devices[3].0;
+    network.unplugged.push(off);
+    // Dials to the missing one are given up on after ten seconds each. The
+    // other three are all linked well before the first of them is.
+    network.run(8);
+    let missing = network.device(3).pairing_code().identity;
+    for i in 0..3 {
+        let now = network.now;
+        for peer in network.device(i).peers(now) {
+            assert_eq!(peer.up, peer.identity != missing, "device {i}");
+        }
+    }
+}
+
 /// Three cells of four, each device told only of the one set up before it:
 /// they find
 /// their cells' members through the DHT, and the rest of the fleet through
 /// membership.
 #[test]
 fn a_fleet_of_twelve_finds_itself_from_one_device_each() {
-    let mut network = cells(&[4, 4, 4], false);
-    network.run(180);
-    for i in 0..12 {
-        let links = network.device(i).fleet_links();
-        assert!((1..=5).contains(&links), "device {i} keeps {links} links");
-        let cell = i / 4;
-        let known: Vec<Fingerprint> = network
-            .device(i)
-            .state()
-            .peers
-            .iter()
-            .map(|p| p.identity)
-            .collect();
-        for (j, (_, other)) in network.devices.iter().enumerate().skip(cell * 4).take(4) {
-            if j != i {
-                let member = other.pairing_code().identity;
-                assert!(known.contains(&member), "device {i} knows where {j} is");
+    // Which device happens to learn of which, and when, differs with what
+    // is drawn: one run says little.
+    for seed in 1..=8 {
+        DRAWN.with(|drawn| drawn.set(seed));
+        let mut network = cells(&[4, 4, 4], false);
+        network.run(120);
+        for i in 0..12 {
+            let links = network.device(i).fleet_links();
+            assert!(
+                (1..=5).contains(&links),
+                "seed {seed}: device {i} keeps {links} links"
+            );
+            let cell = i / 4;
+            let known: Vec<Fingerprint> = network
+                .device(i)
+                .state()
+                .peers
+                .iter()
+                .map(|p| p.identity)
+                .collect();
+            for (j, (_, other)) in network.devices.iter().enumerate().skip(cell * 4).take(4) {
+                if j != i {
+                    let member = other.pairing_code().identity;
+                    assert!(
+                        known.contains(&member),
+                        "seed {seed}: device {i} knows where {j} is"
+                    );
+                }
             }
         }
-    }
-    let agreed = leaders(&mut network);
-    for cell in 0..3 {
-        let range = cell * 4..cell * 4 + 4;
-        let leader = agreed[range.start].expect("a leader");
-        assert!(
-            range.contains(&leader) && range.clone().all(|i| agreed[i] == Some(leader)),
-            "{agreed:?}"
-        );
-    }
-    for i in 0..12u8 {
-        network
-            .device(usize::from(i))
-            .request(&set(&[b'p', i], &[i]));
-    }
-    network.run(10);
-    for i in 0..12 {
-        for j in 0..12u8 {
-            assert_eq!(
-                get(&mut network, i, &[b'p', j]),
-                Some(vec![j]),
-                "device {i} has device {j}'s value"
+        let agreed = leaders(&mut network);
+        for cell in 0..3 {
+            let range = cell * 4..cell * 4 + 4;
+            let leader = agreed[range.start].expect("a leader");
+            assert!(
+                range.contains(&leader) && range.clone().all(|i| agreed[i] == Some(leader)),
+                "seed {seed}: {agreed:?}"
             );
+        }
+        for i in 0..12u8 {
+            network
+                .device(usize::from(i))
+                .request(&set(&[b'p', i], &[i]));
+        }
+        network.run(10);
+        for i in 0..12 {
+            for j in 0..12u8 {
+                assert_eq!(
+                    get(&mut network, i, &[b'p', j]),
+                    Some(vec![j]),
+                    "seed {seed}: device {i} has device {j}'s value"
+                );
+            }
         }
     }
 }

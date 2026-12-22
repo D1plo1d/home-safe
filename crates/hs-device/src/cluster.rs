@@ -165,6 +165,10 @@ const MESSAGE_DHT: u8 = 10;
 /// A device writes where it is under its cell's key this often, and the
 /// entry lasts twice as long.
 const REGISTER_EVERY: u64 = 1_200_000;
+/// How long after it the first writes are followed by another. A device
+/// that has just joined knows few others, and its first entry can go to
+/// devices nobody looks on; it writes again as it gets to know the fleet.
+const REGISTER_AGAIN: [u64; 3] = [15_000, 60_000, 300_000];
 /// A device looks its cell's members up this often once it knows where
 /// all of them are, and every fifteen seconds while it does not.
 const LOOK_UP_EVERY: u64 = 3_600_000;
@@ -472,6 +476,8 @@ pub(crate) struct Cluster<A> {
     /// When to write where this device is under its cell's key next, and
     /// when to look the cell's members up next.
     next_register: u64,
+    /// How often it has written since it started.
+    registered: usize,
     next_look_up: u64,
     /// Devices of this device's cell found in the DHT, since last asked.
     pub(crate) found: Vec<Peer>,
@@ -540,6 +546,7 @@ impl<A: Address> Cluster<A> {
             matched: Vec::new(),
             dht: None,
             next_register: 0,
+            registered: 0,
             next_look_up: 0,
             found: Vec::new(),
             next_rejoin: 0,
@@ -672,6 +679,15 @@ impl<A: Address> Cluster<A> {
         self.link(peer, now).back_off(now);
     }
 
+    /// A dial was dropped before it was answered, for someone who is there.
+    /// That says nothing against the peer: it is tried again shortly.
+    pub(crate) fn dial_gave_way(&mut self, peer: &Fingerprint, now: Instant) {
+        if self.dialing.is_some_and(|(dialing, _)| dialing == *peer) {
+            self.dialing = None;
+        }
+        self.link(peer, now).retry_at = now.add_us(SECOND);
+    }
+
     /// Handles a packet that starts with a zero byte. Returns the peer and
     /// its new address if it has moved, so that the move can be kept.
     // Everything a packet may touch, passed in rather than held.
@@ -747,9 +763,12 @@ impl<A: Address> Cluster<A> {
                 }
                 if link.speaks.replace(speaks).is_none() {
                     self.ready(now, peer, cell);
-                    // Tell a member of the cell where the others are.
+                    // Tell a member of the cell where the others are, and
+                    // keep where it is: it may have found this device
+                    // without this one having found it.
                     if cell {
                         self.tell_members(&peer, peers, fleet);
+                        self.found.extend(self.descriptor(index, peers));
                     }
                 }
                 if let [in_touch, ..] = rest
@@ -1283,6 +1302,7 @@ impl<A: Address> Cluster<A> {
                 }
                 self.dht = Some(table);
                 self.next_register = ms;
+                self.registered = 0;
                 self.next_look_up = ms;
             }
             (None, Some(_), _) => {
@@ -1352,7 +1372,9 @@ impl<A: Address> Cluster<A> {
             }
             let key = cell_key(fleet);
             if ms >= self.next_register {
-                self.next_register = ms + REGISTER_EVERY;
+                let wait = REGISTER_AGAIN.get(self.registered);
+                self.next_register = ms + wait.unwrap_or(&REGISTER_EVERY);
+                self.registered += 1;
                 let me = me_again(shared, fleet, address);
                 let mut data = Vec::with_capacity(Peer::LEN);
                 me.write(&mut data);
