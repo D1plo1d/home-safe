@@ -1,8 +1,10 @@
 # Firmware
 
-Home Secure for the ESP32-C5 and ESP32-S31.
+Home Secure for the ESP32-C5, the ESP32-S31 and the classic ESP32 (as on
+the ESP32-WROOM-32D module).
 
-**This has been built and never run.** It compiles and links for both chips.
+**This has been built and never run.** It compiles and links for all three
+chips.
 Nobody has flashed it. Everything a device does above its hardware is in
 `crates/hs-device` and is tested on a host and against a real browser; this
 crate is the part underneath, written from Espressif's documentation.
@@ -20,7 +22,8 @@ Expect the first hours on a board to go into this crate.
 | `src/board.rs` | Memory sizes and pins |
 
 It is built on Espressif's bare-metal Rust crates (`esp-hal`, `esp-radio`,
-`esp-rtos`) and `embassy-net`. No ESP-IDF, no C toolchain.
+`esp-rtos`) and `embassy-net`. No ESP-IDF, and no C toolchain for the two
+RISC-V chips.
 
 ## Build
 
@@ -31,6 +34,17 @@ firmware/build.sh s31    # ESP32-S31
 ```
 
 Espressif's crates need Rust 1.100 or newer.
+
+The classic ESP32 is an Xtensa chip, which Rust's own compiler cannot build
+for. It needs Espressif's, installed beside it:
+
+```sh
+cargo install espup --locked
+espup install --targets esp32 --toolchain-version 1.100.0.0
+. ~/export-esp.sh
+HS_FEATURES="--features flash-4mb" firmware/build.sh esp32   # 4 MB, as on the standard WROOM-32D
+firmware/build.sh esp32                                      # a module with 8 MB or more
+```
 
 ### Tailscale (optional)
 
@@ -48,6 +62,13 @@ With [`espflash`](https://github.com/esp-rs/espflash) and the board on USB:
 ```sh
 espflash flash --monitor --flash-size 8mb --partition-table firmware/partitions/8mb.csv \
   firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware
+```
+
+For a WROOM-32D with 4 MB:
+
+```sh
+espflash flash --monitor --flash-size 4mb --partition-table firmware/partitions/4mb.csv \
+  firmware/target/xtensa-esp32-none-elf/release/hs-firmware
 ```
 
 The partition table matters, and is hard to change once a device is in
@@ -92,13 +113,13 @@ There is no console output yet; add logging before debugging.
 
 Set in `src/board.rs`. The defaults:
 
-| Function | Pin | Part |
-|---|---|---|
-| Switched output | GPIO10 | an LED or a relay driver |
-| Button, to ground | GPIO28 (C5), GPIO9 (S31) | press: flip the output; hold five seconds: listen for a new network |
-| Microphone clock, select, data | GPIO2, GPIO3, GPIO4 | I2S microphone such as an INMP441 |
-| Amplifier clock, select, data | GPIO5, GPIO6, GPIO7 | I2S amplifier such as a MAX98357A, and a speaker. Optional: set `SPEAKER` in `board.rs` to `true` if fitted |
-| Status light: red, green, blue | GPIO23, GPIO24, GPIO25 (C5); GPIO11, GPIO12, GPIO13 (S31) | a common-cathode RGB LED with a resistor on each leg, or three LEDs; high is on |
+| Function | Pin (C5, S31) | Pin (classic ESP32) | Part |
+|---|---|---|---|
+| Switched output | GPIO10 | GPIO23 | an LED or a relay driver |
+| Button, to ground | GPIO28 (C5), GPIO9 (S31) | GPIO0, the BOOT button | press: flip the output; hold five seconds: listen for a new network |
+| Microphone clock, select, data | GPIO2, GPIO3, GPIO4 | GPIO32, GPIO33, GPIO34 | I2S microphone such as an INMP441 |
+| Amplifier clock, select, data | GPIO5, GPIO6, GPIO7 | GPIO18, GPIO19, GPIO21 | I2S amplifier such as a MAX98357A, and a speaker. Optional: set `SPEAKER` in `board.rs` to `true` if fitted |
+| Status light: red, green, blue | GPIO23, GPIO24, GPIO25 (C5); GPIO11, GPIO12, GPIO13 (S31) | GPIO25, GPIO26, GPIO27 | a common-cathode RGB LED with a resistor on each leg, or three LEDs; high is on |
 
 The status light is how the device answers a person: what it shows is in
 [the provisioning protocol](../docs/protocols/provisioning.md#the-light-device-to-person).
@@ -110,12 +131,60 @@ development boards needs a driver this firmware does not have yet.
 
 The S31 pins are placeholders: check them against the board before use.
 
+On the classic ESP32, if the device hears nothing, tie the microphone's
+left/right pin the other way: the firmware listens to one side of the
+stereo pair, and which one this chip puts first has not been tried.
+
+## The classic ESP32 (ESP32-WROOM-32D)
+
+It does what the others do, with these differences:
+
+- **No Bluetooth, programs or Tailscale.** There is no RAM for them, and
+  the build refuses them. It is set up by sound or over its own Wi-Fi.
+- **Smaller connections** (feature `compact` of `hs-device`): 1 kB of
+  buffer per stream in place of 2 kB, so moving data is slower.
+- **One browser at a time**, as on the C5.
+- **Not in a fleet.** Checking a fleet card takes about 73 kB of stack by
+  the count below, more than there is; the device would restart.
+- **Physical attacks.** Published attacks get past this chip's secure boot
+  and flash encryption, on revision 3 too ([CVE-2020-15048 and
+  CVE-2020-13629](https://documentation.espressif.com/Security%20Advisory%20CVE-2020-15048,%2013629%20EN_1.html),
+  [CVE-2023-35818](https://documentation.espressif.com/AR2023-005%20Security%20Advisory%20Concerning%20Bypassing%20Secure%20Boot%20and%20Flash%20Encryption%20Using%20EMFI%20EN.pdf)).
+  Assume a person who has the board can read its secrets.
+- **An old module.** Espressif sells the WROOM-32D with 4 MB of flash and
+  marks it [not recommended for new designs](https://documentation.espressif.com/esp32-wroom-32d_esp32-wroom-32u_datasheet_en.pdf).
+
+### Memory on the classic ESP32
+
+Its data RAM is about 290 kB: 192 kB, and 96 kB that the ROM and the
+bootloader are finished with. CI builds it and checks the stack that is
+left.
+
+| | kB |
+|---|---|
+| Heap (`board.rs`) | 66 + 96 = 162 |
+| Fixed: the drivers, the main task, sound | 57 |
+| Stack: what is left | 69 |
+
+What needs it, with one browser connected:
+
+| | kB | How it is known |
+|---|---|---|
+| Heap: the device core | 95 at most, and 10 for the `Device` itself | The core built for a 32-bit computer, counting its allocations while Chrome set it up and used it. 136 without `compact` |
+| Heap: the radio | what is left, about 57 | **Not measured.** `network.rs` limits the frames it holds |
+| Stack: starting up, a browser's handshake, checking a release | 60 to 63 | Frames added up (`check-frames.py`). The largest are ML-KEM's and ML-DSA's, about 30 kB each |
+
+If a board restarts when a browser connects, one of these two has run out:
+`HEAP_BYTES` moves RAM between them.
+
 ## What to check first on a board
 
 1. **It boots and joins a network.** The memory sizes in `board.rs` are
-   estimates. The C5 build leaves a 37 kB stack (50 kB without Bluetooth, 20 kB
-   with Tailscale as well); the handshake's stack use
-   has not been measured.
+   estimates. The C5 build leaves a 47 kB stack (59 kB without Bluetooth, 31 kB
+   with Tailscale as well). By adding up frames, starting up and a
+   browser's handshake each need about 59 kB, so **the default build is
+   short of stack**, and without Bluetooth it is at the limit. Smaller
+   connections (`hs-device/compact`) would free the 40 kB to fix it.
 2. **Sound.** The sample format the microphone delivers, its level, and
    whether the 16 kHz clock is accurate enough for the modem.
 3. **One browser connection** from the single-page app, on the same network.

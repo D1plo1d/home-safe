@@ -86,7 +86,7 @@ Consequences that shape the design:
 | `tools/wt-probe` | Probe of which pinned certificates a browser accepts | Built |
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
-| `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
+| `firmware/` | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the hardware under the device core | Built and linked for all three chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
 | `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; kept across a simulated fleet by `hs-cluster`, not yet by devices |
@@ -531,14 +531,16 @@ handshake.
   X25519 plus the pairing secret (decision 2). If elliptic curves fall, that
   leg is protected by the pairing secret alone.
 
-### 11. Two chips: ESP32-C5 and ESP32-S31 — Decided
+### 11. The chips: ESP32-C5, ESP32-S31 and the classic ESP32 — Decided
 
-The supported hardware is two of Espressif's RISC-V chips.
+The project is designed for two of Espressif's RISC-V chips, and also runs
+on the classic ESP32, with less (the owner, 2026-12-21).
 
 | Chip | Cores | Instruction set | Clock | RAM | PSRAM | Network |
 |---|---|---|---|---|---|---|
 | ESP32-C5 | 1 | RV32IMAC | 240 MHz | 384 kB | up to 16 MB | Wi-Fi 6, 2.4 and 5 GHz |
 | ESP32-S31 | 2 | RV32IMAFC | 320 MHz | 512 kB | up to 32 MB | Wi-Fi 6, 2.4 GHz; gigabit Ethernet |
+| ESP32 (WROOM-32D) | 2 | Xtensa LX6 | 240 MHz | 520 kB, about 290 kB of it for data | none on this module | Wi-Fi 4, 2.4 GHz |
 
 Sources: [ESP32-C5](https://www.espressif.com/en/products/socs/esp32-c5),
 [ESP32-S31](https://www.espressif.com/en/products/socs/esp32-s31) and its
@@ -548,12 +550,12 @@ preliminary.
 
 What follows from this:
 
-- **Standard Rust.** Both are upstream Rust targets
+- **Standard Rust for the RISC-V chips.** Both are upstream Rust targets
   (`riscv32imac-unknown-none-elf`, `riscv32imafc-unknown-none-elf`), so no
   vendor compiler fork is needed. CI builds the whole device core for both.
-  Espressif's Rust HAL and radio driver list both chips.
-- **The C5 is the floor.** One core, no FPU, 384 kB. Everything has to fit
-  and run there; the audio modem is integer arithmetic for this reason. The
+  Espressif's Rust HAL and radio driver list them all.
+- **The C5 is the floor for everything the project does.** One core, no
+  FPU, 384 kB. Everything has to fit and run there; the audio modem is integer arithmetic for this reason. The
   S31's second core and FPU are headroom, not a requirement.
 - **RAM is the constraint.** One WebTransport connection is about 107 kB of
   QUIC state. Both chips take PSRAM, which is where more than a couple of
@@ -563,7 +565,16 @@ What follows from this:
   and has not been modelled separately.
 
 The ESP32-C6 has the C5's instruction set and would run the same build, but
-has no PSRAM and is not a target. The Xtensa chips are not targets.
+has no PSRAM and is not a target.
+
+**The classic ESP32** is there for the many boards that have one. It needs
+Espressif's own build of the Rust compiler, and it has the least RAM for
+data, so it goes without Bluetooth, programs, Tailscale and fleets, and its
+connections are smaller. The sums are in
+[the firmware's README](../firmware/README.md#memory-on-the-classic-esp32).
+Published attacks get past its secure boot and flash encryption, on its
+latest revision too, so a person who has the board should be assumed able to
+read its secrets. The other Xtensa chips are not targets.
 
 ## Platform constraints checked in December 2026
 
@@ -664,7 +675,7 @@ Estimated device timings for every operation are in
 | **M1** | Session handshake and records; derived certificates | Done, unreviewed |
 | **M2** | X.509 in the QUIC stack, HTTP/3 and WebTransport, the device core, a real browser session on a host | Done on a host |
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
-| **M4** | Firmware for the C5 and S31: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
+| **M4** | Firmware for the C5, S31 and classic ESP32: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
 | **M5** | On-device wasm programs with hot reload and update channels | Runtime and requests done and tested on a host. Not in the firmware: needs external RAM, and storage for programs |
 | **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices of one fleet link on owner-signed cards, find their cells through a DHT, keep data in step by scope, agree on a leader per cell and hand out jobs once, tested over a simulated network. Round-robin, read replicas, queries and anything that uses the leader are not built |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
