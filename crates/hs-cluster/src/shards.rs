@@ -1526,9 +1526,11 @@ impl Shards {
                 if !(done(&branch.writer) || holders_in || late) {
                     return;
                 }
+                let written = done(&branch.writer);
                 if self.views.contains_key(&branch) {
                     self.ask(now, id, Phase::Shard);
-                } else {
+                } else if written || late || !self.ask_next(id) {
+                    // The writer has no such branch, or nobody has it.
                     self.finish(at);
                 }
             }

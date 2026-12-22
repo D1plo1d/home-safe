@@ -104,12 +104,14 @@ impl Ord for Item {
     }
 }
 
+type Shelf = BTreeMap<Vec<u8>, (Vec<u8>, Vec<u8>)>;
+
 struct Device {
     dht: Dht<Peer>,
     shards: Shards,
     signer: Option<Signer>,
     /// Name → note, contents. It outlasts a restart.
-    shelf: Option<BTreeMap<Vec<u8>, (Vec<u8>, Vec<u8>)>>,
+    shelf: Option<Shelf>,
     /// DHT lookups started for the shards: lookup id → tag.
     finding: BTreeMap<u32, u32>,
     alive: bool,

@@ -41,6 +41,7 @@ hs-modem.workspace = true
 hs-provision = { workspace = true, features = ["device"] }
 hs-session.workspace = true
 hs-cluster.workspace = true
+hs-proof.workspace = true
 hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
@@ -55,6 +56,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 hs-chain.workspace = true
 hs-card = { workspace = true, features = ["sign"] }
 hs-release = { workspace = true, features = ["sign"] }
+hs-shelf.workspace = true
 wat = "1"
 
 [lints]

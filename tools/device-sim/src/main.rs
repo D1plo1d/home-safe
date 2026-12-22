@@ -406,6 +406,13 @@ impl Sim {
                 | Action::InstallImage
                 | Action::ConfirmImage
                 | Action::RollBack => {}
+                // It has no SD card: it holds what it does for others of its
+                // fleet in memory.
+                Action::OpenCard
+                | Action::CloseCard
+                | Action::CardKeep { .. }
+                | Action::CardForget(_)
+                | Action::CardRead(_) => {}
                 Action::Resolve(name) => {
                     say!("device-sim: looking up {name} for the device");
                     let (done, outcome) = mpsc::channel();
