@@ -1879,7 +1879,7 @@ impl Handshake {
                     self.stream = Some(id);
                 }
                 if self.stream == Some(id) {
-                    let mut chunk = [0u8; 1024];
+                    let mut chunk = alloc::vec![0u8; 1024];
                     let mut fin = false;
                     while let Ok((n, end)) = conn.stream_read(id, &mut chunk) {
                         self.received.extend_from_slice(&chunk[..n]);
@@ -1946,19 +1946,22 @@ impl Handshake {
     /// fleet.
     fn hello(&mut self, shared: &Shared, public: &[u8; PUBLIC_LEN]) -> Step {
         let expect = self.expect.expect("a dialler knows whom it dialled");
+        if self.admitted(shared, &expect).is_none() {
+            self.over = true;
+            return Step::Over;
+        }
+        self.start(shared, public, expect)
+    }
+
+    // This and the four after it are functions of their own that are never
+    // merged into `advance`: the cryptography they call needs most of a
+    // small chip's stack, and should have only its own step under it.
+    #[inline(never)]
+    fn start(&mut self, shared: &Shared, public: &[u8; PUBLIC_LEN], expect: Fingerprint) -> Step {
         let Ok(peer) = IdentityPublic::from_bytes_pinned(public, &expect) else {
             self.over = true;
             return Step::Over;
         };
-        let carded = shared
-            .fleet
-            .as_ref()
-            .zip(self.peer_card.as_ref())
-            .is_some_and(|(fleet, card)| fleet.admits(card, &expect).is_some());
-        if !carded {
-            self.over = true;
-            return Step::Over;
-        }
         let entropy = shared.entropy;
         let mut entropy = |dest: &mut [u8]| entropy(dest);
         let mut hello = Box::new([0u8; CLIENT_HELLO_LEN]);
@@ -1967,9 +1970,70 @@ impl Handshake {
         Step::Hello(Box::new(handshake))
     }
 
-    fn advance(&mut self, shared: &mut Shared) {
+    /// Answers a dialler's hello, if it proves an identity that has a card
+    /// of this device's fleet.
+    #[inline(never)]
+    fn answer(&mut self, shared: &Shared, hello: &[u8; CLIENT_HELLO_LEN]) -> Option<Step> {
         let entropy = shared.entropy;
         let mut entropy = |dest: &mut [u8]| entropy(dest);
+        let mut reply = Box::new([0u8; DEVICE_REPLY_LEN]);
+        let (fleet, card) = (&shared.fleet, &self.peer_card);
+        let handshake = device_accept(
+            &shared.identity,
+            &shared.fingerprint,
+            |who| {
+                fleet
+                    .as_ref()
+                    .zip(card.as_ref())
+                    .is_some_and(|(fleet, card)| fleet.admits(card, who).is_some())
+            },
+            hello,
+            &mut entropy,
+            &mut reply,
+        )
+        .ok()?;
+        self.pending.extend_from_slice(&reply[..]);
+        Some(Step::Replied(Box::new(handshake)))
+    }
+
+    /// The dialler has confirmed: the session is there.
+    #[inline(never)]
+    fn confirmed(
+        &mut self,
+        handshake: DeviceHandshake,
+        finish: &[u8; CLIENT_FINISH_LEN],
+    ) -> Option<(Box<Session>, Fingerprint)> {
+        let (session, peer) = handshake.finish(finish).ok()?;
+        Some((Box::new(session), peer))
+    }
+
+    /// The device dialled has answered: the session is there once it has
+    /// accepted.
+    #[inline(never)]
+    fn answered(
+        &mut self,
+        shared: &Shared,
+        handshake: ClientHandshake,
+        reply: &[u8; DEVICE_REPLY_LEN],
+    ) -> Option<Step> {
+        let (session, finish) = handshake.finish(&shared.identity, reply).ok()?;
+        self.pending.extend_from_slice(&finish);
+        Some(Step::Finished(Box::new(session)))
+    }
+
+    /// Done: the peer's card, once more, says what it may do.
+    #[inline(never)]
+    fn link(&mut self, session: Box<Session>, peer: Fingerprint, card: Option<hs_card::Card>) {
+        self.linked = Some(Linked {
+            peer,
+            dialled: self.expect.is_some(),
+            session: *session,
+            card,
+        });
+        self.succeeded = true;
+    }
+
+    fn advance(&mut self, shared: &mut Shared) {
         loop {
             let step = core::mem::replace(&mut self.step, Step::Over);
             self.step = match step {
@@ -2003,27 +2067,10 @@ impl Handshake {
                 },
                 Step::Introduced => match self.take::<CLIENT_HELLO_LEN>() {
                     Some(hello) => {
-                        let mut reply = Box::new([0u8; DEVICE_REPLY_LEN]);
-                        let (fleet, card) = (&shared.fleet, &self.peer_card);
-                        // A card of this device's fleet for the identity it
-                        // proves.
-                        let Ok(handshake) = device_accept(
-                            &shared.identity,
-                            &shared.fingerprint,
-                            |who| {
-                                fleet
-                                    .as_ref()
-                                    .zip(card.as_ref())
-                                    .is_some_and(|(fleet, card)| fleet.admits(card, who).is_some())
-                            },
-                            &hello,
-                            &mut entropy,
-                            &mut reply,
-                        ) else {
+                        let Some(step) = self.answer(shared, &hello) else {
                             return self.fail();
                         };
-                        self.pending.extend_from_slice(&reply[..]);
-                        Step::Replied(Box::new(handshake))
+                        step
                     }
                     None => {
                         self.step = Step::Introduced;
@@ -2032,20 +2079,14 @@ impl Handshake {
                 },
                 Step::Replied(handshake) => match self.take::<CLIENT_FINISH_LEN>() {
                     Some(finish) => {
-                        let Ok((session, peer)) = handshake.finish(&finish) else {
+                        let Some((session, peer)) = self.confirmed(*handshake, &finish) else {
                             return self.fail();
                         };
                         self.pending.push(ACCEPTED);
                         let card = self.admitted(shared, &peer);
-                        self.linked = Some(Linked {
-                            peer,
-                            dialled: false,
-                            session,
-                            card,
-                        });
                         // The dialler closes the connection once it has
                         // read the acceptance.
-                        self.succeeded = true;
+                        self.link(session, peer, card);
                         return;
                     }
                     None => {
@@ -2081,12 +2122,10 @@ impl Handshake {
                 },
                 Step::Hello(handshake) => match self.take::<DEVICE_REPLY_LEN>() {
                     Some(reply) => {
-                        let Ok((session, finish)) = handshake.finish(&shared.identity, &reply)
-                        else {
+                        let Some(step) = self.answered(shared, *handshake, &reply) else {
                             return self.fail();
                         };
-                        self.pending.extend_from_slice(&finish);
-                        Step::Finished(Box::new(session))
+                        step
                     }
                     None => {
                         self.step = Step::Hello(handshake);
@@ -2097,13 +2136,7 @@ impl Handshake {
                     Some(accepted) if accepted[0] == ACCEPTED => {
                         let peer = self.expect.expect("a dialler knows whom it dialled");
                         let card = self.admitted(shared, &peer);
-                        self.linked = Some(Linked {
-                            peer,
-                            dialled: true,
-                            session: *session,
-                            card,
-                        });
-                        self.succeeded = true;
+                        self.link(session, peer, card);
                         self.over = true;
                         return;
                     }
