@@ -34,6 +34,7 @@ mod fleet;
 mod https;
 mod light;
 mod lookup;
+mod machine;
 pub mod mdns;
 mod provision;
 pub mod sntp;
@@ -67,6 +68,7 @@ pub use hs_lookup::{Host, Lookup};
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
 pub use light::{AddressCode, Colour, Light, Showing};
+pub use machine::{MAX_MACHINE_EVENT, MAX_MACHINE_REQUEST, Machine};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 pub use update::{Boot, Firmware, ImageSlot, Refused};
@@ -247,6 +249,8 @@ pub(crate) struct Shared {
     /// device does not know the time. What changes to the store are
     /// stamped with.
     wall_millis: u64,
+    /// What the device is, beyond a switched output.
+    machine: Option<Box<dyn Machine>>,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
     /// The Tailscale node, while Tailscale is on.
@@ -391,6 +395,7 @@ impl<A: Address> Device<A> {
                 store_changed: false,
                 publishing: lookup::Publishing::default(),
                 wall_millis: 0,
+                machine: None,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -664,6 +669,7 @@ impl<A: Address> Device<A> {
             members,
             leading: shared.leader == Some(shared.fingerprint),
             linked,
+            busy: shared.machine.as_ref().is_some_and(|m| m.busy()),
             turns,
         };
         if let Some(value) = self.shared.updates.tick(&ctx) {
@@ -1358,6 +1364,30 @@ impl<A: Address> Device<A> {
         }
     }
 
+    /// Makes the device a product of its own: requests `60` go to `machine`,
+    /// and what it has to say goes to every browser.
+    pub fn set_machine(&mut self, machine: Box<dyn Machine>) {
+        self.shared.machine = Some(machine);
+    }
+
+    /// Tells every authenticated connection what the machine has to say.
+    fn announce_machine(&mut self) {
+        // A bound, in case it never runs out.
+        for _ in 0..4 {
+            let Some(event) = self.shared.machine.as_mut().and_then(|m| m.event()) else {
+                return;
+            };
+            if event.len() > MAX_MACHINE_EVENT {
+                continue;
+            }
+            let mut datagram = alloc::vec![app::EVENT_MACHINE];
+            datagram.extend_from_slice(&event);
+            for slot in &mut self.slots {
+                slot.wt.send_datagram(&mut slot.conn, &datagram);
+            }
+        }
+    }
+
     /// Tells every authenticated connection the output's state, if it has
     /// changed since they were last told.
     fn announce_output(&mut self) {
@@ -1372,6 +1402,7 @@ impl<A: Address> Device<A> {
 
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        self.announce_machine();
         #[cfg(feature = "tailscale")]
         if let Some(sent) = self.tailnet_udp(now, out) {
             return Some(sent);
