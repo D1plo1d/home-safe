@@ -15,14 +15,16 @@ pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
 /// for the radio and are estimates: nothing has measured them on a chip.
 ///
 /// Bluetooth takes about 28 kB of the C5's RAM for good, most of it code
-/// that has to run from there. Part of that comes out of the heap, so that
+/// that has to run from there, and more of the S31's. Much of that comes out of the heap, so that
 /// the stack does not bear all of it.
 #[cfg(all(feature = "esp32c5", not(feature = "bluetooth")))]
 pub const HEAP_BYTES: usize = 150 * 1024;
 #[cfg(all(feature = "esp32c5", feature = "bluetooth"))]
 pub const HEAP_BYTES: usize = 134 * 1024;
-#[cfg(feature = "esp32s31")]
+#[cfg(all(feature = "esp32s31", not(feature = "bluetooth")))]
 pub const HEAP_BYTES: usize = 320 * 1024;
+#[cfg(all(feature = "esp32s31", feature = "bluetooth"))]
+pub const HEAP_BYTES: usize = 256 * 1024;
 
 /// How many browsers may be connected at once. Bounded by memory until the
 /// heap is moved to external RAM.
