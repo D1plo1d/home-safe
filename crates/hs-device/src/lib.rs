@@ -1504,6 +1504,11 @@ impl<A: Address> Device<A> {
         self.shared.machine = Some(machine);
     }
 
+    /// What the machine wants kept across restarts, if that has changed.
+    pub fn machine_keeps(&mut self) -> Option<Vec<u8>> {
+        self.shared.machine.as_mut()?.keep()
+    }
+
     /// Tells every authenticated connection what the machine has to say.
     fn announce_machine(&mut self) {
         // A bound, in case it never runs out.
