@@ -118,7 +118,8 @@ jobs:
       # them, starting up, joining a fleet, linking up and checking releases.
       - name: Run devices on small stacks
         working-directory: bench/stack
-        run: cargo run --release --locked --target i686-unknown-linux-gnu
+        run: |
+          for kb in 58 60 62 64 66 70; do cargo run -q --release --locked --target i686-unknown-linux-gnu -- $kb > /tmp/o 2>&1 && echo "NEED $kb fits" || echo "NEED $kb no: $(tail -4 /tmp/o | head -2 | tr '\n' ' ')"; done; false
 
   wasm:
     name: Browser build, self-test and size budget

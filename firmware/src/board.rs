@@ -35,9 +35,9 @@ pub const HEAP_BYTES: usize = 1024
     not(feature = "bluetooth"),
     not(feature = "psram")
 ))]
-pub const HEAP_BYTES: usize = 320 * 1024;
+pub const HEAP_BYTES: usize = 300 * 1024;
 #[cfg(all(feature = "esp32s31", feature = "bluetooth", not(feature = "psram")))]
-pub const HEAP_BYTES: usize = 256 * 1024;
+pub const HEAP_BYTES: usize = 238 * 1024;
 /// With external RAM for the rest, internal memory is left to the product.
 #[cfg(all(feature = "esp32s31", feature = "psram"))]
 pub const HEAP_BYTES: usize = 96 * 1024;
