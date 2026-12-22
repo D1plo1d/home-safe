@@ -9,7 +9,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
-    let peripherals = esp_hal::init(esp_hal::Config::default());
+    let peripherals = esp_hal::init(hs_firmware::chip_config());
     let product = Product {
         app: SWITCH_APP,
         onboarding: board::ONBOARDING,

@@ -1,6 +1,6 @@
 [package]
 name = "hs-firmware"
-description = "Home Secure firmware for the ESP32-C5 and ESP32-S31: the device core, and the hardware under it."
+description = "Home Secure firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the device core, and the hardware under it."
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -32,6 +32,17 @@ esp32s31 = [
     "esp-alloc/esp32s31",
     "esp-bootloader-esp-idf/esp32s31",
 ]
+# The classic ESP32, as on the ESP32-WROOM-32D module. An Xtensa chip: needs
+# Espressif's Rust toolchain. The least RAM of the three, so connections are
+# smaller, and programs and Tailscale do not fit.
+esp32 = [
+    "esp-hal/esp32",
+    "esp-radio/esp32",
+    "esp-rtos/esp32",
+    "esp-alloc/esp32",
+    "esp-bootloader-esp-idf/esp32",
+    "hs-device/compact",
+]
 
 # The product hands over external RAM (`Parts::psram`): most of the heap goes
 # there, and more internal memory is left to the product.
@@ -53,7 +64,7 @@ flash-4mb = []
 tailscale = ["hs-device/tailscale", "embassy-net/tcp"]
 
 [dependencies]
-# Both chips check the lookup server's certificate chain against roots from
+# Every chip checks the lookup server's certificate chain against roots from
 # browsers (about 35 kB of flash for P-384 and the X.509 reader).
 hs-device = { path = "../crates/hs-device", features = ["certificates"] }
 

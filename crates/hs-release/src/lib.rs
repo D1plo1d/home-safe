@@ -65,6 +65,8 @@ pub enum Chip {
     C5 = 1,
     /// The ESP32-S31.
     S31 = 2,
+    /// The classic ESP32 (as on the ESP32-WROOM-32D module).
+    Esp32 = 3,
     /// The simulated device (`tools/device-sim`), for tests.
     Simulator = 0x7f,
 }
@@ -75,6 +77,7 @@ impl Chip {
         match byte {
             1 => Some(Chip::C5),
             2 => Some(Chip::S31),
+            3 => Some(Chip::Esp32),
             0x7f => Some(Chip::Simulator),
             _ => None,
         }

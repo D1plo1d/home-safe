@@ -8,6 +8,8 @@
 pub const CHIP: hs_device::Chip = hs_device::Chip::C5;
 #[cfg(feature = "esp32s31")]
 pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
+#[cfg(feature = "esp32")]
+pub const CHIP: hs_device::Chip = hs_device::Chip::Esp32;
 
 /// Heap for the radio driver, the network stack and the device core.
 ///
@@ -17,21 +19,44 @@ pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
 /// Bluetooth takes about 28 kB of the C5's RAM for good, most of it code
 /// that has to run from there, and more of the S31's. Much of that comes out of the heap, so that
 /// the stack does not bear all of it.
+///
+/// The classic ESP32 has the least: its connections are smaller (feature
+/// `compact` of `hs-device`), and what is left after this heap is the
+/// stack, which the cryptography needs about 60 kB of. See README.md,
+/// "Memory on the classic ESP32", before changing it.
 #[cfg(all(feature = "esp32c5", not(feature = "bluetooth")))]
 pub const HEAP_BYTES: usize = 150 * 1024;
 #[cfg(all(feature = "esp32c5", feature = "bluetooth"))]
 pub const HEAP_BYTES: usize = 134 * 1024;
-#[cfg(all(feature = "esp32s31", not(feature = "bluetooth"), not(feature = "psram")))]
+#[cfg(all(
+    feature = "esp32s31",
+    not(feature = "bluetooth"),
+    not(feature = "psram")
+))]
 pub const HEAP_BYTES: usize = 320 * 1024;
 #[cfg(all(feature = "esp32s31", feature = "bluetooth", not(feature = "psram")))]
 pub const HEAP_BYTES: usize = 256 * 1024;
 /// With external RAM for the rest, internal memory is left to the product.
 #[cfg(all(feature = "esp32s31", feature = "psram"))]
 pub const HEAP_BYTES: usize = 96 * 1024;
+#[cfg(feature = "esp32")]
+pub const HEAP_BYTES: usize = 66 * 1024;
+
+/// More heap, in the memory the bootloader and the ROM have finished with.
+#[cfg(not(feature = "esp32"))]
+pub const RECLAIMED_HEAP_BYTES: usize = 64 * 1024;
+#[cfg(feature = "esp32")]
+pub const RECLAIMED_HEAP_BYTES: usize = 96 * 1024;
+
+/// Room for packets waiting to be handled, and to be sent.
+#[cfg(not(feature = "esp32"))]
+pub const PACKET_BYTES: usize = 6000;
+#[cfg(feature = "esp32")]
+pub const PACKET_BYTES: usize = 4500;
 
 /// How many browsers may be connected at once. Bounded by memory until the
 /// heap is moved to external RAM.
-#[cfg(feature = "esp32c5")]
+#[cfg(not(feature = "esp32s31"))]
 pub const MAX_CONNECTIONS: usize = 1;
 #[cfg(feature = "esp32s31")]
 pub const MAX_CONNECTIONS: usize = 2;
@@ -88,25 +113,12 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         bluetooth: p.BT,
         rng: p.RNG,
         adc1: p.ADC1,
-        psram: None,
+        #[cfg(feature = "psram")]
+        psram: p.PSRAM,
     }
 }
 
-/// Takes a switch's [`Parts`](crate::Parts) out of the chip's peripherals: a
-/// development board with a button and something to switch.
-///
-/// - `output`: drives whatever the device switches.
-/// - `button`: pulled low when pressed. A press flips the output.
-/// - `light_red`, `light_green`, `light_blue`: the status light, one pin a
-///   colour, high for on (a common-cathode RGB LED with a resistor on each
-///   leg, or three LEDs). The seven colours it shows are these three on or
-///   off, so nothing is dimmed. An addressable LED, as on Espressif's own
-///   development boards, needs a driver this firmware does not have yet.
-/// - `mic_*`: an I2S microphone (for example an INMP441).
-/// - `amp_*`: an I2S amplifier and speaker (for example a MAX98357A).
-///
-/// The microphone and the amplifier each get their own clock pins, so
-/// neither depends on how the other is wired.
+/// The same for this chip.
 #[cfg(feature = "esp32s31")]
 pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
     crate::Parts {
@@ -126,9 +138,44 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         bluetooth: p.BT,
         rng: p.RNG,
         adc1: p.ADC1,
-        psram: None,
+        #[cfg(feature = "psram")]
+        psram: p.PSRAM,
     }
 }
 
-#[cfg(not(any(feature = "esp32c5", feature = "esp32s31")))]
-compile_error!("choose a chip: --features esp32c5 or --features esp32s31");
+/// An ESP32-WROOM-32D or -32E, by the pin names on its usual development
+/// boards. GPIO6 to 11 are the module's own flash; 34 to 39 are only inputs;
+/// 0, 2, 5, 12 and 15 are read at reset (12 sets the flash's voltage, and a
+/// module that finds it high does not start), so of those only the BOOT
+/// button's is used.
+#[cfg(feature = "esp32")]
+pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
+    crate::Parts {
+        output: p.GPIO23.into(),
+        button: p.GPIO0.into(),
+        light: [p.GPIO25.into(), p.GPIO26.into(), p.GPIO27.into()],
+        sound: Some(crate::Sound {
+            i2s: p.I2S1,
+            dma: p.DMA_I2S1,
+            microphone: [p.GPIO32.into(), p.GPIO33.into(), p.GPIO34.into()],
+            speaker: [p.GPIO18.into(), p.GPIO19.into(), p.GPIO21.into()],
+        }),
+        flash: p.FLASH,
+        timer: p.TIMG0,
+        wifi: p.WIFI,
+        rng: p.RNG,
+        adc1: p.ADC1,
+        i2s0: p.I2S0,
+    }
+}
+
+#[cfg(not(any(feature = "esp32c5", feature = "esp32s31", feature = "esp32")))]
+compile_error!("choose a chip: --features esp32c5, esp32s31 or esp32");
+#[cfg(all(feature = "esp32", any(feature = "programs", feature = "tailscale")))]
+compile_error!("the classic ESP32 has no RAM to spare for programs or Tailscale");
+#[cfg(all(feature = "esp32", feature = "bluetooth"))]
+compile_error!(
+    "Bluetooth takes 64 kB of the classic ESP32's RAM, which it does not have. Build with --no-default-features"
+);
+#[cfg(all(feature = "psram", not(feature = "esp32s31")))]
+compile_error!("external RAM is only set up for the ESP32-S31 (feature `psram`)");

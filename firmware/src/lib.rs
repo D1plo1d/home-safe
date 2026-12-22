@@ -48,9 +48,10 @@ use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, StackResources};
 use embassy_sync::channel::TrySendError;
 use embassy_time::{Duration, Instant as Clock, Timer};
+use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
-use esp_hal::peripherals::{ADC1, DMA_CH0, FLASH, I2S0, PSRAM, RNG, TIMG0, WIFI};
+use esp_hal::peripherals::{ADC1, FLASH, RNG, TIMG0, WIFI};
 use esp_hal::rng::{Trng, TrngSource};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
@@ -63,7 +64,7 @@ use hs_device::{
 use static_cell::StaticCell;
 
 use network::Radio;
-use storage::Storage;
+use storage::{Saved, Slot, Storage, product_slot};
 
 /// The web app of a device that is no more than a switch.
 pub static SWITCH_APP: &[u8] = include_bytes!("../../web/device-app/index.html");
@@ -80,6 +81,11 @@ const SOCKETS: usize = 7;
 /// How often to look for work when nothing has woken the loop.
 const TICK: Duration = Duration::from_millis(20);
 
+/// Where what a machine keeps goes: two copies of 16 kB.
+const KEPT: [Slot; 2] = [product_slot(0, 4), product_slot(4, 4)];
+/// How often it may be written, as flash wears.
+const KEEP_EVERY: Duration = Duration::from_secs(5);
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // Restarting is the only recovery a device without a console has.
@@ -89,12 +95,32 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 /// Random bytes from the chip's hardware generator.
 fn entropy(dest: &mut [u8]) {
     Trng::try_new()
-        .expect("the entropy source is switched on at start-up and never off")
+        .expect("a source of entropy: the chip's own at start-up, then the radio")
         .read(dest);
 }
 
 fn now() -> Instant {
     Instant::from_micros(Clock::now().as_micros())
+}
+
+/// How to start the chip: at full speed. The default is 80 MHz.
+pub fn chip_config() -> esp_hal::Config {
+    esp_hal::Config::default().with_cpu_clock(CpuClock::max())
+}
+
+/// Makes the device core, on the heap. It is 10 kB, and in a function of its
+/// own so that only this call has it on the stack: left in `run`, the room
+/// for it would lie under everything the device ever does, and the
+/// cryptography needs most of the stack.
+#[inline(never)]
+fn new_device(saved: &Saved, app: &'static [u8]) -> Box<Device<core::net::SocketAddr>> {
+    Box::new(Device::new(
+        &saved.root,
+        saved.state.as_deref(),
+        app,
+        entropy,
+        board::MAX_CONNECTIONS,
+    ))
 }
 
 /// Sets the status light's three pins.
@@ -183,20 +209,36 @@ pub struct Parts {
     /// The radio's other half.
     #[cfg(feature = "bluetooth")]
     pub bluetooth: esp_hal::peripherals::BT<'static>,
-    /// For true randomness, which also takes the first converter.
+    /// For true randomness, which also takes the first converter while the
+    /// device starts.
     pub rng: RNG<'static>,
     /// See `rng`.
     pub adc1: ADC1<'static>,
+    /// See `rng`: the classic ESP32 needs its first sound unit for it too.
+    #[cfg(feature = "esp32")]
+    pub i2s0: esp_hal::peripherals::I2S0<'static>,
     /// External RAM, for a machine that needs a lot of it.
-    pub psram: Option<PSRAM<'static>>,
+    #[cfg(feature = "psram")]
+    pub psram: esp_hal::peripherals::PSRAM<'static>,
 }
+
+// The classic ESP32 has two sound units, and its source of true randomness at
+// start-up runs on the first, so sound is on the second.
+#[cfg(not(feature = "esp32"))]
+type SoundUnit = esp_hal::peripherals::I2S0<'static>;
+#[cfg(not(feature = "esp32"))]
+type SoundChannel = esp_hal::peripherals::DMA_CH0<'static>;
+#[cfg(feature = "esp32")]
+type SoundUnit = esp_hal::peripherals::I2S1<'static>;
+#[cfg(feature = "esp32")]
+type SoundChannel = esp_hal::peripherals::DMA_I2S1<'static>;
 
 /// An I2S microphone and amplifier, each with its own clocks.
 pub struct Sound {
     /// The controller that drives both.
-    pub i2s: I2S0<'static>,
-    /// Its DMA channel.
-    pub dma: DMA_CH0<'static>,
+    pub i2s: SoundUnit,
+    /// The channel that moves its samples.
+    pub dma: SoundChannel,
     /// The microphone's bit clock, word select and data.
     pub microphone: [AnyPin<'static>; 3],
     /// The amplifier's bit clock, word select and data.
@@ -214,23 +256,28 @@ pub struct Product<F> {
     pub machine: F,
 }
 
-/// Runs the device. Call it first thing in `main`, after `esp_hal::init`.
+/// Runs the device. Call it first thing in `main`, after `esp_hal::init` with
+/// [`chip_config`].
 pub async fn run<F>(spawner: Spawner, parts: Parts, product: Product<F>) -> !
 where
     F: FnOnce() -> Option<Box<dyn Machine>>,
 {
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: board::RECLAIMED_HEAP_BYTES);
     esp_alloc::heap_allocator!(size: board::HEAP_BYTES);
-    if let Some(psram) = parts.psram {
-        // Used once internal memory is full, and for what does not fit there.
-        esp_alloc::psram_allocator!(psram, esp_hal::psram);
-    }
+    // Used once internal memory is full, and for what does not fit there.
+    #[cfg(feature = "psram")]
+    esp_alloc::psram_allocator!(parts.psram, esp_hal::psram);
 
     let timers = TimerGroup::new(parts.timer);
     esp_rtos::start(timers.timer0);
 
-    // True randomness needs this source running. It stays on for good.
-    core::mem::forget(TrngSource::new(parts.rng, parts.adc1));
+    // True randomness needs a source: this one until the radio is about to
+    // start, and the radio from then on. Between the two, asking for
+    // randomness is a panic, never a guess.
+    #[cfg(not(feature = "esp32"))]
+    let randomness = TrngSource::new(parts.rng, parts.adc1);
+    #[cfg(feature = "esp32")]
+    let randomness = TrngSource::new(parts.rng, parts.adc1, parts.i2s0);
 
     // What the device remembers: its root secret, made on first boot, and
     // its state.
@@ -238,15 +285,12 @@ where
     let saved = storage.load(entropy);
     // The device core keeps addresses as standard socket addresses, which
     // it knows how to dial; they are converted at the socket.
-    let mut device: Device<core::net::SocketAddr> = Device::new(
-        &saved.root,
-        saved.state.as_deref(),
-        product.app,
-        entropy,
-        board::MAX_CONNECTIONS,
-    );
+    let mut device = new_device(&saved, product.app);
     device.set_onboarding(product.onboarding);
-    if let Some(machine) = (product.machine)() {
+    if let Some(mut machine) = (product.machine)() {
+        if let Some(kept) = storage.load_product(KEPT) {
+            machine.restore(&kept);
+        }
         device.set_machine(machine);
     }
     if let Some(store) = &saved.store {
@@ -286,6 +330,13 @@ where
         .light
         .map(|pin| Output::new(pin, Level::Low, OutputConfig::default()));
 
+    // The last randomness needed before the radio runs: for the network
+    // stack. The source has to be off before sound and the radio start: they
+    // use the same converter and, on the classic ESP32, the same sound unit.
+    let mut seed = [0u8; 8];
+    entropy(&mut seed);
+    drop(randomness);
+
     // The microphone and the speaker, for first contact. Sound is sent as
     // 16-bit stereo frames; the device core works in mono.
     let mut sound = parts.sound.map(|sound| {
@@ -319,9 +370,8 @@ where
     let mut frames = [0u8; 4 * SOUND_CHUNK];
     let mut samples = [0i16; SOUND_CHUNK];
 
-    // The radio and the network stack on top of it.
-    let mut seed = [0u8; 8];
-    entropy(&mut seed);
+    // The radio, which is the source of randomness from here on, and the
+    // network stack on top of it.
     // Browsers, the name service, the time, DNS, and the lookup server;
     // with Tailscale, its UDP port and the control connection too.
     static RESOURCES: StaticCell<StackResources<SOCKETS>> = StaticCell::new();
@@ -350,7 +400,7 @@ where
 
     // One socket for browsers, one for the local name service.
     let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 8], [PacketMetadata::EMPTY; 8]);
-    let (mut rx_buf, mut tx_buf) = ([0u8; 6000], [0u8; 6000]);
+    let (mut rx_buf, mut tx_buf) = ([0u8; board::PACKET_BYTES], [0u8; board::PACKET_BYTES]);
     let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx_buf, &mut tx_meta, &mut tx_buf);
     socket.bind(DEFAULT_PORT).expect("a free port");
     let (mut mdns_rx_meta, mut mdns_tx_meta) =
@@ -386,11 +436,18 @@ where
     let mut last_saved_time = Clock::now();
     let mut pressed_at: Option<Clock> = None;
     let mut offering = false;
+    let mut next_keep = Clock::now();
     let mut packet = [0u8; 1500];
     let mut question = [0u8; 512];
 
     loop {
         show(&mut light, device.light(now()));
+        if next_keep <= Clock::now() {
+            next_keep = Clock::now() + KEEP_EVERY;
+            if let Some(kept) = device.machine_keeps() {
+                storage.save_product(KEPT, &kept);
+            }
+        }
 
         // Wait for a packet from a browser, a question about our name,
         // bytes from Tailscale's servers, or the next tick.

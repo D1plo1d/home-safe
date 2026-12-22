@@ -39,7 +39,7 @@ blocks      = SHA-256("home-safe/release/blocks/v1" ‖ size[4] ‖ block hash �
 id          = SHA-256(the record before its signature)
 ```
 
-- **Fields:** `chip` is 1 for the C5, 2 for the S31, 0x7f for the simulator. `channel` is 0 for stable, 1 for beta.
+- **Fields:** `chip` is 1 for the C5, 2 for the S31, 3 for the classic ESP32, 0x7f for the simulator. `channel` is 0 for stable, 1 for beta.
 - **Chunks and blocks:** the image is cut into 1 kB chunks, 32 chunks to a 32 kB block.
 - **Protocol versions:** `lowest` and `highest` are the cluster protocol versions the release speaks. A device refuses a release that could not talk to devices still running its own firmware.
 - **Signature:** context `home-safe/release/v1`.

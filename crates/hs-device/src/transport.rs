@@ -24,7 +24,12 @@ use crate::app::{self, Reply};
 /// The stack keeps a slot in reserve for every stream the peer is still
 /// allowed to open, so the slot count has to cover the two limits below
 /// plus the streams the device opens itself.
+#[cfg(not(feature = "compact"))]
 pub(crate) type Conn = Connection<'static, 16, 2048, 64, 4096>;
+/// The same with 1 kB per stream, 32 packet slots (16 in flight) and 2 kB of
+/// datagram queue, which still holds the largest datagram.
+#[cfg(feature = "compact")]
+pub(crate) type Conn = Connection<'static, 16, 1024, 32, 2048>;
 
 /// HTTP/3's three (control, QPACK encoder, QPACK decoder) plus two spare.
 pub(crate) const MAX_REMOTE_UNI_STREAMS: u64 = 5;
@@ -32,8 +37,8 @@ pub(crate) const MAX_REMOTE_UNI_STREAMS: u64 = 5;
 pub(crate) const MAX_REMOTE_BIDI_STREAMS: u64 = 5;
 
 /// How much of a response goes into one record. Small enough that a sealed
-/// record fits the stack's 2 kB stream buffer.
-const RESPONSE_CHUNK: usize = 1024;
+/// record fits the QUIC stack's stream buffer.
+const RESPONSE_CHUNK: usize = if cfg!(feature = "compact") { 480 } else { 1024 };
 
 /// Something went wrong on a stream; it is abandoned.
 struct Abandon;
