@@ -122,20 +122,6 @@ replacement cannot start or will not take the state, nothing changes.
 Any enrolled user may install a program. A program can read and switch the
 device's output and can do nothing else to the device.
 
-## What a product adds
-
-A device made for something in particular answers further requests from its
-own app (`crates/hs-device/src/extension.rs`):
-
-| Operation | Request | Result |
-|---|---|---|
-| Extension | `60` ‖ whatever that product understands | whatever it answers |
-
-A device without an extension answers `01`. An extension is told which user
-is asking and whether they are the owner, and decides for itself what each
-may do. Its own documentation says what it understands; light strips, for
-one, are in the `rave-secure` repository.
-
 ## Cluster
 
 The owner's browser makes devices part of the owner's fleet, and of a cell
@@ -232,13 +218,27 @@ open, `01` claimed, `02` done. Set and Delete refuse `job/` keys (`01`).
 A claim lasts thirty seconds unless renewed. Asking again is safe: a
 request already confirmed answers `00` again.
 
+## The machine
+
+A product built on Home Secure is more than a switch: it brings a machine
+(`hs_device::Machine`) and the web app that drives it. What they say to each
+other is their own affair; the device carries it.
+
+| Operation | Request | Result |
+|---|---|---|
+| Machine | `60` ‖ the machine's request, up to 16 kB | the machine's answer, whole: its first byte is a status as elsewhere |
+
+A device that is no more than a switch answers `01`. Any user may ask; the
+machine is told whether it is the owner. While a machine says that it is busy
+(printing, say) the device does not restart into new firmware.
+
 ## Datagrams
 
 | First byte | Direction | Meaning |
 |---|---|---|
 | `E` | device to client | the output changed; followed by output[1] |
 | `S` | device to client | the shared data changed, here or on another device of the cluster |
-| `X` | device to client | something an extension says to its app (requests `60`) |
+| `M` | device to client | something the machine has to say, up to 1000 bytes |
 | `P` | client to device | ping; the device answers with `p` and the same bytes |
 | `p` | device to client | answer to a ping |
 | `T` | device to client | the device's Tailscale state changed; ask for it with `40` |
