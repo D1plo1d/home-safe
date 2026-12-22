@@ -223,12 +223,12 @@ jobs:
       # Without Bluetooth and programs, the image must fit the 4 MB table's
       # slots.
       - name: Build for the ESP32-C5 with 4 MB of flash
-        run: HS_FEATURES="--no-default-features --features flash-4mb" firmware/build.sh c5
+        run: HS_FEATURES="--no-default-features --features flash-4mb --features data" firmware/build.sh c5
       - name: That image fits a smaller app slot
         run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv 60
       # With an SD card, where there is least room and on the other chip.
       - name: Build for the ESP32-C5 with 4 MB of flash and an SD card
-        run: HS_FEATURES="--no-default-features --features flash-4mb --features sd-card" firmware/build.sh c5
+        run: HS_FEATURES="--no-default-features --features flash-4mb --features data --features sd-card" firmware/build.sh c5
       - name: That image fits a smaller app slot too
         run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv 60
       - name: Build for the ESP32-S31 with an SD card

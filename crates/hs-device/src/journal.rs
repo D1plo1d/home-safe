@@ -217,10 +217,13 @@ impl Journal {
         };
         let size = flash.len() / 2;
         let used = (area * size)..(area * size + end);
-        (0..flash.len())
-            .step_by(SECTOR as usize)
-            .filter(|sector| !used.contains(sector))
-            .fold(true, |ok, sector| flash.erase(sector) && ok)
+        let mut ok = true;
+        for sector in (0..flash.len()).step_by(SECTOR as usize) {
+            if !used.contains(&sector) {
+                ok &= flash.erase(sector);
+            }
+        }
+        ok
     }
 }
 

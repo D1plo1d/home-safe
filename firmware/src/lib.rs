@@ -45,6 +45,11 @@ compile_error!(
     "an SD card holds data for the device's fleet, and the classic ESP32 cannot be in one (README.md)"
 );
 
+#[cfg(all(feature = "data", feature = "esp32"))]
+compile_error!(
+    "data of a device's own is for its fleet, and the classic ESP32 cannot be in one (README.md)"
+);
+
 /// The release key this firmware trusts (see `build.rs`).
 static RELEASE_KEY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/release-key.bin"));
 
@@ -316,6 +321,13 @@ where
     let mut device = new_device(&saved, product.app);
     device.set_onboarding(product.onboarding);
     device.set_room(board::ROOM);
+    // Data of its own, which it signs: that takes some memory for a moment,
+    // so it waits until there is enough.
+    #[cfg(feature = "data")]
+    {
+        device.set_spare(|| esp_alloc::HEAP.free());
+        device.restore_data(&mut storage.own_data());
+    }
     if let Some(mut machine) = (product.machine)() {
         if let Some(kept) = storage.load_product(KEPT) {
             machine.restore(&kept);
@@ -624,6 +636,10 @@ where
                 Action::PersistFleet => storage.save_fleet(&device.fleet_bytes()),
                 Action::PersistRevocations => storage.save_revocations(&device.revocations_bytes()),
                 Action::PersistUpdates => storage.save_updates(&device.updates_bytes()),
+                #[cfg(feature = "data")]
+                Action::SaveData => {
+                    device.save_data(now(), &mut storage.own_data());
+                }
                 Action::WriteImage { offset, bytes } => {
                     storage.write_image(offset, &bytes);
                 }

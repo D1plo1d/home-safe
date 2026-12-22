@@ -160,8 +160,6 @@ impl Checkpoint {
     pub fn verify(bytes: &[u8], key: &SignerPublic) -> Option<Checkpoint> {
         let checkpoint = Self::read(bytes)?;
         let (body, signature) = bytes.split_at(BODY_LEN);
-        key.0
-            .verify(body, CONTEXT, signature)
-            .then_some(checkpoint)
+        key.0.verify(body, CONTEXT, signature).then_some(checkpoint)
     }
 }

@@ -58,13 +58,13 @@ mod signing;
 mod small;
 mod verifying;
 
+#[cfg(feature = "alloc")]
+pub use crate::small::{SmallSigningKey, small_verify};
 pub use crate::{
     param::{EncodedSignature, EncodedVerifyingKey, ExpandedSigningKeyBytes, MlDsaParams},
     signing::{ExpandedSigningKey, SigningKey},
     verifying::VerifyingKey,
 };
-#[cfg(feature = "alloc")]
-pub use crate::small::{SmallSigningKey, small_verify};
 pub use common::{self, KeyExport, KeyInit, KeySizeUser};
 pub use signature::{self, Error, Keypair, SignatureEncoding, Signer, Verifier};
 

@@ -28,9 +28,9 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use hs_cluster::dht;
+use hs_cluster::shards::{self, Message, Shards, Shelved};
 #[cfg(feature = "branches")]
 use hs_cluster::shards::{BranchRef, Read};
-use hs_cluster::shards::{self, Message, Shards, Shelved};
 use hs_crypto::identity::Fingerprint;
 use hs_crypto::kdf::{Prk, SymmetricKey, sha256};
 use hs_proof::checkpoint::SignerPublic;
@@ -149,6 +149,8 @@ struct Sending {
     bytes: Vec<u8>,
     offer_at: u64,
     until: u64,
+    /// It has asked for some of it.
+    answered: bool,
 }
 
 /// A message arriving in pieces.
@@ -405,11 +407,11 @@ impl Holding {
         let gone: Vec<[u8; 32]> = self
             .sending
             .iter()
-            .filter(|s| s.until <= now)
+            .filter(|s| s.until <= now && !s.answered)
             .map(|s| s.to)
             .collect();
+        self.sending.retain(|s| s.until > now);
         if !gone.is_empty() {
-            self.sending.retain(|s| s.until > now);
             // Nor would it answer to what else there is for it; the copies
             // go out again in time.
             self.queue.retain(|(to, _)| !gone.contains(to));
@@ -439,10 +441,7 @@ impl Holding {
     /// it: what it is of has to be in flash first.
     #[cfg(feature = "branches")]
     fn can_sign(&self) -> bool {
-        self.fleet.is_some()
-            && self.named
-            && self.own.is_saved()
-            && self.shards.wants_signature()
+        self.fleet.is_some() && self.named && self.own.is_saved() && self.shards.wants_signature()
     }
 
     /// Signs what there is to sign: all of it at once, since the key takes
@@ -594,6 +593,7 @@ impl Holding {
                 bytes,
                 offer_at: now + AGAIN_AFTER,
                 until: now + GIVE_UP_AFTER,
+                answered: false,
             });
             self.send(to, offer);
         }
@@ -643,7 +643,10 @@ impl Holding {
                     return;
                 };
                 sending.until = now + GIVE_UP_AFTER;
-                sending.offer_at = now + GIVE_UP_AFTER;
+                // It asks again for what gets lost. If it has gone quiet,
+                // its "that is all" may be what was.
+                sending.offer_at = now + 3 * AGAIN_AFTER;
+                sending.answered = true;
                 let start = usize::from(index) * PIECE_LEN;
                 if start >= sending.bytes.len() {
                     return;
@@ -813,7 +816,10 @@ impl Holding {
     /// This device's branches: name, version and items.
     pub(crate) fn branches(&self) -> impl Iterator<Item = (&[u8], u64, usize)> {
         self.own.names().filter_map(|(id, name)| {
-            let (_, version, tree) = self.shards.branches().find(|(branch, _, _)| *branch == id)?;
+            let (_, version, tree) = self
+                .shards
+                .branches()
+                .find(|(branch, _, _)| *branch == id)?;
             Some((name, version, tree.len()))
         })
     }

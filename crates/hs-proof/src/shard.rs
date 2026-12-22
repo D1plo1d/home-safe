@@ -73,6 +73,16 @@ impl Default for Shard {
     }
 }
 
+/// A map of these, put in one by one: `collect` would sort them first, which
+/// takes 4 kB of a chip's flash for every type it is used with.
+pub fn by_key<V>(items: impl IntoIterator<Item = (Key, V)>) -> BTreeMap<Key, V> {
+    let mut map = BTreeMap::new();
+    for (key, value) in items {
+        map.insert(key, value);
+    }
+    map
+}
+
 impl Shard {
     /// A whole branch, empty.
     pub fn new() -> Self {
@@ -95,7 +105,7 @@ impl Shard {
         if !witness_fits(&prefix, &witness) {
             return None;
         }
-        let values: BTreeMap<Key, Vec<u8>> = items.into_iter().collect();
+        let values = by_key(items);
         if !values.keys().all(|key| prefix.contains(key)) {
             return None;
         }
@@ -339,12 +349,12 @@ impl Shard {
             View::Plain(Node::Leaf { key, value }) => Trie::Leaf { key, value },
             View::Plain(_) => Trie::Empty,
         };
-        let values = self
-            .values
-            .iter()
-            .filter(|(key, _)| prefix.contains(key))
-            .map(|(key, value)| (*key, value.clone()))
-            .collect();
+        let values = by_key(
+            self.values
+                .iter()
+                .filter(|(key, _)| prefix.contains(key))
+                .map(|(key, value)| (*key, value.clone())),
+        );
         Some(Shard {
             prefix,
             witness,

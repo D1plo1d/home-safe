@@ -9,14 +9,15 @@
 //! post-quantum arithmetic takes about 30 kB of it in single functions. So
 //! here each device lives on a thread with no more stack than the firmware
 //! promises it, and is taken through what goes deepest: starting up,
-//! joining a fleet, both ends of a handshake, checking revocations, a
-//! policy and a release. Signing, which only the owner's browser does, is
-//! done outside. A device that needs more aborts the program with "has
+//! joining a fleet, both ends of a handshake, writing and signing data of
+//! its own, checking another's, and checking revocations, a policy and a
+//! release. What the owner's browser signs is signed outside. A device that needs more aborts the program with "has
 //! overflowed its stack"; the last line before says during what.
 //!
 //! Built as the firmware is, and for a 32-bit computer, whose frames are
 //! close to the chips' (`firmware/check-frames.py`).
 
+use std::cell::RefCell;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -25,10 +26,10 @@ use std::thread;
 use hs_card::{Card, FleetKey, Revocations, Roster, UpdatePolicy};
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
-    ADDRESS_IPV4, OP_FLEET, OP_REVOKE, OP_ROSTER, OP_SET, OP_UPDATE_POLICY, OP_UPDATE_RECORD,
-    STATUS_OK,
+    ADDRESS_IPV4, OP_FLEET, OP_READ, OP_REVOKE, OP_ROSTER, OP_SET, OP_UPDATE_POLICY,
+    OP_UPDATE_RECORD, OP_WRITE, STATUS_NOT_YET, STATUS_OK,
 };
-use hs_device::{Device, Firmware, Instant, Network, State};
+use hs_device::{Action, Device, Firmware, Flash, Instant, Network, Room, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_release::{Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_hashes, blocks_hash};
 
@@ -46,6 +47,32 @@ fn entropy(dest: &mut [u8]) {
         let n = DRAWN.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
         *byte = (n.wrapping_mul(0xbf58_476d_1ce4_e5b9) >> 56) as u8;
     }
+}
+
+/// Flash for a device's own data.
+struct Own(Vec<u8>);
+
+impl Flash for Own {
+    fn len(&self) -> u32 {
+        self.0.len() as u32
+    }
+    fn read(&mut self, at: u32, out: &mut [u8]) -> bool {
+        out.copy_from_slice(&self.0[at as usize..][..out.len()]);
+        true
+    }
+    fn erase(&mut self, at: u32) -> bool {
+        self.0[at as usize..][..4096].fill(0xff);
+        true
+    }
+    fn write(&mut self, at: u32, bytes: &[u8]) -> bool {
+        self.0[at as usize..][..bytes.len()].copy_from_slice(bytes);
+        true
+    }
+}
+
+thread_local! {
+    /// Each device's, on its own thread.
+    static OWN: RefCell<Own> = RefCell::new(Own(vec![0xff; 128 * 1024]));
 }
 
 type Core = Device<SocketAddr>;
@@ -116,11 +143,11 @@ impl OnAChip {
         })
     }
 
-    /// Who it is: identity and transport key.
-    fn names(&self) -> (Fingerprint, [u8; 64]) {
+    /// Who it is: identity, transport key and the key it signs with.
+    fn names(&self) -> (Fingerprint, [u8; 64], [u8; 32]) {
         self.call("", |device| {
             let code = device.pairing_code();
-            (code.identity, code.transport.0)
+            (code.identity, code.transport.0, device.signer())
         })
     }
 }
@@ -143,6 +170,14 @@ fn new_device(number: u8, state: Option<&[u8]>) -> Box<Core> {
 
 fn boot(number: u8, kept: &Kept) -> Box<Core> {
     let mut device = new_device(number, kept.state.as_deref());
+    // As on the smallest chip (`firmware/src/board.rs`).
+    device.set_room(Room {
+        memory: 16 * 1024,
+        copies: 48,
+        largest: 12 * 1024,
+        own: 12 * 1024,
+    });
+    OWN.with_borrow_mut(|own| device.restore_data(own));
     if let Some(store) = &kept.store {
         assert!(device.restore_store(store));
     }
@@ -202,6 +237,11 @@ fn run(devices: &[&OnAChip; 2], from: u64, seconds: u64) -> u64 {
                 if device.poll_timeout().is_some_and(|due| due <= at) {
                     device.handle_timeout(at);
                 }
+                while let Some(action) = device.poll_action() {
+                    if action == Action::SaveData {
+                        assert!(OWN.with_borrow_mut(|own| device.save_data(at, own)));
+                    }
+                }
             });
         }
         loop {
@@ -236,10 +276,11 @@ fn main() {
     let devices = [OnAChip::start(1, owned(1)), OnAChip::start(2, owned(2))];
     let names = devices.each_ref().map(OnAChip::names);
     for (i, device) in devices.iter().enumerate() {
-        let (identity, transport) = names[i];
+        let (identity, transport, signer) = names[i];
         let card = key.sign_card(&Card {
             identity,
             transport,
+            signer,
             cell: 0,
             issued: UNIX * 1000,
         });
@@ -248,7 +289,7 @@ fn main() {
         request.extend_from_slice(&card);
         device.request("joining a fleet", request.clone());
         // Where the other is.
-        let (other, transport) = names[1 - i];
+        let (other, transport, _) = names[1 - i];
         let SocketAddr::V4(at) = devices[1 - i].at else {
             unreachable!()
         };
@@ -282,7 +323,29 @@ fn main() {
     devices[0].call("writing shared data", move |device| {
         device.request(&request);
     });
-    run(&both, now, 5);
+    let now = run(&both, now, 5);
+
+    // The first writes and signs data of its own; the second holds a copy,
+    // checks whose it is, and reads it.
+    let mut request = vec![OP_WRITE, 6];
+    request.extend_from_slice(b"status\x01\x04heat\x00\x0239");
+    devices[0].request("writing data of its own", request);
+    let mut request = vec![OP_READ];
+    request.extend_from_slice(&names[0].0.0);
+    request.extend_from_slice(b"\x06statusheat");
+    eprintln!("signing it, and handing it to the other");
+    let mut now = run(&both, now, 20);
+    let held = devices[1].call("", |device| device.shards().unwrap().shards_held());
+    assert_eq!(held, 1, "a copy");
+    loop {
+        let request = request.clone();
+        let answer = devices[1].call("reading it", move |device| device.request(&request));
+        if answer != [STATUS_NOT_YET] {
+            assert_eq!((answer[0], &answer[18..]), (STATUS_OK, &b"39"[..]));
+            break;
+        }
+        now = run(&both, now, 1);
+    }
 
     // What the owner's app hands over.
     let mut request = vec![OP_REVOKE];

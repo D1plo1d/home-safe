@@ -29,6 +29,7 @@ use alloc::vec::Vec;
 
 use hs_cluster::shards::Shards;
 use hs_proof::checkpoint::branch_of;
+use hs_proof::shard::by_key;
 use hs_proof::{Change, Key, Prefix, Shard, key_of};
 
 use crate::journal::{Error, Flash, Journal};
@@ -180,10 +181,11 @@ impl Own {
         body.push(branch.len() as u8);
         body.extend_from_slice(&branch);
         // The last word on each item, in case one is there twice.
-        let changes: BTreeMap<Key, Option<Vec<u8>>> = changes
-            .into_iter()
-            .map(|(name, value)| (key_of(&name), value.map(|value| item(&name, &value))))
-            .collect();
+        let changes = by_key(
+            changes
+                .into_iter()
+                .map(|(name, value)| (key_of(&name), value.map(|value| item(&name, &value)))),
+        );
         for (key, value) in &changes {
             put_change(&mut body, key, value.as_deref());
         }

@@ -49,6 +49,7 @@ use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use hs_proof::checkpoint::{CHECKPOINT_LEN, Checkpoint, SignerPublic};
+use hs_proof::shard::by_key;
 use hs_proof::{Change, Key, Known, MAX_DEPTH, Prefix, Proof, Shard, Update};
 use sha2::{Digest, Sha256};
 
@@ -866,7 +867,8 @@ impl Owned {
         depth
     }
 
-    fn all_prefixes(depth: u8) -> BTreeSet<Prefix> {
+    /// Every shard of a branch cut to `depth`, to go out whole.
+    fn all_dirty(depth: u8) -> BTreeMap<Prefix, BTreeSet<Key>> {
         let mut all = alloc::vec![Prefix::ALL];
         for _ in 0..depth {
             all = all
@@ -874,7 +876,11 @@ impl Owned {
                 .flat_map(|p| [p.child(0), p.child(1)])
                 .collect();
         }
-        all.into_iter().collect()
+        let mut dirty = BTreeMap::new();
+        for prefix in all {
+            dirty.insert(prefix, BTreeSet::new());
+        }
+        dirty
     }
 }
 
@@ -1120,6 +1126,8 @@ pub struct Shards {
     near: BTreeMap<dht::Key, (Vec<Id>, u64)>,
     next_id: u32,
     outbox: VecDeque<Out>,
+    /// Messages to itself: a reader asks its own copies as it does others'.
+    looped: VecDeque<Message>,
     events: VecDeque<Event>,
     to_sign: VecDeque<Checkpoint>,
     pushed: u64,
@@ -1149,6 +1157,7 @@ impl Shards {
             near: BTreeMap::new(),
             next_id: 1,
             outbox: VecDeque::new(),
+            looped: VecDeque::new(),
             events: VecDeque::new(),
             to_sign: VecDeque::new(),
             pushed: 0,
@@ -1169,14 +1178,25 @@ impl Shards {
             && now < at + NEAR_FOR
         {
             let nodes = nodes.clone();
-            self.found(now, tag, &nodes);
+            self.take_found(now, tag, &nodes);
         } else {
             self.outbox.push_back(Out::Find { tag, key });
         }
     }
 
     fn send(&mut self, to: Id, message: Message) {
-        self.outbox.push_back(Out::Send { to, message });
+        if to == self.me {
+            self.looped.push_back(message);
+        } else {
+            self.outbox.push_back(Out::Send { to, message });
+        }
+    }
+
+    /// Takes the messages to itself.
+    fn turn(&mut self, now: u64) {
+        while let Some(message) = self.looped.pop_front() {
+            self.take(now, self.me, message);
+        }
     }
 
     /// The next thing to do.
@@ -1254,6 +1274,7 @@ impl Shards {
                     self.unpark(now);
                 }
             }
+            self.turn(now);
             return;
         };
         self.add_signer(writer, key);
@@ -1276,6 +1297,7 @@ impl Shards {
         }
         self.unpark(now);
         self.tidy_record(&writer);
+        self.turn(now);
         self.trim();
     }
 
@@ -1435,10 +1457,7 @@ impl Shards {
                 depth,
                 updates: VecDeque::new(),
                 update_bytes: 0,
-                dirty: Owned::all_prefixes(depth)
-                    .into_iter()
-                    .map(|prefix| (prefix, BTreeSet::new()))
-                    .collect(),
+                dirty: Owned::all_dirty(depth),
                 pushed: BTreeMap::new(),
                 sign_due: false,
             },
@@ -1484,13 +1503,11 @@ impl Shards {
             sign_due: false,
         });
         // What it says already is no change, and costs no signature.
+        let changes = by_key(changes.into_iter().map(|change| match change {
+            Change::Set(key, value) => (key, Some(value)),
+            Change::Remove(key) => (key, None),
+        }));
         let changes: Vec<Change> = changes
-            .into_iter()
-            .map(|change| match change {
-                Change::Set(key, value) => (key, Some(value)),
-                Change::Remove(key) => (key, None),
-            })
-            .collect::<BTreeMap<_, _>>()
             .into_iter()
             .filter(|(key, value)| owned.tree.get(key) != value.as_deref())
             .map(|(key, value)| match value {
@@ -1508,10 +1525,7 @@ impl Shards {
             // Cut afresh: every shard goes out again, and old updates are
             // of no use to holders of the old cut.
             owned.depth = depth;
-            owned.dirty = Owned::all_prefixes(depth)
-                .into_iter()
-                .map(|prefix| (prefix, BTreeSet::new()))
-                .collect();
+            owned.dirty = Owned::all_dirty(depth);
             owned.pushed.clear();
             owned.updates.clear();
             owned.update_bytes = 0;
@@ -1623,6 +1637,7 @@ impl Shards {
             best: None,
         });
         self.ask(now, id, if fresh { Phase::Shard } else { Phase::Head });
+        self.turn(now);
         id
     }
 
@@ -1668,7 +1683,8 @@ impl Shards {
         else {
             return;
         };
-        let writer = reading.branch.writer;
+        let (branch, key) = (reading.branch, reading.key);
+        let writer = branch.writer;
         // Nearest last, to be popped first.
         reading.candidates = nodes
             .iter()
@@ -1680,6 +1696,17 @@ impl Shards {
         // found holds the shard, the writer, which holds everything.
         if phase == Phase::Shard {
             reading.candidates.insert(0, writer);
+        }
+        // Nearest of all is a copy held here.
+        let here = match phase {
+            Phase::Head => self.heads.contains_key(&branch),
+            Phase::Shard => self.views.get(&branch).is_some_and(|view| {
+                let prefix = Prefix::of(&key, view.depth as usize);
+                self.shards.contains_key(&(branch, prefix))
+            }),
+        };
+        if here {
+            reading.candidates.push(me);
         }
         // For a head, the writer goes first; others only if it is slow.
         if phase == Phase::Shard || now >= reading.hedge_at {
@@ -1740,6 +1767,11 @@ impl Shards {
     /// Hands back the devices nearest a key, nearest first, for the
     /// [`Out::Find`] with this tag.
     pub fn found(&mut self, now: u64, tag: u32, nodes: &[Id]) {
+        self.take_found(now, tag, nodes);
+        self.turn(now);
+    }
+
+    fn take_found(&mut self, now: u64, tag: u32, nodes: &[Id]) {
         let Some((key, purpose)) = self.finding.remove(&tag) else {
             return;
         };
@@ -2237,6 +2269,7 @@ impl Shards {
         }
         self.look_at(&name);
         self.unpark(now);
+        self.turn(now);
         self.republish(now);
         self.trim();
     }
@@ -2787,6 +2820,7 @@ impl Shards {
     /// A message from `from`, whose identity the link has proved.
     pub fn receive(&mut self, now: u64, from: Id, message: Message) {
         self.take(now, from, message);
+        self.turn(now);
         self.trim();
     }
 
@@ -3263,5 +3297,6 @@ impl Shards {
         for id in late {
             self.settle(now, id);
         }
+        self.turn(now);
     }
 }

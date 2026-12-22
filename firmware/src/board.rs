@@ -15,8 +15,9 @@ pub const CHIP: hs_device::Chip = hs_device::Chip::Esp32;
 /// left after it is the stack.
 ///
 /// The device core needs about 105 kB with one browser connected (145 kB
-/// without `compact`); in a fleet, 25 kB more for its key and [`ROOM`] for
-/// what it keeps for others; Tailscale 29 kB while it is on; the radio, 50 to 60 kB as far as is known. The stack has to be at
+/// without `compact`); in a fleet, [`ROOM`] for what it keeps for others and
+/// of its own, and 42 kB free for a moment to sign that with, or it waits
+/// (on the C5, until no browser is connected); Tailscale 29 kB while it is on; the radio, 50 to 60 kB as far as is known. The stack has to be at
 /// least 60 kB (README.md, "Memory"), which CI checks for every build here.
 /// Nothing has measured these on a chip.
 ///
@@ -66,19 +67,22 @@ pub const MAX_CONNECTIONS: usize = 2;
 /// What the device keeps for others of its fleet: how much memory it takes,
 /// and with an SD card (feature `sd-card`) how many things it keeps there.
 /// Each takes about 300 bytes of memory wherever it is, so memory and not
-/// the card sets how many, until the heap is moved to external RAM. Like
+/// the card sets how many, until the heap is moved to external RAM. And how
+/// much memory there is for data of its own, which is in flash as well. Like
 /// the rest here, estimates.
 #[cfg(feature = "esp32c5")]
 pub const ROOM: hs_device::Room = hs_device::Room {
-    memory: 12 * 1024,
+    memory: 16 * 1024,
     copies: 48,
     largest: 12 * 1024,
+    own: 12 * 1024,
 };
 #[cfg(feature = "esp32s31")]
 pub const ROOM: hs_device::Room = hs_device::Room {
-    memory: 32 * 1024,
+    memory: 48 * 1024,
     copies: 128,
     largest: 24 * 1024,
+    own: 48 * 1024,
 };
 
 /// The classic ESP32 cannot be in a fleet, for lack of stack, so it has
@@ -88,6 +92,7 @@ pub const ROOM: hs_device::Room = hs_device::Room {
     memory: 0,
     copies: 0,
     largest: 0,
+    own: 0,
 };
 
 /// How large the file on an SD card may grow: enough for as many of the

@@ -47,8 +47,7 @@ impl VerifyingKey {
 
     /// Whether this key made `signature` over `body`, for `context`.
     pub fn verify(&self, body: &[u8], context: &[u8], signature: &[u8]) -> bool {
-        let public: &EncodedVerifyingKey<MlDsa44> =
-            self.0[..].try_into().expect("a key's bytes");
+        let public: &EncodedVerifyingKey<MlDsa44> = self.0[..].try_into().expect("a key's bytes");
         unpack(signature).is_some_and(|signature| small_verify(public, body, context, &signature))
     }
 }

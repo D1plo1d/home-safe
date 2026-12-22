@@ -72,8 +72,8 @@ pub use embedded_quic::Instant;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
-pub use light::{AddressCode, Colour, Light, Showing};
 pub use journal::Flash;
+pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::{MAX_MACHINE_EVENT, MAX_MACHINE_REQUEST, Machine};
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
@@ -711,7 +711,8 @@ impl<A: Address> Device<A> {
     /// The card is open, after [`Action::OpenCard`] or because one was put
     /// in: it has `room` bytes, and this is on it.
     pub fn card_opened(&mut self, now: Instant, room: usize, found: Vec<Shelved>) {
-        self.shared.holding
+        self.shared
+            .holding
             .card_opened(now.as_micros() / 1000, room, found);
         self.carry_holding(now);
     }
@@ -1354,7 +1355,7 @@ impl<A: Address> Device<A> {
         if packet.first() == Some(&0) {
             let me = self.shared.fingerprint;
             self.shared.wall_millis = self.wall_millis(now);
-        self.shared.now_ms = now.as_micros() / 1000;
+            self.shared.now_ms = now.as_micros() / 1000;
             let received = self.cluster.receive(
                 now,
                 &me,
@@ -1386,7 +1387,9 @@ impl<A: Address> Device<A> {
                 self.carry_updates(now);
             }
             if let Some((peer, message)) = received.shards {
-                self.shared.holding.receive(now.as_micros() / 1000, peer, &message);
+                self.shared
+                    .holding
+                    .receive(now.as_micros() / 1000, peer, &message);
                 self.carry_holding(now);
             } else if !self.cluster.nearest.is_empty() {
                 self.carry_holding(now);
@@ -1424,7 +1427,7 @@ impl<A: Address> Device<A> {
         }
         if let Some(period) = nearby::setup_period(port) {
             self.shared.wall_millis = self.wall_millis(now);
-        self.shared.now_ms = now.as_micros() / 1000;
+            self.shared.now_ms = now.as_micros() / 1000;
             self.connection_packet(now, from, packet, Some(period));
         }
     }
@@ -1742,7 +1745,8 @@ impl<A: Address> Device<A> {
                     .map(|ms| Instant::from_micros(ms * 1000)),
             )
             .chain(
-                self.shared.holding
+                self.shared
+                    .holding
                     .next_due(self.shared.fleet.is_some())
                     .map(|ms| Instant::from_micros(ms * 1000)),
             )
@@ -2076,7 +2080,7 @@ impl<A: Address> Device<A> {
         if !members.contains(&me) {
             members.push(me);
         }
-        members.sort();
+        members.sort_unstable();
         let current = self.election.as_ref().map(|(election, made_for)| {
             (*made_for == members)
                 .then_some(())

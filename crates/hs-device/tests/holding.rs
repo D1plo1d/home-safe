@@ -437,14 +437,13 @@ fn what_one_device_writes_the_others_keep_on_cards_through_a_power_cut() {
     rig.write(0, (0..jobs).step_by(50).map(|i| (i, 1)));
     rig.run(60);
     let held: Vec<usize> = (0..6).map(|i| rig.held(i)).collect();
-    // Thirty-two shards, three copies each, among the five others and what the
-    // writer itself is nearest to.
-    assert!(held[1..].iter().sum::<usize>() >= 64, "{held:?}");
+    // Thirty-two shards, three copies each, and not one got lost.
+    assert_eq!(held[1..].iter().sum::<usize>(), 96, "{held:?}");
     println!(
         "shards held: {held:?}; at most {} packets at once",
         rig.burst
     );
-    assert!(rig.burst <= 12, "a chip's buffers would not hold more");
+    assert!(rig.burst <= 8, "a chip's buffers would not hold more");
 
     // The writer is gone for good, and the power fails everywhere.
     let round = |i: usize| usize::from(i.is_multiple_of(50));
@@ -454,14 +453,11 @@ fn what_one_device_writes_the_others_keep_on_cards_through_a_power_cut() {
     }
     rig.run(180);
     assert_eq!(rig.held(1), held[1], "all found on the card again");
-    let mut there = 0;
     for i in (0..jobs).step_by(25) {
-        if let Some(read) = rig.read(5, 0, i) {
-            assert_eq!(read, value(i, round(i)), "job {i}");
-            there += 1;
-        }
+        let reader = 1 + i / 25 % 5;
+        let read = rig.read(reader, 0, i);
+        assert_eq!(read, Some(value(i, round(i))), "job {i}");
     }
-    assert_eq!(there, 24);
     assert!(rig.platforms.iter().map(|p| p.reads).sum::<usize>() > 0);
 }
 
@@ -574,7 +570,10 @@ fn a_device_alone_keeps_what_it_writes() {
     assert_eq!(device.poll_action(), Some(Action::SaveData));
     let now = rig.now;
     assert!(device.save_data(now, &mut rig.platforms[0].own));
-    let request = write(b"settings", &[(b"light".to_vec(), None), set(b"heat", b"39")]);
+    let request = write(
+        b"settings",
+        &[(b"light".to_vec(), None), set(b"heat", b"39")],
+    );
     assert_eq!(device.request(&request), [STATUS_OK]);
     rig.run(3);
     rig.restart(0);

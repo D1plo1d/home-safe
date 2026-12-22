@@ -616,7 +616,11 @@ fn copies_count_only_while_their_writers_key_does() {
         let mut sim = fleet(30, cards);
         let printer = 3;
         writer(&mut sim, printer);
-        sim.write(printer, b"day", vec![Change::Set(key_of(b"job"), value(1, 0))]);
+        sim.write(
+            printer,
+            b"day",
+            vec![Change::Set(key_of(b"job"), value(1, 0))],
+        );
         let until = sim.now + 10 * SECOND;
         sim.run_until(until);
         sim.devices[printer as usize].alive = false;

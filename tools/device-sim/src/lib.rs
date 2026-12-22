@@ -269,6 +269,45 @@ struct Stored {
     fleet: Option<Vec<u8>>,
     revocations: Option<Vec<u8>>,
     programs: Vec<(ProgramChannel, Vec<u8>)>,
+    /// Data of the device's own.
+    own: Option<Vec<u8>>,
+}
+
+/// The part of a chip's flash for data of the device's own.
+struct OwnData(Vec<u8>);
+
+impl OwnData {
+    const BYTES: usize = 256 * 1024;
+
+    fn new(stored: Option<Vec<u8>>) -> Self {
+        let mut bytes = stored.unwrap_or_default();
+        bytes.resize(Self::BYTES, 0xff);
+        Self(bytes)
+    }
+
+    /// Without the erased flash at its end.
+    fn used(&self) -> &[u8] {
+        let used = self.0.iter().rposition(|byte| *byte != 0xff);
+        &self.0[..used.map_or(0, |last| last + 1)]
+    }
+}
+
+impl hs_device::Flash for OwnData {
+    fn len(&self) -> u32 {
+        self.0.len() as u32
+    }
+    fn read(&mut self, at: u32, out: &mut [u8]) -> bool {
+        out.copy_from_slice(&self.0[at as usize..][..out.len()]);
+        true
+    }
+    fn erase(&mut self, at: u32) -> bool {
+        self.0[at as usize..][..hs_device::journal::SECTOR as usize].fill(0xff);
+        true
+    }
+    fn write(&mut self, at: u32, bytes: &[u8]) -> bool {
+        self.0[at as usize..][..bytes.len()].copy_from_slice(bytes);
+        true
+    }
 }
 
 impl Stored {
@@ -285,6 +324,7 @@ impl Stored {
                 ["store", hex] => stored.store = from_hex(hex),
                 ["fleet", hex] => stored.fleet = from_hex(hex),
                 ["revocations", hex] => stored.revocations = from_hex(hex),
+                ["own", hex] => stored.own = from_hex(hex),
                 ["program", channel, hex] => {
                     let channel = match channel {
                         "beta" => ProgramChannel::Beta,
@@ -303,6 +343,7 @@ impl Stored {
 
 struct Sim {
     device: Device<SocketAddr>,
+    own: OwnData,
     root: [u8; 32],
     site: Option<PathBuf>,
     state_file: Option<PathBuf>,
@@ -383,6 +424,12 @@ impl Sim {
                 Action::PersistFleet | Action::PersistRevocations => {
                     self.save();
                     say!("device-sim: fleet saved")
+                }
+                Action::SaveData => {
+                    let now = self.now();
+                    self.device.save_data(now, &mut self.own);
+                    self.save();
+                    say!("device-sim: own data saved")
                 }
                 Action::SetOutput(on) => {
                     say!("device-sim: output {}", if on { "on" } else { "off" })
@@ -500,6 +547,9 @@ impl Sim {
             if let Some(wasm) = self.device.program(channel) {
                 text += &format!("program {name} {}\n", to_hex(wasm));
             }
+        }
+        if !self.own.used().is_empty() {
+            text += &format!("own {}\n", to_hex(self.own.used()));
         }
         if let Err(e) = std::fs::write(path, text) {
             say!("device-sim: could not save state: {e}");
@@ -800,6 +850,8 @@ pub fn run(product: Product) -> ! {
     let http_port = control.local_addr().expect("address").port();
 
     let mut device = Device::new(&root, stored.state.as_deref(), product.app, random, 4);
+    let mut own = OwnData::new(stored.own.clone());
+    device.restore_data(&mut own);
     if let Some(machine) = product.machine {
         device.set_machine(machine);
     }
@@ -840,6 +892,7 @@ pub fn run(product: Product) -> ! {
     }
     let mut sim = Sim {
         device,
+        own,
         root,
         site: options.site,
         state_file: options.state,

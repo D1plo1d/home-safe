@@ -11,7 +11,8 @@
 //! | 5–8 | the fleet's key, this device's card and its cell's roster (8 kB a copy) | 2 |
 //! | 9–12 | the fleet's revocations (8 kB a copy) | 2 |
 //! | 13–20 | updates over the air: releases held and fetched, the policy, boots of a new image (16 kB a copy) | 2 |
-//! | 21–255 | kept for held shards, the device's own branches and programs | |
+//! | 21–84 | data of the device's own ([`Storage::own_data`]) | 2 |
+//! | 85–255 | kept for held shards and programs | |
 //! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them | as it likes |
 //!
 //! Each kind is written to its copies in turn, each with a counter and a
@@ -21,7 +22,8 @@
 //!
 //! Flashed with the chip's default partition table instead, which has no
 //! `hs` partition, the device falls back to the first six sectors of `nvs`
-//! as it used before: the fleet in one copy, no revocations.
+//! as it used before: the fleet in one copy, no revocations, and no data of
+//! its own.
 //!
 //! The Wi-Fi password and the root secret are stored here as given. A
 //! product has to turn on the chip's flash encryption and secure boot;
@@ -47,6 +49,11 @@ const FLEET_MAGIC: [u8; 4] = *b"HSF1";
 const REVOCATIONS_MAGIC: [u8; 4] = *b"HSV1";
 const UPDATES_MAGIC: [u8; 4] = *b"HSU1";
 const PRODUCT_MAGIC: [u8; 4] = *b"HSP1";
+/// Data of the device's own: the first sector and how many. The most a
+/// chip has of it (`board::ROOM`) fits half of that one and a half times.
+const OWN_DATA: (u32, u32) = (21, 64);
+/// What writes are padded to: flash encryption takes nothing smaller.
+const BLOCK: usize = 16;
 /// The first sector a product may use for itself.
 const PRODUCT_FIRST: u32 = 256;
 /// Magic, counter, time, length; then the contents; then the checksum.
@@ -213,10 +220,9 @@ impl Storage {
         if bytes.len() > slot.len() {
             return false;
         }
-        // Flash is written a word at a time.
-        let mut padded = Vec::with_capacity(bytes.len().next_multiple_of(4));
+        let mut padded = Vec::with_capacity(bytes.len().next_multiple_of(BLOCK));
         padded.extend_from_slice(bytes);
-        padded.resize(bytes.len().next_multiple_of(4), 0xff);
+        padded.resize(bytes.len().next_multiple_of(BLOCK), 0xff);
         let at = slot.first * SECTOR;
         let end = at + slot.sectors * SECTOR;
         self.with_partition(|partition| {
@@ -409,6 +415,13 @@ impl Storage {
         self.write_record(PRODUCT_MAGIC, slots, newest, contents, None);
     }
 
+    /// The flash for data of the device's own: none without an `hs`
+    /// partition.
+    #[allow(dead_code)] // Without the feature `data`, and in products.
+    pub fn own_data(&mut self) -> OwnData<'_> {
+        OwnData(self)
+    }
+
     /// Stores where updates stand, where there is room.
     pub fn save_updates(&mut self, updates: &[u8]) {
         let Some(slots) = self.layout().updates else {
@@ -437,7 +450,7 @@ impl Storage {
             at += SECTOR;
         }
         let mut padded = bytes.to_vec();
-        padded.resize(bytes.len().next_multiple_of(4), 0xff);
+        padded.resize(bytes.len().next_multiple_of(BLOCK), 0xff);
         region.write(offset, &padded).is_ok()
     }
 
@@ -511,5 +524,35 @@ impl Storage {
         let state = state.to_bytes();
         let slots = self.layout().state;
         self.newest = self.write_record(STATE_MAGIC, slots, self.newest, &state, time);
+    }
+}
+
+/// See [`Storage::own_data`].
+pub struct OwnData<'a>(&'a mut Storage);
+
+impl hs_device::Flash for OwnData<'_> {
+    fn len(&self) -> u32 {
+        if self.0.own { OWN_DATA.1 * SECTOR } else { 0 }
+    }
+
+    fn read(&mut self, at: u32, out: &mut [u8]) -> bool {
+        let at = OWN_DATA.0 * SECTOR + at;
+        self.0
+            .with_partition(|partition| partition.read(at, out).is_ok())
+            .unwrap_or(false)
+    }
+
+    fn erase(&mut self, at: u32) -> bool {
+        let at = OWN_DATA.0 * SECTOR + at;
+        self.0
+            .with_partition(|partition| partition.erase(at, at + SECTOR).is_ok())
+            .unwrap_or(false)
+    }
+
+    fn write(&mut self, at: u32, bytes: &[u8]) -> bool {
+        let at = OWN_DATA.0 * SECTOR + at;
+        self.0
+            .with_partition(|partition| partition.write(at, bytes).is_ok())
+            .unwrap_or(false)
     }
 }
