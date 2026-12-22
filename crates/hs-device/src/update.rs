@@ -277,6 +277,8 @@ pub(crate) struct Context {
     pub leading: bool,
     /// Whether it is linked with another member of its cell.
     pub linked: bool,
+    /// Whether restarting now would do harm.
+    pub busy: bool,
     /// The members' turns as written in the cell's store: replica, value.
     pub turns: Vec<([u8; 8], Vec<u8>)>,
 }
@@ -1255,7 +1257,8 @@ impl Updates {
         self.ask_pieces(now);
 
         // Taking turns to restart into a release fetched whole.
-        let ready = self.installing.is_none()
+        let ready = !ctx.busy
+            && self.installing.is_none()
             && self
                 .staged
                 .as_ref()
