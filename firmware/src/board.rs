@@ -27,7 +27,7 @@ pub const HEAP_BYTES: usize = 320 * 1024;
 pub const HEAP_BYTES: usize = 256 * 1024;
 /// With external RAM for the rest, internal memory is left to the product.
 #[cfg(all(feature = "esp32s31", feature = "psram"))]
-pub const HEAP_BYTES: usize = 160 * 1024;
+pub const HEAP_BYTES: usize = 96 * 1024;
 
 /// How many browsers may be connected at once. Bounded by memory until the
 /// heap is moved to external RAM.
