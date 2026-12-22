@@ -83,6 +83,10 @@ pub const OP_UPDATE_POLICY: u8 = 0x52;
 /// Where updates stand: answered `00 ‖ status` (`docs/protocols/updates.md`).
 pub const OP_UPDATES: u8 = 0x53;
 
+/// A request for the machine the device is ([`crate::Machine`]), if it is one:
+/// `60 ‖ request`. The answer is the machine's.
+pub const OP_MACHINE: u8 = 0x60;
+
 /// Read a key of the data the cluster shares.
 pub const OP_GET: u8 = 0x30;
 /// Set a key of the data the cluster shares.
@@ -162,6 +166,8 @@ pub const EVENT_OUTPUT: u8 = b'E';
 /// The datagram a device sends when the data the cluster shares has
 /// changed, here or on another device: this byte alone.
 pub const EVENT_STORE: u8 = b'S';
+/// First byte of a datagram with something the machine has to say.
+pub const EVENT_MACHINE: u8 = b'M';
 /// First byte of a datagram the device answers with the same content
 /// behind [`DATAGRAM_PONG`].
 pub const DATAGRAM_PING: u8 = b'P';
@@ -180,6 +186,8 @@ pub(crate) enum Reply {
 pub(crate) fn max_request_len(first: u8) -> usize {
     if cfg!(feature = "programs") && first == OP_INSTALL {
         MAX_PROGRAM_LEN + 2
+    } else if first == OP_MACHINE {
+        crate::MAX_MACHINE_REQUEST + 1
     } else {
         4096
     }
@@ -641,6 +649,14 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
             let mut out = alloc::vec![STATUS_OK];
             out.extend_from_slice(&crate::lookup::roots_version(shared).to_be_bytes());
             Reply::Bytes(out)
+        }
+        // From users only: a machine can do more than a switch can.
+        [OP_MACHINE, request @ ..] if user.is_some() => {
+            let owner = user == shared.state.users.first();
+            match &mut shared.machine {
+                Some(machine) => Reply::Bytes(machine.request(owner, request)),
+                None => bad(),
+            }
         }
         [OP_SWITCH, how] => {
             let on = match *how {
