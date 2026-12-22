@@ -78,7 +78,7 @@ on, up to ten minutes.
 
 ### Membership cards
 
-The card section in the handshake is `00`, or `01` ‖ card[2535]. A device
+The card section in the handshake is `00`, or `01` ‖ card[2567]. A device
 accepts a dialler whose card is signed by its fleet's key, names the
 identity the dialler proves in the session handshake, and is not revoked;
 a dialler checks the card of the device it dialled the same way. A link
@@ -513,9 +513,12 @@ is known to have arrived; so is an answer too large for a packet. Whoever
 it is for asks for the pieces, at most four at once of everything arriving
 and three of one message, and again after a second for what did not come.
 An offer is made again every second until something is asked for or `04`
-comes, and given up after twelve seconds of silence. A device too busy to
-take one says nothing and is offered it again; one that would have to be
-larger than it takes is refused with `04`.
+comes, and after three seconds without another question; it is given up
+after twelve seconds of silence, and with it whatever else waits for a
+device that never answered. A device too busy to take one says nothing and
+is offered it again; one that would have to be larger than it takes is
+refused with `04`. One device is offered three at a time, and four lookups
+in the DHT are under way at once: a chip has room for about eight packets.
 
 ## Costs
 
