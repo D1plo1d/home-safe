@@ -89,7 +89,8 @@ Consequences that shape the design:
 | `firmware/` | Firmware for the ESP32-C5 and ESP32-S31: the hardware under the device core | Built and linked for both chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
-| `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; kept across a simulated fleet by `hs-cluster`, not yet by devices |
+| `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices hold copies for others (`hs-device`), nothing writes branches yet |
+| `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every
@@ -357,7 +358,9 @@ devices and networks:
   with ten thousand devices: a read of one print job from a day of 20,000
   costs well under a kilobyte once the reader has the checkpoint, and
   every item with a copy left stays readable with the printer off and a
-  fifth of the fleet gone. Not yet carried by `hs-device`.
+  fifth of the fleet gone. Devices hold such copies for each other, in
+  memory or on an SD card if they have one ([card](protocols/card.md));
+  writing branches from a device, and the app's side, are not built.
 
 - **Updates over the air** ([updates](protocols/updates.md)). Releases
   signed by the project's release key; each fleet's admins choose

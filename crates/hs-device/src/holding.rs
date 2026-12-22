@@ -27,6 +27,7 @@ use hs_cluster::dht;
 use hs_cluster::shards::{self, Message, Shards, Shelved};
 use hs_crypto::identity::Fingerprint;
 use hs_crypto::kdf::{Prk, SymmetricKey};
+#[cfg(feature = "branches")]
 use hs_proof::checkpoint::Signer;
 
 use crate::Action;
@@ -183,13 +184,15 @@ impl Holding {
         self.room = room;
     }
 
-    /// The seed of the key this device signs its branches with.
+    /// The key this device signs its branches with.
+    #[cfg(feature = "branches")]
     fn signer(&self) -> Signer {
         let seed = Prk::extract(b"home-safe/signer/seed/v1", &[self.root.expose()]).key(b"seed");
         Signer::from_seed(seed.expose())
     }
 
     /// Its public half.
+    #[cfg(feature = "branches")]
     pub(crate) fn signer_public(&self) -> hs_proof::checkpoint::SignerPublic {
         self.signer().public()
     }
@@ -313,20 +316,16 @@ impl Holding {
     }
 
     /// Carries what the copies have to say and to have done.
+    #[cfg_attr(not(feature = "branches"), allow(unused_variables))]
     pub(crate) fn pump(&mut self, now: u64, wall: u64) {
-        if let Some((_, shards)) = &mut self.held {
-            let mut to_sign = Vec::new();
-            while let Some(checkpoint) = shards.poll_sign() {
-                to_sign.push(checkpoint);
+        #[cfg(feature = "branches")]
+        while let Some(mut checkpoint) = self.shards().and_then(Shards::poll_sign) {
+            if wall != 0 {
+                checkpoint.time = wall;
             }
-            for mut checkpoint in to_sign {
-                if wall != 0 {
-                    checkpoint.time = wall;
-                }
-                let signed = self.signer().sign(&checkpoint);
-                if let Some((_, shards)) = &mut self.held {
-                    shards.signed(now, signed);
-                }
+            let signed = self.signer().sign(&checkpoint);
+            if let Some(shards) = self.shards() {
+                shards.signed(now, signed);
             }
         }
         while let Some(out) = self.held.as_mut().and_then(|(_, shards)| shards.poll()) {

@@ -1,0 +1,117 @@
+# The SD card
+
+A device keeps copies of other devices' data for its fleet: heads and
+shards of their branches ([proofs](proofs.md)). Without a card it keeps a
+few in memory, and forgets them when it restarts. With one it keeps many
+times as many, and they outlast a power cut. A card is optional: a board
+built for one works without, and goes on working if it is taken out.
+
+Code: `crates/hs-shelf` (the store, and the file it is in),
+`crates/hs-cluster/src/shards.rs` (what is kept there and what in memory),
+`crates/hs-device/src/holding.rs` (carrying it between devices),
+`firmware/src/card.rs` (the card itself). **Never tried with a real card or
+on a chip.**
+
+## What is on it
+
+One file, `HOMESAFE.DAT`, beside whatever else is on the card. The device
+touches nothing else, and never formats a card. It has to have a partition
+table (MBR) and FAT16 or FAT32 on its first partition, as cards up to 32 GB
+are sold; larger ones come as exFAT and have to be formatted as FAT32
+first. A card the device cannot read is left as it is, and the device goes
+on without.
+
+The file grows as it is needed, up to a size set in the firmware
+(`CARD_BYTES` in `board.rs`: 4 MB on the C5, 12 MB on the S31) or until the
+card is full, when the device makes do with what the file has. What limits
+how much a device keeps is not the card but memory: each thing kept takes
+about 300 bytes of it, wherever it is, so the C5 is set to keep 48 and the
+S31 128 until their heap is in external RAM.
+
+## Anyone can take it out
+
+So everything in it but lengths and counts is sealed with
+ChaCha20-Poly1305:
+
+```text
+key of the fleet   = HKDF(salt = SHA-256(fleet public key), HKDF("home-safe/holding/v1", root secret; "root"); "home-safe/card/v1")
+key of one start   = HKDF(salt = 16 random bytes, key of the fleet; "home-safe/card/record/v1")
+nonce              = 2 × the record's number, or 2 × number + 1
+```
+
+- **Reading it** takes the device's root secret, which never leaves its
+  flash. In another device, or in the same device in another fleet, the
+  file shows nothing, and its room is used again. (Somebody with the device
+  as well as the card has the root secret too, unless flash encryption is
+  on.)
+- **Changing it** is noticed: a record that does not open is as good as not
+  there, and is fetched from the fleet again.
+- **Putting it back to an earlier state** shows the device older copies.
+  They carry their version and their writer's signature like any copy, so a
+  reader sees that they are old; the device catches up when asked. Because
+  each start of the device uses a key of its own, it cannot be made to use
+  a key and a nonce twice.
+- What an onlooker does learn is how many things are kept, how large they
+  are, and how often they change.
+
+## The store
+
+A log. Records are written one after another and never over one still
+wanted, so a power cut loses at most the one being written.
+
+```text
+file    = segment × n                       (256 kB each)
+segment = heading (one 512-byte sector) ‖ record × m
+heading = "HSCS" ‖ generation[8] ‖ SHA-256 of those, first 8 bytes
+record  = "HSCR" ‖ generation[8] ‖ sectors[2] ‖ label length[2] ‖ contents length[4]
+          ‖ number[8] ‖ salt[16] ‖ sealed(label) ‖ sealed(contents), to a whole sector
+label   = name length[1] ‖ name ‖ note
+```
+
+Both seals cover the head from `sectors` on. A record replaced or no longer
+wanted has its first sector written over with one that says so (`HSCX`).
+One segment is always free; when the one being written is full, the free
+one is next, and the segment with the least still wanted in it is emptied
+into that and becomes the free one. A third of the file can always be
+filled, whatever the sizes; `hs-shelf`'s tests hold it there for thousands
+of writes, cut the power at 1,500 random moments, some while starting, and
+bend random bytes.
+
+At start the device reads the first sector of every record, and checks
+whole the ones of the newest segment, the only place one can have been cut
+short.
+
+## What is kept in it
+
+```text
+name            = kind[1] ‖ writer[32] ‖ branch[32] ‖ bits[1] ‖ prefix[32]
+kind            : 00 a head, 01 a shard (bits and prefix are zero for a head)
+note            = version[8] ‖ signed[1]
+head contents   = head, as in proofs.md
+shard contents  = (00 | 01 ‖ checkpoint) ‖ shard
+```
+
+Memory has an index of all of it and the few used last. A message that
+needs something only the card has waits while it is read, and later ones
+about the same thing wait behind it. A change is written half a minute
+after it arrives, or at once when memory is short, so that a busy branch is
+not written with every change; one lost to a power cut before that is
+caught up on like any other. When there are too many or too much, what was
+pushed longest ago goes. Copies are republished from the card one at a
+time.
+
+If the card fails or is taken out, what was only there is no longer held.
+The device says so to whoever asks, they ask the next holder, and the
+fleet's hourly republishing makes the missing copies good. The device looks
+for a card again when it next starts.
+
+## Simulated
+
+`crates/hs-cluster/tests/shards.rs` runs the ten thousand devices of
+[proofs](proofs.md) with every copy on a card and none in memory: the same
+reads succeed, each waiting a little for the card (first reads 200 ms
+instead of 180 with a card that takes 30 ms). In a house of sixty devices
+whose power fails, the writer never coming back, everything it wrote is
+read back; without cards, nothing is.
+`crates/hs-device/tests/holding.rs` does it with six whole devices, the
+real store, and a network losing one packet in twenty.

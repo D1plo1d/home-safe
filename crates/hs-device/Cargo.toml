@@ -18,6 +18,11 @@ certificates = ["dep:hs-chain"]
 # Tailscale: the device as a node on its owner's tailnet (src/tailnet.rs).
 tailscale = ["dep:hs-tailnet", "dep:hs-chain"]
 
+# Branches of the device's own, signed: for tests until devices have a use
+# for them. Holding other devices' copies needs none of it. Costs the
+# signing half of ML-DSA in flash.
+branches = []
+
 [dependencies]
 hs-programs = { workspace = true, optional = true }
 hs-chain = { workspace = true, optional = true }
@@ -46,7 +51,7 @@ hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs", "certificates", "tailscale"] }
+hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches"] }
 hs-testcontrol = { path = "../hs-testcontrol" }
 tailscale = "0.5"
 ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }

@@ -711,6 +711,7 @@ impl<A: Address> Device<A> {
     /// device restarts, and the keys that branches are signed with are not
     /// yet named in devices' cards. After using it, call
     /// [`Device::handle_timeout`].
+    #[cfg(feature = "branches")]
     pub fn shards(&mut self) -> Option<&mut shards::Shards> {
         self.holding.shards()
     }
@@ -718,6 +719,7 @@ impl<A: Address> Device<A> {
     /// The public half of the key this device signs its branches with. It
     /// is worked out afresh each time, which takes a chip about a tenth of
     /// a second.
+    #[cfg(feature = "branches")]
     pub fn signer_public(&self) -> hs_proof::checkpoint::SignerPublic {
         self.holding.signer_public()
     }

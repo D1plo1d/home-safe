@@ -49,6 +49,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked
       - run: cargo test --workspace --locked
+      # The SD card's file, on pretend cards; not a default feature.
+      - run: cargo test -p hs-shelf --features card --locked
       - run: cargo doc --workspace --no-deps --locked
 
   embedded:
@@ -83,7 +85,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-programs -p hs-cluster -p hs-card -p hs-softap
+              -p hs-device -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf
           done
 
   wasm:
@@ -191,6 +193,13 @@ jobs:
         run: HS_FEATURES="--no-default-features --features flash-4mb" firmware/build.sh c5
       - name: That image fits a smaller app slot
         run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
+      # With an SD card, where there is least room and on the other chip.
+      - name: Build for the ESP32-C5 with 4 MB of flash and an SD card
+        run: HS_FEATURES="--no-default-features --features flash-4mb --features sd-card" firmware/build.sh c5
+      - name: That image fits a smaller app slot too
+        run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv
+      - name: Build for the ESP32-S31 with an SD card
+        run: HS_FEATURES="--features sd-card" firmware/build.sh s31
       # Tailscale is a build feature; keep it building and fitting
       # (docs/tailscale-on-device.md).
       - name: Build for the ESP32-C5 with Tailscale

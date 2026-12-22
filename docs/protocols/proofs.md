@@ -142,8 +142,10 @@ witness    = 09 ‖ id[4] ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ s
 head       = checkpoint ‖ depth[1] ‖ count[2] ‖ (version[8] ‖ length[4] ‖ update) × count
 ```
 
-Messages larger than a packet need the link to split them; that is not
-built yet.
+Between devices these travel as cluster messages of kind `0d`
+([cluster](cluster.md#data-kept-for-others)), the ones larger than a packet
+in pieces. A device keeps what it holds in memory, or on an SD card if it
+has one ([card](card.md)).
 
 Measured in `crates/hs-cluster/tests/shards.rs`, ten thousand simulated
 devices, a printer's day of 20,000 jobs cut into 512 shards (bytes are
@@ -162,8 +164,13 @@ With the printer off and a fifth of the fleet gone, an hour of
 republishing later, reads succeed for every item with a copy left; upkeep,
 DHT included, is 12 B/s a device.
 
-Not built: splitting messages across packets, keeping held shards in
-flash, and reaching the fleet's data from a browser through one device.
+Devices hold copies for others, serve them and catch them up
+(`crates/hs-device/src/holding.rs`). Not built: devices writing branches of
+their own (they have to outlast a restart, and nothing in the app writes
+one yet; until then devices have nothing to hold), naming the signing key
+in cards (until then a holder refuses copies from anyone but their writer,
+so republishing does nothing), keeping copies in the chip's own flash, and
+reaching the fleet's data from a browser through one device.
 
 ## Sizes
 
