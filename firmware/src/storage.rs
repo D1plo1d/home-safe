@@ -72,7 +72,6 @@ impl Slot {
 }
 
 /// `sectors` sectors of a product's own, counting from the first of those.
-#[allow(dead_code, reason = "for products built on this firmware")]
 pub const fn product_slot(first: u32, sectors: u32) -> Slot {
     slot(PRODUCT_FIRST + first, sectors)
 }
@@ -390,7 +389,6 @@ impl Storage {
     /// Reads back what a product stored in a pair of slots (from
     /// [`product_slot`]). The two may be the same: then there is one copy,
     /// which a power cut while it is written loses.
-    #[allow(dead_code, reason = "for products built on this firmware")]
     pub fn load_product(&mut self, slots: [Slot; 2]) -> Option<Vec<u8>> {
         if !self.own {
             return None;
@@ -401,7 +399,6 @@ impl Storage {
 
     /// Stores something of a product's own there: at most 65,535 bytes, in
     /// 22 bytes less than the slot has. A failure is not reported.
-    #[allow(dead_code, reason = "for products built on this firmware")]
     pub fn save_product(&mut self, slots: [Slot; 2], contents: &[u8]) {
         if !self.own {
             return;

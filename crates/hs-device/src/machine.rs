@@ -31,6 +31,17 @@ pub trait Machine {
         None
     }
 
+    /// What to keep across restarts, if it has changed since this was last
+    /// asked. Asked every few seconds. It has to be all of it: it replaces what
+    /// was kept before. The firmware has room for 16,000 bytes.
+    fn keep(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// Takes back what [`Machine::keep`] gave last. Called once, before
+    /// anything else.
+    fn restore(&mut self, _kept: &[u8]) {}
+
     /// Whether a restart now would do harm. The device puts off restarting into
     /// new firmware until it would not.
     fn busy(&self) -> bool {
