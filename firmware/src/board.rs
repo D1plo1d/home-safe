@@ -51,7 +51,8 @@ pub const ONBOARDING: hs_device::Onboarding = {
     }
 };
 
-/// Names the board's pins. Each use takes the pin out of `$peripherals`.
+/// Takes a switch's [`Parts`](crate::Parts) out of the chip's peripherals: a
+/// development board with a button and something to switch.
 ///
 /// - `output`: drives whatever the device switches.
 /// - `button`: pulled low when pressed. A press flips the output.
@@ -66,78 +67,63 @@ pub const ONBOARDING: hs_device::Onboarding = {
 /// The microphone and the amplifier each get their own clock pins, so
 /// neither depends on how the other is wired.
 #[cfg(feature = "esp32c5")]
-macro_rules! pin {
-    ($peripherals:ident, output) => {
-        $peripherals.GPIO10
-    };
-    ($peripherals:ident, button) => {
-        $peripherals.GPIO28
-    };
-    ($peripherals:ident, light_red) => {
-        $peripherals.GPIO23
-    };
-    ($peripherals:ident, light_green) => {
-        $peripherals.GPIO24
-    };
-    ($peripherals:ident, light_blue) => {
-        $peripherals.GPIO25
-    };
-    ($peripherals:ident, mic_clock) => {
-        $peripherals.GPIO2
-    };
-    ($peripherals:ident, mic_select) => {
-        $peripherals.GPIO3
-    };
-    ($peripherals:ident, mic_data) => {
-        $peripherals.GPIO4
-    };
-    ($peripherals:ident, amp_clock) => {
-        $peripherals.GPIO5
-    };
-    ($peripherals:ident, amp_select) => {
-        $peripherals.GPIO6
-    };
-    ($peripherals:ident, amp_data) => {
-        $peripherals.GPIO7
-    };
+pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
+    crate::Parts {
+        output: p.GPIO10.into(),
+        button: p.GPIO28.into(),
+        light: [p.GPIO23.into(), p.GPIO24.into(), p.GPIO25.into()],
+        sound: Some(crate::Sound {
+            i2s: p.I2S0,
+            dma: p.DMA_CH0,
+            microphone: [p.GPIO2.into(), p.GPIO3.into(), p.GPIO4.into()],
+            speaker: [p.GPIO5.into(), p.GPIO6.into(), p.GPIO7.into()],
+        }),
+        flash: p.FLASH,
+        timer: p.TIMG0,
+        wifi: p.WIFI,
+        #[cfg(feature = "bluetooth")]
+        bluetooth: p.BT,
+        rng: p.RNG,
+        adc1: p.ADC1,
+    }
 }
+
+/// Takes a switch's [`Parts`](crate::Parts) out of the chip's peripherals: a
+/// development board with a button and something to switch.
+///
+/// - `output`: drives whatever the device switches.
+/// - `button`: pulled low when pressed. A press flips the output.
+/// - `light_red`, `light_green`, `light_blue`: the status light, one pin a
+///   colour, high for on (a common-cathode RGB LED with a resistor on each
+///   leg, or three LEDs). The seven colours it shows are these three on or
+///   off, so nothing is dimmed. An addressable LED, as on Espressif's own
+///   development boards, needs a driver this firmware does not have yet.
+/// - `mic_*`: an I2S microphone (for example an INMP441).
+/// - `amp_*`: an I2S amplifier and speaker (for example a MAX98357A).
+///
+/// The microphone and the amplifier each get their own clock pins, so
+/// neither depends on how the other is wired.
 #[cfg(feature = "esp32s31")]
-macro_rules! pin {
-    ($peripherals:ident, output) => {
-        $peripherals.GPIO10
-    };
-    ($peripherals:ident, button) => {
-        $peripherals.GPIO9
-    };
-    ($peripherals:ident, light_red) => {
-        $peripherals.GPIO11
-    };
-    ($peripherals:ident, light_green) => {
-        $peripherals.GPIO12
-    };
-    ($peripherals:ident, light_blue) => {
-        $peripherals.GPIO13
-    };
-    ($peripherals:ident, mic_clock) => {
-        $peripherals.GPIO2
-    };
-    ($peripherals:ident, mic_select) => {
-        $peripherals.GPIO3
-    };
-    ($peripherals:ident, mic_data) => {
-        $peripherals.GPIO4
-    };
-    ($peripherals:ident, amp_clock) => {
-        $peripherals.GPIO5
-    };
-    ($peripherals:ident, amp_select) => {
-        $peripherals.GPIO6
-    };
-    ($peripherals:ident, amp_data) => {
-        $peripherals.GPIO7
-    };
+pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
+    crate::Parts {
+        output: p.GPIO10.into(),
+        button: p.GPIO9.into(),
+        light: [p.GPIO11.into(), p.GPIO12.into(), p.GPIO13.into()],
+        sound: Some(crate::Sound {
+            i2s: p.I2S0,
+            dma: p.DMA_CH0,
+            microphone: [p.GPIO2.into(), p.GPIO3.into(), p.GPIO4.into()],
+            speaker: [p.GPIO5.into(), p.GPIO6.into(), p.GPIO7.into()],
+        }),
+        flash: p.FLASH,
+        timer: p.TIMG0,
+        wifi: p.WIFI,
+        #[cfg(feature = "bluetooth")]
+        bluetooth: p.BT,
+        rng: p.RNG,
+        adc1: p.ADC1,
+    }
 }
-pub(crate) use pin;
 
 #[cfg(not(any(feature = "esp32c5", feature = "esp32s31")))]
 compile_error!("choose a chip: --features esp32c5 or --features esp32s31");
