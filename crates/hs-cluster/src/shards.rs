@@ -29,6 +29,14 @@
 //! trust nothing they are given until the writer's signature and the proof
 //! check out, so a holder can withhold, or answer with an old version, but
 //! cannot alter.
+//!
+//! A holder may have a *shelf*: storage larger than its memory that
+//! outlasts a restart, such as an SD card ([`Shards::shelve`]). What it
+//! holds is then kept there ([`Out::Keep`]), memory has only what each copy
+//! is and the ones used last, and the rest is asked for when a message
+//! needs it ([`Out::Fetch`]); the message waits meanwhile. If the shelf
+//! goes ([`Shards::unshelve`]), what was only there is no longer held, and
+//! the fleet makes the copies good as it does for a device that left.
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::vec::Vec;
@@ -43,6 +51,10 @@ use crate::dht;
 const NEAR_FOR: u64 = 5 * 60 * 1000;
 /// The most lookups remembered.
 const NEAR_AT_MOST: usize = 256;
+/// The most messages that wait for something from the shelf.
+const PARKED_AT_MOST: usize = 32;
+/// What a copy on the shelf takes there besides itself, at most.
+const SHELF_OVERHEAD: usize = 1100;
 
 fn checkpoint_root(bytes: &[u8]) -> [u8; 32] {
     Checkpoint::read(bytes).map_or([0; 32], |c| c.root)
@@ -103,8 +115,17 @@ pub struct Config {
     pub fresh_for: u64,
     /// How long to wait for answers, in milliseconds.
     pub answer_within: u64,
-    /// Bytes of others' heads and shards a device keeps.
+    /// Bytes of others' heads and shards a device keeps, without a shelf.
     pub hold_at_most: usize,
+    /// How many of others' heads and shards a device keeps, shelf or not:
+    /// each takes about 250 bytes of memory even when it is on the shelf.
+    pub copies_at_most: usize,
+    /// With a shelf, bytes of them kept in memory as well.
+    pub in_memory_at_most: usize,
+    /// How long a change may wait before it goes to the shelf, in
+    /// milliseconds, so that a busy branch is not written there with every
+    /// change. Lost to a power cut, it is caught up on.
+    pub keep_after: u64,
     /// How often a holder pushes what it holds to the devices now nearest
     /// it, unless it was itself just pushed a copy, in milliseconds: so
     /// copies follow devices coming and going, even with the writer off.
@@ -115,7 +136,8 @@ impl Config {
     /// Three copies, one asked and the next after a quarter of a second,
     /// shards of about 64 items, a checkpoint at most every two seconds,
     /// 16 kB of updates, heads trusted for two seconds, answers within two
-    /// seconds, 256 kB held, republished hourly.
+    /// seconds, 256 kB held, republished hourly; with a shelf, 64 kB of it
+    /// in memory and changes written after half a minute.
     pub const DEFAULT: Self = Self {
         copies: 3,
         ask: 1,
@@ -126,6 +148,9 @@ impl Config {
         fresh_for: 2_000,
         answer_within: 2_000,
         hold_at_most: 256 * 1024,
+        copies_at_most: usize::MAX,
+        in_memory_at_most: 64 * 1024,
+        keep_after: 30_000,
         republish_every: 3_600_000,
     };
 }
@@ -260,6 +285,37 @@ pub enum Out {
         /// The key.
         key: dht::Key,
     },
+    /// Put this on the shelf, in place of what is there under that name.
+    /// What to do with the shelf comes in the order it has to be done.
+    Keep {
+        /// Its name there.
+        name: Vec<u8>,
+        /// To give back to [`Shards::shelve`] with the name.
+        note: Vec<u8>,
+        /// What to keep.
+        contents: Vec<u8>,
+    },
+    /// Take this off the shelf.
+    Forget {
+        /// Its name there.
+        name: Vec<u8>,
+    },
+    /// Hand what is on the shelf under this name to [`Shards::fetched`].
+    Fetch {
+        /// Its name there.
+        name: Vec<u8>,
+    },
+}
+
+/// Something on the shelf, by its name and note there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shelved {
+    /// The name it was kept under.
+    pub name: Vec<u8>,
+    /// The note kept with it.
+    pub note: Vec<u8>,
+    /// Bytes of contents.
+    pub len: usize,
 }
 
 /// A message between two devices.
@@ -747,24 +803,133 @@ impl Owned {
     }
 }
 
-struct HeldShard {
-    /// The signed checkpoint at `version`, once known: a shard brought up
-    /// to date by its writer's changes has only the version and root
-    /// until a head comes.
-    checkpoint: Option<Vec<u8>>,
+/// A copy of something of another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Name {
+    Head(BranchRef),
+    Shard(BranchRef, Prefix),
+}
+
+const NAME_LEN: usize = 1 + 32 + 32 + 1 + 32;
+
+impl Name {
+    /// `kind[1] ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32]`.
+    fn encode(&self) -> Vec<u8> {
+        let (kind, branch, prefix) = match self {
+            Name::Head(branch) => (0, branch, Prefix::ALL),
+            Name::Shard(branch, prefix) => (1, branch, *prefix),
+        };
+        let mut out = Vec::with_capacity(NAME_LEN);
+        out.push(kind);
+        out.extend_from_slice(&branch.writer);
+        out.extend_from_slice(&branch.branch);
+        out.push(prefix.len() as u8);
+        out.extend_from_slice(prefix.bits());
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Name> {
+        if bytes.len() != NAME_LEN {
+            return None;
+        }
+        let branch = BranchRef {
+            writer: bytes[1..33].try_into().ok()?,
+            branch: bytes[33..65].try_into().ok()?,
+        };
+        let bits: Key = bytes[66..].try_into().ok()?;
+        match bytes[0] {
+            0 => Some(Name::Head(branch)),
+            1 => Some(Name::Shard(branch, Prefix::of(&bits, bytes[65] as usize))),
+            _ => None,
+        }
+    }
+}
+
+/// What is always in memory of a copy.
+struct Held {
     version: u64,
-    shard: Shard,
+    /// Bytes it takes, in memory or on the shelf.
     bytes: usize,
+    /// Its writer's signature over `version` is known. A shard brought up
+    /// to date by its writer's changes has only the version and root until
+    /// a head comes.
+    signed: bool,
     pushed: u64,
     republish_at: u64,
+    /// When it was last looked at, by a counter.
+    used: u64,
+    /// Some version of it is on the shelf.
+    shelved: bool,
+    /// Changed since it was last put on the shelf: when to do so again.
+    keep_at: Option<u64>,
+    /// Asked for from the shelf.
+    loading: bool,
+}
+
+impl Held {
+    fn new(version: u64, bytes: usize, pushed: u64, republish_at: u64) -> Self {
+        Self {
+            version,
+            bytes,
+            signed: true,
+            pushed,
+            republish_at,
+            used: pushed,
+            shelved: false,
+            keep_at: None,
+            loading: false,
+        }
+    }
+
+    /// `version[8] ‖ signed[1]`.
+    fn note(&self) -> Vec<u8> {
+        let mut out = self.version.to_be_bytes().to_vec();
+        out.push(u8::from(self.signed));
+        out
+    }
+
+    fn changed(&mut self, now: u64, keep_after: u64) {
+        self.keep_at.get_or_insert(now + keep_after);
+    }
+}
+
+struct HeldShard {
+    held: Held,
+    /// `None`: only on the shelf.
+    body: Option<ShardBody>,
+}
+
+struct ShardBody {
+    /// The signed checkpoint at the version held, once known.
+    checkpoint: Option<Vec<u8>>,
+    shard: Shard,
+}
+
+impl ShardBody {
+    /// `(00 | 01 ‖ checkpoint) ‖ shard`.
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(1 + CHECKPOINT_LEN + self.shard.encoded_len());
+        out.push(u8::from(self.checkpoint.is_some()));
+        out.extend_from_slice(self.checkpoint.as_deref().unwrap_or_default());
+        out.extend_from_slice(&self.shard.encode());
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let (&signed, rest) = bytes.split_first()?;
+        let (checkpoint, shard) =
+            rest.split_at_checked(if signed == 1 { CHECKPOINT_LEN } else { 0 })?;
+        Some(Self {
+            checkpoint: (signed == 1).then(|| checkpoint.to_vec()),
+            shard: Shard::decode(shard)?,
+        })
+    }
 }
 
 struct HeldHead {
-    head: Head,
-    version: u64,
-    bytes: usize,
-    pushed: u64,
-    republish_at: u64,
+    held: Held,
+    /// `None`: only on the shelf.
+    body: Option<Head>,
 }
 
 /// A holder bringing a shard up to date before answering.
@@ -825,6 +990,12 @@ pub struct Shards {
     heads: BTreeMap<BranchRef, HeldHead>,
     shards: BTreeMap<(BranchRef, Prefix), HeldShard>,
     held_bytes: usize,
+    /// Bytes there are on the shelf, if there is one.
+    shelf: Option<usize>,
+    /// Counts looks at what is held, to tell the ones used last.
+    looks: u64,
+    /// Messages waiting for something from the shelf.
+    parked: VecDeque<(Id, Message)>,
     catch_ups: Vec<CatchUp>,
     signers: BTreeMap<Id, SignerPublic>,
     checked: BTreeSet<[u8; 32]>,
@@ -850,6 +1021,9 @@ impl Shards {
             heads: BTreeMap::new(),
             shards: BTreeMap::new(),
             held_bytes: 0,
+            shelf: None,
+            looks: 0,
+            parked: VecDeque::new(),
             catch_ups: Vec::new(),
             signers: BTreeMap::new(),
             checked: BTreeSet::new(),
@@ -920,7 +1094,7 @@ impl Shards {
     pub fn holds(&self, branch: &BranchRef, prefix: &Prefix) -> Option<u64> {
         self.shards
             .get(&(*branch, *prefix))
-            .map(|held| held.version)
+            .map(|shard| shard.held.version)
     }
 
     /// Tells it a writer's signing key, checked against its card.
@@ -1407,35 +1581,395 @@ impl Shards {
 
     // --- Holding -------------------------------------------------------
 
-    fn make_room(&mut self) {
-        while self.held_bytes > self.config.hold_at_most {
-            let oldest_shard = self
+    fn held(&mut self, name: &Name) -> Option<&mut Held> {
+        match name {
+            Name::Head(branch) => self.heads.get_mut(branch).map(|head| &mut head.held),
+            Name::Shard(branch, prefix) => self
                 .shards
-                .iter()
-                .min_by_key(|(_, held)| held.pushed)
-                .map(|(key, held)| (*key, held.pushed));
-            let oldest_head = self
-                .heads
-                .iter()
-                .min_by_key(|(_, held)| held.pushed)
-                .map(|(key, held)| (*key, held.pushed));
-            match (oldest_shard, oldest_head) {
-                (Some((key, a)), Some((_, b))) if a <= b => {
-                    let held = self.shards.remove(&key).expect("there");
-                    self.held_bytes -= held.bytes;
-                }
-                (_, Some((key, _))) => {
-                    let held = self.heads.remove(&key).expect("there");
-                    self.held_bytes -= held.bytes;
-                }
-                (Some((key, _)), None) => {
-                    let held = self.shards.remove(&key).expect("there");
-                    self.held_bytes -= held.bytes;
-                }
-                (None, None) => return,
+                .get_mut(&(*branch, *prefix))
+                .map(|shard| &mut shard.held),
+        }
+    }
+
+    /// Everything held: what, its particulars, and whether it is in memory.
+    fn copies(&self) -> impl Iterator<Item = (Name, &Held, bool)> {
+        let heads = self
+            .heads
+            .iter()
+            .map(|(branch, head)| (Name::Head(*branch), &head.held, head.body.is_some()));
+        let shards = self.shards.iter().map(|((branch, prefix), shard)| {
+            (
+                Name::Shard(*branch, *prefix),
+                &shard.held,
+                shard.body.is_some(),
+            )
+        });
+        heads.chain(shards)
+    }
+
+    /// Whether `copies` of `bytes` altogether are more than may be held.
+    fn too_much(&self, copies: usize, bytes: usize) -> bool {
+        copies > self.config.copies_at_most
+            || match self.shelf {
+                None => bytes > self.config.hold_at_most,
+                Some(room) => bytes + copies * SHELF_OVERHEAD > room,
+            }
+    }
+
+    /// Stops holding something. `on_shelf`: and takes it off the shelf.
+    fn let_go(&mut self, name: &Name, on_shelf: bool) {
+        let held = match name {
+            Name::Head(branch) => self.heads.remove(branch).map(|head| head.held),
+            Name::Shard(branch, prefix) => self
+                .shards
+                .remove(&(*branch, *prefix))
+                .map(|shard| shard.held),
+        };
+        if let Some(held) = held {
+            self.held_bytes -= held.bytes;
+            if on_shelf && held.shelved {
+                self.outbox.push_back(Out::Forget {
+                    name: name.encode(),
+                });
             }
         }
     }
+
+    fn make_room(&mut self) {
+        while self.too_much(self.heads.len() + self.shards.len(), self.held_bytes) {
+            let Some(oldest) = self
+                .copies()
+                .min_by_key(|(_, held, _)| held.pushed)
+                .map(|(name, _, _)| name)
+            else {
+                return;
+            };
+            self.let_go(&oldest, true);
+        }
+    }
+
+    /// Puts in place what is now held under `name`, its body already there.
+    fn take_in(&mut self, now: u64, old: Option<Held>, name: &Name) {
+        let (shelf, keep_after) = (self.shelf.is_some(), self.config.keep_after);
+        let held = self.held(name).expect("just put there");
+        let bytes = held.bytes;
+        if let Some(old) = &old {
+            held.shelved = old.shelved;
+            held.keep_at = old.keep_at;
+        }
+        if shelf {
+            held.changed(now, keep_after);
+        }
+        self.held_bytes += bytes;
+        self.held_bytes -= old.map_or(0, |old| old.bytes);
+        self.make_room();
+    }
+
+    // --- The shelf -----------------------------------------------------
+
+    /// There is a shelf, with `room` bytes, and this on it from before.
+    /// What is held goes there from now on.
+    pub fn shelve(&mut self, now: u64, room: usize, found: Vec<Shelved>) {
+        self.shelf = Some(room);
+        let (every, count) = (self.config.republish_every, found.len() as u64 + 1);
+        for (i, Shelved { name, note, len }) in found.into_iter().enumerate() {
+            let read = Name::decode(&name).zip(
+                note.split_first_chunk::<8>()
+                    .map(|(version, signed)| (u64::from_be_bytes(*version), *signed == [1])),
+            );
+            let Some((known, (version, signed))) = read else {
+                self.outbox.push_back(Out::Forget { name });
+                continue;
+            };
+            if let Some(held) = self.held(&known) {
+                // Pushed since: what is in memory goes in its place.
+                held.shelved = true;
+                continue;
+            }
+            self.pushed += 1;
+            let mut held = Held::new(
+                version,
+                len,
+                self.pushed,
+                // Not all at once.
+                now + every * (i as u64 + 1) / count,
+            );
+            held.signed = signed;
+            held.shelved = true;
+            self.held_bytes += len;
+            match known {
+                Name::Head(branch) => {
+                    self.heads.insert(branch, HeldHead { held, body: None });
+                }
+                Name::Shard(branch, prefix) => {
+                    self.shards
+                        .insert((branch, prefix), HeldShard { held, body: None });
+                }
+            }
+        }
+        for held in self
+            .heads
+            .values_mut()
+            .map(|head| (&mut head.held, head.body.is_some()))
+            .chain(
+                self.shards
+                    .values_mut()
+                    .map(|shard| (&mut shard.held, shard.body.is_some())),
+            )
+            .filter_map(|(held, in_memory)| in_memory.then_some(held))
+        {
+            held.keep_at = Some(now);
+        }
+        self.make_room();
+    }
+
+    /// The shelf turns out to have only this much room, or has more.
+    pub fn shelf_room(&mut self, room: usize) {
+        if self.shelf.is_some() {
+            self.shelf = Some(room);
+            self.make_room();
+        }
+    }
+
+    /// The shelf is gone, with what is on it.
+    pub fn unshelve(&mut self, now: u64) {
+        self.shelf = None;
+        let gone: Vec<Name> = self
+            .copies()
+            .filter(|(_, _, in_memory)| !in_memory)
+            .map(|(name, _, _)| name)
+            .collect();
+        for name in gone {
+            self.let_go(&name, false);
+        }
+        for held in self
+            .heads
+            .values_mut()
+            .map(|head| &mut head.held)
+            .chain(self.shards.values_mut().map(|shard| &mut shard.held))
+        {
+            held.shelved = false;
+            held.keep_at = None;
+            held.loading = false;
+        }
+        self.outbox.retain(|out| {
+            !matches!(
+                out,
+                Out::Keep { .. } | Out::Forget { .. } | Out::Fetch { .. }
+            )
+        });
+        self.make_room();
+        self.unpark(now);
+    }
+
+    /// Whether what is held is kept on a shelf.
+    pub fn has_shelf(&self) -> bool {
+        self.shelf.is_some()
+    }
+
+    /// What an [`Out::Fetch`] asked for; `None`: it is not there, or not
+    /// whole.
+    pub fn fetched(&mut self, now: u64, name: &[u8], contents: Option<Vec<u8>>) {
+        let Some(name) = Name::decode(name) else {
+            return;
+        };
+        let Some(held) = self.held(&name) else {
+            return;
+        };
+        held.loading = false;
+        let version = held.version;
+        let contents = contents.unwrap_or_default();
+        let there = match &name {
+            Name::Head(branch) => {
+                let head = self.heads.get_mut(branch).expect("held");
+                if head.body.is_none() {
+                    head.body = Head::decode(&contents)
+                        .map(|(head, _)| head)
+                        .filter(|head| head.says().is_some_and(|c| c.version == version));
+                }
+                head.body.is_some()
+            }
+            Name::Shard(branch, prefix) => {
+                let shard = self.shards.get_mut(&(*branch, *prefix)).expect("held");
+                if shard.body.is_none() {
+                    shard.body = ShardBody::decode(&contents)
+                        .filter(|body| body.shard.prefix() == *prefix)
+                        .filter(|body| body.checkpoint.is_some() == shard.held.signed);
+                }
+                shard.body.is_some()
+            }
+        };
+        if !there {
+            self.let_go(&name, true);
+        }
+        self.look_at(&name);
+        self.unpark(now);
+        self.republish(now);
+        self.trim();
+    }
+
+    /// Messages that waited for the shelf are taken again; what one still
+    /// lacks it waits for again.
+    fn unpark(&mut self, now: u64) {
+        for (from, message) in core::mem::take(&mut self.parked) {
+            self.take(now, from, message);
+        }
+    }
+
+    fn look_at(&mut self, name: &Name) {
+        self.looks = self.looks.max(self.pushed) + 1;
+        let look = self.looks;
+        if let Some(held) = self.held(name) {
+            held.used = look;
+        }
+    }
+
+    /// Asks the shelf for something held, unless it has been.
+    fn fetch(&mut self, name: &Name) {
+        if let Some(held) = self.held(name)
+            && !core::mem::replace(&mut held.loading, true)
+        {
+            self.outbox.push_back(Out::Fetch {
+                name: name.encode(),
+            });
+        }
+    }
+
+    /// What taking `message` needs of what is held.
+    fn needs(&self, message: &Message) -> Vec<Name> {
+        let mut needs = Vec::new();
+        match message {
+            Message::PushHead(head) => {
+                // To add to the updates held.
+                if let Some(says) = head.says() {
+                    let branch = BranchRef {
+                        writer: says.writer,
+                        branch: says.branch,
+                    };
+                    if self
+                        .heads
+                        .get(&branch)
+                        .is_some_and(|h| h.held.version < says.version)
+                    {
+                        needs.push(Name::Head(branch));
+                    }
+                }
+            }
+            Message::PushShard { checkpoint, shard } => {
+                // Only to add a signature to the version held.
+                if let Some(says) = Checkpoint::read(checkpoint) {
+                    let branch = BranchRef {
+                        writer: says.writer,
+                        branch: says.branch,
+                    };
+                    if self
+                        .shards
+                        .get(&(branch, shard.prefix()))
+                        .is_some_and(|s| s.held.version == says.version && !s.held.signed)
+                    {
+                        needs.push(Name::Shard(branch, shard.prefix()));
+                    }
+                }
+            }
+            Message::GetHead { branch, .. } => needs.push(Name::Head(*branch)),
+            Message::HeadIs { id, .. } => {
+                if let Some(catch_up) = self.catch_ups.iter().find(|c| c.asked == *id) {
+                    needs.push(Name::Shard(catch_up.branch, catch_up.prefix));
+                }
+            }
+            Message::Read {
+                branch,
+                key,
+                depth,
+                version,
+                ..
+            } if *depth as usize <= MAX_DEPTH => {
+                let prefix = Prefix::of(key, *depth as usize);
+                if let Some(shard) = self.shards.get(&(*branch, prefix)) {
+                    needs.push(Name::Shard(*branch, prefix));
+                    if shard.held.version < *version {
+                        needs.push(Name::Head(*branch));
+                    }
+                }
+            }
+            Message::PushChanges { branch, prefix, .. } => {
+                needs.push(Name::Shard(*branch, *prefix));
+            }
+            _ => {}
+        }
+        needs
+    }
+
+    /// Puts something held on the shelf, as it is now.
+    fn keep(&mut self, name: &Name) {
+        let contents = match name {
+            Name::Head(branch) => self
+                .heads
+                .get(branch)
+                .and_then(|head| head.body.as_ref())
+                .map(|head| {
+                    let mut out = Vec::with_capacity(head.len());
+                    head.encode(&mut out);
+                    out
+                }),
+            Name::Shard(branch, prefix) => self
+                .shards
+                .get(&(*branch, *prefix))
+                .and_then(|shard| shard.body.as_ref())
+                .map(ShardBody::encode),
+        };
+        let (Some(contents), Some(held)) = (contents, self.held(name)) else {
+            return;
+        };
+        held.shelved = true;
+        held.keep_at = None;
+        let note = held.note();
+        self.outbox.push_back(Out::Keep {
+            name: name.encode(),
+            note,
+            contents,
+        });
+    }
+
+    /// With a shelf, lets what was used longest ago be only there, until
+    /// what is in memory is within bounds.
+    fn trim(&mut self) {
+        if self.shelf.is_none() {
+            return;
+        }
+        // Being caught up for somebody: about to be needed.
+        let busy: Vec<Name> = self
+            .catch_ups
+            .iter()
+            .map(|c| Name::Shard(c.branch, c.prefix))
+            .collect();
+        loop {
+            let (mut bytes, mut oldest) = (0, None::<(u64, Name)>);
+            for (name, held, in_memory) in self.copies() {
+                if in_memory {
+                    bytes += held.bytes;
+                    if oldest.is_none_or(|(used, _)| held.used < used) && !busy.contains(&name) {
+                        oldest = Some((held.used, name));
+                    }
+                }
+            }
+            let Some((_, name)) = oldest else { return };
+            if bytes <= self.config.in_memory_at_most {
+                return;
+            }
+            if self.held(&name).is_some_and(|held| held.keep_at.is_some()) {
+                self.keep(&name);
+            }
+            match &name {
+                Name::Head(branch) => self.heads.get_mut(branch).expect("held").body = None,
+                Name::Shard(branch, prefix) => {
+                    self.shards.get_mut(&(*branch, *prefix)).expect("held").body = None;
+                }
+            }
+        }
+    }
+
+    // --- Holding, continued --------------------------------------------
 
     fn hold_head(&mut self, now: u64, from: Id, head: Head) {
         let Some(says) = head.says() else {
@@ -1450,7 +1984,7 @@ impl Shards {
             branch: says.branch,
         };
         let every = self.config.republish_every;
-        if let Some(held) = self.heads.get_mut(&branch)
+        if let Some(HeldHead { held, .. }) = self.heads.get_mut(&branch)
             && held.version >= says.version
         {
             if held.version == says.version {
@@ -1462,14 +1996,15 @@ impl Shards {
         // Pushed are the updates since the last checkpoint: added to those
         // held if they follow on, in place of them if not.
         let mut head = head;
-        if let Some(held) = self.heads.get(&branch)
-            && held.head.depth == head.depth
+        if let Some(old) = self.heads.get(&branch)
+            && let Some(body) = &old.body
+            && body.depth == head.depth
             && head
                 .updates
                 .first()
-                .is_some_and(|(first, _)| *first == held.version + 1)
+                .is_some_and(|(first, _)| *first == old.held.version + 1)
         {
-            let mut updates = held.head.updates.clone();
+            let mut updates = body.updates.clone();
             updates.append(&mut head.updates);
             let mut bytes: usize = updates.iter().map(|(_, u)| 12 + u.encoded_len()).sum();
             let mut drop = 0;
@@ -1480,22 +2015,19 @@ impl Shards {
             updates.drain(..drop);
             head.updates = updates;
         }
-        self.pushed += 1;
         let bytes = head.len();
-        if let Some(old) = self.heads.insert(
+        if self.too_much(1, bytes) {
+            return;
+        }
+        self.pushed += 1;
+        let old = self.heads.insert(
             branch,
             HeldHead {
-                head,
-                version: says.version,
-                bytes,
-                pushed: self.pushed,
-                republish_at: now + every,
+                held: Held::new(says.version, bytes, self.pushed, now + every),
+                body: Some(head),
             },
-        ) {
-            self.held_bytes -= old.bytes;
-        }
-        self.held_bytes += bytes;
-        self.make_room();
+        );
+        self.take_in(now, old.map(|old| old.held), &Name::Head(branch));
     }
 
     fn hold_shard(&mut self, now: u64, from: Id, checkpoint: Vec<u8>, shard: Shard) {
@@ -1515,35 +2047,41 @@ impl Shards {
         };
         let key = (branch, shard.prefix());
         let every = self.config.republish_every;
-        if let Some(held) = self.shards.get_mut(&key)
+        let (shelf, keep_after) = (self.shelf.is_some(), self.config.keep_after);
+        if let Some(HeldShard { held, body }) = self.shards.get_mut(&key)
             && held.version >= says.version
         {
             if held.version == says.version {
-                if held.checkpoint.is_none() {
-                    held.checkpoint = Some(checkpoint);
+                if let Some(body) = body
+                    && body.checkpoint.is_none()
+                {
+                    body.checkpoint = Some(checkpoint);
+                    held.signed = true;
+                    if shelf {
+                        held.changed(now, keep_after);
+                    }
                 }
                 // Someone else is republishing it: no need to as well.
                 held.republish_at = now + every;
             }
             return;
         }
-        self.pushed += 1;
         let bytes = shard.encoded_len() + CHECKPOINT_LEN;
-        if let Some(old) = self.shards.insert(
+        if self.too_much(1, bytes) {
+            return;
+        }
+        self.pushed += 1;
+        let old = self.shards.insert(
             key,
             HeldShard {
-                checkpoint: Some(checkpoint),
-                version: says.version,
-                shard,
-                bytes,
-                pushed: self.pushed,
-                republish_at: now + every,
+                held: Held::new(says.version, bytes, self.pushed, now + every),
+                body: Some(ShardBody {
+                    checkpoint: Some(checkpoint),
+                    shard,
+                }),
             },
-        ) {
-            self.held_bytes -= old.bytes;
-        }
-        self.held_bytes += bytes;
-        self.make_room();
+        );
+        self.take_in(now, old.map(|old| old.held), &Name::Shard(key.0, key.1));
         // Readers waiting on this shard get it now.
         if let Some(at) = self
             .catch_ups
@@ -1557,18 +2095,27 @@ impl Shards {
 
     /// Brings a held shard up to `head`, if its updates reach back far
     /// enough and the result matches the signed root.
-    fn catch_up(&mut self, branch: BranchRef, prefix: Prefix, head: &Head) -> bool {
+    fn catch_up(&mut self, now: u64, branch: BranchRef, prefix: Prefix, head: &Head) -> bool {
         let Some(says) = head.says() else {
             return false;
         };
-        let Some(held) = self.shards.get_mut(&(branch, prefix)) else {
+        let (shelf, keep_after) = (self.shelf.is_some(), self.config.keep_after);
+        let Some(HeldShard {
+            held,
+            body: Some(body),
+        }) = self.shards.get_mut(&(branch, prefix))
+        else {
             return false;
         };
         if held.version == says.version {
-            if held.checkpoint.is_none() && held.shard.root().hash() == says.root {
-                held.checkpoint = Some(head.checkpoint.clone());
+            if body.checkpoint.is_none() && body.shard.root().hash() == says.root {
+                body.checkpoint = Some(head.checkpoint.clone());
+                held.signed = true;
+                if shelf {
+                    held.changed(now, keep_after);
+                }
             }
-            return held.checkpoint.is_some();
+            return held.signed;
         }
         if held.version > says.version {
             return true;
@@ -1580,7 +2127,7 @@ impl Shards {
         if first.is_none_or(|first| first > held.version + 1) {
             return false;
         }
-        let mut shard = held.shard.clone();
+        let mut shard = body.shard.clone();
         for (version, update) in &head.updates {
             if *version > held.version && shard.apply(update).is_err() {
                 return false;
@@ -1589,22 +2136,31 @@ impl Shards {
         if shard.root().hash() != says.root {
             return false;
         }
-        held.shard = shard;
+        body.shard = shard;
+        body.checkpoint = Some(head.checkpoint.clone());
         held.version = says.version;
-        held.checkpoint = Some(head.checkpoint.clone());
+        held.signed = true;
+        if shelf {
+            held.changed(now, keep_after);
+        }
         true
     }
 
-    fn answer(&mut self, to: Id, id: u32, branch: BranchRef, key: Key, known: u8, version: u64) {
-        let prefix_of = |depth: usize| Prefix::of(&key, depth);
-        let held = self
-            .shards
-            .iter()
-            .find(|((b, p), _)| *b == branch && *p == prefix_of(p.len()))
-            .map(|(_, held)| held);
-        let item = held.and_then(|held| {
-            let mut proof = held.shard.prove(&key)?;
-            let same = held.version == version;
+    #[allow(clippy::too_many_arguments)]
+    fn answer(
+        &mut self,
+        to: Id,
+        id: u32,
+        branch: BranchRef,
+        prefix: Prefix,
+        key: Key,
+        known: u8,
+        version: u64,
+    ) {
+        let item = self.shards.get(&(branch, prefix)).and_then(|shard| {
+            let body = shard.body.as_ref()?;
+            let mut proof = body.shard.prove(&key)?;
+            let same = shard.held.version == version;
             if same {
                 proof.trim(known as usize);
             }
@@ -1612,11 +2168,11 @@ impl Shards {
             let checkpoint = if same {
                 None
             } else {
-                Some(held.checkpoint.clone()?)
+                Some(body.checkpoint.clone()?)
             };
             Some(Item {
                 checkpoint,
-                value: held.shard.get(&key).map(<[u8]>::to_vec),
+                value: body.shard.get(&key).map(<[u8]>::to_vec),
                 proof,
             })
         });
@@ -1625,7 +2181,15 @@ impl Shards {
 
     fn answer_waiting(&mut self, catch_up: CatchUp) {
         for (to, id, key, known, version) in catch_up.waiting {
-            self.answer(to, id, catch_up.branch, key, known, version);
+            self.answer(
+                to,
+                id,
+                catch_up.branch,
+                catch_up.prefix,
+                key,
+                known,
+                version,
+            );
         }
     }
 
@@ -1667,22 +2231,22 @@ impl Shards {
         let Some((held_version, signed)) = self
             .shards
             .get(&(branch, prefix))
-            .map(|held| (held.version, held.checkpoint.is_some()))
+            .map(|shard| (shard.held.version, shard.held.signed))
         else {
             self.send(from, Message::ReadIs { id, item: None });
             return;
         };
         if held_version == version || (held_version > version && signed) {
-            self.answer(from, id, branch, key, known, version);
+            self.answer(from, id, branch, prefix, key, known, version);
             return;
         }
         // Behind: catch up from a head held here, or ask for one.
-        if let Some(head) = self.heads.get(&branch).map(|h| h.head.clone())
+        if let Some(head) = self.heads.get(&branch).and_then(|h| h.body.clone())
             && Checkpoint::read(&head.checkpoint)
                 .is_some_and(|c| c.version >= version.max(held_version))
-            && self.catch_up(branch, prefix, &head)
+            && self.catch_up(now, branch, prefix, &head)
         {
-            self.answer(from, id, branch, key, known, version);
+            self.answer(from, id, branch, prefix, key, known, version);
             return;
         }
         self.start_catch_up(
@@ -1704,7 +2268,7 @@ impl Shards {
         let since = self
             .shards
             .get(&(branch, catch_up.prefix))
-            .map_or(0, |held| held.version);
+            .map_or(0, |shard| shard.held.version);
         for to in holders {
             self.send(
                 to,
@@ -1764,6 +2328,36 @@ impl Shards {
 
     /// A message from `from`, whose identity the link has proved.
     pub fn receive(&mut self, now: u64, from: Id, message: Message) {
+        self.take(now, from, message);
+        self.trim();
+    }
+
+    fn take(&mut self, now: u64, from: Id, message: Message) {
+        if self.shelf.is_some() {
+            let needs = self.needs(&message);
+            let mut waits = false;
+            for name in &needs {
+                self.look_at(name);
+                let on_shelf = match name {
+                    Name::Head(branch) => self.heads.get(branch).is_some_and(|h| h.body.is_none()),
+                    Name::Shard(branch, prefix) => self
+                        .shards
+                        .get(&(*branch, *prefix))
+                        .is_some_and(|s| s.body.is_none()),
+                };
+                if on_shelf {
+                    self.fetch(name);
+                    waits = true;
+                }
+            }
+            if waits {
+                if self.parked.len() >= PARKED_AT_MOST {
+                    self.parked.pop_front();
+                }
+                self.parked.push_back((from, message));
+                return;
+            }
+        }
         match message {
             Message::PushHead(head) => self.hold_head(now, from, head),
             Message::PushShard { checkpoint, shard } => {
@@ -1781,13 +2375,18 @@ impl Shards {
                 if from != branch.writer {
                     return;
                 }
-                let applied = self.shards.get_mut(&(branch, prefix)).is_some_and(|held| {
+                let (shelf, keep_after) = (self.shelf.is_some(), self.config.keep_after);
+                let applied = self.shards.get_mut(&(branch, prefix)).is_some_and(|shard| {
+                    let HeldShard { held, body } = shard;
                     // A holder that caught up since `base` did so only from
                     // changes elsewhere, so its items are still `base`'s.
                     if held.version < base || held.version >= version {
                         return held.version >= version;
                     }
-                    let mut shard = held.shard.clone();
+                    let Some(body) = body else {
+                        return false;
+                    };
+                    let mut shard = body.shard.clone();
                     let changes = changes.into_iter().map(|(key, value)| match value {
                         Some(value) => Change::Set(key, value),
                         None => Change::Remove(key),
@@ -1798,16 +2397,22 @@ impl Shards {
                     {
                         return false;
                     }
-                    held.shard = shard;
+                    body.shard = shard;
+                    body.checkpoint = None;
                     held.version = version;
-                    held.checkpoint = None;
+                    held.signed = false;
+                    if shelf {
+                        held.changed(now, keep_after);
+                    }
                     true
                 });
                 if applied {
-                    let held = self.shards.get_mut(&(branch, prefix)).expect("there");
-                    let bytes = held.shard.encoded_len() + CHECKPOINT_LEN;
-                    self.held_bytes = self.held_bytes + bytes - held.bytes;
-                    held.bytes = bytes;
+                    let shard = self.shards.get_mut(&(branch, prefix)).expect("there");
+                    if let Some(body) = &shard.body {
+                        let bytes = body.shard.encoded_len() + CHECKPOINT_LEN;
+                        self.held_bytes = self.held_bytes + bytes - shard.held.bytes;
+                        shard.held.bytes = bytes;
+                    }
                     self.make_room();
                     // Readers waiting on this shard get it now.
                     if let Some(at) = self
@@ -1832,7 +2437,7 @@ impl Shards {
                 let head = if branch.writer == self.me {
                     self.owned.get(&branch.branch).and_then(Owned::head)
                 } else {
-                    self.heads.get(&branch).map(|held| held.head.clone())
+                    self.heads.get(&branch).and_then(|held| held.body.clone())
                 };
                 let (head, same) = match head {
                     Some(head)
@@ -1856,7 +2461,7 @@ impl Shards {
                     {
                         return;
                     }
-                    if !self.catch_up(branch, prefix, &head) {
+                    if !self.catch_up(now, branch, prefix, &head) {
                         self.send(branch.writer, Message::Fresh { branch, prefix });
                     }
                     let catch_up = self.catch_ups.swap_remove(at);
@@ -1992,59 +2597,78 @@ impl Shards {
             .values()
             .filter(|o| o.version > o.signed && !o.sign_due)
             .map(|o| o.signed_at + self.config.sign_every);
-        let shards = self.shards.values().map(|held| held.republish_at);
-        let heads = self.heads.values().map(|held| held.republish_at);
+        // What is only on the shelf is republished one after another, each
+        // once the last has been fetched.
+        let fetching = self.copies().any(|(_, held, _)| held.loading);
+        let copies = self.copies().filter_map(|(_, held, in_memory)| {
+            let republish = (in_memory || !fetching).then_some(held.republish_at);
+            [republish, held.keep_at].into_iter().flatten().min()
+        });
         reads
             .chain(catch_ups)
             .chain(signs)
-            .chain(shards)
-            .chain(heads)
+            .chain(copies)
             .min()
             .unwrap_or(u64::MAX)
+    }
+
+    /// Pushes what is due to the devices now nearest it.
+    fn republish(&mut self, now: u64) {
+        let every = self.config.republish_every;
+        let retry = 3 * self.config.answer_within;
+        let due: Vec<(Name, bool, bool)> = self
+            .copies()
+            .filter(|(_, held, _)| now >= held.republish_at)
+            .map(|(name, held, in_memory)| (name, held.signed, in_memory))
+            .collect();
+        for (name, signed, in_memory) in due {
+            if !signed && let Name::Shard(branch, prefix) = name {
+                // Signed only once a head comes.
+                let held = self.held(&name).expect("listed");
+                held.republish_at = now + retry;
+                let since = held.version;
+                self.start_catch_up(now, branch, prefix, since, None);
+                continue;
+            }
+            if !in_memory {
+                if !self.copies().any(|(_, held, _)| held.loading) {
+                    self.fetch(&name);
+                }
+                continue;
+            }
+            let (key, message) = match &name {
+                Name::Head(branch) => {
+                    let head = self.heads[branch].body.clone().expect("in memory");
+                    (branch.head_key(), Message::PushHead(head))
+                }
+                Name::Shard(branch, prefix) => {
+                    let shard = &self.shards[&(*branch, *prefix)];
+                    let body = shard.body.as_ref().expect("in memory");
+                    let message = Message::PushShard {
+                        checkpoint: body.checkpoint.clone().expect("signed"),
+                        shard: body.shard.clone(),
+                    };
+                    (branch.shard_key(prefix), message)
+                }
+            };
+            self.held(&name).expect("listed").republish_at = now + every;
+            self.find(now, key, Finding::Push(message));
+        }
     }
 
     /// Runs timers: checkpoints due, copies to republish, answers given
     /// up on.
     pub fn tick(&mut self, now: u64) {
-        let every = self.config.republish_every;
-        let retry = 3 * self.config.answer_within;
-        let due: Vec<(BranchRef, Prefix)> = self
-            .shards
-            .iter()
-            .filter(|(_, held)| now >= held.republish_at)
-            .map(|(key, _)| *key)
+        self.republish(now);
+        let due: Vec<Name> = self
+            .copies()
+            .filter(|(_, held, in_memory)| *in_memory && held.keep_at.is_some_and(|at| now >= at))
+            .map(|(name, _, _)| name)
             .collect();
-        for (branch, prefix) in due {
-            let held = self.shards.get_mut(&(branch, prefix)).expect("listed");
-            match held.checkpoint.clone() {
-                Some(checkpoint) => {
-                    held.republish_at = now + every;
-                    let message = Message::PushShard {
-                        checkpoint,
-                        shard: held.shard.clone(),
-                    };
-                    self.find(now, branch.shard_key(&prefix), Finding::Push(message));
-                }
-                None => {
-                    // Signed only once a head comes.
-                    held.republish_at = now + retry;
-                    let since = held.version;
-                    self.start_catch_up(now, branch, prefix, since, None);
-                }
-            }
+        for name in due {
+            self.keep(&name);
         }
-        let due: Vec<BranchRef> = self
-            .heads
-            .iter()
-            .filter(|(_, held)| now >= held.republish_at)
-            .map(|(key, _)| *key)
-            .collect();
-        for branch in due {
-            let held = self.heads.get_mut(&branch).expect("listed");
-            held.republish_at = now + every;
-            let message = Message::PushHead(held.head.clone());
-            self.find(now, branch.head_key(), Finding::Push(message));
-        }
+        self.trim();
         let every = self.config.sign_every;
         for (branch, owned) in &mut self.owned {
             if owned.version > owned.signed && !owned.sign_due && now >= owned.signed_at + every {

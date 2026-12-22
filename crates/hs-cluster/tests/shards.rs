@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use hs_cluster::dht::{self, Dht, Key};
 use hs_cluster::membership::Node;
-use hs_cluster::shards::{BranchRef, Config, Event, Out, Read, Shards};
-use hs_proof::checkpoint::{Signer, branch_of};
+use hs_cluster::shards::{BranchRef, Config, Event, Message, Out, Read, Shards, Shelved};
+use hs_proof::checkpoint::{Signer, SignerPublic, branch_of};
 use hs_proof::{Change, key_of};
 
 const PACKET: u64 = 34;
@@ -63,7 +63,20 @@ fn size(wire: &Wire) -> u64 {
     }
 }
 
+/// Longer than a device's card takes, to give messages time to overtake.
+const SHELF_TAKES: u64 = 30;
+/// Bytes on a shelf.
+const ROOM: usize = 4 << 20;
+
+/// With shelves: nothing stays in memory that is not being used.
+const SHELVED: Config = Config {
+    in_memory_at_most: 0,
+    keep_after: 2_000,
+    ..Config::DEFAULT
+};
+
 enum What {
+    Fetched { name: Vec<u8> },
     Deliver { from: u32, wire: Wire },
     Tick,
 }
@@ -95,6 +108,8 @@ struct Device {
     dht: Dht<Peer>,
     shards: Shards,
     signer: Option<Signer>,
+    /// Name → note, contents. It outlasts a restart.
+    shelf: Option<BTreeMap<Vec<u8>, (Vec<u8>, Vec<u8>)>>,
     /// DHT lookups started for the shards: lookup id → tag.
     finding: BTreeMap<u32, u32>,
     alive: bool,
@@ -155,6 +170,7 @@ impl Sim {
                 device.shards.signed(now, bytes);
             }
             let mut out = Vec::new();
+            let mut fetches = Vec::new();
             while let Some(next) = device.shards.poll() {
                 match next {
                     Out::Send { to, message } => out.push((to, Wire::Shards(message.encode()))),
@@ -162,6 +178,19 @@ impl Sim {
                         let lookup = device.dht.find(now, key);
                         device.finding.insert(lookup, tag);
                     }
+                    Out::Keep {
+                        name,
+                        note,
+                        contents,
+                    } => {
+                        let shelf = device.shelf.as_mut().expect("a shelf");
+                        shelf.insert(name, (note, contents));
+                    }
+                    Out::Forget { name } => {
+                        let shelf = device.shelf.as_mut().expect("a shelf");
+                        shelf.remove(&name).expect("it was there");
+                    }
+                    Out::Fetch { name } => fetches.push(name),
                 }
             }
             while let Some((to, message)) = device.dht.poll() {
@@ -178,6 +207,10 @@ impl Sim {
             for (tag, nodes) in &found {
                 device.shards.found(now, *tag, nodes);
             }
+            for name in fetches {
+                self.schedule(now + SHELF_TAKES, id, What::Fetched { name });
+            }
+            let device = &mut self.devices[id as usize];
             let mut events = Vec::new();
             while let Some(event) = device.shards.poll_event() {
                 events.push(event);
@@ -217,6 +250,15 @@ impl Sim {
                 continue;
             }
             match what {
+                What::Fetched { name } => {
+                    let device = &mut self.devices[to as usize];
+                    let contents = device
+                        .shelf
+                        .as_ref()
+                        .and_then(|shelf| shelf.get(&name))
+                        .map(|(_, contents)| contents.clone());
+                    device.shards.fetched(at, &name, contents);
+                }
                 What::Deliver { from, wire } => match wire {
                     Wire::Dht(message) => {
                         let peer = self.peers[from as usize];
@@ -245,6 +287,34 @@ impl Sim {
             self.flush(to);
         }
         self.now = until;
+    }
+
+    /// A device's power goes and comes back: only its shelf is left.
+    fn restart(&mut self, id: u32, signers: &[(Key, SignerPublic)]) {
+        let now = self.now;
+        let device = &mut self.devices[id as usize];
+        let config = if device.shelf.is_some() {
+            SHELVED
+        } else {
+            Config::DEFAULT
+        };
+        device.shards = Shards::new(self.peers[id as usize].1, config);
+        device.finding.clear();
+        for (writer, key) in signers {
+            device.shards.add_signer(*writer, key.clone());
+        }
+        if let Some(shelf) = &device.shelf {
+            let found = shelf
+                .iter()
+                .map(|(name, (note, contents))| Shelved {
+                    name: name.clone(),
+                    note: note.clone(),
+                    len: contents.len(),
+                })
+                .collect();
+            device.shards.shelve(now, ROOM, found);
+        }
+        self.flush(id);
     }
 
     fn write(&mut self, writer: u32, branch: &[u8], changes: Vec<Change>) {
@@ -306,7 +376,7 @@ fn median(mut values: Vec<u64>) -> (u64, u64) {
     (values[values.len() / 2], values[values.len() - 1])
 }
 
-fn fleet() -> Sim {
+fn fleet(devices: usize, shelves: bool) -> Sim {
     let mut sim = Sim {
         now: 0,
         devices: Vec::new(),
@@ -324,7 +394,7 @@ fn fleet() -> Sim {
         // table itself.
         ..dht::Config::DEFAULT
     };
-    for i in 0..DEVICES as u32 {
+    for i in 0..devices as u32 {
         let id: Key = core::array::from_fn(|_| sim.rand(256) as u8);
         let peer = Peer(i, id);
         sim.peers.push(peer);
@@ -332,12 +402,17 @@ fn fleet() -> Sim {
         let seed = sim.rand(u64::MAX) | 1;
         sim.devices.push(Device {
             dht: Dht::new(peer, config, seed),
-            shards: Shards::new(id, Config::DEFAULT),
+            shards: Shards::new(id, if shelves { SHELVED } else { Config::DEFAULT }),
+            shelf: shelves.then(BTreeMap::new),
             signer: None,
             finding: BTreeMap::new(),
             alive: true,
             tick_at: u64::MAX,
         });
+        if shelves {
+            let now = sim.now;
+            sim.devices[i as usize].shards.shelve(now, ROOM, Vec::new());
+        }
         if i > 0 {
             let at = sim.rand(u64::from(i)) as usize;
             let through = sim.peers[at];
@@ -364,7 +439,158 @@ fn value(i: usize, round: usize) -> Vec<u8> {
 
 #[test]
 fn a_fleet_keeps_and_proves_a_busy_day_of_print_jobs() {
-    let mut sim = fleet();
+    busy_day(false);
+}
+
+/// The same with every device keeping what it holds on a card, and nothing
+/// of it in memory.
+#[test]
+fn and_so_does_one_that_keeps_it_on_cards() {
+    busy_day(true);
+}
+
+fn writer(sim: &mut Sim, id: u32) -> (Key, SignerPublic) {
+    let signer = Signer::from_seed(&[id as u8; 32]);
+    let public = signer.public();
+    let name = sim.peers[id as usize].1;
+    for device in &mut sim.devices {
+        device.shards.add_signer(name, public.clone());
+    }
+    sim.devices[id as usize].signer = Some(signer);
+    (name, public)
+}
+
+/// The power goes in the whole house, and the printer never comes back:
+/// what the others kept on their cards is all there.
+#[test]
+fn cards_outlast_a_power_cut_that_takes_the_writer() {
+    for cards in [true, false] {
+        let mut sim = fleet(60, cards);
+        let printer = 7;
+        let signers = [writer(&mut sim, printer)];
+        let jobs = 1000;
+        for round in 0..3 {
+            let changes = (0..jobs)
+                .filter(|i| round == 0 || i % 10 == round)
+                .map(|i| Change::Set(key_of(format!("job {i}").as_bytes()), value(i, round)))
+                .collect();
+            sim.write(printer, b"day", changes);
+            let until = sim.now + 10 * SECOND;
+            sim.run_until(until);
+        }
+        sim.devices[printer as usize].alive = false;
+        for id in 0..60 {
+            if id != printer {
+                sim.restart(id, &signers);
+            }
+        }
+        let mut there = 0;
+        for i in (0..jobs).step_by(23) {
+            let round = if matches!(i % 10, 1 | 2) { i % 10 } else { 0 };
+            let (read, _) = sim.read(50, printer, b"day", format!("job {i}").as_bytes());
+            if let Some(read) = read {
+                assert_eq!(read.value, Some(value(i, round)), "job {i}");
+                there += 1;
+            }
+        }
+        assert_eq!(there, if cards { 44 } else { 0 });
+        // And an hour later, still: what is only on a card is republished.
+        if cards {
+            let until = sim.now + 70 * MINUTE;
+            sim.run_until(until);
+            let (read, _) = sim.read(51, printer, b"day", b"job 500");
+            assert_eq!(read.unwrap().value, Some(value(500, 0)));
+        }
+    }
+}
+
+/// Holders keep within their shelf's room and their count, the newest
+/// staying; a shelf that goes takes what was only there, and the holder
+/// carries on in memory.
+#[test]
+fn a_shelf_that_shrinks_and_one_that_goes() {
+    let mut sim = fleet(4, true);
+    let printer = 0;
+    writer(&mut sim, printer);
+    let changes = (0..2000)
+        .map(|i| Change::Set(key_of(format!("job {i}").as_bytes()), value(i, 0)))
+        .collect();
+    sim.write(printer, b"day", changes);
+    let until = sim.now + 10 * SECOND;
+    sim.run_until(until);
+    let now = sim.now;
+    let kept = |sim: &Sim| sim.devices[2].shelf.as_ref().unwrap().len();
+    let held = sim.devices[2].shards.shards_held();
+    assert_eq!(
+        held, 32,
+        "all 32 shards, with three holders of four devices"
+    );
+    assert_eq!(kept(&sim), held + 1, "and the head");
+
+    sim.devices[2].shards.shelf_room(100_000);
+    sim.flush(2);
+    let fewer = sim.devices[2].shards.shards_held();
+    assert!((5..held).contains(&fewer), "{fewer}");
+    assert!(kept(&sim) - fewer <= 1);
+    let bytes: usize = sim.devices[2]
+        .shelf
+        .as_ref()
+        .unwrap()
+        .values()
+        .map(|(note, contents)| note.len() + contents.len() + 600)
+        .sum();
+    assert!(bytes <= 100_000);
+
+    // Pulled out while something is being fetched from it.
+    let shards = &mut sim.devices[2].shards;
+    let branch = BranchRef {
+        writer: sim.peers[0].1,
+        branch: branch_of(b"day"),
+    };
+    let job = (0..2000)
+        .map(|i| key_of(format!("job {i}").as_bytes()))
+        .find(|key| {
+            shards
+                .holds(&branch, &hs_proof::Prefix::of(key, 5))
+                .is_some()
+        })
+        .unwrap();
+    let ask = Message::Read {
+        id: 1,
+        branch,
+        key: job,
+        depth: 5,
+        known: 0,
+        version: 1,
+    };
+    shards.receive(now, sim.peers[1].1, ask);
+    assert!(matches!(shards.poll(), Some(Out::Fetch { .. })));
+    shards.unshelve(now);
+    assert!(!shards.has_shelf());
+    assert_eq!((shards.shards_held(), shards.held_bytes()), (0, 0));
+    let answer = shards.poll();
+    assert!(
+        matches!(
+            answer,
+            Some(Out::Send {
+                message: Message::ReadIs { id: 1, item: None },
+                ..
+            })
+        ),
+        "the one asking is told at once: {answer:?}"
+    );
+    sim.devices[2].shelf = None;
+
+    // What is pushed next is held in memory.
+    let changes = vec![Change::Set(job, b"changed".to_vec())];
+    sim.write(printer, b"day", changes);
+    let until = sim.now + 10 * SECOND;
+    sim.run_until(until);
+    assert_eq!(sim.devices[2].shards.shards_held(), 1);
+}
+
+fn busy_day(shelves: bool) {
+    let mut sim = fleet(DEVICES, shelves);
     let jobs: usize = if cfg!(debug_assertions) {
         4_000
     } else {
@@ -373,14 +599,8 @@ fn a_fleet_keeps_and_proves_a_busy_day_of_print_jobs() {
 
     // Two writers: a printer's day of jobs, and a hot tub's status.
     let (printer, tub) = (7u32, 11u32);
-    for writer in [printer, tub] {
-        let signer = Signer::from_seed(&[writer as u8; 32]);
-        let public = signer.public();
-        let id = sim.peers[writer as usize].1;
-        for device in &mut sim.devices {
-            device.shards.add_signer(id, public.clone());
-        }
-        sim.devices[writer as usize].signer = Some(signer);
+    for id in [printer, tub] {
+        writer(&mut sim, id);
     }
     let day = b"jobs/2026-12-19".as_slice();
     let before = sim.sent;
