@@ -45,7 +45,7 @@
 //! the fleet makes the copies good as it does for a device that left.
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use hs_proof::checkpoint::{CHECKPOINT_LEN, Checkpoint, SignerPublic};
@@ -54,6 +54,7 @@ use hs_proof::{Change, Key, Known, MAX_DEPTH, Prefix, Proof, Shard, Update};
 use sha2::{Digest, Sha256};
 
 use crate::dht;
+use crate::small::Map;
 
 /// How long a lookup's answer is reused, in milliseconds.
 const NEAR_FOR: u64 = 5 * 60 * 1000;
@@ -832,10 +833,10 @@ struct Owned {
     updates: VecDeque<(u64, Update)>,
     update_bytes: usize,
     /// Shards changed since they were last pushed, and which keys.
-    dirty: BTreeMap<Prefix, BTreeSet<Key>>,
+    dirty: Map<Prefix, Map<Key, ()>>,
     /// The version each shard was last pushed at; a shard not here goes
     /// out whole.
-    pushed: BTreeMap<Prefix, u64>,
+    pushed: Map<Prefix, u64>,
     sign_due: bool,
 }
 
@@ -868,7 +869,7 @@ impl Owned {
     }
 
     /// Every shard of a branch cut to `depth`, to go out whole.
-    fn all_dirty(depth: u8) -> BTreeMap<Prefix, BTreeSet<Key>> {
+    fn all_dirty(depth: u8) -> Map<Prefix, Map<Key, ()>> {
         let mut all = alloc::vec![Prefix::ALL];
         for _ in 0..depth {
             all = all
@@ -876,9 +877,9 @@ impl Owned {
                 .flat_map(|p| [p.child(0), p.child(1)])
                 .collect();
         }
-        let mut dirty = BTreeMap::new();
+        let mut dirty = Map::new();
         for prefix in all {
-            dirty.insert(prefix, BTreeSet::new());
+            dirty.insert(prefix, Map::new());
         }
         dirty
     }
@@ -1103,9 +1104,9 @@ enum Finding {
 pub struct Shards {
     me: Id,
     config: Config,
-    owned: BTreeMap<[u8; 32], Owned>,
-    heads: BTreeMap<BranchRef, HeldHead>,
-    shards: BTreeMap<(BranchRef, Prefix), HeldShard>,
+    owned: Map<[u8; 32], Owned>,
+    heads: Map<BranchRef, HeldHead>,
+    shards: Map<(BranchRef, Prefix), HeldShard>,
     held_bytes: usize,
     /// Bytes there are on the shelf, if there is one.
     shelf: Option<usize>,
@@ -1115,15 +1116,15 @@ pub struct Shards {
     parked: VecDeque<(Id, Message)>,
     catch_ups: Vec<CatchUp>,
     /// Keys whose records were checked.
-    signers: BTreeMap<Id, SignerPublic>,
-    records: BTreeMap<Id, HeldSigner>,
-    asking: BTreeMap<Id, Asking>,
-    checked: BTreeSet<[u8; 32]>,
-    views: BTreeMap<BranchRef, View>,
+    signers: Map<Id, SignerPublic>,
+    records: Map<Id, HeldSigner>,
+    asking: Map<Id, Asking>,
+    checked: Map<[u8; 32], ()>,
+    views: Map<BranchRef, View>,
     reads: Vec<Reading>,
-    finding: BTreeMap<u32, (dht::Key, Finding)>,
+    finding: Map<u32, (dht::Key, Finding)>,
     /// Lookups of the last few minutes: key → devices nearest, and when.
-    near: BTreeMap<dht::Key, (Vec<Id>, u64)>,
+    near: Map<dht::Key, (Vec<Id>, u64)>,
     next_id: u32,
     outbox: VecDeque<Out>,
     /// Messages to itself: a reader asks its own copies as it does others'.
@@ -1139,22 +1140,22 @@ impl Shards {
         Self {
             me,
             config,
-            owned: BTreeMap::new(),
-            heads: BTreeMap::new(),
-            shards: BTreeMap::new(),
+            owned: Map::new(),
+            heads: Map::new(),
+            shards: Map::new(),
             held_bytes: 0,
             shelf: None,
             looks: 0,
             parked: VecDeque::new(),
             catch_ups: Vec::new(),
-            signers: BTreeMap::new(),
-            records: BTreeMap::new(),
-            asking: BTreeMap::new(),
-            checked: BTreeSet::new(),
-            views: BTreeMap::new(),
+            signers: Map::new(),
+            records: Map::new(),
+            asking: Map::new(),
+            checked: Map::new(),
+            views: Map::new(),
             reads: Vec::new(),
-            finding: BTreeMap::new(),
-            near: BTreeMap::new(),
+            finding: Map::new(),
+            near: Map::new(),
             next_id: 1,
             outbox: VecDeque::new(),
             looped: VecDeque::new(),
@@ -1397,14 +1398,13 @@ impl Shards {
             writer: *writer,
             branch: [0; 32],
         };
-        let last = BranchRef {
-            writer: *writer,
-            branch: [0xff; 32],
-        };
-        self.heads.range(first..=last).next().is_some()
+        self.heads
+            .starting(&first)
+            .next()
+            .is_some_and(|(branch, _)| branch.writer == *writer)
             || self
                 .shards
-                .range((first, Prefix::ALL)..)
+                .starting(&(first, Prefix::ALL))
                 .next()
                 .is_some_and(|((branch, _), _)| branch.writer == *writer)
     }
@@ -1458,7 +1458,7 @@ impl Shards {
                 updates: VecDeque::new(),
                 update_bytes: 0,
                 dirty: Owned::all_dirty(depth),
-                pushed: BTreeMap::new(),
+                pushed: Map::new(),
                 sign_due: false,
             },
         );
@@ -1489,7 +1489,7 @@ impl Shards {
         changes: impl IntoIterator<Item = Change>,
     ) -> Option<u64> {
         let (items, bytes) = (self.config.shard_items, self.config.shard_bytes);
-        let owned = self.owned.entry(branch).or_insert_with(|| Owned {
+        let owned = self.owned.or_insert_with(branch, || Owned {
             tree: Shard::new(),
             version: 0,
             signed: 0,
@@ -1498,8 +1498,8 @@ impl Shards {
             depth: 0,
             updates: VecDeque::new(),
             update_bytes: 0,
-            dirty: BTreeMap::new(),
-            pushed: BTreeMap::new(),
+            dirty: Map::new(),
+            pushed: Map::new(),
             sign_due: false,
         });
         // What it says already is no change, and costs no signature.
@@ -1533,9 +1533,8 @@ impl Shards {
             for key in update.keys() {
                 owned
                     .dirty
-                    .entry(Prefix::of(key, owned.depth as usize))
-                    .or_default()
-                    .insert(*key);
+                    .or_insert_with(Prefix::of(key, owned.depth as usize), Map::new)
+                    .insert(*key, ());
             }
         }
         update.limit(owned.depth.max(1) as usize);
@@ -1590,7 +1589,7 @@ impl Shards {
                     root,
                     witness: shard.witness().to_vec(),
                     changes: keys
-                        .iter()
+                        .keys()
                         .map(|key| (*key, shard.get(key).map(<[u8]>::to_vec)))
                         .collect(),
                 },
@@ -1817,7 +1816,7 @@ impl Shards {
             return Some(says);
         }
         let digest: [u8; 32] = Sha256::digest(bytes).into();
-        if self.checked.contains(&digest) {
+        if self.checked.contains_key(&digest) {
             return Some(says);
         }
         let key = self.signers.get(&says.writer)?;
@@ -1825,7 +1824,7 @@ impl Shards {
         if self.checked.len() >= 256 {
             self.checked.clear();
         }
-        self.checked.insert(digest);
+        self.checked.insert(digest, ());
         Some(checkpoint)
     }
 
@@ -3109,7 +3108,7 @@ impl Shards {
                 } else {
                     // Written to since: whole, with the next checkpoint.
                     owned.pushed.remove(&prefix);
-                    owned.dirty.entry(prefix).or_default();
+                    owned.dirty.or_insert_with(prefix, Map::new);
                 }
             }
         }
@@ -3229,7 +3228,7 @@ impl Shards {
         }
         self.trim();
         let every = self.config.sign_every;
-        for (branch, owned) in &mut self.owned {
+        for (branch, owned) in self.owned.iter_mut() {
             if owned.version > owned.signed && !owned.sign_due && now >= owned.signed_at + every {
                 owned.sign_due = true;
                 self.to_sign.push_back(Checkpoint {

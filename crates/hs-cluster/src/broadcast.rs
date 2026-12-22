@@ -14,8 +14,10 @@
 //! A message's id is the start of its hash, so the same change arriving
 //! by two routes is one message. No I/O of its own.
 
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+
+use crate::small::Map;
 
 use sha2::{Digest, Sha256};
 
@@ -91,9 +93,9 @@ pub struct Broadcast<P: Copy + Ord> {
     config: Config,
     eager: Vec<P>,
     lazy: Vec<P>,
-    kept: BTreeMap<Id, Kept>,
+    kept: Map<Id, Kept>,
     order: VecDeque<Id>,
-    missing: BTreeMap<Id, Missing<P>>,
+    missing: Map<Id, Missing<P>>,
     announce: Vec<(P, Id)>,
     next_announce: Option<u64>,
     outbox: VecDeque<(P, Message)>,
@@ -107,9 +109,9 @@ impl<P: Copy + Ord> Broadcast<P> {
             config,
             eager: Vec::new(),
             lazy: Vec::new(),
-            kept: BTreeMap::new(),
+            kept: Map::new(),
             order: VecDeque::new(),
-            missing: BTreeMap::new(),
+            missing: Map::new(),
             announce: Vec::new(),
             next_announce: None,
             outbox: VecDeque::new(),
@@ -182,7 +184,7 @@ impl<P: Copy + Ord> Broadcast<P> {
                         continue;
                     }
                     let wait = self.config.wait_for;
-                    let missing = self.missing.entry(id).or_insert(Missing {
+                    let missing = self.missing.or_insert_with(id, || Missing {
                         from: Vec::new(),
                         ask_at: now + wait,
                     });
@@ -219,9 +221,9 @@ impl<P: Copy + Ord> Broadcast<P> {
     pub fn tick(&mut self, now: u64) {
         if self.next_announce.is_some_and(|at| now >= at) {
             self.next_announce = None;
-            let mut by_peer: BTreeMap<P, Vec<Id>> = BTreeMap::new();
+            let mut by_peer: Map<P, Vec<Id>> = Map::new();
             for (peer, id) in self.announce.drain(..) {
-                by_peer.entry(peer).or_default().push(id);
+                by_peer.or_insert_with(peer, Vec::new).push(id);
             }
             for (peer, ids) in by_peer {
                 self.outbox.push_back((peer, Message::IHave(ids)));
@@ -233,7 +235,7 @@ impl<P: Copy + Ord> Broadcast<P> {
             .filter(|(_, missing)| now >= missing.ask_at)
             .map(|(id, _)| *id)
             .collect();
-        let mut grafts: BTreeMap<P, Vec<Id>> = BTreeMap::new();
+        let mut grafts: Map<P, Vec<Id>> = Map::new();
         for id in due {
             let missing = self.missing.get_mut(&id).expect("due");
             if missing.from.is_empty() {
@@ -242,7 +244,7 @@ impl<P: Copy + Ord> Broadcast<P> {
             }
             let from = missing.from.remove(0);
             missing.ask_at = now + self.config.wait_for;
-            grafts.entry(from).or_default().push(id);
+            grafts.or_insert_with(from, Vec::new).push(id);
         }
         for (peer, ids) in grafts {
             self.make_eager(peer);

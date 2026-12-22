@@ -75,9 +75,8 @@ pins are below. The card has to be formatted as FAT16 or FAT32 (cards over
 32 GB come as exFAT), and keeps its other files. About 55 kB of flash and
 1 kB of fixed RAM, and 300 bytes of heap for each thing kept
 (`ROOM` in `board.rs`). Not on the classic ESP32, which cannot be in a
-fleet. It fits a 4 MB C5 too, with `--no-default-features --features flash-4mb
---features sd-card`; with `--features data` as well, 1 % of the app slot is
-left.
+fleet. It fits a 4 MB C5 too:
+`HS_FEATURES="--no-default-features --features flash-4mb --features data --features sd-card"`.
 
 ## Flash
 

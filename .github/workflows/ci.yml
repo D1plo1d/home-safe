@@ -270,6 +270,10 @@ jobs:
           buildtargets: esp32
           version: 1.100.0.0
           override: false
+        # It asks GitHub which releases there are, and without a token shares
+        # its allowance with everybody else's jobs on the same address.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Build for the classic ESP32
         run: HS_FEATURES="--features flash-4mb" firmware/build.sh esp32
       # The linker gives the stack what is left; check that it is enough for

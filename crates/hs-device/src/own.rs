@@ -24,10 +24,10 @@
 // The types are there whatever the firmware is built with.
 #![cfg_attr(not(feature = "branches"), allow(dead_code))]
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use hs_cluster::shards::Shards;
+use hs_cluster::small::Map;
 use hs_proof::checkpoint::branch_of;
 use hs_proof::shard::by_key;
 use hs_proof::{Change, Key, Prefix, Shard, key_of};
@@ -104,7 +104,7 @@ pub(crate) struct Own {
     /// there is room for some writes after each snapshot.
     flash_room: usize,
     /// What branches are called.
-    names: BTreeMap<[u8; 32], Vec<u8>>,
+    names: Map<[u8; 32], Vec<u8>>,
     fleet: Option<[u8; 32]>,
     floor: u64,
     /// Not in flash yet.
@@ -320,16 +320,16 @@ impl Own {
         }
         struct Branch {
             version: u64,
-            items: BTreeMap<Key, Vec<u8>>,
+            items: Map<Key, Vec<u8>>,
         }
         let journal = Journal::open(flash);
-        let mut branches: BTreeMap<Vec<u8>, Branch> = BTreeMap::new();
+        let mut branches: Map<Vec<u8>, Branch> = Map::new();
         journal.read(flash, |kind, body| match kind {
             COMMIT => {
                 if let Some((version, name, changes)) = read_commit(body) {
-                    let branch = branches.entry(name).or_insert_with(|| Branch {
+                    let branch = branches.or_insert_with(name, || Branch {
                         version: 0,
-                        items: BTreeMap::new(),
+                        items: Map::new(),
                     });
                     branch.version = version;
                     for (key, value) in changes {
