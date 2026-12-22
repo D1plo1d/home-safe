@@ -418,6 +418,34 @@ fn a_device_alone_takes_a_release_from_the_app_and_keeps_it() {
 }
 
 #[test]
+fn a_busy_machine_is_not_restarted() {
+    use hs_device::Machine;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Printing(Rc<Cell<bool>>);
+    impl Machine for Printing {
+        fn request(&mut self, _: bool, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn busy(&self) -> bool {
+            self.0.get()
+        }
+    }
+
+    let printing = Rc::new(Cell::new(true));
+    let mut rig = Rig::new(1, 1, 50_000);
+    rig.devices[0].set_machine(Box::new(Printing(printing.clone())));
+    let new = image(2, 40_000);
+    rig.hand_over(0, &new, &record(&new, Channel::Stable));
+    rig.run(60);
+    assert_eq!(rig.platforms[0].restarts.len(), 0);
+    printing.set(false);
+    rig.run(1);
+    assert_eq!(rig.platforms[0].restarts.len(), 1);
+    assert_eq!(rig.devices[0].firmware_version(), 2);
+}
+
+#[test]
 fn a_bent_piece_or_an_unsigned_record_is_refused() {
     let mut rig = Rig::new(1, 1, 50_000);
     let new = image(2, 40_000);

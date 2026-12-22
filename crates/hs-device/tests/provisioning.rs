@@ -642,3 +642,37 @@ fn a_lookup_given_by_sound_is_kept_and_used() {
         "{asked:?}"
     );
 }
+
+#[test]
+fn a_machine_answers_users_and_nobody_else() {
+    use hs_device::{Machine, app};
+
+    struct Echo;
+    impl Machine for Echo {
+        fn request(&mut self, owner: bool, request: &[u8]) -> Vec<u8> {
+            [&[0, u8::from(owner)], request].concat()
+        }
+    }
+
+    let mut device = device(None);
+    let request = [app::OP_MACHINE, 7, 8];
+    let users = [owner(), Fingerprint([9; 32])];
+    // No more than a switch yet.
+    assert_eq!(
+        device.request_from(Some(&users[0]), &request),
+        [app::STATUS_BAD_REQUEST]
+    );
+
+    let code = device.pairing_code().clone();
+    let (samples, opener) = say(&code, &self::request(users[0]));
+    play_to(&mut device, &samples);
+    device.network_joined(Instant::from_micros(1), [10, 0, 0, 2], 443);
+    drop(opener);
+    device.set_machine(Box::new(Echo));
+    assert_eq!(device.request_from(Some(&users[0]), &request), [0, 1, 7, 8]);
+    assert_eq!(device.request_from(Some(&users[1]), &request), [0, 0, 7, 8]);
+    assert_eq!(
+        device.request_from(None, &request),
+        [app::STATUS_BAD_REQUEST]
+    );
+}
