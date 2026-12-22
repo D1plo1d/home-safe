@@ -7,6 +7,7 @@ use hs_crypto::kdf::Prk;
 use zeroize::Zeroizing;
 
 use crate::code::PairingCode;
+use crate::nearby::Onboarding;
 
 const ROOT_LABEL: &[u8] = b"home-safe/device-root/v1";
 
@@ -57,6 +58,7 @@ impl DeviceSecrets {
                 .public()
                 .fingerprint(),
             transport,
+            onboarding: Onboarding::SOUND,
         };
         Self {
             identity_seed,
@@ -82,6 +84,12 @@ impl DeviceSecrets {
     /// around instead of calling this per connection.
     pub fn identity(&self) -> IdentitySecret {
         IdentitySecret::from_seed(*self.identity_seed)
+    }
+
+    /// Says how this device can be set up, which its pairing code then
+    /// carries. Sound alone unless this is called.
+    pub fn set_onboarding(&mut self, onboarding: Onboarding) {
+        self.code.onboarding = onboarding;
     }
 
     /// The pairing code to print as this device's QR code.

@@ -30,6 +30,7 @@ const KIND_HANDSHAKE: u8 = 0;
 const KIND_RECORDS: u8 = 1;
 /// First byte of the stream on which the device sends its identity key.
 const KIND_IDENTITY: u8 = 2;
+const KIND_PROVISION: u8 = 3;
 
 /// How far behind the newest number an older one may arrive.
 const REPLAY_WINDOW: u64 = 64;
@@ -45,6 +46,10 @@ pub enum StreamKind {
     /// against the fingerprint it holds. The device answers with the key
     /// and closes the stream.
     Identity,
+    /// The client sets the device up: a sealed provisioning request
+    /// follows, and the device answers with a sealed status. Only a device
+    /// listening for one accepts it; the session plays no part.
+    Provision,
 }
 
 impl StreamKind {
@@ -52,6 +57,8 @@ impl StreamKind {
     pub const HANDSHAKE_HEADER: [u8; 1] = [KIND_HANDSHAKE];
     /// The one-byte header of the identity stream.
     pub const IDENTITY_HEADER: [u8; 1] = [KIND_IDENTITY];
+    /// The one-byte header of the provisioning stream.
+    pub const PROVISION_HEADER: [u8; 1] = [KIND_PROVISION];
 
     /// Reads a stream's kind from the bytes received so far. Returns the
     /// kind and how many bytes the header took, or `None` if more bytes are
@@ -61,6 +68,7 @@ impl StreamKind {
             [] => Ok(None),
             [KIND_HANDSHAKE, ..] => Ok(Some((Self::Handshake, 1))),
             [KIND_IDENTITY, ..] => Ok(Some((Self::Identity, 1))),
+            [KIND_PROVISION, ..] => Ok(Some((Self::Provision, 1))),
             [KIND_RECORDS, rest @ ..] => Ok(rest.first_chunk::<8>().map(|number| {
                 (
                     Self::Records(u64::from_be_bytes(*number)),

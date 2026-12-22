@@ -414,16 +414,26 @@ async function throughSimulatedRoom(room, makeRequest, progress, seeker) {
   return transport ? { transport } : {};
 }
 
-async function provision(pairing, network, password, name, progress, lookup = null, control = {}) {
+// What is wrong with the details, if anything.
+function checkDetails({ network, password, name }) {
   if (!network || utf8.encode(network).length > 32) throw new Error("Enter the network's name (up to 32 characters)");
   if (password && (password.length < 8 || password.length > 63)) throw new Error("Wi-Fi passwords are 8 to 63 characters");
   if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) throw new Error("Name the device with letters, digits and hyphens");
+}
+
+// The sealed request: as sound at this many samples a second, or for zero
+// as it is.
+const sealedRequest = (rate, pairing, { network, password, name, lookup }) =>
+  call(OP.provision, u32(rate), u64(Math.floor(Date.now() / 1000)), random(32),
+    vault.identity(), field(utf8.encode(pairing)), field(utf8.encode(network)),
+    field(utf8.encode(password)), field(utf8.encode(name)),
+    // The device's lookup, if it is to have one: its token and server.
+    field(lookup ? concat(unhex(lookup.token), utf8.encode(lookup.device)) : new Uint8Array(0)));
+
+async function provision(pairing, details, progress, control = {}) {
+  const { name, lookup } = details;
   const makeRequest = (rate) => {
-    const bytes = call(OP.provision, u32(rate), u64(Math.floor(Date.now() / 1000)), random(32),
-      vault.identity(), field(utf8.encode(pairing)), field(utf8.encode(network)),
-      field(utf8.encode(password)), field(utf8.encode(name)),
-      // The device's lookup, if it is to have one: its token and server.
-      field(lookup ? concat(unhex(lookup.token), utf8.encode(lookup.device)) : new Uint8Array(0)));
+    const bytes = sealedRequest(rate, pairing, details);
     // How many samples the hi-hat lasts, then the samples.
     const hiHat = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
     return { samples: new Int16Array(bytes.slice(4).buffer), hiHat };
@@ -446,6 +456,57 @@ async function provision(pairing, network, password, name, progress, lookup = nu
   if (transport) return { device, transport };
   // It is not there. Its light knows why.
   throw Object.assign(new Error("Could not find the device on your network"), { askTheLight: true });
+}
+
+// ------------------------------------------------ the ways to set one up
+//
+// A device's code says how it can be set up: by sound, over Bluetooth, over
+// a Wi-Fi network it makes itself, or several of them. The best one this
+// browser can use is taken without asking (nearby.js has the order). The
+// others are offered only once that one has let the person down.
+
+const setup = {
+  routes: [], at: 0,
+  // What the device calls itself until it is set up.
+  name: "",
+  // It has let the person down.
+  troubled: false,
+  // This phone was on the device's own Wi-Fi a moment ago.
+  onItsWifi: false,
+  nearby: null,
+  async learn(pairing) {
+    const told = call(OP.pairingCheck, utf8.encode(pairing));
+    this.name = text.decode(told.subarray(1));
+    // Sound alone, as it was before there were others: nothing to fetch.
+    if (told[0] === 1) { this.routes = ["sound"]; return; }
+    this.nearby = await import("./nearby.js");
+    const { SOUND, WIFI, BLUETOOTH } = this.nearby;
+    const called = { [SOUND]: "sound", [WIFI]: "wifi", [BLUETOOTH]: "bluetooth" };
+    this.routes = (await this.nearby.routes(told[0])).map((route) => called[route]);
+  },
+  get route() { return this.routes[this.at]; },
+  get other() { return this.routes.length > 1 ? this.routes[(this.at + 1) % this.routes.length] : null; },
+  change() { this.at = (this.at + 1) % this.routes.length; this.troubled = false; },
+};
+const ANOTHER_WAY = { sound: "Use sound instead", wifi: "Use the device's own Wi-Fi instead", bluetooth: "Use Bluetooth instead" };
+
+// Two codes of one device: its keys are the same, whatever ways to set it up
+// the code goes on to list.
+const sameDevice = (a, b) => a.slice(4, 212) === b.slice(4, 212);
+
+// What the device says came of a request, as something to act on: where it
+// is, or an error saying which field to put right.
+function outcome(answer) {
+  let said;
+  try { said = call(OP.provisionHear, answer); } catch { throw new Error("The device's answer could not be read. Try again."); }
+  if (said[0] === 0) return { ipv4: said.subarray(1, 5).join("."), port: (said[5] << 8) | said[6] };
+  const [message, field] = [
+    ["The device could not find that network. Check its name, exactly as it is written.", "network"],
+    ["That Wi-Fi password was refused. Check it and try again.", "password"],
+    ["The device joined your Wi-Fi, but was given no address. Restart your router, or try again.", ""],
+    ["This device already belongs to someone. They can let you in, or reset it.", ""],
+  ][said[0] - 1];
+  throw Object.assign(new Error(message), { field });
 }
 
 // Where a device will be once it is on the network: at its name, on the
@@ -1256,7 +1317,7 @@ function chooseLock(title, text, lockVault, after, step, more = "", moreHandlers
 
 function lock(pairing) {
   const adding = pairing && !vault.record();
-  const after = () => (pairing && !vault.data.devices.some((d) => d.pairing === pairing) ? add(pairing, adding ? 3 : 0) : devices());
+  const after = () => (pairing && !vault.data.devices.some((d) => sameDevice(d.pairing, pairing)) ? add(pairing, adding ? 3 : 0) : devices());
   const record = vault.record();
   if (!record) {
     return chooseLock("Keep your keys on this phone", "Your devices and your identity stay in this browser, encrypted.",
@@ -1389,6 +1450,17 @@ const light = (showing) => `<span class="light" data-light="${showing}" aria-hid
 
 // What is on screen while the music plays and afterwards, and the light
 // the device should be showing meanwhile.
+const OVER_BLUETOOTH = {
+  sending: ["Sending your Wi-Fi details", "waiting", "Stay close to the device."],
+  joining: ["Joining your Wi-Fi", "joining", "Its light flickers yellow while it joins, then turns green."],
+  listening: ["Almost there", "online", "The device is on your Wi-Fi. Connecting to it."],
+};
+const OVER_ITS_WIFI = {
+  ...OVER_BLUETOOTH,
+  sending: ["Sending your Wi-Fi details", "waiting", "Stay on this page."],
+  joining: ["Joining your Wi-Fi", "joining", "Its light flickers yellow while it joins, then turns green. Stay on this page."],
+  listening: ["Almost there", "online", "The device's own Wi-Fi is closing, and this phone goes back to yours by itself."],
+};
 const IN_THE_AIR = {
   sending: ["Sending your Wi-Fi details", "hearing",
     "Keep the phone close while the music plays. The device's light flashes white in time with it."],
@@ -1397,24 +1469,43 @@ const IN_THE_AIR = {
   done: ["Connected", "online", ""],
 };
 
+// How the details get to the device, each way.
+const HOW = {
+  sound: "Turn the volume up and hold this phone close to it. Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.",
+  bluetooth: "Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.",
+  wifi: "Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.",
+};
+
+// The device is on the network it was given, and this phone cannot reach it.
+function elsewhere(name, network, again, step) {
+  say("");
+  show(`<h1><b></b> is on your Wi-Fi</h1>
+    <p>This phone cannot reach it yet. Check that the phone is on <span class="name"></span> too, and allow this page to connect to devices on your network if the browser asked. If the phone uses a VPN, switch it off for a moment.</p>${stage("still")}
+    <div class="actions"><button id="act">Look again</button></div>`, { act: again }, step);
+  whole(document.querySelector("#panel b"), name);
+  whole(document.querySelector("#panel .name"), network);
+}
+
 // Setting a device up. `details` fills the form in again after an attempt
 // that did not work, and `focus` is the field to put right.
 function add(pairing, step = 0, details = {}, focus = "") {
   say("");
+  const { route } = setup;
   let name = details.name || "";
   const air = (phase, seconds = 0) => {
     say("");
-    $("asking").hidden = $("send").hidden = true;
+    $("asking").hidden = $("send").hidden = $("another").hidden = true;
     $("air").hidden = false;
-    $("stage").dataset.phase = phase;
+    $("stage").dataset.phase = phase === "joining" ? "listening" : phase;
     if (phase === "sending") $("stage").style.setProperty("--seconds", `${Math.max(seconds, 0.4)}s`);
-    const [title, showing, text] = IN_THE_AIR[phase];
+    const words = { bluetooth: OVER_BLUETOOTH, wifi: OVER_ITS_WIFI }[route]?.[phase] || IN_THE_AIR[phase];
+    const [title, showing, text] = words;
     $("airTitle").textContent = title;
     $("airLight").dataset.light = showing;
     $("airText").textContent = phase === "done" ? `${name} is on your network. Its light is steady green.` : text;
     // While looking, a device whose light is still blue did not hear the
     // music: no point waiting for it.
-    $("unheard").hidden = phase !== "listening";
+    $("unheard").hidden = phase !== "listening" || route !== "sound";
   };
   // What is looking for the device now, so that it can be stopped.
   let control = {};
@@ -1422,6 +1513,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
   const form = () => {
     $("air").hidden = $("unheard").hidden = true;
     $("asking").hidden = $("send").hidden = false;
+    $("another").hidden = !(setup.troubled && setup.other);
   };
   // Being found is not being let in. The device is only this phone's once
   // the handshake has gone through, and only then is it kept.
@@ -1440,6 +1532,8 @@ function add(pairing, step = 0, details = {}, focus = "") {
     // Back to the form, at the field to put right.
     change: (field) => add(pairing, step, details, field),
     // The device may be there by now: look without playing anything.
+    // The same details, another way: back to the form, which says how.
+    otherWay: () => { setup.change(); add(pairing, step, details); },
     look: async (...how) => {
       const { look } = add(pairing, step, details);
       await look(...how);
@@ -1461,9 +1555,88 @@ function add(pairing, step = 0, details = {}, focus = "") {
     },
   };
 
+  // The device has said it is on the network, and where. Finding it there
+  // is this phone's to do: if it cannot, the two are on different networks.
+  const joined = async (where, looks = LOOKS) => {
+    const { look } = add(pairing, step, details);
+    await look({ ...whereabouts(), ...where }, looks, () => elsewhere(name, details.network, () => joined(where), step));
+  };
+  // Over Bluetooth. The browser's list comes first: it has to follow the
+  // tap. `air` starts once a device has been chosen.
+  const byBluetooth = async () => {
+    const chosen = await setup.nearby.choose(setup.name);
+    air("sending", 2);
+    details.lookup ||= await newLookup();
+    const answer = await setup.nearby.overBluetooth(chosen, sealedRequest(0, pairing, details), () => air("joining"));
+    await joined(outcome(answer));
+  };
+  // Over the device's own Wi-Fi: first the person has to join it, which a
+  // page cannot do for them. Coming back to the page is taken as having
+  // done so.
+  const joinItsWifi = () => {
+    say("");
+    const connect = async () => {
+      say("Connecting to the device…");
+      const transport = dial({ pairing }, setup.nearby.onItsWifi());
+      try {
+        await transport.ready;
+      } catch {
+        setup.troubled = true;
+        setup.onItsWifi = false;
+        $("another").hidden = !setup.other;
+        throw new Error(`This phone is not on ${setup.name} yet. Join it in the Wi-Fi settings, and stay connected if the phone says it has no internet.`);
+      }
+      const screen = add(pairing, step, details);
+      try {
+        screen.air("sending", 1);
+        const answer = await setup.nearby.overItsWifi(transport, sealedRequest(0, pairing, details), () => screen.air("joining"));
+        // Still on its Wi-Fi, if the details have to be put right.
+        setup.onItsWifi = true;
+        const where = outcome(answer);
+        transport.close();
+        screen.air("listening");
+        await setup.nearby.backOnline();
+        await joined(where, LOOKS + 1);
+      } catch (error) {
+        try { transport.close(); } catch {}
+        if (error.lost) {
+          // The phone was taken off the device's Wi-Fi before the answer
+          // came. The device may well be on the network: look for it, and
+          // if it is not there, its light knows.
+          screen.air("joining");
+          await setup.nearby.backOnline();
+          return again.look();
+        }
+        screen.fail(error);
+      }
+    };
+    show(`<h1>Join the device's Wi-Fi</h1>
+      <p>For a moment, this phone connects straight to the device.</p>
+      ${plan([
+    ["Open this phone's Wi-Fi settings", ""],
+    [`Join <span class="whole">${setup.name}</span>`, "It needs no password. If the phone says there is no internet, choose to stay connected."],
+    ["Come back to this page", "It carries on by itself."]])}
+      <div class="actions"><button id="onIt">I've joined it</button>
+        <button id="another" class="quiet" hidden>${ANOTHER_WAY[setup.other] || ""}</button>
+        <button id="back" class="quiet">Back</button></div>`, {
+      onIt: connect,
+      another: () => again.otherWay(),
+      back: () => add(pairing, step, details),
+    }, step);
+    // A few times at most: an attempt that fails is held against the page.
+    let returns = 0;
+    const button = $("onIt");
+    const returned = () => {
+      if (!button.isConnected) return document.removeEventListener("visibilitychange", returned);
+      if (document.visibilityState === "visible" && !button.disabled && returns++ < 3) button.click();
+    };
+    document.addEventListener("visibilitychange", returned);
+    if (setup.onItsWifi) button.click();
+  };
+
   show(`<div id="asking">
       <h1>Connect your device</h1>
-      <p>Turn the volume up and hold this phone close to it. Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.</p>
+      <p>${HOW[route]}</p>
       <p class="expect">${light("waiting")}<span>When it is ready to listen, its light gives a short blue blink every two seconds.</span></p>
       <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
       <label for="password">Wi-Fi password</label>${secret("password", "off")}
@@ -1473,7 +1646,8 @@ function add(pairing, step = 0, details = {}, focus = "") {
     </div>
     <div id="air" hidden><h1 id="airTitle"></h1>
       <p class="expect"><span id="airLight" class="light" aria-hidden="true"></span><span id="airText"></span></p>${stage("sending")}</div>
-    <div class="actions"><button id="send">Send by sound</button>
+    <div class="actions"><button id="send">${{ sound: "Send by sound", bluetooth: "Connect", wifi: "Continue" }[route]}</button>
+      <button id="another" class="quiet" hidden>${ANOTHER_WAY[setup.other] || ""}</button>
       <button id="unheard" data-meanwhile hidden>${light("waiting")}<span>Still blinking blue?<small>Then it did not hear the music. Tap to try again.</small></span></button></div>`, {
     // The music is over and the light has not moved on: the device did not
     // hear it. Stop looking and say what to do.
@@ -1482,28 +1656,41 @@ function add(pairing, step = 0, details = {}, focus = "") {
       control.stop?.();
       explainLight("waiting", name, again, step);
     },
+    another: () => again.otherWay(),
     send: async () => {
       say("");
       name = $("name").value.trim().toLowerCase();
       details = { network: $("network").value, password: $("password").value, name };
+      checkDetails(details);
       try {
+        if (route === "bluetooth") return await byBluetooth();
+        if (route === "wifi") {
+          // Fetched now, while there is internet to fetch it over.
+          details.lookup ||= await newLookup();
+          return joinItsWifi();
+        }
         // Signed in: the device gets a lookup of its own, claimed before
         // the music plays so that the device's first update is kept.
         details.lookup ||= await newLookup();
         control = {};
-        const { device, transport } = await provision(pairing, details.network, details.password, name, air, details.lookup, control);
+        const { device, transport } = await provision(pairing, details, air, control);
         await finish(device, transport);
       } catch (error) {
         // The person has said what the light is doing already.
         if (unheard) return;
         // The device said nothing and cannot be found: its light knows why.
         if (error.askTheLight) return askTheLight(name, again, step);
-        // Back to the form, as it was, with what went wrong.
+        // Back to the form, as it was, with what went wrong. A field to
+        // put right is the person's to fix; anything else, and there may be
+        // a better way.
+        if (!error.field) setup.troubled = true;
         form();
+        if (error.field) { $(error.field).focus(); $(error.field).select(); }
         throw error;
       }
     },
   }, step);
+  $("another").hidden = !(setup.troubled && setup.other);
   $("network").value = details.network || "";
   $("password").value = details.password || "";
   $("name").value = name;
@@ -1511,6 +1698,14 @@ function add(pairing, step = 0, details = {}, focus = "") {
   if (focus) { $(focus).focus(); $(focus).select(); }
 
   return {
+    air,
+    // Back to the form, saying what went wrong.
+    fail(error) {
+      if (!error.field) setup.troubled = true;
+      form();
+      if (error.field) { $(error.field).focus(); $(error.field).select(); }
+      say(String(error.message || error), true);
+    },
     // `where` is the device's address when its light has just said it.
     // `otherwise` is what to do when the device is not found.
     look: async (where = whereabouts(), looks = LOOKS, otherwise = () => askTheLight(name, again, step)) => {
@@ -1561,6 +1756,16 @@ const LIGHTS = [
     "Play the music again", "play"],
 ];
 
+const WITHOUT_MUSIC = {
+  waiting: ["It is still waiting for your details", "They did not reach it. Stay close to the device and send them again.", "Send again", "play"],
+  "not-for-this-device": ["That was not for this device",
+    "Either the code you scanned belongs to another device, or this device already belongs to someone. Scan the code on this device. If it already has an owner, they can let you in.",
+    "Send again", "play"],
+  off: ["It may not be ready",
+    "Check that it has power. To set it up, hold its button for five seconds, until its light gives a short blue blink every two seconds.",
+    "Send again", "play"],
+};
+
 function askTheLight(name, again, step) {
   say("");
   show(`<h1>What is its light doing?</h1>
@@ -1575,14 +1780,20 @@ function askTheLight(name, again, step) {
 // What a light means, and what to do about it.
 function explainLight(showing, name, again, step) {
   say("");
-  const [, looks, title, text, action, how, other, otherwise] = LIGHTS.find(([which]) => which === showing);
+  const [, looks, ...says] = LIGHTS.find(([which]) => which === showing);
+  // No music was played: what it says of music is said of the details.
+  const [title, text, action, how, other, otherwise] = (setup.route !== "sound" && WITHOUT_MUSIC[showing]) || says;
+  // Sound that did not get through: another way may.
+  const instead = action === "Play the music again" && setup.route === "sound" && setup.other;
   const act = (way) => (way === "play" ? again.play() : way === "look" ? again.look() : way === "camera" ? again.camera() : again.change(way));
   show(`<h1>${title}</h1>
     <p class="expect">${light(showing)}<span>${looks}</span></p>
     <p>${text}</p>
     <div class="actions"><button id="act">${action}</button>${other ? `<button id="other" class="quiet">${other}</button>` : ""}
+      ${instead ? `<button id="instead" class="quiet">${ANOTHER_WAY[setup.other]}</button>` : ""}
       <button id="back" class="quiet">The light is doing something else</button></div>`, {
     act: () => act(how),
+    ...(instead ? { instead: () => again.otherWay() } : {}),
     ...(other ? { other: () => act(otherwise) } : {}),
     back: () => askTheLight(name, again, step),
   }, step);
@@ -2133,13 +2344,17 @@ async function boot() {
   let pairing = location.hash.slice(1);
   if (pairing) {
     history.replaceState(null, "", location.pathname + location.search);
-    try { call(OP.pairingCheck, utf8.encode(pairing)); } catch { pairing = ""; say("That is not a Home Secure code.", true); }
+    try { await setup.learn(pairing); } catch { pairing = ""; say("That is not a Home Secure code.", true); }
   }
   const missing = await unsupported();
   if (missing) {
     return show(`<h1>This browser can't be used</h1>
       <p>Home Secure only runs where it can connect to your devices securely and keep your keys safe. ${missing}</p>
       <p>The current Chrome on Android and Safari on an up-to-date iPhone both can.</p>${stage("still")}`);
+  }
+  if (pairing && !setup.routes.length) {
+    return show(`<h1>Set this device up in another browser</h1>
+      <p>It is set up over Bluetooth, which this browser cannot use. Scan its code again with Chrome on an Android phone, or open Chrome on a computer that has Bluetooth.</p>${stage("still")}`);
   }
   lock(pairing);
 }
@@ -2150,6 +2365,7 @@ window.homeSecure = {
   tailnet: () => tailnet.works, onTailnet: (i = 0) => onTailnet(vault.data?.devices[i] || {}),
   lookup: (i = 0) => vault.data?.devices[i]?.lookup,
   changes: () => vault.data?.changes,
+  route: () => setup.route,
   sync: () => sync.run().then(() => sync.state),
   signIn: (provider) => signIn(provider),
 };
