@@ -499,6 +499,8 @@ const sameDevice = (a, b) => a.slice(4, 212) === b.slice(4, 212);
 function outcome(answer) {
   let said;
   try { said = call(OP.provisionHear, answer); } catch { throw new Error("The device's answer could not be read. Try again."); }
+  // It got through, whatever came of it.
+  setup.troubled = false;
   if (said[0] === 0) return { ipv4: said.subarray(1, 5).join("."), port: (said[5] << 8) | said[6] };
   const [message, field] = [
     ["The device could not find that network. Check its name, exactly as it is written.", "network"],
@@ -1637,7 +1639,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
   show(`<div id="asking">
       <h1>Connect your device</h1>
       <p>${HOW[route]}</p>
-      <p class="expect">${light("waiting")}<span>When it is ready to listen, its light gives a short blue blink every two seconds.</span></p>
+      <p class="expect">${light("waiting")}<span>When it is ready${route === "sound" ? " to listen" : ""}, its light gives a short blue blink every two seconds.</span></p>
       <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
       <label for="password">Wi-Fi password</label>${secret("password", "off")}
       <label for="name">Name for the device</label>

@@ -5,6 +5,7 @@ use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, Stack, dns::DnsQueryType};
 use embassy_time::{Duration, with_timeout};
 use esp_hal::peripherals::WIFI;
+use esp_radio::wifi::ap::AccessPointConfig;
 use esp_radio::wifi::sta::StationConfig;
 use esp_radio::wifi::{
     AuthenticationMethodConfig, Config, ConnectionError, DisconnectReason, Interface,
@@ -15,8 +16,19 @@ use hs_device::{Network, ProvisionStatus, sntp};
 /// Where to ask the time. Any public time server will do.
 const TIME_SERVER: &str = "pool.ntp.org";
 
+unsafe extern "C" {
+    /// Espressif's driver. Changing the mode this way leaves the station's
+    /// connection up, where [`WifiController::set_config`] restarts the
+    /// radio. The controller asks the driver for the mode when it needs it,
+    /// so it does not fall out of step.
+    safe fn esp_wifi_set_mode(mode: u32) -> i32;
+}
+const MODE_STATION: u32 = 1;
+
 pub struct Radio {
     controller: WifiController<'static>,
+    /// The device's own network, while it has one.
+    own: Option<AccessPointConfig>,
 }
 
 impl Radio {
@@ -24,7 +36,38 @@ impl Radio {
     pub fn new(wifi: WIFI<'static>) -> (Self, Interface) {
         let controller =
             WifiController::new(wifi, Default::default()).expect("the radio starts once, at boot");
-        (Self { controller }, Interface::station())
+        let radio = Self {
+            controller,
+            own: None,
+        };
+        (radio, Interface::station())
+    }
+
+    /// Makes the device a network of its own, with no password: what goes
+    /// over it is sealed already, and the page can then say "join it" and
+    /// nothing more. Drops the connection to any other network, which the
+    /// caller joins again.
+    pub fn open_own(&mut self, name: &[u8]) {
+        let Ok(name) = name.try_into() else {
+            return;
+        };
+        let own = AccessPointConfig::default()
+            .with_ssid(name)
+            .with_authentication(AuthenticationMethodConfig::Open)
+            .with_max_connections(4);
+        // Both from the start, so that joining the owner's network later
+        // does not restart this one under the phone that is on it.
+        let both = Config::AccessPointStation(StationConfig::default(), own.clone());
+        if self.controller.set_config(&both).is_ok() {
+            self.own = Some(own);
+        }
+    }
+
+    /// Ends the device's own network, and leaves the one it has joined be.
+    pub fn close_own(&mut self) {
+        if self.own.take().is_some() {
+            esp_wifi_set_mode(MODE_STATION);
+        }
     }
 
     pub fn is_connected(&self) -> bool {
@@ -58,7 +101,10 @@ impl Radio {
             )
             .with_authentication(authentication);
         self.controller
-            .set_config(&Config::Station(station))
+            .set_config(&match &self.own {
+                Some(own) => Config::AccessPointStation(station, own.clone()),
+                None => Config::Station(station),
+            })
             .map_err(|_| ProvisionStatus::NetworkNotFound)?;
 
         match with_timeout(Duration::from_secs(20), self.controller.connect_async()).await {

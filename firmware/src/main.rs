@@ -14,8 +14,11 @@
 
 extern crate alloc;
 
+#[cfg(feature = "bluetooth")]
+mod bluetooth;
 mod board;
 mod network;
+mod own_wifi;
 mod resolve;
 mod storage;
 #[cfg(feature = "tailscale")]
@@ -24,6 +27,11 @@ mod tailnet;
 #[cfg(all(feature = "programs", feature = "flash-4mb"))]
 compile_error!(
     "programs need the 8 MB partition table (partitions/8mb.csv): the image does not fit a 1.5 MB slot"
+);
+
+#[cfg(all(feature = "bluetooth", feature = "flash-4mb"))]
+compile_error!(
+    "Bluetooth needs the 8 MB partition table (partitions/8mb.csv): the image does not fit a 1.5 MB slot. Build with --no-default-features"
 );
 
 /// The release key this firmware trusts (see `build.rs`).
@@ -41,6 +49,7 @@ use esp_hal::rng::{Trng, TrngSource};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
+use esp_radio::wifi::Interface;
 use hs_device::{
     AUDIO_RATE, Action, DEFAULT_PORT, Device, Firmware, Instant, Light, Showing, mdns,
 };
@@ -109,6 +118,42 @@ fn tailscale_news(
     }
 }
 
+/// Carries what the ways to set the device up have for the device core, and
+/// back: packets over its own Wi-Fi, and Bluetooth. Called from the main
+/// loop and while a network is being joined, which is when a phone is
+/// waiting to hear how that goes.
+fn tend_setup(device: &mut Device<core::net::SocketAddr>) {
+    while let Ok((from, port, mut packet)) = own_wifi::IN.try_receive() {
+        // A phone is on the device's own Wi-Fi. Its connection needs the
+        // memory Bluetooth has.
+        #[cfg(feature = "bluetooth")]
+        bluetooth::OFFER.signal(false);
+        device.handle_setup_udp(now(), from.into(), port, &mut packet);
+    }
+    #[cfg(feature = "bluetooth")]
+    {
+        if let Ok(value) = bluetooth::WRITTEN.try_receive() {
+            bluetooth::VERDICT.signal(device.bluetooth_write(now(), &value));
+        }
+        while !bluetooth::NOTIFY.is_full()
+            && let Some(value) = device.poll_bluetooth()
+        {
+            let _ = bluetooth::NOTIFY.try_send(value);
+        }
+    }
+}
+
+/// Sends a packet over the device's own Wi-Fi if that is where it goes.
+fn send_setup(packet: &[u8], to: core::net::SocketAddr) -> bool {
+    match to {
+        core::net::SocketAddr::V4(to) if own_wifi::is_own(to.ip().octets()) => {
+            let _ = own_wifi::OUT.try_send(((to.ip().octets(), to.port()), packet.to_vec()));
+            true
+        }
+        _ => false,
+    }
+}
+
 #[embassy_executor::task]
 async fn run_network(mut runner: embassy_net::Runner<'static, esp_radio::wifi::Interface>) -> ! {
     runner.run().await
@@ -139,6 +184,7 @@ async fn main(spawner: Spawner) -> ! {
         entropy,
         board::MAX_CONNECTIONS,
     );
+    device.set_onboarding(board::ONBOARDING);
     if let Some(store) = &saved.store {
         device.restore_store(store);
     }
@@ -239,6 +285,19 @@ async fn main(spawner: Spawner) -> ! {
         u64::from_le_bytes(seed),
     );
     spawner.spawn(run_network(runner).expect("room for the network task"));
+    // The ways to be set up over the air, for when the device offers them.
+    spawner.spawn(own_wifi::run(Interface::access_point()).expect("room for the setup task"));
+    #[cfg(feature = "bluetooth")]
+    {
+        // A random address, as the device's own would follow it around.
+        let mut address = [0u8; 6];
+        entropy(&mut address);
+        address[5] |= 0xc0;
+        spawner.spawn(
+            bluetooth::run(peripherals.BT, address, device.local_name())
+                .expect("room for the Bluetooth task"),
+        );
+    }
     spawner.spawn(resolve::run(stack).expect("room for the lookup task"));
 
     // One socket for browsers, one for the local name service.
@@ -278,6 +337,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut next_time_check = Clock::now();
     let mut last_saved_time = Clock::now();
     let mut pressed_at: Option<Clock> = None;
+    let mut offering = false;
     let mut packet = [0u8; 1500];
     let mut question = [0u8; 512];
 
@@ -382,6 +442,20 @@ async fn main(spawner: Spawner) -> ! {
             device.handle_timeout(at);
         }
 
+        // Being set up: the device's own Wi-Fi and Bluetooth are there while
+        // it listens, and for a moment after it has worked.
+        if device.offers_setup(now()) != offering {
+            offering = !offering;
+            if offering {
+                radio.open_own(&device.local_name());
+            } else {
+                radio.close_own();
+            }
+            #[cfg(feature = "bluetooth")]
+            bluetooth::OFFER.signal(offering);
+        }
+        tend_setup(&mut device);
+
         // What the device core asks for.
         while let Some(action) = device.poll_action() {
             match action {
@@ -461,14 +535,26 @@ async fn main(spawner: Spawner) -> ! {
             && Clock::now() >= next_join
         {
             address = None;
-            // Joining takes seconds and nothing else happens meanwhile, so
-            // the light is kept going from here: the flicker that says so.
+            // Joining takes seconds, and little else happens meanwhile. The
+            // light is kept going from here (the flicker that says so), and
+            // so is whichever phone is waiting to hear how it went.
             let joined = {
                 let joining = radio.join(network, stack);
                 let flicker = async {
                     loop {
                         let ms = Clock::now().as_millis();
                         show(&mut light, Light::at(Showing::Joining, ms));
+                        tend_setup(&mut device);
+                        if device
+                            .poll_timeout()
+                            .is_some_and(|deadline| deadline.as_micros() <= now().as_micros())
+                        {
+                            device.handle_timeout(now());
+                        }
+                        // To anywhere else there is no way yet.
+                        while let Some((n, to)) = device.poll_udp(now(), &mut packet) {
+                            send_setup(&packet[..n], to);
+                        }
                         Timer::after(TICK).await;
                     }
                 };
@@ -517,6 +603,9 @@ async fn main(spawner: Spawner) -> ! {
 
         // Send what the device core has to send.
         while let Some((n, to)) = device.poll_udp(now(), &mut packet) {
+            if send_setup(&packet[..n], to) {
+                continue;
+            }
             // The network stack here speaks IPv4 only.
             let core::net::SocketAddr::V4(to) = to else {
                 continue;

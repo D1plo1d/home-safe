@@ -45,7 +45,7 @@ export async function choose(name) {
   } catch (error) {
     // Closed without choosing, or Bluetooth is off or not allowed.
     if (error.name === "NotFoundError") {
-      throw problem(`Choose ${name} in the list to connect. If it is not there, check that Bluetooth is on and that the device's light gives a short blue blink every two seconds.`);
+      throw problem(`Choose ${name} in the list. Not there? Check that Bluetooth is on and that the device's light blinks blue.`);
     }
     throw problem("This browser did not allow Bluetooth. Allow it for this page, then try again.");
   }

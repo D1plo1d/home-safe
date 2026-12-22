@@ -78,6 +78,7 @@ Every stream starts with a header from whoever opened it:
 00                  the handshake stream
 01 ‖ number[8]      a stream of records; number is big endian
 02                  the identity stream
+03                  a request to set the device up
 ```
 
 **Identity stream.** A client that has the device's fingerprint but not yet
@@ -90,6 +91,11 @@ fingerprint check.
 **Handshake stream.** The client opens one stream with header `00`, sends
 the hello, reads the reply, sends the finish and closes the stream. Until
 the finish verifies, the device accepts no record streams and no datagrams.
+
+**Provisioning stream.** On a device waiting to be set up, a stream with
+header `03` carries a sealed request and its sealed reply
+([provisioning](provisioning.md#over-the-devices-own-wi-fi)). It has nothing
+to do with the session and needs none.
 
 **Record streams.** Each side numbers the streams it opens from zero. The
 two directions of a stream have separate keys:
