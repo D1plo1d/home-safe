@@ -25,10 +25,16 @@
 //! [`Shards::found`]. No I/O of its own: messages come out of
 //! [`Shards::poll`], results out of [`Shards::poll_event`].
 //!
-//! Holders take what is pushed only from the writer it names; readers
-//! trust nothing they are given until the writer's signature and the proof
-//! check out, so a holder can withhold, or answer with an old version, but
-//! cannot alter.
+//! What a device has straight from a branch's writer it takes on the
+//! link's word for who that is. From anyone else it takes only what the
+//! writer signed, and readers only what the proof ties to that, so a holder
+//! can withhold, or answer with an old version, but cannot alter.
+//!
+//! The key a writer signs with comes in its *signer record*: opaque here,
+//! it is for the caller to check ([`Out::CheckSigner`]). Holders keep it
+//! with a writer's copies, so whoever gives somebody a copy can also give
+//! them the record to check it by; a message that cannot be checked yet
+//! waits while its sender is asked for that.
 //!
 //! A holder may have a *shelf*: storage larger than its memory that
 //! outlasts a restart, such as an SD card ([`Shards::shelve`]). What it
@@ -52,8 +58,13 @@ use crate::dht;
 const NEAR_FOR: u64 = 5 * 60 * 1000;
 /// The most lookups remembered.
 const NEAR_AT_MOST: usize = 256;
-/// The most messages that wait for something from the shelf.
+/// The most messages that wait for something from the shelf, or for a
+/// signing key.
 const PARKED_AT_MOST: usize = 32;
+/// The most writers whose checked keys are remembered.
+const SIGNERS_AT_MOST: usize = 32;
+/// Times a writer's signer record is asked for before giving up.
+const ASK_SIGNER_TIMES: u8 = 4;
 /// What a copy on the shelf takes there besides itself, at most.
 const SHELF_OVERHEAD: usize = 1100;
 
@@ -107,6 +118,8 @@ pub struct Config {
     pub hedge_after: u64,
     /// Items a shard is cut to hold, about.
     pub shard_items: usize,
+    /// Bytes of them a shard is cut to hold, about, if that is less.
+    pub shard_bytes: usize,
     /// Least time between two checkpoints of a branch, in milliseconds.
     pub sign_every: u64,
     /// Bytes of recent updates a head carries.
@@ -131,6 +144,10 @@ pub struct Config {
     /// it, unless it was itself just pushed a copy, in milliseconds: so
     /// copies follow devices coming and going, even with the writer off.
     pub republish_every: u64,
+    /// How many branches a reader remembers the newest head of.
+    pub views_at_most: usize,
+    /// And how many checked hashes of each, 32 bytes or so apiece.
+    pub known_at_most: usize,
 }
 
 impl Config {
@@ -138,12 +155,14 @@ impl Config {
     /// shards of about 64 items, a checkpoint at most every two seconds,
     /// 16 kB of updates, heads trusted for two seconds, answers within two
     /// seconds, 256 kB held, republished hourly; with a shelf, 64 kB of it
-    /// in memory and changes written after half a minute.
+    /// in memory and changes written after half a minute; 64 branches
+    /// remembered by a reader, with 4096 hashes each.
     pub const DEFAULT: Self = Self {
         copies: 3,
         ask: 1,
         hedge_after: 250,
         shard_items: 64,
+        shard_bytes: 16 * 1024,
         sign_every: 2_000,
         updates_at_most: 16 * 1024,
         fresh_for: 2_000,
@@ -153,6 +172,8 @@ impl Config {
         in_memory_at_most: 64 * 1024,
         keep_after: 30_000,
         republish_every: 3_600_000,
+        views_at_most: 64,
+        known_at_most: 4096,
     };
 }
 
@@ -306,6 +327,20 @@ pub enum Out {
         /// Its name there.
         name: Vec<u8>,
     },
+    /// Somebody wants this device's own signer record: hand it to
+    /// [`Shards::give_signer`].
+    OwnSigner {
+        /// Who.
+        to: Id,
+    },
+    /// Check that this is the signer record of `writer`, and say so with
+    /// [`Shards::signer_checked`].
+    CheckSigner {
+        /// Whose it should be.
+        writer: Id,
+        /// The record.
+        record: Vec<u8>,
+    },
 }
 
 /// Something on the shelf, by its name and note there.
@@ -406,6 +441,18 @@ pub enum Message {
         /// The version the shard is at.
         since: u64,
     },
+    /// "The record that says which key this writer signs with?"
+    GetSigner {
+        /// The writer.
+        writer: Id,
+    },
+    /// The answer to [`Message::GetSigner`].
+    SignerIs {
+        /// The writer.
+        writer: Id,
+        /// The record; `None`: not held here.
+        record: Option<Vec<u8>>,
+    },
     /// "Send me this shard afresh" (to its writer).
     Fresh {
         /// The branch.
@@ -436,6 +483,8 @@ const READ_IS: u8 = 6;
 const FRESH: u8 = 7;
 const PUSH_CHANGES: u8 = 8;
 const WITNESS: u8 = 9;
+const GET_SIGNER: u8 = 10;
+const SIGNER_IS: u8 = 11;
 
 impl Message {
     /// The message as bytes:
@@ -453,6 +502,8 @@ impl Message {
     ///              ‖ root[32] ‖ node × bits ‖ count[2] ‖ change × count
     /// change     = key[32] ‖ (00 | 01 ‖ length[2] ‖ value)
     /// witness    = 09 ‖ id[4] ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ since[8]
+    /// get signer = 0a ‖ writer
+    /// signer is  = 0b ‖ writer ‖ record, or no more if it is not held
     /// ```
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -532,6 +583,15 @@ impl Message {
                         out.extend_from_slice(&item.proof.encode());
                     }
                 }
+            }
+            Message::GetSigner { writer } => {
+                out.push(GET_SIGNER);
+                out.extend_from_slice(writer);
+            }
+            Message::SignerIs { writer, record } => {
+                out.push(SIGNER_IS);
+                out.extend_from_slice(writer);
+                out.extend_from_slice(record.as_deref().unwrap_or_default());
             }
             Message::Fresh { branch, prefix } => {
                 out.push(FRESH);
@@ -682,6 +742,16 @@ impl Message {
                     _ => None,
                 }
             }
+            GET_SIGNER => Some(Message::GetSigner {
+                writer: rest.try_into().ok()?,
+            }),
+            SIGNER_IS => {
+                let (writer, record) = rest.split_first_chunk::<32>()?;
+                Some(Message::SignerIs {
+                    writer: *writer,
+                    record: (!record.is_empty()).then(|| record.to_vec()),
+                })
+            }
             FRESH => {
                 if rest.len() != 64 + 1 + 32 || rest[64] as usize > MAX_DEPTH {
                     return None;
@@ -783,10 +853,14 @@ impl Owned {
         })
     }
 
-    /// The depth that keeps shards near `per` items.
-    fn depth_for(count: usize, per: usize) -> u8 {
+    /// The depth that keeps shards of `tree` near so many items and bytes.
+    fn depth_for(tree: &Shard, items: usize, bytes: usize) -> u8 {
+        let (count, len) = (tree.len(), tree.encoded_len());
         let mut depth = 0u8;
-        while (count >> depth) > per && (depth as usize) < MAX_DEPTH - 1 {
+        while ((count >> depth) > items || (len >> depth) > bytes)
+            && (count >> depth) > 1
+            && (depth as usize) < MAX_DEPTH - 1
+        {
             depth += 1;
         }
         depth
@@ -809,6 +883,7 @@ impl Owned {
 enum Name {
     Head(BranchRef),
     Shard(BranchRef, Prefix),
+    Signer(Id),
 }
 
 const NAME_LEN: usize = 1 + 32 + 32 + 1 + 32;
@@ -817,8 +892,16 @@ impl Name {
     /// `kind[1] ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32]`.
     fn encode(&self) -> Vec<u8> {
         let (kind, branch, prefix) = match self {
-            Name::Head(branch) => (0, branch, Prefix::ALL),
-            Name::Shard(branch, prefix) => (1, branch, *prefix),
+            Name::Head(branch) => (0, *branch, Prefix::ALL),
+            Name::Shard(branch, prefix) => (1, *branch, *prefix),
+            Name::Signer(writer) => (
+                2,
+                BranchRef {
+                    writer: *writer,
+                    branch: [0; 32],
+                },
+                Prefix::ALL,
+            ),
         };
         let mut out = Vec::with_capacity(NAME_LEN);
         out.push(kind);
@@ -841,6 +924,7 @@ impl Name {
         match bytes[0] {
             0 => Some(Name::Head(branch)),
             1 => Some(Name::Shard(branch, Prefix::of(&bits, bytes[65] as usize))),
+            2 => Some(Name::Signer(branch.writer)),
             _ => None,
         }
     }
@@ -933,6 +1017,25 @@ struct HeldHead {
     body: Option<Box<Head>>,
 }
 
+/// A writer's signer record, kept while anything of that writer's is.
+struct HeldSigner {
+    held: Held,
+    /// `None`: only on the shelf.
+    body: Option<Vec<u8>>,
+}
+
+/// A writer's signer record on its way.
+struct Asking {
+    /// Who was asked.
+    from: Id,
+    /// When to ask again.
+    again_at: u64,
+    /// Times left to.
+    left: u8,
+    /// It has come and is being checked.
+    checking: bool,
+}
+
 /// A holder bringing a shard up to date before answering.
 struct CatchUp {
     branch: BranchRef,
@@ -977,6 +1080,13 @@ struct Reading {
     best: Option<Read>,
 }
 
+impl Reading {
+    /// Whether this is the question `to` was asked as `question`.
+    fn asks(&self, to: &Id, question: u32) -> bool {
+        self.asked.iter().any(|(t, q, _)| t == to && *q == question)
+    }
+}
+
 enum Finding {
     Push(Message),
     Reader(u32, Phase),
@@ -995,10 +1105,13 @@ pub struct Shards {
     shelf: Option<usize>,
     /// Counts looks at what is held, to tell the ones used last.
     looks: u64,
-    /// Messages waiting for something from the shelf.
+    /// Messages waiting for something from the shelf, or for a signing key.
     parked: VecDeque<(Id, Message)>,
     catch_ups: Vec<CatchUp>,
+    /// Keys whose records were checked.
     signers: BTreeMap<Id, SignerPublic>,
+    records: BTreeMap<Id, HeldSigner>,
+    asking: BTreeMap<Id, Asking>,
     checked: BTreeSet<[u8; 32]>,
     views: BTreeMap<BranchRef, View>,
     reads: Vec<Reading>,
@@ -1027,6 +1140,8 @@ impl Shards {
             parked: VecDeque::new(),
             catch_ups: Vec::new(),
             signers: BTreeMap::new(),
+            records: BTreeMap::new(),
+            asking: BTreeMap::new(),
             checked: BTreeSet::new(),
             views: BTreeMap::new(),
             reads: Vec::new(),
@@ -1098,9 +1213,197 @@ impl Shards {
             .map(|shard| shard.held.version)
     }
 
-    /// Tells it a writer's signing key, checked against its card.
+    /// Tells it a writer's signing key, already checked.
     pub fn add_signer(&mut self, writer: Id, key: SignerPublic) {
+        if self.signers.len() >= SIGNERS_AT_MOST && !self.signers.contains_key(&writer) {
+            // Checked again from their records when next needed.
+            self.signers.clear();
+        }
         self.signers.insert(writer, key);
+    }
+
+    /// Hands over this device's own signer record, for
+    /// [`Out::OwnSigner`].
+    pub fn give_signer(&mut self, to: Id, record: Vec<u8>) {
+        let writer = self.me;
+        self.send(
+            to,
+            Message::SignerIs {
+                writer,
+                record: Some(record),
+            },
+        );
+    }
+
+    /// What [`Out::CheckSigner`] came to: the writer's key, if the record
+    /// is good.
+    pub fn signer_checked(
+        &mut self,
+        now: u64,
+        writer: Id,
+        record: Vec<u8>,
+        key: Option<SignerPublic>,
+    ) {
+        let asked = self.asking.remove(&writer);
+        let Some(key) = key else {
+            match asked {
+                Some(asked) => self.refuse(now, &writer, &asked.from),
+                // The one held is no good any more.
+                None => {
+                    self.let_go(&Name::Signer(writer), true);
+                    self.unpark(now);
+                }
+            }
+            return;
+        };
+        self.add_signer(writer, key);
+        let copies = self.copies_held() + 1;
+        if !self.records.contains_key(&writer)
+            && !self.too_much(copies, self.held_bytes + record.len())
+        {
+            let mut held = Held::new(0, record.len(), self.pushed, u64::MAX);
+            if self.shelf.is_some() {
+                held.changed(now, 0);
+            }
+            self.held_bytes += record.len();
+            self.records.insert(
+                writer,
+                HeldSigner {
+                    held,
+                    body: Some(record),
+                },
+            );
+        }
+        self.unpark(now);
+        self.tidy_record(&writer);
+        self.trim();
+    }
+
+    /// Forgets which writers' keys were checked, because who may write has
+    /// changed: each is checked again before it next counts.
+    pub fn doubt_signers(&mut self) {
+        self.signers.clear();
+        self.checked.clear();
+        self.views.clear();
+    }
+
+    /// Gives up on what `from` sent that needs `writer`'s key.
+    fn refuse(&mut self, now: u64, writer: &Id, from: &Id) {
+        let parked = core::mem::take(&mut self.parked);
+        self.parked = parked
+            .into_iter()
+            .filter(|(sender, message)| {
+                sender != from || self.signer_needed(sender, message) != Some(*writer)
+            })
+            .collect();
+        // Others may have sent some that needs it too.
+        self.unpark(now);
+    }
+
+    /// Whose signing key it takes to believe `message` from `from`; `None`:
+    /// nobody's.
+    fn signer_needed(&self, from: &Id, message: &Message) -> Option<Id> {
+        let checkpoint = match message {
+            Message::PushHead(head) => &head.checkpoint,
+            Message::PushShard { checkpoint, .. } => checkpoint,
+            Message::HeadIs {
+                id,
+                head: Some(head),
+                ..
+            } if self.catch_ups.iter().any(|c| c.asked == *id)
+                || self.reads.iter().any(|r| r.asks(from, *id)) =>
+            {
+                &head.checkpoint
+            }
+            Message::ReadIs {
+                id,
+                item: Some(item),
+            } if self.reads.iter().any(|r| r.asks(from, *id)) => item.checkpoint.as_ref()?,
+            _ => return None,
+        };
+        let writer = Checkpoint::read(checkpoint)?.writer;
+        (writer != *from && writer != self.me).then_some(writer)
+    }
+
+    /// Asks `from` for `writer`'s signer record, unless somebody has been.
+    fn ask_signer(&mut self, now: u64, writer: Id, from: Id) {
+        if self.asking.contains_key(&writer) {
+            return;
+        }
+        self.asking.insert(
+            writer,
+            Asking {
+                from,
+                again_at: now + self.ask_signer_every(),
+                left: ASK_SIGNER_TIMES - 1,
+                checking: false,
+            },
+        );
+        self.send(from, Message::GetSigner { writer });
+    }
+
+    fn ask_signer_every(&self) -> u64 {
+        self.config.answer_within / 2
+    }
+
+    /// Whether `writer`'s key is known; if not, sees to it that it will be,
+    /// or that `from` is given up on.
+    fn know_signer(&mut self, now: u64, writer: Id, from: Id) -> bool {
+        if self.signers.contains_key(&writer) {
+            return true;
+        }
+        let record = self.records.get(&writer).map(|record| record.body.clone());
+        match record {
+            None => self.ask_signer(now, writer, from),
+            Some(None) => self.fetch(&Name::Signer(writer)),
+            Some(Some(record)) => {
+                let checking = self
+                    .outbox
+                    .iter()
+                    .any(|out| matches!(out, Out::CheckSigner { writer: w, .. } if *w == writer));
+                if !checking {
+                    self.outbox.push_back(Out::CheckSigner { writer, record });
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether anything of `writer`'s is held.
+    fn holds_any(&self, writer: &Id) -> bool {
+        let first = BranchRef {
+            writer: *writer,
+            branch: [0; 32],
+        };
+        let last = BranchRef {
+            writer: *writer,
+            branch: [0xff; 32],
+        };
+        self.heads.range(first..=last).next().is_some()
+            || self
+                .shards
+                .range((first, Prefix::ALL)..)
+                .next()
+                .is_some_and(|((branch, _), _)| branch.writer == *writer)
+    }
+
+    /// Lets a writer's record go with the last of its copies.
+    fn tidy_record(&mut self, writer: &Id) {
+        if self.records.contains_key(writer) && !self.holds_any(writer) {
+            self.let_go(&Name::Signer(*writer), true);
+        }
+    }
+
+    /// A copy of `writer`'s is held, so its record should be too: `from`
+    /// has it.
+    fn want_record(&mut self, now: u64, writer: Id, from: Id) {
+        if self.holds_any(&writer) && !self.records.contains_key(&writer) {
+            self.ask_signer(now, writer, from);
+        }
+    }
+
+    fn copies_held(&self) -> usize {
+        self.heads.len() + self.shards.len() + self.records.len()
     }
 
     // --- Writing -------------------------------------------------------
@@ -1110,9 +1413,63 @@ impl Shards {
         self.owned.get(branch).map(|owned| &owned.tree)
     }
 
-    /// Makes `changes` to this device's branch `branch`.
-    pub fn write(&mut self, branch: [u8; 32], changes: impl IntoIterator<Item = Change>) {
-        let per = self.config.shard_items;
+    /// This device's branches: each one's version and what is in it.
+    pub fn branches(&self) -> impl Iterator<Item = (&[u8; 32], u64, &Shard)> {
+        self.owned
+            .iter()
+            .map(|(branch, owned)| (branch, owned.version, &owned.tree))
+    }
+
+    /// Puts back a branch of this device's as it was at `version`, before a
+    /// restart. It is signed and pushed again.
+    pub fn restore(&mut self, branch: [u8; 32], version: u64, tree: Shard) {
+        let depth = Owned::depth_for(&tree, self.config.shard_items, self.config.shard_bytes);
+        self.owned.insert(
+            branch,
+            Owned {
+                tree,
+                version,
+                signed: 0,
+                signed_at: 0,
+                checkpoint: None,
+                depth,
+                updates: VecDeque::new(),
+                update_bytes: 0,
+                dirty: Owned::all_prefixes(depth)
+                    .into_iter()
+                    .map(|prefix| (prefix, BTreeSet::new()))
+                    .collect(),
+                pushed: BTreeMap::new(),
+                sign_due: false,
+            },
+        );
+    }
+
+    /// Takes this device's branches out, to put into another with
+    /// [`Shards::restore`].
+    pub fn into_branches(self) -> impl Iterator<Item = ([u8; 32], u64, Shard)> {
+        self.owned
+            .into_iter()
+            .map(|(branch, owned)| (branch, owned.version, owned.tree))
+    }
+
+    /// Whether there is a checkpoint to sign.
+    pub fn wants_signature(&self) -> bool {
+        !self.to_sign.is_empty()
+    }
+
+    /// Makes `changes` to this device's branch `branch`. Returns the
+    /// version they bring it to, or `None` if they change nothing.
+    ///
+    /// They have to be somewhere that outlasts a restart, together with the
+    /// version, before the next [`Shards::poll_sign`]: a version signed
+    /// twice for different contents would have others keep the wrong one.
+    pub fn write(
+        &mut self,
+        branch: [u8; 32],
+        changes: impl IntoIterator<Item = Change>,
+    ) -> Option<u64> {
+        let (items, bytes) = (self.config.shard_items, self.config.shard_bytes);
         let owned = self.owned.entry(branch).or_insert_with(|| Owned {
             tree: Shard::new(),
             version: 0,
@@ -1126,11 +1483,27 @@ impl Shards {
             pushed: BTreeMap::new(),
             sign_due: false,
         });
-        let Some(mut update) = owned.tree.write(changes) else {
-            return;
-        };
+        // What it says already is no change, and costs no signature.
+        let changes: Vec<Change> = changes
+            .into_iter()
+            .map(|change| match change {
+                Change::Set(key, value) => (key, Some(value)),
+                Change::Remove(key) => (key, None),
+            })
+            .collect::<BTreeMap<_, _>>()
+            .into_iter()
+            .filter(|(key, value)| owned.tree.get(key) != value.as_deref())
+            .map(|(key, value)| match value {
+                Some(value) => Change::Set(key, value),
+                None => Change::Remove(key),
+            })
+            .collect();
+        if changes.is_empty() {
+            return None;
+        }
+        let mut update = owned.tree.write(changes)?;
         owned.version += 1;
-        let depth = Owned::depth_for(owned.tree.len(), per);
+        let depth = Owned::depth_for(&owned.tree, items, bytes);
         if depth > owned.depth || depth + 1 < owned.depth {
             // Cut afresh: every shard goes out again, and old updates are
             // of no use to holders of the old cut.
@@ -1158,6 +1531,7 @@ impl Shards {
             let (_, old) = owned.updates.pop_front().expect("more than one");
             owned.update_bytes -= old.encoded_len() + 12;
         }
+        Some(owned.version)
     }
 
     /// Hands back a checkpoint from [`Shards::poll_sign`], signed, and
@@ -1403,10 +1777,14 @@ impl Shards {
         }
     }
 
-    /// Whether a checkpoint is signed by its writer.
-    fn signed_by_writer(&mut self, bytes: &[u8]) -> Option<Checkpoint> {
-        let digest: [u8; 32] = Sha256::digest(bytes).into();
+    /// What a checkpoint from `from` says, if that is its writer or its
+    /// writer signed it.
+    fn signed_by_writer(&mut self, from: &Id, bytes: &[u8]) -> Option<Checkpoint> {
         let says = Checkpoint::read(bytes)?;
+        if says.writer == *from {
+            return Some(says);
+        }
+        let digest: [u8; 32] = Sha256::digest(bytes).into();
         if self.checked.contains(&digest) {
             return Some(says);
         }
@@ -1420,8 +1798,8 @@ impl Shards {
     }
 
     /// Learns a newer head, if it checks out.
-    fn learn_head(&mut self, now: u64, branch: BranchRef, head: &Head) {
-        let Some(says) = self.signed_by_writer(&head.checkpoint) else {
+    fn learn_head(&mut self, now: u64, from: &Id, branch: BranchRef, head: &Head) {
+        let Some(says) = self.signed_by_writer(from, &head.checkpoint) else {
             return;
         };
         if says.writer != branch.writer || says.branch != branch.branch {
@@ -1432,6 +1810,17 @@ impl Shards {
             .get(&branch)
             .is_none_or(|view| says.version > view.version);
         if newer {
+            if self.views.len() >= self.config.views_at_most
+                && !self.views.contains_key(&branch)
+                && let Some(oldest) = self
+                    .views
+                    .iter()
+                    .filter(|(b, _)| !self.reads.iter().any(|r| r.branch == **b))
+                    .min_by_key(|(_, view)| view.learnt)
+                    .map(|(b, _)| *b)
+            {
+                self.views.remove(&oldest);
+            }
             self.views.insert(
                 branch,
                 View {
@@ -1440,7 +1829,7 @@ impl Shards {
                     root: says.root,
                     depth: head.depth,
                     learnt: now,
-                    known: Known::new(says.root, 4096),
+                    known: Known::new(says.root, self.config.known_at_most),
                 },
             );
         } else if let Some(view) = self.views.get_mut(&branch)
@@ -1452,14 +1841,14 @@ impl Shards {
 
     /// Checks an item a holder gave, and keeps it if better than the best
     /// so far. `false` if it did not check out.
-    fn take_item(&mut self, id: u32, item: Item) -> bool {
+    fn take_item(&mut self, from: &Id, id: u32, item: Item) -> bool {
         let Some(reading) = self.reads.iter().find(|r| r.id == id) else {
             return false;
         };
         let (branch, key) = (reading.branch, reading.key);
         let (version, root, time) = match &item.checkpoint {
             Some(bytes) => {
-                let Some(says) = self.signed_by_writer(bytes) else {
+                let Some(says) = self.signed_by_writer(from, bytes) else {
                     return false;
                 };
                 if says.writer != branch.writer || says.branch != branch.branch {
@@ -1591,10 +1980,12 @@ impl Shards {
                 .shards
                 .get_mut(&(*branch, *prefix))
                 .map(|shard| &mut shard.held),
+            Name::Signer(writer) => self.records.get_mut(writer).map(|record| &mut record.held),
         }
     }
 
-    /// Everything held: what, its particulars, and whether it is in memory.
+    /// Every copy held, which leaves out signer records: what, its
+    /// particulars, and whether it is in memory.
     fn copies(&self) -> impl Iterator<Item = (Name, &Held, bool)> {
         let heads = self
             .heads
@@ -1620,13 +2011,20 @@ impl Shards {
     }
 
     /// Stops holding something. `on_shelf`: and takes it off the shelf.
+    /// With the last copy of a writer's goes its signer record.
     fn let_go(&mut self, name: &Name, on_shelf: bool) {
-        let held = match name {
-            Name::Head(branch) => self.heads.remove(branch).map(|head| head.held),
-            Name::Shard(branch, prefix) => self
-                .shards
-                .remove(&(*branch, *prefix))
-                .map(|shard| shard.held),
+        let (held, writer) = match name {
+            Name::Head(branch) => (
+                self.heads.remove(branch).map(|head| head.held),
+                Some(branch.writer),
+            ),
+            Name::Shard(branch, prefix) => (
+                self.shards
+                    .remove(&(*branch, *prefix))
+                    .map(|shard| shard.held),
+                Some(branch.writer),
+            ),
+            Name::Signer(writer) => (self.records.remove(writer).map(|record| record.held), None),
         };
         if let Some(held) = held {
             self.held_bytes -= held.bytes;
@@ -1636,10 +2034,16 @@ impl Shards {
                 });
             }
         }
+        if let Some(writer) = writer
+            && self.records.contains_key(&writer)
+            && !self.holds_any(&writer)
+        {
+            self.let_go(&Name::Signer(writer), on_shelf);
+        }
     }
 
     fn make_room(&mut self) {
-        while self.too_much(self.heads.len() + self.shards.len(), self.held_bytes) {
+        while self.too_much(self.copies_held(), self.held_bytes) {
             let Some(oldest) = self
                 .copies()
                 .min_by_key(|(_, held, _)| held.pushed)
@@ -1708,7 +2112,13 @@ impl Shards {
                     self.shards
                         .insert((branch, prefix), HeldShard { held, body: None });
                 }
+                Name::Signer(writer) => {
+                    self.records.insert(writer, HeldSigner { held, body: None });
+                }
             }
+        }
+        for writer in self.records.keys().copied().collect::<Vec<_>>() {
+            self.tidy_record(&writer);
         }
         for held in self
             .heads
@@ -1718,6 +2128,11 @@ impl Shards {
                 self.shards
                     .values_mut()
                     .map(|shard| (&mut shard.held, shard.body.is_some())),
+            )
+            .chain(
+                self.records
+                    .values_mut()
+                    .map(|record| (&mut record.held, record.body.is_some())),
             )
             .filter_map(|(held, in_memory)| in_memory.then_some(held))
         {
@@ -1741,6 +2156,12 @@ impl Shards {
             .copies()
             .filter(|(_, _, in_memory)| !in_memory)
             .map(|(name, _, _)| name)
+            .chain(
+                self.records
+                    .iter()
+                    .filter(|(_, record)| record.body.is_none())
+                    .map(|(writer, _)| Name::Signer(*writer)),
+            )
             .collect();
         for name in gone {
             self.let_go(&name, false);
@@ -1750,6 +2171,7 @@ impl Shards {
             .values_mut()
             .map(|head| &mut head.held)
             .chain(self.shards.values_mut().map(|shard| &mut shard.held))
+            .chain(self.records.values_mut().map(|record| &mut record.held))
         {
             held.shelved = false;
             held.keep_at = None;
@@ -1801,6 +2223,13 @@ impl Shards {
                         .map(Box::new);
                 }
                 shard.body.is_some()
+            }
+            Name::Signer(writer) => {
+                let record = self.records.get_mut(writer).expect("held");
+                if record.body.is_none() && !contents.is_empty() {
+                    record.body = Some(contents);
+                }
+                record.body.is_some()
             }
         };
         if !there {
@@ -1876,6 +2305,7 @@ impl Shards {
                 }
             }
             Message::GetHead { branch, .. } => needs.push(Name::Head(*branch)),
+            Message::GetSigner { writer } => needs.push(Name::Signer(*writer)),
             Message::HeadIs { id, .. } => {
                 if let Some(catch_up) = self.catch_ups.iter().find(|c| c.asked == *id) {
                     needs.push(Name::Shard(catch_up.branch, catch_up.prefix));
@@ -1921,6 +2351,10 @@ impl Shards {
                 .get(&(*branch, *prefix))
                 .and_then(|shard| shard.body.as_ref())
                 .map(|body| body.encode()),
+            Name::Signer(writer) => self
+                .records
+                .get(writer)
+                .and_then(|record| record.body.clone()),
         };
         let (Some(contents), Some(held)) = (contents, self.held(name)) else {
             return;
@@ -1940,6 +2374,20 @@ impl Shards {
     fn trim(&mut self) {
         if self.shelf.is_none() {
             return;
+        }
+        // Signer records are needed once in a while, and the keys in them
+        // are remembered.
+        let records: Vec<Id> = self
+            .records
+            .iter()
+            .filter(|(_, record)| record.body.is_some())
+            .map(|(writer, _)| *writer)
+            .collect();
+        for writer in records {
+            if self.records[&writer].held.keep_at.is_some() {
+                self.keep(&Name::Signer(writer));
+            }
+            self.records.get_mut(&writer).expect("listed").body = None;
         }
         // Being caught up for somebody: about to be needed.
         let busy: Vec<Name> = self
@@ -1969,6 +2417,7 @@ impl Shards {
                 Name::Shard(branch, prefix) => {
                     self.shards.get_mut(&(*branch, *prefix)).expect("held").body = None;
                 }
+                Name::Signer(_) => {}
             }
         }
     }
@@ -1980,7 +2429,7 @@ impl Shards {
             return;
         };
         // From anyone but the writer, only with the writer's signature.
-        if says.writer != from && self.signed_by_writer(&head.checkpoint).is_none() {
+        if self.signed_by_writer(&from, &head.checkpoint).is_none() {
             return;
         }
         let branch = BranchRef {
@@ -2032,6 +2481,7 @@ impl Shards {
             },
         );
         self.take_in(now, old.map(|old| old.held), &Name::Head(branch));
+        self.want_record(now, branch.writer, from);
     }
 
     fn hold_shard(&mut self, now: u64, from: Id, checkpoint: Vec<u8>, shard: Shard) {
@@ -2042,7 +2492,7 @@ impl Shards {
             return;
         }
         // From anyone but the writer, only with the writer's signature.
-        if says.writer != from && self.signed_by_writer(&checkpoint).is_none() {
+        if self.signed_by_writer(&from, &checkpoint).is_none() {
             return;
         }
         let branch = BranchRef {
@@ -2086,6 +2536,7 @@ impl Shards {
             },
         );
         self.take_in(now, old.map(|old| old.held), &Name::Shard(key.0, key.1));
+        self.want_record(now, branch.writer, from);
         // Readers waiting on this shard get it now.
         if let Some(at) = self
             .catch_ups
@@ -2339,6 +2790,13 @@ impl Shards {
         self.trim();
     }
 
+    fn park(&mut self, from: Id, message: Message) {
+        if self.parked.len() >= PARKED_AT_MOST {
+            self.parked.pop_front();
+        }
+        self.parked.push_back((from, message));
+    }
+
     fn take(&mut self, now: u64, from: Id, message: Message) {
         if self.shelf.is_some() {
             let needs = self.needs(&message);
@@ -2351,6 +2809,9 @@ impl Shards {
                         .shards
                         .get(&(*branch, *prefix))
                         .is_some_and(|s| s.body.is_none()),
+                    Name::Signer(writer) => {
+                        self.records.get(writer).is_some_and(|r| r.body.is_none())
+                    }
                 };
                 if on_shelf {
                     self.fetch(name);
@@ -2358,14 +2819,42 @@ impl Shards {
                 }
             }
             if waits {
-                if self.parked.len() >= PARKED_AT_MOST {
-                    self.parked.pop_front();
-                }
-                self.parked.push_back((from, message));
+                self.park(from, message);
                 return;
             }
         }
+        if let Some(writer) = self.signer_needed(&from, &message)
+            && !self.know_signer(now, writer, from)
+        {
+            self.park(from, message);
+            return;
+        }
         match message {
+            Message::GetSigner { writer } if writer == self.me => {
+                self.outbox.push_back(Out::OwnSigner { to: from });
+            }
+            Message::GetSigner { writer } => {
+                let record = self.records.get(&writer).and_then(|r| r.body.clone());
+                self.send(from, Message::SignerIs { writer, record });
+            }
+            Message::SignerIs { writer, record } => {
+                let Some(asking) = self.asking.get_mut(&writer) else {
+                    return;
+                };
+                if asking.from != from || asking.checking {
+                    return;
+                }
+                match record {
+                    Some(record) => {
+                        asking.checking = true;
+                        self.outbox.push_back(Out::CheckSigner { writer, record });
+                    }
+                    None => {
+                        self.asking.remove(&writer);
+                        self.refuse(now, &writer, &from);
+                    }
+                }
+            }
             Message::PushHead(head) => self.hold_head(now, from, head),
             Message::PushShard { checkpoint, shard } => {
                 self.hold_shard(now, from, checkpoint, shard)
@@ -2465,7 +2954,8 @@ impl Shards {
                         return;
                     };
                     let (branch, prefix) = (self.catch_ups[at].branch, self.catch_ups[at].prefix);
-                    if Checkpoint::read(&head.checkpoint)
+                    if self
+                        .signed_by_writer(&from, &head.checkpoint)
                         .is_none_or(|c| c.writer != branch.writer || c.branch != branch.branch)
                     {
                         return;
@@ -2490,7 +2980,7 @@ impl Shards {
                 }
                 let (read, branch) = (reading.id, reading.branch);
                 if let Some(head) = head {
-                    self.learn_head(now, branch, &head);
+                    self.learn_head(now, &from, branch, &head);
                 } else if same && let Some(view) = self.views.get_mut(&branch) {
                     view.learnt = now;
                 }
@@ -2517,7 +3007,7 @@ impl Shards {
                     }
                 }
                 let read = reading.id;
-                let taken = item.is_some_and(|item| self.take_item(read, item));
+                let taken = item.is_some_and(|item| self.take_item(&from, read, item));
                 if !taken && self.ask_next(read) {
                     // Not held there, or wrong: the next nearest, at once.
                     let within = self.config.answer_within;
@@ -2613,7 +3103,9 @@ impl Shards {
             let republish = (in_memory || !fetching).then_some(held.republish_at);
             [republish, held.keep_at].into_iter().flatten().min()
         });
+        let asking = self.asking.values().map(|a| a.again_at);
         reads
+            .chain(asking)
             .chain(catch_ups)
             .chain(signs)
             .chain(copies)
@@ -2659,8 +3151,13 @@ impl Shards {
                     };
                     (branch.shard_key(prefix), message)
                 }
+                Name::Signer(_) => continue,
             };
             self.held(&name).expect("listed").republish_at = now + every;
+            if let Name::Head(branch) | Name::Shard(branch, _) = name {
+                // Whoever is pushed it will ask for the record.
+                self.want_record(now, branch.writer, branch.writer);
+            }
             self.find(now, key, Finding::Push(message));
         }
     }
@@ -2668,6 +3165,25 @@ impl Shards {
     /// Runs timers: checkpoints due, copies to republish, answers given
     /// up on.
     pub fn tick(&mut self, now: u64) {
+        let again = self.ask_signer_every();
+        let due: Vec<Id> = self
+            .asking
+            .iter()
+            .filter(|(_, asking)| now >= asking.again_at)
+            .map(|(writer, _)| *writer)
+            .collect();
+        for writer in due {
+            let asking = self.asking.get_mut(&writer).expect("listed");
+            let from = asking.from;
+            if asking.left == 0 {
+                self.asking.remove(&writer);
+                self.refuse(now, &writer, &from);
+            } else {
+                asking.left -= 1;
+                asking.again_at = now + again;
+                self.send(from, Message::GetSigner { writer });
+            }
+        }
         self.republish(now);
         let due: Vec<Name> = self
             .copies()
