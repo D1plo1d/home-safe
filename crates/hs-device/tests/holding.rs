@@ -11,10 +11,10 @@ use std::net::SocketAddr;
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
     ADDRESS_IPV4, OP_BRANCHES, OP_FLEET, OP_ITEMS, OP_READ, OP_REVOKE, OP_ROSTER, OP_SIGNER,
-    OP_WRITE, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_KEPT, STATUS_NOT_YET, STATUS_OK,
+    OP_WRITE, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_NOT_YET, STATUS_OK,
     STATUS_TOO_LARGE, STATUS_TOO_MANY, STATUS_UNREACHABLE,
 };
-use hs_device::{Action, Device, Flash, Instant, Network, Room, Shelved, State, Write};
+use hs_device::{Action, Device, Flash, Instant, Network, NotWritten, Room, Shelved, State, Write};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_shelf::{Disk, SECTOR, SEGMENT, Shelf};
 
@@ -652,10 +652,9 @@ fn what_cannot_be_kept_is_refused() {
         branch: b"a".to_vec(),
         changes: item(1, 1),
     };
-    assert!(other.write(write).is_err());
+    assert_eq!(other.write(write), Err(NotWritten::NotKept));
     // Nobody is let in to it, so nobody may ask.
-    assert_ne!(other.request(&[OP_BRANCHES]), [STATUS_OK]);
-    let _ = STATUS_NOT_KEPT;
+    assert_eq!(other.request(&[OP_BRANCHES]), [STATUS_NOT_OWNER]);
 }
 
 /// Nothing is signed that a power cut could still undo: a version others
@@ -723,8 +722,8 @@ fn only_the_key_the_owner_vouched_for_counts() {
     });
     let mut request = vec![OP_REVOKE];
     request.extend_from_slice(&list);
-    for i in 1..4 {
-        assert_eq!(rig.devices[i].request(&request), [STATUS_OK]);
+    for device in &mut rig.devices[1..] {
+        assert_eq!(device.request(&request), [STATUS_OK]);
     }
     rig.run(30);
     for i in 1..4 {
