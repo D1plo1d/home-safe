@@ -135,6 +135,8 @@ within it ([cluster protocol](cluster.md)).
 | Revoke | `25` ‖ revocations | none |
 | Roster | `27` ‖ roster | none |
 | Signer | `28` | the fingerprint of the key this device signs its data with[32]; zeros if it writes none |
+| Standing | `2a` | state[1] ‖ count[4] ‖ name[32] ‖ (device[8] ‖ flags[1]) × n |
+| Go on alone | `2b` ‖ statement | none |
 
 Fleet gives the device its owner's fleet key and its own membership card
 (`crates/hs-card`); the card must name this device's identity, its
@@ -165,7 +167,16 @@ ninety seconds, and `address` is `00` and six zero bytes, or `01` ‖ IPv4[4]
 | `06` | only the device's owner may ask that |
 | `0a` | the card is not signed by that key or not for this device; the revocations or roster are not signed by the fleet's key, not newer, or of another cell; or the device has no fleet |
 
-Fleet, Revoke and Roster are the owner's alone: the first user enrolled on
+Standing and Go on alone are about the [records](records.md) that the machines of the
+cell agree on, in products that have them; others answer `01`. `state`: `00`, the
+device is in no cell with others; `01`, nothing can be decided now; `02`, it can.
+`count` and `name` say when the cell was last told to go on without some of it, and
+then come its members by the first eight bytes of their identity. `flags`: 1, there is
+a link with it; 2, it votes; 4, it is this device. `statement` is
+[signed](records.md#going-on-without-the-others) for the cell as it stands: `0f` if it
+is not, any more.
+
+Fleet, Revoke, Roster and Go on alone are the owner's alone: the first user enrolled on
 the device.
 
 ## Shared data

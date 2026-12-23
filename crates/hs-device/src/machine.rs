@@ -250,6 +250,16 @@ pub trait Machine {
     }
 }
 
+/// The machine of a device that has none.
+#[cfg_attr(not(any(feature = "files", feature = "records")), allow(dead_code))]
+pub(crate) struct NoMachine;
+
+impl Machine for NoMachine {
+    fn request(&mut self, _owner: bool, _request: &[u8]) -> Vec<u8> {
+        Vec::new()
+    }
+}
+
 /// Large files on the device's SD card, sealed so that only this device can read
 /// them. Each is written once, from start to end, and then read anywhere. See
 /// `docs/protocols/card.md`, "A machine's files".

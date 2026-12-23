@@ -410,40 +410,48 @@ fn a_copy_is_printed_once_whoever_wants_to() {
 
 #[test]
 fn of_two_printers_the_one_that_is_left_goes_on_when_the_admin_says_so() {
+    // Whichever it is: one of them dials, and the other answers.
+    for (left, gone) in [(0, 1), (1, 0)] {
+        left_of_two(left, gone);
+    }
+}
+
+fn left_of_two(left: usize, gone: usize) {
     let mut rig = Rig::new(2);
-    rig.claim(1, "wheel, copy 1");
-    assert!(rig.run(10_000, |rig| rig.printed(1, "wheel, copy 1")));
+    rig.claim(gone, "wheel, copy 1");
+    assert!(rig.run(10_000, |rig| rig.printed(gone, "wheel, copy 1")));
 
     // The second one is switched off. The first cannot know whether it goes on.
-    rig.stop(1);
-    rig.claim(0, "wheel, copy 2");
-    assert!(!rig.run(30_000, |rig| rig.printed(0, "wheel, copy 2")));
-    let request = rig.carry_on(0);
-    assert!(rig.run(20_000, |rig| rig.printed(0, "wheel, copy 2")));
-    assert_eq!(rig.standing(0).unwrap().alone, 1);
+    rig.stop(gone);
+    rig.claim(left, "wheel, copy 2");
+    assert!(!rig.run(30_000, |rig| rig.printed(left, "wheel, copy 2")));
+    let request = rig.carry_on(left);
+    assert!(rig.run(20_000, |rig| rig.printed(left, "wheel, copy 2")));
+    assert_eq!(rig.standing(left).unwrap().alone, 1);
     // The same again is of no use, nor is one for the other device.
-    assert_eq!(rig.device(0).request(&request), [STATUS_NOT_NEWER]);
+    assert_eq!(rig.device(left).request(&request), [STATUS_NOT_NEWER]);
 
     // That lasts, power cut or not.
-    rig.stop(0);
-    rig.start(0);
-    rig.claim(0, "wheel, copy 3");
-    assert!(rig.run(20_000, |rig| rig.printed(0, "wheel, copy 3")));
+    rig.stop(left);
+    rig.start(left);
+    rig.claim(left, "wheel, copy 3");
+    assert!(rig.run(20_000, |rig| rig.printed(left, "wheel, copy 3")));
 
-    // The second one is back: it hears what there is, and decides with it again.
-    rig.start(1);
+    // The second one is back, long after its link was given up on: it hears what there is, and decides with it again.
+    rig.run(100_000, |_| false);
+    rig.start(gone);
     assert!(rig.run(60_000, |rig| {
-        rig.known(1, "wheel, copy 3").is_some() && rig.standing(1).unwrap().voters.len() == 2
+        rig.known(gone, "wheel, copy 3").is_some() && rig.standing(gone).unwrap().voters.len() == 2
     }));
-    rig.claim(1, "wheel, copy 3");
-    rig.claim(1, "wheel, copy 4");
-    assert!(rig.run(20_000, |rig| rig.printed(1, "wheel, copy 4")));
-    assert!(!rig.printed(1, "wheel, copy 3"));
-    assert_eq!(rig.device(1).request(&request), [STATUS_NOT_NEWER]);
+    rig.claim(gone, "wheel, copy 3");
+    rig.claim(gone, "wheel, copy 4");
+    assert!(rig.run(20_000, |rig| rig.printed(gone, "wheel, copy 4")));
+    assert!(!rig.printed(gone, "wheel, copy 3"));
+    assert_eq!(rig.device(gone).request(&request), [STATUS_NOT_NEWER]);
     // Neither decides alone any more.
-    rig.stop(0);
-    rig.claim(1, "wheel, copy 5");
-    assert!(!rig.run(30_000, |rig| rig.printed(1, "wheel, copy 5")));
+    rig.stop(left);
+    rig.claim(gone, "wheel, copy 5");
+    assert!(!rig.run(30_000, |rig| rig.printed(gone, "wheel, copy 5")));
 }
 
 #[test]

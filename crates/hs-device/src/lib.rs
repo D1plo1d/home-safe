@@ -1482,7 +1482,7 @@ impl<A: Address> Device<A> {
                 let ms = now.as_micros() / 1000;
                 let shared = &mut self.shared;
                 let far = shared.fleet.as_ref().is_none_or(|f| !f.in_cell(&peer));
-                let mut none = files::NoMachine;
+                let mut none = machine::NoMachine;
                 let machine = shared.machine.as_deref_mut().unwrap_or(&mut none);
                 let wall = shared.wall_millis;
                 shared
@@ -1826,7 +1826,7 @@ impl<A: Address> Device<A> {
             me: shared.fingerprint,
             up: &up,
         };
-        let mut none = files::NoMachine;
+        let mut none = machine::NoMachine;
         let machine = shared.machine.as_deref_mut().unwrap_or(&mut none);
         shared.sharing.tick(&around, machine);
         while let Some(out) = shared.sharing.poll() {
@@ -1859,7 +1859,7 @@ impl<A: Address> Device<A> {
             free,
             *entropy,
             election,
-            machine.as_deref_mut(),
+            machine.as_deref_mut().unwrap_or(&mut machine::NoMachine),
             |to, message| cluster.send(to, message),
         );
         self.shared.save_own();

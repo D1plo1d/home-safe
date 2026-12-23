@@ -507,15 +507,6 @@ pub(crate) struct Sharing {
     outbox: VecDeque<Out>,
 }
 
-/// The machine of a device that has none.
-pub(crate) struct NoMachine;
-
-impl Machine for NoMachine {
-    fn request(&mut self, _owner: bool, _request: &[u8]) -> Vec<u8> {
-        Vec::new()
-    }
-}
-
 /// Whether a machine has a file whole.
 fn has(machine: &mut dyn Machine, id: &FileId) -> bool {
     machine.give(id, 0, &mut [0; 1]).is_some()

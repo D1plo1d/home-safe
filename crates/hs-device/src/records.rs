@@ -58,6 +58,8 @@ pub(crate) struct Records {
     afresh: bool,
     asked_to_save: bool,
     asked: Vec<(u32, Proposal)>,
+    /// Records of a cell that this device has left, that its machine is to forget.
+    left: Vec<Vec<u8>>,
     /// In a cell with others.
     works: bool,
     told: Option<Option<Standing>>,
@@ -78,6 +80,7 @@ impl Records {
             afresh: false,
             asked_to_save: false,
             asked: Vec::new(),
+            left: Vec::new(),
             works: false,
             told: None,
             tick_at: 0,
@@ -214,6 +217,8 @@ impl Records {
                 self.afresh = true;
             }
             self.cell = Some(cell);
+            let records = self.ledger.state().records.iter();
+            self.left.extend(records.map(|(key, _)| key.clone()));
             self.ledger = Ledger::new(replica(&self.me), self.room);
             (self.statement, self.offered) = (None, None);
             self.asked.clear();
@@ -372,7 +377,7 @@ impl Records {
         free: bool,
         entropy: fn(&mut [u8]),
         election: Option<&mut Election>,
-        machine: Option<&mut (dyn Machine + 'static)>,
+        machine: &mut dyn Machine,
         mut send: impl FnMut(&Fingerprint, &[u8]),
     ) {
         self.settle(fleet, up, entropy);
@@ -388,9 +393,7 @@ impl Records {
             self.tick_at = now + TICK;
             self.ledger.tick();
         }
-        if let Some(machine) = machine {
-            self.serve(machine);
-        }
+        self.serve(machine);
         if !free {
             return;
         }
@@ -426,11 +429,14 @@ impl Records {
     }
 
     /// Asks the machine what it wants, and tells it what there is.
-    fn serve(&mut self, machine: &mut (dyn Machine + 'static)) {
+    fn serve(&mut self, machine: &mut dyn Machine) {
         let standing = self.works.then(|| self.standing());
         if self.told.as_ref() != Some(&standing) {
             machine.standing(standing.as_ref());
             self.told = Some(standing);
+        }
+        for key in self.left.drain(..) {
+            machine.record(&key, None);
         }
         while let Some(conflict) = self.ledger.merge_next() {
             let value = machine.merge(

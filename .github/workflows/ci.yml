@@ -231,14 +231,14 @@ jobs:
         run: HS_FEATURES="--no-default-features --features flash-4mb --features data --features sd-card" firmware/build.sh c5
       - name: That image fits a smaller app slot too
         run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv 60
-      # Files for the fleet need the larger slots.
-      - name: Build for the ESP32-C5 with files on an SD card
+      # Files for the fleet, and records it agrees on, need the larger slots.
+      - name: Build for the ESP32-C5 with records, and files on an SD card
         run: |
-          HS_FEATURES="--features data --features sd-card --features files" firmware/build.sh c5
+          HS_FEATURES="--features records --features sd-card --features files" firmware/build.sh c5
           firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       - name: Build for the ESP32-S31 with an SD card
         run: |
-          HS_FEATURES="--features sd-card --features files" firmware/build.sh s31
+          HS_FEATURES="--features sd-card --features files --features records" firmware/build.sh s31
           firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       # Tailscale is a build feature; keep it building and fitting
       # (docs/tailscale-on-device.md).

@@ -71,6 +71,10 @@ tailscale = ["hs-device/tailscale", "embassy-net/tcp"]
 # others' data.
 data = ["hs-device/branches"]
 
+# Records that the machines of a cell agree on (docs/protocols/records.md), kept with
+# that data. All of a cell's devices have to have it.
+records = ["data", "hs-device/records"]
+
 # Files that a product's machine fetches from those of other devices, and gives
 # them (docs/protocols/files.md).
 files = ["hs-device/files"]

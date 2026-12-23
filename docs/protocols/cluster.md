@@ -24,7 +24,8 @@ where it is under its cell's key every twenty minutes) and from each other
 are in flash, at most sixteen, about a hundred bytes each.
 
 Only the owner (the first user enrolled on a device) may give it a card, a
-roster or a list of revocations.
+roster or a list of revocations, or tell it to go on [without the
+others](records.md#going-on-without-the-others).
 
 Anything a device shares is readable by every device it reaches. A
 compromised device exposes what was replicated to it; that is the price of
@@ -172,6 +173,7 @@ ignores kinds it does not know.
 | `0e` | anything | from the sender's machine to the receiver's, within a cell (below) |
 | `10` | kind[1] ‖ … | files, fetched and kept for each other ([files](files.md)) |
 | `11` | kind[1] ‖ … | keys to what members wrote for the cell (below) |
+| `12` | … | what the cell agrees on ([records](records.md)) |
 | `0f` | `01` ‖ serial[8] ‖ piece[1] ‖ pieces[1] ‖ bytes, or `02` ‖ serial[8] | the cell's roster, passed on; or "the newest I have" |
 | `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |
 
@@ -382,8 +384,9 @@ leader once, and the cluster elects again in the higher term.
 
 A device that has no peers leads itself.
 
-Browsers can ask a device who leads ([app protocol](app.md#cluster)). Nothing
-uses the leader yet.
+Browsers can ask a device who leads ([app protocol](app.md#cluster)). What a cell's
+machines agree on goes through the leader ([records](records.md)); in a product built
+with that, those vote here that vote there, which can be fewer than the roster names.
 
 Browsers read and write the store through the
 [app protocol](app.md#shared-data), and are told when it has changed.
