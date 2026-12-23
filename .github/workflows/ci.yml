@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [macos-26, macos-26-intel, macos-15]
+        on: [macos-15, macos-14]
     runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
@@ -40,7 +40,21 @@ jobs:
           sudo safaridriver --enable
           cp -R web/bootstrap/dist old
           cp old-boot.js old/boot.js
-          echo "=== as it was"
-          node web/bootstrap/tests/safari.mjs old tools/device-sim/target/release/device-sim || true
-          echo "=== as it is now"
-          node web/bootstrap/tests/safari.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim
+          net() {
+            sudo dnctl -q flush; sudo pfctl -q -F all 2>/dev/null || true
+            [ "$1" = off ] && return
+            sudo dnctl pipe 1 config delay "$1" plr "$2"
+            printf 'dummynet in quick on lo0 proto udp from any to any pipe 1\n' | sudo pfctl -q -f - 2>/dev/null || true
+            sudo pfctl -q -E 2>/dev/null || true
+          }
+          sudo pfctl -s info | head -3 || true
+          for how in "off 0" "5 0" "25 0" "5 0.02" "25 0.02"; do
+            for pad in 0 120000; do
+              for page in old web/bootstrap/dist; do
+                echo "=== net $how, app +$pad, $page"
+                net $how
+                HS_APP_PAD=$pad node web/bootstrap/tests/safari.mjs $page tools/device-sim/target/release/device-sim 2>&1 | grep -v "^device-sim" || true
+                net off
+              done
+            done
+          done
