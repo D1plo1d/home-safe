@@ -30,6 +30,24 @@ Anything a device shares is readable by every device it reaches. A
 compromised device exposes what was replicated to it; that is the price of
 replication, and why only the owner signs cards.
 
+A roster goes from device to device: the owner's browser gives a new one to
+whichever device it can reach, and that one passes it on (`0f`), in pieces of a
+kilobyte, to every device it is linked with that is or was of the cell, with
+each hello until it says that it has it. The receiver checks the owner's
+signature and takes only a newer one, so passing it on needs no trust. A device
+keeps the signed roster in memory only, so one that restarted cannot pass it on;
+another, or the browser, does.
+
+### In the browser
+
+`web/bootstrap/www/groups.js`, with `web/fleet` to sign. The fleet key's seed is
+made when it is first needed and kept in the vault (`fleet`), and the vault notes
+for each device whose card it has (`fleet`) and its cell (`cell`). To have two
+devices work together, the page connects to the second beside the first, asks both
+for their signing key and addresses, and gives each a card, the other to start
+from, and the roster. A cell is made for the group. An app asks for that screen
+([app protocol](app.md#working-together)).
+
 ## No standing connections
 
 A device does not keep a connection open to its peers. An ESP32-C5 has
@@ -151,6 +169,8 @@ ignores kinds it does not know.
 | `0b` | device × n | where the sender's cell's members are |
 | `0c` | … | firmware updates ([updates](updates.md)) |
 | `0d` | kind[1] ‖ … | data kept for others (below) |
+| `0e` | anything | from the sender's machine to the receiver's, within a cell (below) |
+| `0f` | `01` ‖ serial[8] ‖ piece[1] ‖ pieces[1] ‖ bytes, or `02` ‖ serial[8] | the cell's roster, passed on; or "the newest I have" |
 | `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |
 
 A hello is sent every thirty seconds, and at once as the first word under
@@ -495,6 +515,14 @@ counting every byte as the device would send it, with links of 2–20 ms:
 | Depth | 12.8 hops on average, 23 at most |
 | A fifth drop off at once | survivors stay one network; 0.05% of deliveries missed while links fail (made up by hellos); everything after reaches all |
 
+## What machines say to each other
+
+A product's machine (`hs_device::Machine`) can say up to 1100 bytes at a time to
+the machine of another device of its cell (`0e`). The device seals it and sees to
+who it is from; whether it arrives, and what it means, is for the machines. A
+machine is told who is in its cell and who was heard from in the last ninety
+seconds. Between cells nothing is carried.
+
 ## Data kept for others
 
 Copies of other devices' branches, and questions about them, are the
@@ -549,6 +577,5 @@ a browser does not dial, and does not answer a dial.
   claiming across cells. Removing done jobs.
 - Queries that span cells: today a browser reads a cell's data from any
   device of that cell.
-- The app side of fleets: the fleet key in the browser, cards, rosters,
-  naming a device to start from.
+- The app side of fleets of more than one cell, and of revoking.
 - Peers on IPv6, or reached by name: the dialler needs an IPv4 address.

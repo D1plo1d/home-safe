@@ -43,24 +43,26 @@ const base64 = {
 
 // ---------------------------------------------------------------- module
 
-let wasm;
-async function loadModule() {
-  const response = await fetch(new URL("hs_bootstrap.wasm", import.meta.url));
-  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
-  wasm = instance.exports;
+// Fetches a module and returns what runs one operation of it, which throws if
+// the module refuses it.
+async function loadModule(file = "hs_bootstrap.wasm") {
+  const response = await fetch(new URL(file, import.meta.url));
+  const { instance: { exports: wasm } } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
+  return (op, ...parts) => {
+    const input = concat(...parts);
+    // Ask for the space first: making it can grow the module's memory, which
+    // replaces `memory.buffer`.
+    const at = wasm.hs_input(input.length);
+    new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+    const length = wasm.hs_call(op);
+    if (length < 0) throw new Error("refused");
+    return new Uint8Array(wasm.memory.buffer, wasm.hs_output(), length).slice();
+  };
 }
 
-// Runs one operation of the module. Throws if the module refuses it.
-function call(op, ...parts) {
-  const input = concat(...parts);
-  // Ask for the space first: making it can grow the module's memory, which
-  // replaces `memory.buffer`.
-  const at = wasm.hs_input(input.length);
-  new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
-  const length = wasm.hs_call(op);
-  if (length < 0) throw new Error("refused");
-  return new Uint8Array(wasm.memory.buffer, wasm.hs_output(), length).slice();
-}
+// The module most of this page uses. Each holds one session with a device: a
+// second device at the same time takes a second one (`connect`).
+let call;
 
 // ----------------------------------------------------------------- vault
 //
@@ -306,6 +308,8 @@ const vault = {
     const added = (theirHeader.locks || []).filter((l) => !known.has(l.credential));
     if (added.length) this.header.locks = [...this.locks(), ...added];
     if (!this.data.lookup && theirs.lookup) this.data.lookup = theirs.lookup;
+    // Two browsers that each made a fleet key: the older one stays.
+    if (theirs.fleet && !(this.data.fleet?.made <= theirs.fleet.made)) this.data.fleet = theirs.fleet;
     if (JSON.stringify(changes) === before && !added.length) return false;
     this.data.changes = changes;
     const list = this.data.devices;
@@ -1082,7 +1086,8 @@ const at = (doing, error) => new Error(`${doing} failed (${error?.message || err
 
 // `transport` is a session that is already open, when finding the device
 // was how its setup was confirmed. It was found at the first place looked.
-async function connect(device, onEvent, transport) {
+async function connect(device, onEvent, transport, module = call) {
+  const call = module;
   if (transport) {
     const [address] = inOrder(device);
     reachedAt(device, address);
@@ -1242,6 +1247,32 @@ async function deviceApp(connection) {
   return { html: text.decode(app), name: text.decode(info.slice(38)) };
 }
 
+// What an app's device can work together with: others whose app says the same.
+const kindOf = (html) => /<meta name="home-secure-group" content="([\w-]{1,40})">/.exec(html)?.[1] || "";
+
+// Shows, in place of the app, which devices work together (groups.js).
+async function share(device, connection, html, frame) {
+  if (!kindOf(html)) throw new Error("This device's app does not work together with others");
+  const groups = await import("./groups.js");
+  frame.hidden = true;
+  $("shell").hidden = false;
+  try {
+    await groups.choose({
+      device, connection, kind: kindOf(html), $, show, say, concat, random, base64, hex, utf8, lost: connection.closed,
+      vault, sign: () => loadModule("hs_fleet.wasm"),
+      // Another device, for a moment, beside the one that is open.
+      reach: async (other, use) => {
+        const there = await connect(other, () => {}, undefined, await loadModule());
+        try { return await use(there, kindOf((await deviceApp(there)).html)); } finally { there.close(); }
+      },
+    });
+  } finally {
+    say("");
+    frame.hidden = false;
+    $("shell").hidden = true;
+  }
+}
+
 // `connected` runs once the device has let this phone in and before its
 // app takes the screen.
 async function open(device, transport, connected = async () => {}) {
@@ -1251,10 +1282,22 @@ async function open(device, transport, connected = async () => {}) {
   const connection = await connect(device, (event) => toApp({ event }), transport);
   await connected(connection);
   const { html, name } = await deviceApp(connection);
+  // Known from now on, so that only devices like it are offered beside others.
+  const kind = kindOf(html) || "none";
+  if (device.kind !== kind) {
+    device.kind = kind;
+    if (vault.data.devices.includes(device)) vault.save().catch(() => {});
+  }
 
   addEventListener("message", async (e) => {
     if (e.source !== frame.contentWindow || e.data?.homeSecure !== 1 || !e.data.id) return;
     try {
+      // The app asks for the screen on which its owner says which devices work
+      // together. The page draws it, and the app learns only that it is over.
+      if (e.data.share) {
+        await share(device, connection, html, frame);
+        return toApp({ id: e.data.id, response: new Uint8Array() });
+      }
       toApp({ id: e.data.id, response: await connection.request(new Uint8Array(e.data.request)) });
     } catch (error) {
       toApp({ id: e.data.id, error: String(error.message || error) });
@@ -2386,7 +2429,7 @@ $("settings").addEventListener("click", () => settings());
 async function boot() {
   // The app's files, kept for opening with no internet (sw.js).
   navigator.serviceWorker?.register("sw.js").catch(() => {});
-  await loadModule();
+  call = await loadModule();
   // The pairing code arrives in the URL fragment, which is never sent to
   // the server. It is a secret: take it out of the address bar and history.
   let pairing = location.hash.slice(1);

@@ -568,6 +568,8 @@ impl Sim {
             "/tailscale.js" => ("tailscale.js", "text/javascript"),
             "/nearby.js" => ("nearby.js", "text/javascript"),
             "/blink.js" => ("blink.js", "text/javascript"),
+            "/groups.js" => ("groups.js", "text/javascript"),
+            "/hs_fleet.wasm" => ("hs_fleet.wasm", "application/wasm"),
             "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
             _ => return None,
         };

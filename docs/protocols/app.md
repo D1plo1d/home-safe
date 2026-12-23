@@ -289,6 +289,24 @@ machine is told whether it is the owner. A machine can also write
 (printing, say) the device does not restart into new firmware. It can have
 [large files on the device's SD card](card.md#a-machines-files).
 
+A machine can also talk to those of the other devices of its cell
+([cluster](cluster.md#what-machines-say-to-each-other)).
+
+### Working together
+
+An app whose devices share their work says so in its HTML, with a name for the
+kind of device:
+
+```html
+<meta name="home-secure-group" content="printer">
+```
+
+It can then ask the page for the screen on which the owner chooses which of their
+devices work together, with `{ homeSecure: 1, id, share: true }` in place of a
+`request`. The page shows it over the app, offers only devices of the same kind,
+and answers once the person is done. The app learns nothing of what is in the
+person's list; its device hears who is in its cell.
+
 ## Datagrams
 
 | First byte | Direction | Meaning |

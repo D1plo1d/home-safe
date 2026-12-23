@@ -17,6 +17,23 @@ pub const MAX_MACHINE_REQUEST: usize = 16 * 1024;
 /// The most bytes of an event: it has to fit a datagram.
 pub const MAX_MACHINE_EVENT: usize = 1000;
 
+/// The most bytes one device's machine can say to another's at once: it has to
+/// fit a packet.
+pub const MAX_MACHINE_MESSAGE: usize = 1100;
+
+/// Another device, as a machine knows it: the first eight bytes of its identity.
+pub type Member = [u8; 8];
+
+/// The devices a machine shares its work with: the cell its owner put it in
+/// (`docs/protocols/cluster.md`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cell {
+    /// This device.
+    pub me: Member,
+    /// The others, and whether each was heard from in the last minute and a half.
+    pub others: Vec<(Member, bool)>,
+}
+
 /// What a device is, beyond a switched output.
 ///
 /// Every request comes from a user the device has let in, over the session.
@@ -64,6 +81,20 @@ pub trait Machine {
 
     /// What came of the last [`Machine::write`].
     fn written(&mut self, _outcome: Result<(), NotWritten>) {}
+
+    /// The devices of its cell. Told at first, and when it changes. `random` is
+    /// different every time.
+    fn cell(&mut self, _cell: &Cell, _random: u64) {}
+
+    /// Something to say to the machine of another device of the cell, if
+    /// anything, in at most [`MAX_MACHINE_MESSAGE`] bytes. Asked often. It is
+    /// encrypted on the way, and can be lost, as packets can.
+    fn say(&mut self) -> Option<(Member, Vec<u8>)> {
+        None
+    }
+
+    /// Something the machine of another device of the cell said.
+    fn hear(&mut self, _from: Member, _message: &[u8]) {}
 
     /// Whether a restart now would do harm. The device puts off restarting into
     /// new firmware until it would not.

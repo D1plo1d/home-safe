@@ -160,6 +160,14 @@ const MESSAGE_ACK: u8 = 9;
 /// Message: where devices of the sender's cell are, as far as it knows:
 /// `0b ‖ device × n`, to a device of the same cell when they link.
 const MESSAGE_MEMBERS: u8 = 11;
+/// Message: something for the other device's machine, which must be of the same
+/// cell: `0e ‖ message`.
+const MESSAGE_MACHINE: u8 = 14;
+/// Message: the cell's roster, to pass on: `0f ‖ 01 ‖ serial[8] ‖ piece[1] ‖
+/// pieces[1] ‖ bytes`, answered `0f ‖ 02 ‖ serial[8]`: the newest I have.
+const MESSAGE_ROSTER: u8 = 15;
+/// Bytes of a roster in one packet.
+const ROSTER_PIECE: usize = 1024;
 /// Message: the DHT: `0a ‖ kind[1] ‖ …` (see [`encode_dht`]).
 const MESSAGE_DHT: u8 = 10;
 /// A device writes where it is under its cell's key this often, and the
@@ -372,6 +380,8 @@ struct Link<A> {
     /// The card it was let in on: kept while it is up
     /// and the card stands.
     card: Option<hs_card::Card>,
+    /// The number of the cell's roster it says it has.
+    roster: u64,
 }
 
 impl<A> Link<A> {
@@ -392,6 +402,7 @@ impl<A> Link<A> {
             answer_me: false,
             said_hello: false,
             card: None,
+            roster: 0,
         }
     }
 
@@ -501,6 +512,8 @@ pub(crate) struct Cluster<A> {
     /// lookup → their tag; and what they found, since last asked.
     finding: Vec<(u32, u32)>,
     pub(crate) nearest: Vec<(u32, Vec<Peer>)>,
+    /// A roster that is arriving: its number, and the pieces so far.
+    roster: Option<(u64, Vec<Option<Vec<u8>>>)>,
 }
 
 impl membership::Node for Peer {
@@ -563,6 +576,7 @@ impl<A: Address> Cluster<A> {
             tagged_found: Vec::new(),
             finding: Vec::new(),
             nearest: Vec::new(),
+            roster: None,
         }
     }
 
@@ -818,6 +832,14 @@ impl<A: Address> Cluster<A> {
                 }
             }
             _ if self.links[index].speaks.is_none() => {}
+            [MESSAGE_MACHINE, rest @ ..] if cell => {
+                received.machine = Some((peer, rest.to_vec()));
+            }
+            [MESSAGE_ROSTER, rest @ ..] => {
+                if let Some(fleet) = fleet {
+                    received.roster = self.roster_piece(index, fleet.roster_serial(), rest);
+                }
+            }
             [MESSAGE_GROUPS, scope, ..]
             | [MESSAGE_BUCKETS, scope, ..]
             | [MESSAGE_ENTRIES, scope, ..]
@@ -1485,6 +1507,112 @@ impl<A: Address> Cluster<A> {
         }
     }
 
+    /// Takes a piece of a roster another device passes on, or its word that it
+    /// has one. Returns the roster once it is whole; whether it is any good is
+    /// for the caller to see.
+    fn roster_piece(&mut self, index: usize, mine: u64, message: &[u8]) -> Option<Vec<u8>> {
+        let (&kind, rest) = message.split_first()?;
+        let (serial, rest) = rest.split_first_chunk::<8>()?;
+        let serial = u64::from_be_bytes(*serial);
+        if kind == 2 {
+            self.links[index].roster = serial;
+            return None;
+        }
+        let [piece, count, bytes @ ..] = rest else {
+            return None;
+        };
+        let (piece, count) = (usize::from(*piece), usize::from(*count));
+        if kind != 1 || piece >= count || count > 8 || bytes.len() > ROSTER_PIECE {
+            return None;
+        }
+        if serial <= mine {
+            self.links[index].roster = serial;
+            self.have_roster(index, mine);
+            return None;
+        }
+        let whole = match &mut self.roster {
+            Some((arriving, pieces)) if *arriving == serial && pieces.len() == count => pieces,
+            // An older one than what is arriving already.
+            Some((arriving, _)) if *arriving > serial => return None,
+            arriving => &mut arriving.insert((serial, alloc::vec![None; count])).1,
+        };
+        whole[piece] = Some(bytes.to_vec());
+        if whole.iter().any(Option::is_none) {
+            return None;
+        }
+        self.links[index].roster = serial;
+        let (_, pieces) = self.roster.take()?;
+        Some(pieces.into_iter().flatten().flatten().collect())
+    }
+
+    /// Tells a peer which roster this device has.
+    fn have_roster(&mut self, index: usize, serial: u64) {
+        let mut message = alloc::vec![MESSAGE_ROSTER, 2];
+        message.extend_from_slice(&serial.to_be_bytes());
+        let peer = self.links[index].peer;
+        self.send(&peer, &message);
+    }
+
+    /// Tells every device of the cell that this device has taken a new roster,
+    /// and passes it on.
+    pub(crate) fn pass_roster_on(&mut self, fleet: &crate::fleet::Fleet) {
+        let peers: Vec<Fingerprint> = self.links.iter().map(|link| link.peer).collect();
+        for peer in peers {
+            self.give_roster(&peer, fleet);
+        }
+    }
+
+    /// Gives a peer of the cell, or one that just was, the roster this device
+    /// has, unless it says that it has it.
+    fn give_roster(&mut self, peer: &Fingerprint, fleet: &crate::fleet::Fleet) {
+        let serial = fleet.roster_serial();
+        let Some(index) = self.links.iter().position(|link| link.peer == *peer) else {
+            return;
+        };
+        let link = &self.links[index];
+        let ours = fleet.in_cell(peer)
+            || link
+                .card
+                .as_ref()
+                .is_some_and(|card| card.cell == fleet.card.cell);
+        if !ours || link.speaks.is_none() || link.roster >= serial {
+            return;
+        }
+        self.have_roster(index, serial);
+        // Not known from before a restart: whoever has it whole gives it.
+        let Some(bytes) = &fleet.roster_bytes else {
+            return;
+        };
+        let count = bytes.len().div_ceil(ROSTER_PIECE);
+        for (piece, bytes) in bytes.chunks(ROSTER_PIECE).enumerate() {
+            let mut message = alloc::vec![MESSAGE_ROSTER, 1];
+            message.extend_from_slice(&serial.to_be_bytes());
+            message.extend_from_slice(&[piece as u8, count as u8]);
+            message.extend_from_slice(bytes);
+            self.send(peer, &message);
+        }
+    }
+
+    /// Says something to the machine of another device of the cell.
+    pub(crate) fn say(&mut self, to: [u8; 8], message: &[u8], fleet: &crate::fleet::Fleet) {
+        let Some(peer) = self
+            .links
+            .iter()
+            .map(|link| link.peer)
+            .find(|peer| peer.0[..8] == to && fleet.in_cell(peer))
+        else {
+            return;
+        };
+        let mut whole = alloc::vec![MESSAGE_MACHINE];
+        whole.extend_from_slice(message);
+        self.send(&peer, &whole);
+    }
+
+    /// Whether there is anything to send.
+    pub(crate) fn has_to_send(&self) -> bool {
+        !self.outbox.is_empty()
+    }
+
     /// Seals a message to a peer, if there are keys for it.
     pub(crate) fn send(&mut self, peer: &Fingerprint, message: &[u8]) {
         let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer) else {
@@ -1653,6 +1781,9 @@ impl<A: Address> Cluster<A> {
             link.next_hello = Instant::from_micros(now.as_micros() + HELLO_EVERY);
             link.said_hello = true;
             self.flush(&peer);
+            if let Some(fleet) = fleet {
+                self.give_roster(&peer, fleet);
+            }
         }
 
         if let Some((peer, until)) = self.dialing
@@ -1733,6 +1864,10 @@ pub(crate) struct Received {
     pub(crate) update: Option<(Fingerprint, Vec<u8>)>,
     /// What it said about data kept for others (after the kind byte).
     pub(crate) shards: Option<(Fingerprint, Vec<u8>)>,
+    /// What its machine said to this one's.
+    pub(crate) machine: Option<(Fingerprint, Vec<u8>)>,
+    /// A roster it passed on, not looked at yet.
+    pub(crate) roster: Option<Vec<u8>>,
 }
 
 /// An election message as bytes, after its kind byte.

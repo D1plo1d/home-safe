@@ -1,0 +1,31 @@
+[package]
+name = "hs-fleet"
+description = "What an owner signs: devices' membership cards and who works together. For the browser, fetched only when somebody makes a group."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hs-card = { workspace = true, features = ["sign"] }
+hs-crypto.workspace = true
+hs-provision.workspace = true
+
+[dev-dependencies]
+hs-cert.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+dlmalloc = { version = "0.2.14", features = ["global"] }
+
+# As in web/bootstrap: exported symbols.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
