@@ -540,3 +540,15 @@ fn only_the_admin_can_say_so() {
     assert_eq!(ask(&mut rig, &right, &carry_on), [STATUS_OK]);
     assert!(rig.run(20_000, |rig| rig.decides(0)));
 }
+
+#[test]
+fn one_that_was_off_for_a_moment_joins_in_again_though_nobody_has_anything_to_say() {
+    let mut rig = Rig::new(3);
+    for i in [2, 0, 1, 0, 2, 1] {
+        rig.run(4_000, |_| false);
+        rig.stop(i);
+        rig.run(8_000, |_| false);
+        rig.start(i);
+        assert!(rig.run(45_000, |rig| rig.decides(i)), "{i}");
+    }
+}
