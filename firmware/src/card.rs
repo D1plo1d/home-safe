@@ -1,9 +1,9 @@
-//! An SD card, for what the device keeps for others of its fleet and for its
-//! machine's large files (feature `sd-card`; `docs/protocols/card.md`).
+//! An SD card, for what the device keeps for others of its fleet, pieces of their
+//! files too (feature `files`), and for its machine's large files (feature `sd-card`; `docs/protocols/card.md`).
 //!
 //! The card is on the chip's second SPI bus, as any plain card holder is
-//! wired. It is looked for once: when the device starts, if its machine has a
-//! use for files, or else when it is first in a fleet. A device without one, or
+//! wired. It is looked for once: when the device starts, if files are kept on it,
+//! or else when it is first in a fleet. A device without one, or
 //! whose card fails or is taken out, goes on keeping a little in memory, and
 //! finds a card put in later when it next starts.
 //!
@@ -27,6 +27,7 @@ use hs_device::{Action, Device, FileProblem, Files, Instant, Shelved};
 use hs_shelf::Found;
 use hs_shelf::card::embedded_sdmmc::SdCard;
 use hs_shelf::card::{Card, Problem, Volume};
+use hs_shelf::files::{Place, SymmetricKey};
 
 use crate::board;
 
@@ -61,20 +62,25 @@ impl Slot {
         Self::Unknown(bus, select)
     }
 
-    /// Looks for the card, and opens the machine's files on it.
+    /// Opens files on the card, which is looked for the first time.
     #[inline(never)]
     pub fn files(
         &mut self,
-        device: &Device<core::net::SocketAddr>,
+        place: Place,
+        key: SymmetricKey,
         entropy: fn(&mut [u8]),
     ) -> Option<Box<dyn Files>> {
-        let Self::Unknown(bus, select) = core::mem::replace(self, Self::Empty) else {
-            return None;
+        let volume = match core::mem::replace(self, Self::Empty) {
+            Self::Unknown(bus, select) => start(bus, select).and_then(Volume::open).ok()?,
+            Self::Started(volume) => volume,
+            other => {
+                *self = other;
+                return None;
+            }
         };
-        let volume = start(bus, select).and_then(Volume::open).ok()?;
         *self = Self::Started(volume.clone());
-        let files = hs_shelf::files::Files::open(volume, device.files_key(), entropy).ok()?;
-        Some(Box::new(MachineFiles(files)))
+        let files = hs_shelf::files::Files::open(volume, place, key, entropy).ok()?;
+        Some(Box::new(OnCard(files)))
     }
 
     /// Does what the device core asks of the card. Anything but a card
@@ -163,8 +169,8 @@ fn start(mut bus: Bus, select: Output<'static>) -> Result<Blocks, Problem> {
     Ok(card)
 }
 
-/// The machine's files.
-struct MachineFiles(hs_shelf::files::Files<Blocks>);
+/// Files in one of the places for them.
+struct OnCard(hs_shelf::files::Files<Blocks>);
 
 fn problem(problem: Problem) -> FileProblem {
     match problem {
@@ -173,7 +179,7 @@ fn problem(problem: Problem) -> FileProblem {
     }
 }
 
-impl Files for MachineFiles {
+impl Files for OnCard {
     fn list(&self) -> Vec<(u32, u32)> {
         self.0.list().collect()
     }

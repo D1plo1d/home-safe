@@ -32,6 +32,8 @@ mod audience;
 mod claims;
 mod cluster;
 #[cfg(feature = "files")]
+mod depot;
+#[cfg(feature = "files")]
 mod files;
 mod fleet;
 mod holding;
@@ -72,6 +74,8 @@ pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 /// room to spare. A write that would pass it is refused.
 pub const MAX_STORE_BYTES: usize = 3584;
 pub use audience::Audience;
+#[cfg(feature = "files")]
+pub use depot::DepotRoom;
 pub use embedded_quic::Instant;
 #[cfg(feature = "files")]
 pub use files::FileNaming;
@@ -1426,13 +1430,16 @@ impl<A: Address> Device<A> {
                 machine.hear(from, &message);
             }
             #[cfg(feature = "files")]
-            if let Some((peer, message)) = received.files
-                && let Some(machine) = &mut self.shared.machine
-            {
+            if let Some((peer, message)) = received.files {
                 let ms = now.as_micros() / 1000;
-                self.shared
+                let shared = &mut self.shared;
+                let far = shared.fleet.as_ref().is_none_or(|f| !f.in_cell(&peer));
+                let mut none = files::NoMachine;
+                let machine = shared.machine.as_deref_mut().unwrap_or(&mut none);
+                let wall = shared.wall_millis;
+                shared
                     .sharing
-                    .receive(ms, peer, &message, machine.as_mut());
+                    .receive(ms, peer, far, wall, &message, machine);
             }
             if let Some((peer, message)) = received.update {
                 self.shared.updates.receive(peer, &message);
@@ -1749,34 +1756,69 @@ impl<A: Address> Device<A> {
         }
     }
 
-    /// Fetches files for the machine and gives others its own, once what is to
-    /// be sent already has gone.
+    /// Sees to files: what the machine wants, what others want, and what this
+    /// device keeps for them, once what is to be sent already has gone.
     #[cfg(feature = "files")]
     fn carry_files(&mut self, now: Instant) {
         let ms = now.as_micros() / 1000;
+        for (tag, nodes) in core::mem::take(&mut self.cluster.nearest_files) {
+            let me = self.shared.fingerprint;
+            self.shared.sharing.found(ms, &me, tag, nodes);
+        }
         let shared = &mut self.shared;
-        let (Some(machine), Some(fleet)) = (&mut shared.machine, &shared.fleet) else {
-            return;
-        };
-        if self.cluster.has_to_send() || shared.sharing.next_due().is_none_or(|due| due > ms) {
+        if shared.fleet.is_none() || self.cluster.has_to_send() || shared.sharing.next_due() > ms {
             return;
         }
-        let mut up = self.cluster.up(now);
-        up.retain(|peer| fleet.in_cell(peer));
-        shared.sharing.tick(ms, &up, machine.as_mut());
-        while let Some((to, message)) = shared.sharing.poll() {
-            self.cluster.send(&to, &message);
+        let up = self.cluster.up(now);
+        let around = files::Around {
+            now: ms,
+            wall: shared.wall_millis,
+            me: shared.fingerprint,
+            up: &up,
+        };
+        let mut none = files::NoMachine;
+        let machine = shared.machine.as_deref_mut().unwrap_or(&mut none);
+        shared.sharing.tick(&around, machine);
+        while let Some(out) = shared.sharing.poll() {
+            match out {
+                files::Out::Send(to, message) => self.cluster.send(&to, &message),
+                files::Out::Reach(to, message) => self.cluster.send_to(now, &to, message),
+                files::Out::Find(id, tag) => self.cluster.dht_find_file(now, id, tag),
+            }
         }
     }
 
     /// When files want something done.
     fn files_due(&self) -> Option<Instant> {
         #[cfg(feature = "files")]
-        if self.shared.machine.is_some() && self.shared.fleet.is_some() {
+        if self.shared.fleet.is_some() {
+            if !self.cluster.nearest_files.is_empty() {
+                return Some(Instant::from_micros(0));
+            }
             let due = self.shared.sharing.next_due();
-            return due.map(|ms| Instant::from_micros(ms * 1000));
+            return Some(Instant::from_micros(due * 1000));
         }
         None
+    }
+
+    /// Lets the device keep pieces of its fleet's files on a card, so that they outlive
+    /// the devices they are from
+    /// (`docs/protocols/files.md`). `files` has to be for nothing else.
+    #[cfg(feature = "files")]
+    pub fn set_depot(&mut self, files: Box<dyn Files>, room: DepotRoom) {
+        self.shared.sharing.set_depot(files, room);
+    }
+
+    /// What seals them there.
+    #[cfg(feature = "files")]
+    pub fn depot_key(&self) -> hs_crypto::kdf::SymmetricKey {
+        self.shared.holding.depot_key()
+    }
+
+    /// What it keeps for its fleet: how many bytes, of how many files.
+    #[cfg(feature = "files")]
+    pub fn depot(&self) -> (u64, usize) {
+        self.shared.sharing.keeps()
     }
 
     /// What the machine wants kept across restarts, if that has changed.

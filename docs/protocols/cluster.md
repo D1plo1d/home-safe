@@ -170,7 +170,7 @@ ignores kinds it does not know.
 | `0c` | … | firmware updates ([updates](updates.md)) |
 | `0d` | kind[1] ‖ … | data kept for others (below) |
 | `0e` | anything | from the sender's machine to the receiver's, within a cell (below) |
-| `10` | kind[1] ‖ … | files machines share ([files](files.md)) |
+| `10` | kind[1] ‖ … | files, fetched and kept for each other ([files](files.md)) |
 | `11` | kind[1] ‖ … | keys to what members wrote for the cell (below) |
 | `0f` | `01` ‖ serial[8] ‖ piece[1] ‖ pieces[1] ‖ bytes, or `02` ‖ serial[8] | the cell's roster, passed on; or "the newest I have" |
 | `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |

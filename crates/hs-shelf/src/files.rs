@@ -1,7 +1,8 @@
 //! Large files on a card, each written once from start to end and then read
 //! anywhere: what a printer is to print, say.
 //!
-//! They are in a directory of their own, `HOMESAFE`, on the same file system as
+//! They are in a directory of their own, `HOMESAFE` for those of the device's
+//! machine and `HOMEKEPT` for those it keeps for others, on the same file system as
 //! the shelf (`card.rs`) and whatever else is on the card. Like the shelf's
 //! records they are sealed: in another device they show nothing but how many
 //! there are and how long, and one that has been changed cannot be read.
@@ -31,15 +32,19 @@ use alloc::vec::Vec;
 
 use embedded_sdmmc::{BlockDevice, Error as FatError, Mode, RawDirectory, RawFile};
 use hs_crypto::aead::{TAG_LEN, open, seal};
-use hs_crypto::kdf::{Prk, SymmetricKey};
+use hs_crypto::kdf::Prk;
+pub use hs_crypto::kdf::SymmetricKey;
 
 use crate::SECTOR;
 use crate::card::{Problem, Volume};
 
-/// The directory they are in.
-pub const DIRECTORY: &str = "HOMESAFE";
-/// Files open at once.
-pub(crate) const OPEN: usize = 6;
+/// The directory for what the device's machine keeps, and files open there at once,
+/// each of which takes 4 kB of memory.
+pub const MACHINE: Place = Place("HOMESAFE", 6);
+/// The one for what the device keeps for others.
+pub const KEPT: Place = Place("HOMEKEPT", 3);
+/// Files open at once in all.
+pub(crate) const OPEN: usize = MACHINE.1 + KEPT.1;
 /// The most files.
 const FILES: usize = 512;
 /// A block on the card, and what is in it.
@@ -48,6 +53,10 @@ const DATA: usize = BLOCK - TAG_LEN;
 const MAGIC: [u8; 4] = *b"HSF1";
 /// The head without its tag.
 const HEAD: usize = 4 + 4 + 4 + 16;
+
+/// Where files are: a directory, and how many are open at once.
+#[derive(Clone, Copy)]
+pub struct Place(&'static str, usize);
 
 /// A place for a file on the card. Its number is its place in the list.
 #[derive(Clone, Copy)]
@@ -88,6 +97,7 @@ pub struct Files<B: BlockDevice> {
     random: fn(&mut [u8]),
     slots: Vec<Slot>,
     open: Vec<Handle>,
+    most_open: usize,
     /// Goes up with every use of a file, to know which was used last.
     clock: u32,
     lost: bool,
@@ -98,15 +108,16 @@ impl<B: BlockDevice> Files<B> {
     /// be for nothing else; `random` fills a buffer with random bytes.
     pub fn open(
         volume: Volume<B>,
+        place: Place,
         secret: SymmetricKey,
         random: fn(&mut [u8]),
     ) -> Result<Self, Problem> {
         let files = volume.files();
         let root = files.open_root_dir(volume.raw())?;
-        let directory = match files.open_dir(root, DIRECTORY) {
+        let directory = match files.open_dir(root, place.0) {
             Err(FatError::NotFound) => files
-                .make_dir_in_dir(root, DIRECTORY)
-                .and_then(|()| files.open_dir(root, DIRECTORY)),
+                .make_dir_in_dir(root, place.0)
+                .and_then(|()| files.open_dir(root, place.0)),
             found => found,
         };
         files.close_dir(root)?;
@@ -117,6 +128,7 @@ impl<B: BlockDevice> Files<B> {
             random,
             slots: Vec::new(),
             open: Vec::new(),
+            most_open: place.1,
             clock: 0,
             lost: false,
         };
@@ -452,7 +464,7 @@ impl<B: BlockDevice> Files<B> {
     /// Makes sure that one more file can be opened. `false` if all that are open
     /// are being written.
     fn make_way(&mut self) -> Result<bool, Problem> {
-        if self.open.len() < OPEN {
+        if self.open.len() < self.most_open {
             return Ok(true);
         }
         let oldest = self

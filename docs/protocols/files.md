@@ -1,78 +1,158 @@
-# Files between devices
+# Files
 
-How a [machine](app.md#the-machine) gets a large file from another device of its
-[cell](cluster.md): a print job that is on one printer's card and that another is
-to print. In `crates/hs-device/src/files.rs`, for products built with the feature
-`files`.
+Files of any size in the fleet's [DHT](proofs.md): a print job, a recording, a set
+of measurements. A device's [machine](app.md#the-machine) names a file, gives the
+name to whoever may read it, and any device of the fleet that has the name can
+fetch the file. Devices with an [SD card](card.md) keep files for the others, in
+pieces, so a file outlives the devices it was on. In `crates/hs-device/src/files.rs`
+and `depot.rs`, for products built with the feature `files`.
 
-## References
+(Small things, up to some kilobytes, are written with a
+[branch](proofs.md) instead, which also says who wrote them and in which order. A
+file has no writer and cannot be changed. The two go together: put the file's name
+in a branch or a record.)
+
+## Names
 
 A file is named by a reference, 68 bytes:
 
 ```text
 reference = id[32] ‖ key[32] ‖ length[4]
-id        = SHA-256("home-safe/shared-file/v1" ‖ key ‖ length[4] ‖ SHA-256(file))
+id        = SHA-256("home-safe/file/v2" ‖ map)
+map       = length[4] ‖ lock[32] ‖ hash[32] × pieces
+lock      = SHA-256("home-safe/file/lock/v1" ‖ secret)
+secret    = SHA-256("home-safe/file/forget/v1" ‖ key)
 ```
 
-The key is 32 random bytes, new for every file. **Whoever has the reference can
-read the file, and nobody else can**, the devices it passes through and those that
-only hold it included. So who may read a file is settled by who is given its
-reference. A queue shared by the printers of a cell carries the references of its
-jobs, and has to go only to those printers: what machines say to each other
-([`0e`](cluster.md#what-machines-say-to-each-other)) does, and so does what a
-device writes for its cell ([proofs](proofs.md#who-can-read-it)).
+The key is 32 random bytes, new for every file. A file is cut into packets of 1,024
+bytes, the last one shorter. Each is sealed with ChaCha20-Poly1305 under the file's
+key, its number the nonce, which makes it 16 bytes longer. 1,024 packets are a
+piece, 1 MB; or twice as many, and twice again, until there are at most 128 pieces.
+A hash in the map is that of a whole piece, sealed.
 
-`FileNaming` makes the reference while the file arrives; `Machine::random` gives
-the machine its source of keys.
+**Whoever has the reference can read the file, and nobody else can**, the devices
+that keep it included. So who may read a file is settled by who is given its
+reference: what machines say to each other
+([`0e`](cluster.md#what-machines-say-to-each-other)) goes only to the cell, and so
+does what a device writes for its cell ([proofs](proofs.md#who-can-read-it)).
+
+Because the hashes are of what is sealed, a device that cannot read a file can
+still check every piece of it, and never keeps or passes on a wrong one.
+
+`FileNaming` makes the reference while the file arrives; `Machine::random` gives the
+machine its source of keys.
 
 A device that leaves the cell keeps the references it had, and could have copied
 the files; it gets none of those made later.
 
+## Outliving the device it is on
+
+A machine says which files are to be kept (`Machine::kept_file`). The device then
+sees to it that every piece is on **three devices**, itself included if its machine
+has the file. So any two devices can be unplugged and the file is still there. It
+need not be the device the file came from: whoever wants a file kept looks after it,
+and the more of them do, the less it depends on any.
+
+- Every ten minutes it asks the devices it is linked with, and the six whose names
+  are nearest the file's id in the DHT, what they have. If pieces are on fewer than
+  three, it asks some to keep them, the nearest first; those fetch them by
+  themselves, from anybody who has them. With one copy missing it waits fifteen
+  minutes first, as a device may only be restarting; with two missing it does not.
+- Pieces are spread by a hash of the file, the piece and the device, so that two
+  who look after the same file ask the same devices, and no device needs room for
+  all of a large file.
+- Whoever keeps pieces does so for thirty days after it was last asked. So nothing
+  has to be cleaned up if everybody who wanted a file is gone.
+- When a file is of no use any more the machine says so (`file_to_forget`), and
+  whoever keeps it forgets it at once. That takes the `secret` above, so only
+  somebody who can read a file can do it. A device that was off misses it, and
+  forgets the file after its thirty days.
+- `Machine::file_copies` tells how many copies there are, for the machine to show.
+
+How much a device keeps is up to its firmware (`DEPOT` in `board.rs`), and at most
+half of that is for devices of other cells. **There have to be three devices to have
+three copies, two of them with a card.** With fewer the file is on as many as there
+are, and `file_copies` says so.
+
+There is no list of who has what, which could be wrong or lost: devices are asked.
+
 ## Messages
 
 Messages of kind `10` between devices (`cluster.md`), each of them sealed under the
-keys of the two devices like all others. A file is packets of 1,024 bytes, the last
-one shorter, numbered from 0.
+keys of the two devices like all others. Packets and pieces are numbered from 0;
+sets of pieces are 128 bits, piece 0 the lowest.
 
 ```text
 want     = 10 ‖ 00 ‖ id[32] ‖ first[4] ‖ wanted[4]
 packet   = 10 ‖ 01 ‖ id[first 8] ‖ number[4] ‖ sealed bytes ‖ tag[16]
 not here = 10 ‖ 02 ‖ id[first 8]
+ask      = 10 ‖ 03 ‖ id[32] ‖ until[8]
+have     = 10 ‖ 04 ‖ id[first 8] ‖ pieces[16] ‖ coming[16] ‖ flags[1] ‖ room[4]
+ask map  = 10 ‖ 05 ‖ id[32] ‖ part[1]
+map      = 10 ‖ 06 ‖ id[first 8] ‖ part[1] ‖ up to 1,024 bytes of it
+keep     = 10 ‖ 07 ‖ id[32] ‖ until[8] ‖ pieces[16] ‖ length[4]
+forget   = 10 ‖ 08 ‖ id[32] ‖ secret[32]
 ```
 
-Bit `i` of `wanted` asks for packet `first + i`. A packet is sealed with
-ChaCha20-Poly1305 under the file's key, with its number as nonce and the id as
-associated data. The same file gives the same packets whoever sends them, so no
-nonce is used for two contents.
+Bit `i` of `wanted` asks for packet `first + i`. `until` is in milliseconds since
+1970, 0 if whoever asks does not want it kept; a device never keeps a file for more
+than thirty days from now. `coming` are the pieces that a device has been asked to
+keep and is fetching. Flags: 1, its machine has all of the file; 2, it has the map.
+`room` is in kilobytes.
 
 ## Fetching
 
 The device that fetches does the work; the one that gives answers each question and
 keeps nothing in mind.
 
-- It asks one device at a time, those its machine named first and then the rest of
-  the cell. One that does not have the file, sends a packet that does not open,
-  goes off, or says nothing for eight seconds is left for the next, and the file
-  goes on from where it was.
+- It asks who has what as above, and takes one piece after the other, from whoever
+  has it, those its machine named first. One that does not have it after all, sends
+  a packet that does not open, goes off, or says nothing for eight seconds is left
+  for the next, and the file goes on from where it was.
 - It has at most 4 packets under way at first, one more after each few that arrive,
   up to 16, and half as many after a loss. It asks again for those that take three
   times as long as usual.
 - Bytes go to the machine in order. At the end the whole has to match the id: a
   device that has the key could make up packets that open. If it does not, the file
   is fetched again from the start, without the devices it came from.
-- One that goes off or falls silent is asked again after the others, as its link may
-  be bad for a while; one that does not have the file, or sent something wrong, is
-  not. If nobody else is left and nothing has come for 20 seconds, the machine is
-  told, and can want the file again later.
+- If everybody who is there says no, the machine is told within half a minute. While
+  one that may have it is silent, it goes on trying for 45 seconds after the last
+  packet. The machine can want the file again later.
+
+## On the card
+
+Pieces are kept as they are sent, in files like those of a machine
+([card](card.md#a-machines-files)), in a directory of their own. File `n` here has
+the map in number `256n`, piece `p` in `256n + 1 + p`, and until when it is kept in
+`256n + 255`. That directory's secret is `HKDF(…; "kept")` in place of `"machine"`.
+
+## What they can do to each other
+
+- A device of the fleet can say it has a piece and not have it, or have others keep
+  files of no use. Neither gets anything wrong past the hashes; the second takes at
+  most the room that is given to other cells, for thirty days.
+- Devices that keep a file know its length, its id, and who asks for it.
+- **Whoever can read a file can have it forgotten.** To the printers of a cell that
+  is no more than they can do anyway.
 
 ## Measured
 
 In simulation, with 2 to 4 ms each way and room for five packets in each device, as
-on the chips: 1 MB in 4 seconds. With one packet in twenty lost, 300 kB in 4
-seconds; with one in three, 40 kB in about 40. Never tried between two chips.
+on the chips, with 24 different courses of events: 1 MB comes in 4 seconds. With one
+packet in twenty lost, 300 kB in 4 seconds; with one in three, 40 kB in about 40. A
+file of 2.5 MB is on three devices of six about 20 seconds after it is there, and
+comes whole with any two of the six off, in 1 to 40 seconds: the longer, the more of
+those that are asked first are off. In a fleet of twenty it is found by a device that
+is linked with none of those that have it. **Never tried between two chips.**
 
 ## Not built
 
-- Devices of other cells, or without a machine, holding files for a cell. The
-  format allows it, as they could not read them.
-- Going on with half a file after a restart.
+- In a large fleet where few devices have a card, a file can be on devices that are
+  neither linked with whoever wants it nor among the nearest. It is found then only
+  if the machine names one that has it.
+- Fewer bytes for the same safety: with an erasure code any two of six devices could
+  be off for half again as many bytes, instead of three times as many. On a card,
+  room is not what is short.
+- The app's own way to put a file there and get it: it goes through the machine.
+- Going on with half a file after a restart, when a machine fetches it. Pieces that
+  are kept do.

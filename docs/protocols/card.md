@@ -8,7 +8,8 @@ times as many, and they outlast a power cut. A card is optional: a board
 built for one works without, and goes on working if it is taken out.
 
 A product's [machine](app.md#the-machine) can keep large files on it too,
-such as what a printer is to print ([below](#a-machines-files)).
+such as what a printer is to print ([below](#a-machines-files)). And a device
+keeps pieces of its fleet's [files](files.md) there, for others.
 
 Code: `crates/hs-shelf` (the store, and the file it is in),
 `crates/hs-cluster/src/shards.rs` (what is kept there and what in memory),
@@ -19,7 +20,8 @@ on a chip.**
 ## What is on it
 
 One file, `HOMESAFE.DAT`, and if the machine has files, a directory
-`HOMESAFE`, beside whatever else is on the card. The device
+`HOMESAFE`, and `HOMEKEPT` for pieces of files kept for others, beside whatever
+else is on the card. The device
 touches nothing else, and never formats a card. It has to have a partition
 table (MBR) and FAT16 or FAT32 on its first partition, as cards up to 32 GB
 are sold; larger ones come as exFAT and have to be formatted as FAT32
@@ -118,7 +120,9 @@ for a card again when it next starts.
 `hs_device::Files`, given to a machine that says it wants them
 (`Machine::wants_files`) when the device starts. Each has a number, is
 written once from start to end, and can then be read anywhere. In the
-directory `HOMESAFE` they are `F0000000.DAT` and so on:
+directory `HOMESAFE` they are `F0000000.DAT` and so on. (Pieces of files kept for
+others are in `HOMEKEPT` in the same way, with a secret of their own:
+[files](files.md#on-the-card).)
 
 ```text
 file   = head (one 512-byte sector) ‖ block × n

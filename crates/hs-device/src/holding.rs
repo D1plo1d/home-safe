@@ -342,6 +342,13 @@ impl Holding {
         Prk::extract(b"home-safe/files/v1", &[self.root.expose()]).key(b"machine")
     }
 
+    /// What seals the pieces of files it keeps for others (feature `files`). They are
+    /// ciphertext already; this hides which they are.
+    #[cfg(feature = "files")]
+    pub(crate) fn depot_key(&self) -> SymmetricKey {
+        Prk::extract(b"home-safe/files/v1", &[self.root.expose()]).key(b"kept")
+    }
+
     /// Its part in the fleet's data, while it is in one.
     pub(crate) fn shards(&mut self) -> Option<&mut Shards> {
         self.fleet.is_some().then_some(&mut self.shards)

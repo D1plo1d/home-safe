@@ -375,6 +375,13 @@ devices and networks:
   cell can read what its members wrote for it, even with them off; one that
   leaves can read nothing written after. The app's side is not built.
 
+- **Files** ([files](protocols/files.md)), of any size, for a product's machine: a
+  print job, say. A file is encrypted under a key of its own that is part of its
+  name, cut into pieces, and kept by devices with an SD card, three copies of each
+  piece, so that any two devices can be unplugged. Whoever wants a file kept looks
+  after its copies; devices are asked what they have, and there is no list of it.
+  Tested with up to twenty whole devices on a network that loses packets.
+
 - **Updates over the air** ([updates](protocols/updates.md)). Releases
   signed by the project's release key; each fleet's admins choose
   channels in a policy signed with the fleet key. Devices announce what

@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [dependencies]
-hs-device = { path = "../../crates/hs-device", features = ["certificates", "branches"] }
+hs-device = { path = "../../crates/hs-device", features = ["certificates", "branches", "files"] }
 hs-card = { path = "../../crates/hs-card", features = ["sign"] }
 hs-release = { path = "../../crates/hs-release", features = ["sign"] }
 hs-crypto = { path = "../../crates/hs-crypto" }

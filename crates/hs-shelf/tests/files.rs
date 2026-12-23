@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use hs_crypto::kdf::SymmetricKey;
 use hs_shelf::card::{Card, Problem, Volume};
-use hs_shelf::files::{DIRECTORY, Files, footprint};
+use hs_shelf::files::{Files, KEPT, MACHINE, footprint};
 use pretend::{Blocks, START, card, look, random};
 
 mod pretend;
@@ -17,7 +17,13 @@ fn secret(n: u8) -> SymmetricKey {
 }
 
 fn files(blocks: &Blocks, n: u8) -> Files<Blocks> {
-    Files::open(Volume::open(blocks.clone()).unwrap(), secret(n), random).unwrap()
+    Files::open(
+        Volume::open(blocks.clone()).unwrap(),
+        MACHINE,
+        secret(n),
+        random,
+    )
+    .unwrap()
 }
 
 /// What file `id` has at `at`.
@@ -74,7 +80,7 @@ fn files_come_and_go_beside_the_shelf_and_somebodys_photo() {
         let blocks = card(40, 3_000_000, kind);
         let volume = Volume::open(blocks.clone()).unwrap();
         let (mut shelf, _) = Card::open_on(volume.clone(), 1 << 20, 50, secret(9), random).unwrap();
-        let mut files = Files::open(volume, secret(1), random).unwrap();
+        let mut files = Files::open(volume, MACHINE, secret(1), random).unwrap();
         let mut dice = Dice(7);
         let mut there = BTreeMap::new();
         let mut written = 0u64;
@@ -192,7 +198,7 @@ fn the_power_goes_between_any_two_sectors() {
         // What was asked for when the power went may or may not have been done.
         let mut asked = None;
         let mut work = || -> Result<(), Problem> {
-            let mut files = Files::open(Volume::open(blocks.clone())?, secret(1), random)?;
+            let mut files = Files::open(Volume::open(blocks.clone())?, MACHINE, secret(1), random)?;
             for _ in 0..3 {
                 if there.len() > 4 {
                     let old = there.remove(0);
@@ -257,7 +263,7 @@ fn a_changed_file_cannot_be_read() {
     .unwrap();
     let mut whole = Vec::new();
     fs.root_dir()
-        .open_file(&format!("{DIRECTORY}/F0000000.DAT"))
+        .open_file("HOMESAFE/F0000000.DAT")
         .unwrap()
         .read_to_end(&mut whole)
         .unwrap();
@@ -341,4 +347,26 @@ fn several_are_written_and_read_at_once() {
     put(&mut files, 1, 70_000, 9000).unwrap();
     check(&mut files, 1, 70_000, &mut dice);
     assert_eq!(files.list().filter(|f| f.0 == 1).count(), 1);
+}
+
+#[test]
+fn what_the_machine_has_and_what_is_kept_for_others_do_not_mix() {
+    let blocks = card(8, 1000, fatfs::FatType::Fat16);
+    let mut dice = Dice(5);
+    for start in 0..3 {
+        let volume = Volume::open(blocks.clone()).unwrap();
+        let mut own = Files::open(volume.clone(), MACHINE, secret(1), random).unwrap();
+        let mut kept = Files::open(volume, KEPT, secret(2), random).unwrap();
+        for id in 1..9 {
+            // The same numbers, other lengths.
+            let (one, two) = (10_000 * id, 7_000 * id + 3);
+            if start == 0 {
+                put(&mut own, id, one, 900).unwrap();
+                put(&mut kept, id, two, 1100).unwrap();
+            }
+            check(&mut own, id, one, &mut dice);
+            check(&mut kept, id, two, &mut dice);
+        }
+        assert_eq!((own.list().count(), kept.list().count()), (8, 8));
+    }
 }
