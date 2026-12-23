@@ -261,14 +261,11 @@ impl Rig {
             air: (0..count).map(|_| VecDeque::new()).collect(),
             devices,
             printers,
-            cards: vec![Card::default(); count],
+            cards: (0..count).map(|_| Card::default()).collect(),
             loses_one_in: 0,
             seen: Vec::new(),
             listen: false,
         };
-        for i in 0..count {
-            rig.cards[i] = Card::default();
-        }
         rig.run(40_000, |_| false);
         rig
     }
@@ -596,8 +593,8 @@ fn what_is_lost_is_copied_again_and_what_is_done_is_forgotten() {
     rig.loses_one_in = 50;
     let (file, bytes) = kept(&mut rig);
     // The others want it kept as well.
-    for i in 1..4 {
-        rig.printers[i].0.borrow_mut().keep.push(file.clone());
+    for printer in &rig.printers[1..4] {
+        printer.0.borrow_mut().keep.push(file.clone());
     }
     let idle = (1..4).find(|i| rig.holds(*i) == 0);
     println!(
