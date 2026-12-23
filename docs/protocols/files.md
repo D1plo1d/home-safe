@@ -60,13 +60,16 @@ keeps nothing in mind.
 - Bytes go to the machine in order. At the end the whole has to match the id: a
   device that has the key could make up packets that open. If it does not, the file
   is fetched again from the start, without the devices it came from.
-- If nobody is left to ask, the machine is told, and can want it again later.
+- One that goes off or falls silent is asked again after the others, as its link may
+  be bad for a while; one that does not have the file, or sent something wrong, is
+  not. If nobody else is left and nothing has come for 20 seconds, the machine is
+  told, and can want the file again later.
 
 ## Measured
 
 In simulation, with 2 to 4 ms each way and room for five packets in each device, as
-on the chips: 1 MB in 3.7 seconds. With one packet in twenty lost, 300 kB in 3
-seconds. Never tried between two chips.
+on the chips: 1 MB in 4 seconds. With one packet in twenty lost, 300 kB in 4
+seconds; with one in three, 40 kB in about 40. Never tried between two chips.
 
 ## Not built
 
