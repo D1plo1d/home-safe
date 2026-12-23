@@ -835,7 +835,10 @@ impl<A: Address> Device<A> {
                 holding, records, ..
             } = &mut self.shared;
             let done = holding.save(ms, flash, records.changes(), records.all());
-            records.saved(done);
+            // If not, the platform is asked again.
+            if done {
+                records.saved();
+            }
             // What waited for this can go out now.
             self.carry_records(now);
             done
@@ -1845,6 +1848,7 @@ impl<A: Address> Device<A> {
         let (up, free) = (self.cluster.up(now), !self.cluster.has_to_send());
         let Shared {
             records,
+            holding,
             fleet,
             machine,
             entropy,
@@ -1857,6 +1861,7 @@ impl<A: Address> Device<A> {
             fleet.as_ref(),
             &up,
             free,
+            holding.keeps_own(),
             *entropy,
             election,
             machine.as_deref_mut().unwrap_or(&mut machine::NoMachine),

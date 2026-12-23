@@ -173,15 +173,12 @@ impl Records {
         Some((LEDGER, body))
     }
 
-    /// It is all in flash now, or was not written (`done` is false) and is to be tried
-    /// again.
-    pub(crate) fn saved(&mut self, done: bool) {
+    /// It is all in flash now.
+    pub(crate) fn saved(&mut self) {
         self.asked_to_save = false;
-        if done {
-            self.unsaved_statement = false;
-            self.afresh = false;
-            self.ledger.saved();
-        }
+        self.unsaved_statement = false;
+        self.afresh = false;
+        self.ledger.saved();
     }
 
     // ---- The cell ----
@@ -367,7 +364,8 @@ impl Records {
         }
     }
 
-    /// Does what there is to do. `free`: what was to be sent already has gone.
+    /// Does what there is to do. `free`: what was to be sent already has gone. `kept`:
+    /// there is flash for it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn tick(
         &mut self,
@@ -375,12 +373,14 @@ impl Records {
         fleet: Option<&Fleet>,
         up: &[Fingerprint],
         free: bool,
+        kept: bool,
         entropy: fn(&mut [u8]),
         election: Option<&mut Election>,
         machine: &mut dyn Machine,
         mut send: impl FnMut(&Fingerprint, &[u8]),
     ) {
-        self.settle(fleet, up, entropy);
+        // With nowhere to keep it, nothing it says could be relied on.
+        self.settle(fleet.filter(|_| kept), up, entropy);
         if self.works
             && let Some(election) = election
         {
