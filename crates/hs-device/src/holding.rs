@@ -272,7 +272,11 @@ impl Holding {
         let mut id = [0; 4];
         entropy(&mut id);
         #[cfg(feature = "branches")]
-        let own = Own::new(root, me, entropy);
+        let own = {
+            let mut own = Own::new(root, me, entropy);
+            own.set_room(Room::DEFAULT.own);
+            own
+        };
         let root = Prk::extract(b"home-safe/holding/v1", &[root]).key(b"root");
         Self {
             #[cfg(feature = "branches")]
