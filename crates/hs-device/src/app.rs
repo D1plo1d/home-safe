@@ -71,6 +71,15 @@ pub const OP_ROSTER: u8 = 0x27;
 /// to name: `28`, answered `00 ‖ fingerprint[32]`; zeros: it writes none.
 pub const OP_SIGNER: u8 = 0x28;
 
+/// How this device's cell stands with what its machines agree on (feature `records`,
+/// `docs/protocols/records.md`): `2a`, answered `00 ‖ state[1] ‖ count[4] ‖ name[32] ‖
+/// (device[8] ‖ flags[1]) × n`.
+pub const OP_STANDING: u8 = 0x2a;
+/// This device goes on without the others of its cell that are gone: `2b ‖ statement`
+/// ([`hs_card::CarryOn`], signed with the fleet key). The owner only.
+/// [`STATUS_NOT_NEWER`]: it is not for the cell as it is now; look again.
+pub const OP_CARRY_ON: u8 = 0x2b;
+
 /// Write to one branch of this device's own data: `70 ‖ audience[1] ‖ name
 /// length[1] ‖ branch ‖ change × n`, all of it or nothing. `audience` is who
 /// can read it: this device alone (`00`), its cell too (`01`), or the whole
@@ -454,6 +463,28 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 status(STATUS_OK)
             } else {
                 status(STATUS_BAD_CARD)
+            }
+        }
+        #[cfg(feature = "records")]
+        [OP_STANDING] => {
+            let mut out = alloc::vec![STATUS_OK];
+            let up = &shared.peers_up;
+            out.extend_from_slice(&shared.records.status(shared.fleet.as_ref(), up));
+            Some(out)
+        }
+        #[cfg(feature = "records")]
+        [OP_CARRY_ON, statement @ ..] => {
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            let Some(fleet) = &shared.fleet else {
+                return status(STATUS_BAD_CARD);
+            };
+            if shared.records.carry_on(statement, fleet) {
+                shared.save_own();
+                status(STATUS_OK)
+            } else {
+                status(STATUS_NOT_NEWER)
             }
         }
         [OP_REVOKE, list @ ..] => {

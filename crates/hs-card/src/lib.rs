@@ -27,6 +27,10 @@
 //! election and the jobs of a cell count only its roster's members, so
 //! every member agrees on who they are.
 //!
+//! If too few of a cell's members are left to agree on anything, a [`CarryOn`],
+//! signed too, says that one of them decides alone from then on
+//! (`hs_cluster::ledger`).
+//!
 //! ```text
 //! card        = 02 ‖ fleet[8] ‖ identity[32] ‖ transport[64] ‖ signer[32] ‖ cell[2]
 //!               ‖ issued[8] ‖ signature[2420]
@@ -35,13 +39,15 @@
 //! roster      = 01 ‖ fleet[8] ‖ cell[2] ‖ serial[8] ‖ count[1] ‖ identity[32] × count
 //!               ‖ signature[2420]
 //! policy      = 01 ‖ fleet[8] ‖ serial[8] ‖ channels[1] ‖ hold at[4] ‖ signature[2420]
+//! carry on    = 01 ‖ fleet[8] ‖ cell[2] ‖ count[4] ‖ after[32] ‖ identity[32]
+//!               ‖ signature[2420]
 //! fleet       = SHA-256("home-safe/fleet/v1" ‖ fleet public key)[..8]
 //! ```
 //!
 //! Signatures are ML-DSA-44 over the bytes before them, with the context
 //! string `home-safe/card/v1`, `home-safe/revocations/v1`,
-//! `home-safe/roster/v1` or `home-safe/update-policy/v1`, made with the
-//! deterministic variant. Times are Unix milliseconds; numbers big endian.
+//! `home-safe/roster/v1`, `home-safe/update-policy/v1` or `home-safe/carry-on/v1`,
+//! made with the deterministic variant. Times are Unix milliseconds; numbers big endian.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -71,6 +77,7 @@ const CARD_VERSION: u8 = 2;
 const CARD_CONTEXT: &[u8] = b"home-safe/card/v1";
 const REVOCATIONS_CONTEXT: &[u8] = b"home-safe/revocations/v1";
 const ROSTER_CONTEXT: &[u8] = b"home-safe/roster/v1";
+const CARRY_ON_CONTEXT: &[u8] = b"home-safe/carry-on/v1";
 const POLICY_CONTEXT: &[u8] = b"home-safe/update-policy/v1";
 /// Bytes in an update policy.
 pub const POLICY_LEN: usize = 1 + 8 + 8 + 1 + 4 + SIGNATURE_LEN;
@@ -151,6 +158,14 @@ impl FleetKey {
     pub fn sign_roster(&self, roster: &Roster) -> Vec<u8> {
         let mut out = roster.body(self.public().id());
         let signature = self.key.sign(&out, ROSTER_CONTEXT);
+        out.extend_from_slice(&signature);
+        out
+    }
+
+    /// Signs that a device decides alone for its cell.
+    pub fn sign_carry_on(&self, carry_on: &CarryOn) -> Vec<u8> {
+        let mut out = carry_on.body(self.public().id());
+        let signature = self.key.sign(&out, CARRY_ON_CONTEXT);
         out.extend_from_slice(&signature);
         out
     }
@@ -333,6 +348,64 @@ impl Roster {
     }
 }
 
+/// One device decides alone for its cell from now on, without those that are gone.
+/// Whoever it can reach joins it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CarryOn {
+    /// The cell.
+    pub cell: u16,
+    /// How often this has been said in the cell, this time included.
+    pub count: u32,
+    /// The [`name`](CarryOn::name) of the time before that the device knows of, or
+    /// zeros: so it is only for the cell as the admin saw it.
+    pub after: [u8; 32],
+    /// The device.
+    pub device: Fingerprint,
+}
+
+impl CarryOn {
+    /// Bytes in a signed one.
+    pub const LEN: usize = Self::BODY + SIGNATURE_LEN;
+    const BODY: usize = 1 + 8 + 2 + 4 + 32 + 32;
+
+    fn body(&self, fleet: FleetId) -> Vec<u8> {
+        let mut out = Vec::with_capacity(Self::LEN);
+        out.push(VERSION);
+        out.extend_from_slice(&fleet.0);
+        out.extend_from_slice(&self.cell.to_be_bytes());
+        out.extend_from_slice(&self.count.to_be_bytes());
+        out.extend_from_slice(&self.after);
+        out.extend_from_slice(&self.device.0);
+        out
+    }
+
+    /// What it is called: another for every one that is signed.
+    pub fn name(&self, fleet: FleetId) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(b"home-safe/era/v1");
+        hash.update(self.body(fleet));
+        hash.finalize().into()
+    }
+
+    /// What `bytes` say, if the fleet's key signed them.
+    pub fn verify(bytes: &[u8], fleet: &FleetPublic) -> Option<Self> {
+        let (body, signature) = bytes.split_at_checked(Self::BODY)?;
+        if body[0] != VERSION
+            || body[1..9] != fleet.id().0
+            || signature.len() != SIGNATURE_LEN
+            || !fleet.verify(body, signature, CARRY_ON_CONTEXT)
+        {
+            return None;
+        }
+        Some(Self {
+            cell: u16::from_be_bytes([body[9], body[10]]),
+            count: u32::from_be_bytes(body[11..15].try_into().ok()?),
+            after: body[15..47].try_into().ok()?,
+            device: Fingerprint(body[47..].try_into().ok()?),
+        })
+    }
+}
+
 /// Which firmware releases a fleet's devices install.
 ///
 /// Releases come signed by the project's release key, each on a channel.
@@ -500,5 +573,30 @@ mod tests {
         assert_eq!(Roster::verify(&changed, &fleet), None);
         let other = FleetKey::from_seed(&[2; 32]).public();
         assert_eq!(Roster::verify(&bytes, &other), None);
+    }
+
+    #[test]
+    fn who_carries_on_is_signed_and_has_a_name_of_its_own() {
+        let owner = FleetKey::from_seed(&[1; 32]);
+        let fleet = owner.public();
+        let carry_on = CarryOn {
+            cell: 4,
+            count: 2,
+            after: [8; 32],
+            device: Fingerprint([5; 32]),
+        };
+        let bytes = owner.sign_carry_on(&carry_on);
+        assert_eq!(bytes.len(), CarryOn::LEN);
+        assert_eq!(CarryOn::verify(&bytes, &fleet), Some(carry_on));
+        for at in [0, 3, 10, 20, 60, 200] {
+            let mut changed = bytes.clone();
+            changed[at] ^= 1;
+            assert_eq!(CarryOn::verify(&changed, &fleet), None);
+        }
+        let other = CarryOn {
+            device: Fingerprint([6; 32]),
+            ..carry_on
+        };
+        assert_ne!(other.name(fleet.id()), carry_on.name(fleet.id()));
     }
 }

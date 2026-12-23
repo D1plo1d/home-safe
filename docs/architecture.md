@@ -375,6 +375,13 @@ devices and networks:
   cell can read what its members wrote for it, even with them off; one that
   leaves can read nothing written after. The app's side is not built.
 
+- **Records a cell agrees on** ([records](protocols/records.md)), for a product's
+  machine: which printer makes which copy, each once. A change is done once more than
+  half of the cell has it in flash; the elected leader puts them in order. With too
+  few devices left, the owner can sign that one goes on without the others, and when
+  they are back what both sides did is put together. Tested with over a hundred thousand
+  random courses of events, with whole devices and in Chrome.
+
 - **Files** ([files](protocols/files.md)), of any size, for a product's machine: a
   print job, say. A file is encrypted under a key of its own that is part of its
   name, cut into pieces, and kept by devices with an SD card, three copies of each
@@ -391,10 +398,9 @@ devices and networks:
   back. Tested over a simulated network (`tests/updates.rs`); the firmware
   side is written against the bootloader crate and has not run on a chip.
 
-Not built: anything that uses the leader; which data is replicated where
+Not built: which data is replicated where
 (read replicas per collection); queries across devices; the app issuing cards and rosters; the browser
-spreading its connections across a cluster; and the rest of Raft (an agreed
-log) for data that needs more than "one device at a time". Deleted keys are
+spreading its connections across a cluster. Deleted keys are
 remembered for ever, which will need pruning.
 
 ### 8. Vault and connection info — Built in the browser; cloud storage not started
@@ -702,7 +708,7 @@ Estimated device timings for every operation are in
 | **M3** | Single-page app: pairing code, passkey vault, sound, connect, fetch, cache and run the device's app | Done, tested in Chrome against the simulated device |
 | **M4** | Firmware for the C5, S31 and classic ESP32: Wi-Fi, mDNS, audio, storage, time | Written and built; never run on a chip |
 | **M5** | On-device wasm programs with hot reload and update channels | Runtime and requests done and tested on a host. Not in the firmware: needs external RAM, and storage for programs |
-| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices of one fleet link on owner-signed cards, find their cells through a DHT, keep data in step by scope, agree on a leader per cell and hand out jobs once, tested over a simulated network. Round-robin, read replicas, queries and anything that uses the leader are not built |
+| **M6** | Clusters: round-robin connect, replication, CRDT store, queries, leader election | Devices of one fleet link on owner-signed cards, find their cells through a DHT, keep data in step by scope, agree on a leader per cell and hand out jobs once, tested over a simulated network. The cell's machines agree on records. Round-robin, read replicas and queries are not built |
 | **M7** | Connection info in the user's cloud drive | Planned; needs an app registration |
 
 Not done anywhere: anything on a real chip, sound through a real speaker

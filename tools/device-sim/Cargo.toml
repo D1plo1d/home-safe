@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [dependencies]
-hs-device = { path = "../../crates/hs-device", features = ["programs", "certificates", "tailscale", "branches", "files"] }
+hs-device = { path = "../../crates/hs-device", features = ["programs", "certificates", "tailscale", "branches", "files", "records"] }
 hs-programs = { path = "../../crates/hs-programs" }
 hs-sim = { path = "../../crates/hs-sim" }
 getrandom = "0.4"

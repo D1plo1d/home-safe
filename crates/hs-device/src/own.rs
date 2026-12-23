@@ -17,6 +17,7 @@
 //! change    = 00 ‖ key[32] | 01 ‖ key[32] ‖ length[2] ‖ item
 //! record 04 = age[16] ‖ key number[2] ‖ revocations[8] ‖ member[8] × n
 //! record 05 = sure[1] ‖ another device's key
+//! record 06, 07: crate::records
 //! ```
 //!
 //! Records 04 and 05 are the keys of [`crate::audience`]. One 04 comes before
@@ -348,20 +349,30 @@ impl Own {
             .chain(branches)
     }
 
-    /// Saves what is not yet, and says whether all of it now is.
-    pub(crate) fn save(&mut self, now: u64, shards: &Shards, flash: &mut impl Flash) -> bool {
+    /// Saves what is not yet, and says whether all of it now is. `more`: records of
+    /// others to go with it, or `None` if theirs are to be written anew; then, and if
+    /// there is no room, `all` of theirs are.
+    pub(crate) fn save(
+        &mut self,
+        now: u64,
+        shards: &Shards,
+        flash: &mut impl Flash,
+        more: Option<Vec<(u8, Vec<u8>)>>,
+        all: impl Iterator<Item = (u8, Vec<u8>)>,
+    ) -> bool {
         let Some(mut journal) = self.journal.take() else {
             return false;
         };
-        let mut result = if self.afresh {
-            Err(Error::Full)
-        } else {
-            self.unsaved
+        let mut result = match &more {
+            Some(more) if !self.afresh => self
+                .unsaved
                 .iter()
-                .try_for_each(|(kind, body)| journal.add(flash, *kind, body))
+                .chain(more)
+                .try_for_each(|(kind, body)| journal.add(flash, *kind, body)),
+            _ => Err(Error::Full),
         };
         if result == Err(Error::Full) {
-            result = journal.rewrite(flash, self.snapshot(shards));
+            result = journal.rewrite(flash, self.snapshot(shards).chain(all));
         }
         if result.is_ok() && self.afresh {
             // What was there is not to be found any more.
@@ -379,7 +390,13 @@ impl Own {
     }
 
     /// Reads back what is in flash, and keeps it there from now on.
-    pub(crate) fn restore(&mut self, shards: &mut Shards, flash: &mut impl Flash) {
+    /// Records of others go to `more`.
+    pub(crate) fn restore(
+        &mut self,
+        shards: &mut Shards,
+        flash: &mut impl Flash,
+        mut more: impl FnMut(u8, &[u8]),
+    ) {
         if flash.is_empty() {
             return;
         }
@@ -416,7 +433,7 @@ impl Own {
             }
             MINE => self.keys.restore_mine(body),
             THEIRS => self.keys.restore_theirs(body),
-            _ => {}
+            _ => more(kind, body),
         });
         for ((audience, name), branch) in branches {
             let id = self.keys.branch(audience, &name);

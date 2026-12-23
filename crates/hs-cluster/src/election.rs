@@ -278,6 +278,14 @@ impl Election {
         self.to_others(Message::RequestVote { term: self.term })
     }
 
+    /// Goes on in this term, if it is later than its own: somebody it needs follows
+    /// nobody of an earlier one.
+    pub fn pass(&mut self, term: u64, now_millis: u64) {
+        if term > self.term {
+            self.become_follower(term, now_millis);
+        }
+    }
+
     /// Call regularly (every few tens of milliseconds). Returns messages
     /// to send.
     pub fn tick(&mut self, now_millis: u64) -> Vec<(Replica, Message)> {
@@ -357,7 +365,9 @@ impl Election {
         match message {
             Message::PreVote { .. } => Vec::new(),
             Message::PreVoteReply { granted, .. } => {
-                if !stale && granted && self.role == Role::PreCandidate {
+                // Whoever answers may be behind: it would come up to the term it is
+                // asked to vote in.
+                if granted && self.role == Role::PreCandidate {
                     self.heard.insert(from);
                     if self.heard.len() + 1 >= self.majority() {
                         return self.stand(now_millis);

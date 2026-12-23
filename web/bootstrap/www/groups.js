@@ -6,13 +6,18 @@
 // the fleet and in which cell, and the cell's roster. The fleet key is made
 // here, the first time, and kept in the vault. Only `web/fleet` signs with it.
 //
+// If so many of a group are gone that the rest can agree on nothing
+// (docs/protocols/records.md), it says so here, and the owner can have this one go
+// on without them.
+//
 // In the vault a device has `fleet` (whose card it was given) and `cell`.
 
-const OP = { public: 1, card: 2, roster: 3, who: 4 };
-const ASK = { addresses: 0x04, fleet: 0x24, roster: 0x27, signer: 0x28 };
+const OP = { public: 1, card: 2, roster: 3, who: 4, carryOn: 5 };
+const ASK = { addresses: 0x04, fleet: 0x24, roster: 0x27, signer: 0x28, standing: 0x2a, carryOn: 0x2b };
 const MOST = 16;
 
 const u16 = (n) => new Uint8Array([n >> 8, n & 255]);
+const u32 = (n) => new Uint8Array([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
 const u64 = (n) => { const out = new Uint8Array(8); new DataView(out.buffer).setBigUint64(0, BigInt(n)); return out; };
 
 export async function choose(page) {
@@ -72,13 +77,87 @@ export async function choose(page) {
     await page.reach(other, (there) => ask(there, other, ASK.fleet)).catch(() => {});
   }
 
+  // How the group stands: whether it can agree on anything, and who is missing for
+  // that. `null`: there is nothing to agree on, or older firmware.
+  async function standing() {
+    const reply = await connection.request(new Uint8Array([ASK.standing]));
+    if (reply[0] !== 0 || !reply[1]) return null;
+    const names = new Map(vault.data.devices.map((d) => [hex(sign(OP.who, code(d)).slice(0, 8)), d.name]));
+    const out = { decides: reply[1] === 2, count: new DataView(reply.buffer, reply.byteOffset).getUint32(2), after: reply.slice(6, 38), gone: [], alone: true };
+    for (let at = 38; at < reply.length; at += 9) {
+      const flags = reply[at + 8];
+      if (flags & 4) continue;
+      if (flags & 2) out.alone = false;
+      if (!(flags & 1)) out.gone.push(names.get(hex(reply.slice(at, at + 8))) || "another device");
+    }
+    return out;
+  }
+  const goOn = (how) => ask(connection, device, ASK.carryOn,
+    sign(OP.carryOn, seed, u16(device.cell), u32(how.count + 1), how.after, code(device)));
+  const list = (names) => names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+  // Those that were taken out may have been needed to agree on that.
+  async function settle() {
+    for (let i = 0; i < 6; i += 1) {
+      const how = await standing().catch(() => null);
+      if (!how || how.decides || how.gone.length) return;
+      if (i > 3) return goOn(how);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
+
   return new Promise((done, failed) => {
     page.lost.catch(() => {}).finally(() => failed(new Error("The connection was lost")));
     const others = vault.data.devices.filter((d) => d !== device && (!d.kind || d.kind === kind));
     show(`<h1>Work together</h1>
       <p>Devices that work together share what there is to do. Whoever may use one of them can then use them all.</p>
+      <div class="notice" id="standing" role="status" hidden></div>
       ${others.length ? `<ul class="switches" id="switches"></ul>` : `<p class="note">There is no other device like this one in your list. Set the next one up first: scan the QR code on it with this phone's camera.</p>`}
       <div class="actions"><button id="done">Done</button></div>`, { done });
+    // Something is missing only once it has been for a moment: they may be starting.
+    let missing = 0, asked = false, looking = 0;
+    async function look() {
+      const box = $("standing");
+      if (!box) return clearInterval(looking);
+      const how = await standing().catch(() => null);
+      missing = how && !how.decides && how.gone.length ? missing + 1 : 0;
+      if (asked) return;
+      box.hidden = !(missing > 2 || (how?.decides && how.alone && how.gone.length));
+      if (box.hidden) return;
+      const gone = list(how.gone), one = how.gone.length === 1, they = one ? "it is" : "they are";
+      if (how.decides) {
+        box.innerHTML = `<p></p>`;
+        box.querySelector("p").textContent = `${device.name} goes on by itself. ${gone} ${one ? "joins" : "join"} in again when ${they} back.`;
+        return;
+      }
+      if (box.dataset.gone === gone && box.querySelector("button")) return;
+      box.dataset.gone = gone;
+      box.innerHTML = `<p></p><button class="quiet"></button>`;
+      box.querySelector("p").textContent = `${gone} cannot be reached. Until ${they} back, ${device.name} starts nothing that they share, so that nothing is made twice.`;
+      const button = box.querySelector("button");
+      button.textContent = `Go on without ${gone}`;
+      button.addEventListener("click", () => {
+        asked = true;
+        box.innerHTML = `<h2></h2><p></p><p></p><div class="actions"><button></button><button class="quiet">Wait</button></div>`;
+        const [first, second] = box.querySelectorAll("p"), [yes, no] = box.querySelectorAll("button");
+        box.querySelector("h2").textContent = `Go on without ${gone}?`;
+        first.textContent = `${device.name} does not know what ${gone} did since they lost touch, so something could be made twice. When ${they} back, they put together what each has done; nothing is thrown away.`;
+        second.textContent = `Do this on one device only. Another that is told the same makes everything too.`;
+        yes.textContent = `Go on without ${gone}`;
+        const over = () => { asked = false; missing = 0; box.hidden = true; delete box.dataset.gone; };
+        no.addEventListener("click", over);
+        yes.addEventListener("click", async () => {
+          yes.disabled = no.disabled = true;
+          try { await goOn(await standing()); say(""); } catch (error) { say(String(error.message || error), true); }
+          over();
+          look();
+        });
+      });
+    }
+    look();
+    looking = setInterval(look, 2000);
+    page.lost.catch(() => {}).finally(() => clearInterval(looking));
+
     const rows = others.map((other) => {
       const li = document.createElement("li");
       li.innerHTML = `<label><span><b></b><small></small></span><input type="checkbox" role="switch" class="switch"></label>`;
@@ -95,7 +174,7 @@ export async function choose(page) {
         for (const one of all) one.disabled = true;
         say(`Telling ${other.name}…`);
         try {
-          await (toggle.checked ? join(other) : leave(other));
+          await (toggle.checked ? join(other) : leave(other).then(settle));
           say(inGroup(other) ? `${other.name} and ${device.name} work together now.` : `${other.name} is on its own again.`);
         } catch (error) {
           say(error.unreachable ? `Could not reach ${other.name}. Switch it on, and try again.` : String(error.message || error), true);

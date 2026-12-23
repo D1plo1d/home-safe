@@ -10,7 +10,7 @@
 //! here each device lives on a thread with no more stack than the firmware
 //! promises it, and is taken through what goes deepest: starting up,
 //! joining a fleet, both ends of a handshake, writing and signing data of
-//! its own, checking another's, keeping and fetching a file, and checking
+//! its own, checking another's, keeping and fetching a file, agreeing on something, and checking
 //! revocations, a policy and a release. What the owner's browser signs is signed outside. A device that needs more aborts the program with "has
 //! overflowed its stack"; the last line before says during what.
 //!
@@ -20,19 +20,19 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
-use hs_card::{Card, FleetKey, Revocations, Roster, UpdatePolicy};
+use hs_card::{Card, CarryOn, FleetKey, Revocations, Roster, UpdatePolicy};
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
-    ADDRESS_IPV4, OP_FLEET, OP_READ, OP_REVOKE, OP_ROSTER, OP_SET, OP_UPDATE_POLICY,
-    OP_UPDATE_RECORD, OP_WRITE, STATUS_NOT_YET, STATUS_OK,
+    ADDRESS_IPV4, OP_CARRY_ON, OP_FLEET, OP_READ, OP_REVOKE, OP_ROSTER, OP_SET, OP_STANDING,
+    OP_UPDATE_POLICY, OP_UPDATE_RECORD, OP_WRITE, STATUS_NOT_YET, STATUS_OK,
 };
 use hs_device::{
     Action, DepotRoom, Device, Fetch, FetchProblem, FileId, FileKey, FileNaming, FileProblem,
-    FileRef, Files, Firmware, Flash, Instant, Machine, Network, Room, State,
+    FileRef, Files, Firmware, Flash, Instant, Machine, Network, Outcome, Proposal, Room, State,
 };
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_release::{Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_hashes, blocks_hash};
@@ -275,9 +275,12 @@ struct Works {
     file: FileRef,
     has: Option<Vec<u8>>,
     got: Vec<u8>,
+    asked: bool,
 }
 
 static FETCHED: AtomicBool = AtomicBool::new(false);
+/// How many were told that they made the record that all of them want to make.
+static AGREED: AtomicU8 = AtomicU8::new(0);
 
 impl Machine for Works {
     fn request(&mut self, _owner: bool, _request: &[u8]) -> Vec<u8> {
@@ -305,6 +308,19 @@ impl Machine for Works {
         let count = left.len().min(out.len());
         out[..count].copy_from_slice(&left[..count]);
         Some((self.file.key, count))
+    }
+    fn propose(&mut self) -> Option<Proposal> {
+        let proposal = Proposal {
+            key: b"copy 1".to_vec(),
+            was: None,
+            value: Some(vec![u8::from(self.has.is_some()); 200]),
+        };
+        (!core::mem::replace(&mut self.asked, true)).then_some(proposal)
+    }
+    fn decided(&mut self, _proposal: &Proposal, outcome: Outcome) {
+        if outcome == Outcome::Done {
+            AGREED.fetch_add(1, Ordering::Relaxed);
+        }
     }
     fn kept_file(&mut self, index: usize) -> Option<FileRef> {
         (index == 0).then(|| self.file.clone())
@@ -448,6 +464,7 @@ fn main() {
             file,
             has,
             got: Vec::new(),
+            asked: false,
         }));
     });
     devices[1].call("getting room for files", move |device| {
@@ -458,6 +475,7 @@ fn main() {
             file,
             has,
             got: Vec::new(),
+            asked: false,
         }));
     });
     eprintln!("keeping and fetching a file");
@@ -470,6 +488,33 @@ fn main() {
         }
         assert!(left > 0, "kept {kept:?}, fetched {fetched}");
     }
+
+    // They agree on something, and the owner tells one of them to go on by itself: the
+    // other checks that, hands over what it has and joins in again.
+    eprintln!("agreeing on who does what");
+    let agree = |now: &mut u64, what: u8, count: u8| {
+        for left in (0..120).rev() {
+            *now = run(&both, *now, 1);
+            let done = devices.iter().all(|device| {
+                let at = device.call("", |device| device.request(&[OP_STANDING]));
+                at[1] == 2 && at[5] == count && at.len() == 56 && at[46] & at[55] & 2 != 0
+            });
+            if done && AGREED.load(Ordering::Relaxed) == what {
+                return;
+            }
+            assert!(left > 0, "agreed {}", AGREED.load(Ordering::Relaxed));
+        }
+    };
+    agree(&mut now, 1, 0);
+    let mut request = vec![OP_CARRY_ON];
+    request.extend_from_slice(&key.sign_carry_on(&CarryOn {
+        cell: 0,
+        count: 1,
+        after: [0; 32],
+        device: names[1].0,
+    }));
+    devices[1].request("going on by itself", request);
+    agree(&mut now, 1, 1);
 
     // What the owner's app hands over.
     let mut request = vec![OP_REVOKE];

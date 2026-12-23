@@ -8,6 +8,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+pub use hs_cluster::ledger::{Outcome, Proposal, Version};
+
 use crate::own::{NotWritten, Write};
 
 /// The longest request a machine is sent, after the operation byte: room for
@@ -76,6 +78,18 @@ pub enum FetchProblem {
     NotFound,
     /// [`Machine::fetched`] said to stop.
     Stopped,
+}
+
+/// How a cell stands with what its machines agree on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    /// Something can be decided now, as far as this device knows. It takes some
+    /// seconds to notice that it cannot any more.
+    pub decides: bool,
+    /// How often an admin has told one of the cell to go on without the others.
+    pub alone: u32,
+    /// The devices that decide: more than half of them have to be there.
+    pub voters: Vec<Member>,
 }
 
 /// What a device is, beyond a switched output.
@@ -191,10 +205,58 @@ pub trait Machine {
         None
     }
 
+    /// Something for the cell's machines to agree on, if anything (feature `records`,
+    /// `docs/protocols/records.md`): a record that is to be made, if there is none yet
+    /// (`was` is `None`), changed, if it is still as it was, or removed. Asked often;
+    /// each is given once, and [`Machine::decided`] says what came of it, however long
+    /// that takes: while more than half of the cell's devices are not there, nothing is
+    /// decided. If the device restarts before that nobody says so: look what the
+    /// record is then, and ask again.
+    fn propose(&mut self) -> Option<Proposal> {
+        None
+    }
+
+    /// What came of a proposal. [`Outcome::Done`]: it is so in all of the cell, and no
+    /// other machine was told the same of another value.
+    fn decided(&mut self, _proposal: &Proposal, _outcome: Outcome) {}
+
+    /// What a record is now, and since which version; `None`: it is not there any more.
+    /// Told of every one after a start, and when one changes.
+    fn record(&mut self, _key: &[u8], _now: Option<(&[u8], Version)>) {}
+
+    /// Two parts of the cell went on by themselves, told so by an admin, and are one
+    /// again: what is a record to be that both have changed, since they were together,
+    /// to something else? Not asked about one that is the same in both, or that only
+    /// one of them has changed. Asked on one device only; all are told what
+    /// becomes of it. If a link breaks meanwhile it can be asked again, `ours` being what
+    /// came of it the first time: the same has to come of that.
+    fn merge(
+        &mut self,
+        _key: &[u8],
+        ours: Option<&[u8]>,
+        _theirs: Option<&[u8]>,
+    ) -> Option<Vec<u8>> {
+        ours.map(<[u8]>::to_vec)
+    }
+
+    /// How the cell stands, at first and when that changes; `None`: this device is in
+    /// no cell with others, and has nobody to agree with.
+    fn standing(&mut self, _standing: Option<&Standing>) {}
+
     /// Whether a restart now would do harm. The device puts off restarting into
     /// new firmware until it would not.
     fn busy(&self) -> bool {
         false
+    }
+}
+
+/// The machine of a device that has none.
+#[cfg_attr(not(any(feature = "files", feature = "records")), allow(dead_code))]
+pub(crate) struct NoMachine;
+
+impl Machine for NoMachine {
+    fn request(&mut self, _owner: bool, _request: &[u8]) -> Vec<u8> {
+        Vec::new()
     }
 }
 
