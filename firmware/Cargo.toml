@@ -71,6 +71,10 @@ tailscale = ["hs-device/tailscale", "embassy-net/tcp"]
 # others' data.
 data = ["hs-device/branches"]
 
+# Files that a product's machine fetches from those of other devices, and gives
+# them (docs/protocols/files.md).
+files = ["hs-device/files"]
+
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with

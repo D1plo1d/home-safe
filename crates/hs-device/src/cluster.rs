@@ -946,6 +946,10 @@ impl<A: Address> Cluster<A> {
             [crate::update::MESSAGE_UPDATE, rest @ ..] => {
                 received.update = Some((peer, rest.to_vec()));
             }
+            #[cfg(feature = "files")]
+            [crate::files::MESSAGE_FILES, rest @ ..] => {
+                received.files = Some((peer, rest.to_vec()));
+            }
             [crate::holding::MESSAGE_SHARDS, rest @ ..] => {
                 received.shards = Some((peer, rest.to_vec()));
             }
@@ -1864,6 +1868,9 @@ pub(crate) struct Received {
     pub(crate) update: Option<(Fingerprint, Vec<u8>)>,
     /// What it said about data kept for others (after the kind byte).
     pub(crate) shards: Option<(Fingerprint, Vec<u8>)>,
+    /// What it wants of this device's files, or gives (after the kind byte).
+    #[cfg(feature = "files")]
+    pub(crate) files: Option<(Fingerprint, Vec<u8>)>,
     /// What its machine said to this one's.
     pub(crate) machine: Option<(Fingerprint, Vec<u8>)>,
     /// A roster it passed on, not looked at yet.

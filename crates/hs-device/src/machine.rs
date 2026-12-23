@@ -34,6 +34,49 @@ pub struct Cell {
     pub others: Vec<(Member, bool)>,
 }
 
+/// What a shared file is known by.
+pub type FileId = [u8; 32];
+
+/// What a shared file is encrypted with.
+pub type FileKey = [u8; 32];
+
+/// Names a file that machines share, and lets whoever has it read that file:
+/// give it to nobody else. Made with `FileNaming` (feature `files`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileRef {
+    /// Which file: a hash of the key, the length and all of it.
+    pub id: FileId,
+    /// What it is encrypted with.
+    pub key: FileKey,
+    /// How many bytes it has.
+    pub len: u32,
+}
+
+impl core::fmt::Debug for FileRef {
+    /// Without its key.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "FileRef({:02x?}, {} bytes)", &self.id[..4], self.len)
+    }
+}
+
+/// A file to bring here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetch {
+    /// Which.
+    pub file: FileRef,
+    /// Those of the cell that should have it. They are asked before the others.
+    pub from: Vec<Member>,
+}
+
+/// Why a file did not come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchProblem {
+    /// No device of the cell that is there has it, or not as its reference says.
+    NotFound,
+    /// [`Machine::fetched`] said to stop.
+    Stopped,
+}
+
 /// What a device is, beyond a switched output.
 ///
 /// Every request comes from a user the device has let in, over the session.
@@ -95,6 +138,36 @@ pub trait Machine {
 
     /// Something the machine of another device of the cell said.
     fn hear(&mut self, _from: Member, _message: &[u8]) {}
+
+    /// Fills a buffer with random bytes, good enough for keys: for a new file's,
+    /// say. Given once, when the device takes the machine.
+    fn random(&mut self, _random: fn(&mut [u8])) {}
+
+    /// A file to bring here from another device of the cell, if any (feature
+    /// `files`, `docs/protocols/files.md`). Asked often: the same one until
+    /// [`Machine::fetch_over`], or something else to drop it.
+    fn fetch(&mut self) -> Option<Fetch> {
+        None
+    }
+
+    /// The next bytes of the file being fetched, decrypted, from its start to its
+    /// end, up to a kilobyte at a time. It can start over at 0, if what came
+    /// before was not that file. `false`: stop.
+    fn fetched(&mut self, _id: &FileId, _at: u32, _bytes: &[u8]) -> bool {
+        false
+    }
+
+    /// The file is all here and is what its reference says; or why not. Until
+    /// this says `Ok`, what came is not to be used.
+    fn fetch_over(&mut self, _id: &FileId, _how: Result<(), FetchProblem>) {}
+
+    /// Another device wants a file. If this machine has it whole: its key, and
+    /// how many bytes from `at` on it put into `out`, which has room for up to 16
+    /// kB, fewer than there is room for only at the file's end. The device
+    /// encrypts them.
+    fn give(&mut self, _id: &FileId, _at: u32, _out: &mut [u8]) -> Option<(FileKey, usize)> {
+        None
+    }
 
     /// Whether a restart now would do harm. The device puts off restarting into
     /// new firmware until it would not.
