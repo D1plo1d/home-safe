@@ -22,6 +22,7 @@
 #![cfg_attr(not(feature = "branches"), allow(dead_code))]
 
 use alloc::vec::Vec;
+use core::cell::OnceCell;
 
 use hs_crypto::aead::{TAG_LEN, open, seal};
 use hs_crypto::identity::Fingerprint;
@@ -231,7 +232,7 @@ pub(crate) struct Keys {
     /// The number of the key in use, and that key once it was needed. Past
     /// [`LAST`] there is none.
     epoch: u16,
-    key: Option<[u8; 32]>,
+    key: OnceCell<[u8; 32]>,
     /// Who may have it: those of the group since it came into use.
     given: Vec<Member>,
     /// The newest revocations there have been.
@@ -264,7 +265,7 @@ impl Keys {
             entropy,
             age,
             epoch: 0,
-            key: None,
+            key: OnceCell::new(),
             given: Vec::new(),
             revoked: 0,
             under: None,
@@ -296,20 +297,11 @@ impl Keys {
     }
 
     /// This device's key for the group: the last there was, if there are no
-    /// more.
+    /// more. Thousands of hashes for a new one, so it is kept.
     fn group_key(&self) -> (u16, [u8; 32]) {
         let epoch = self.epoch.min(LAST);
-        let key = self
-            .key
-            .unwrap_or_else(|| before(self.secret(b"group"), LAST - epoch));
-        (epoch, key)
-    }
-
-    /// The same, to be there for the next time.
-    fn have_group_key(&mut self) -> (u16, [u8; 32]) {
-        let (epoch, key) = self.group_key();
-        self.key = Some(key);
-        (epoch, key)
+        let make = || before(self.secret(b"group"), LAST - epoch);
+        (epoch, *self.key.get_or_init(make))
     }
 
     /// Whether anything can be written for an audience.
@@ -345,7 +337,7 @@ impl Keys {
         let (epoch, key) = match audience {
             Audience::Fleet => return plain,
             Audience::Device => (0, self.secret(b"device")),
-            Audience::Group => self.have_group_key(),
+            Audience::Group => self.group_key(),
         };
         let mut out = Vec::with_capacity(SEALED + plain.len());
         out.extend_from_slice(&epoch.to_be_bytes());
@@ -416,7 +408,7 @@ impl Keys {
             || self.given.iter().any(|member| !group.contains(member));
         if left {
             self.epoch = self.epoch.saturating_add(1).min(LAST + 1);
-            self.key = None;
+            self.key = OnceCell::new();
             self.fresh = true;
         }
         if left || newer || group.len() != self.given.len() {
@@ -594,7 +586,7 @@ impl Keys {
         let Some(under) = self.knows().filter(|_| self.epoch <= LAST) else {
             return;
         };
-        let (epoch, key) = self.have_group_key();
+        let (epoch, key) = self.group_key();
         let grant = Grant {
             writer: self.me,
             under,
@@ -734,7 +726,7 @@ impl Keys {
         {
             self.age = *age;
             self.epoch = u16::from_be_bytes(*epoch);
-            self.key = None;
+            self.key = OnceCell::new();
             self.revoked = u64::from_be_bytes(*revoked);
             self.given = members.as_chunks::<8>().0.to_vec();
             self.under = None;
@@ -759,7 +751,7 @@ impl Keys {
     pub(crate) fn forget(&mut self) {
         (self.entropy)(&mut self.age);
         self.epoch = 0;
-        self.key = None;
+        self.key = OnceCell::new();
         self.revoked = 0;
         self.given.clear();
         self.under = None;
