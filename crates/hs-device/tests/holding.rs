@@ -850,8 +850,8 @@ fn only_the_group_reads_what_is_for_it() {
     let ids: Vec<_> = (0..5).map(|i| Fingerprint(rig.id(i))).collect();
     rig.platforms[0].on = false;
     let request = roster(2, &ids[..4]);
-    for i in 1..4 {
-        assert_eq!(rig.devices[i].request(&request), [STATUS_OK]);
+    for device in &mut rig.devices[1..4] {
+        assert_eq!(device.request(&request), [STATUS_OK]);
     }
     rig.run(60);
     assert_eq!(see(&mut rig, Audience::Group, 3), ok("a gift for Sam"));
@@ -860,8 +860,8 @@ fn only_the_group_reads_what_is_for_it() {
     rig.platforms[0].on = true;
     rig.restart(0);
     let request = roster(3, &[ids[0], ids[2], ids[3]]);
-    for i in 0..4 {
-        assert_eq!(rig.devices[i].request(&request), [STATUS_OK]);
+    for device in &mut rig.devices[..4] {
+        assert_eq!(device.request(&request), [STATUS_OK]);
     }
     let request = write_for(Audience::Group, b"queue", &one("a surprise"));
     assert_eq!(rig.devices[0].request(&request), [STATUS_OK]);
