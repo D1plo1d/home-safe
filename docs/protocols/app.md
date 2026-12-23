@@ -286,7 +286,8 @@ other is their own affair; the device carries it.
 A device that is no more than a switch answers `01`. Any user may ask; the
 machine is told whether it is the owner. A machine can also write
 [data of the device's own](#data-of-the-devices-own). While a machine says that it is busy
-(printing, say) the device does not restart into new firmware.
+(printing, say) the device does not restart into new firmware. It can have
+[large files on the device's SD card](card.md#a-machines-files).
 
 ## Datagrams
 

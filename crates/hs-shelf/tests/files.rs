@@ -1,0 +1,344 @@
+//! Large files on a pretend SD card.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read};
+use std::rc::Rc;
+
+use hs_crypto::kdf::SymmetricKey;
+use hs_shelf::card::{Card, Problem, Volume};
+use hs_shelf::files::{DIRECTORY, Files, footprint};
+use pretend::{Blocks, START, card, look, random};
+
+mod pretend;
+
+fn secret(n: u8) -> SymmetricKey {
+    SymmetricKey::from_bytes([n; 32])
+}
+
+fn files(blocks: &Blocks, n: u8) -> Files<Blocks> {
+    Files::open(Volume::open(blocks.clone()).unwrap(), secret(n), random).unwrap()
+}
+
+/// What file `id` has at `at`.
+fn byte(id: u32, at: u32) -> u8 {
+    (id.wrapping_mul(31) ^ at.wrapping_mul(0x9e37_79b9).rotate_left(9)) as u8
+}
+
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, below: u32) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 20) % u64::from(below)) as u32
+    }
+}
+
+fn put(files: &mut Files<Blocks>, id: u32, len: u32, piece: u32) -> Result<(), Problem> {
+    assert!(files.create(id, len)?);
+    for at in (0..len).step_by(piece as usize) {
+        let bytes: Vec<u8> = (at..len.min(at + piece)).map(|at| byte(id, at)).collect();
+        assert!(files.write(id, at, &bytes)?);
+    }
+    Ok(())
+}
+
+fn check(files: &mut Files<Blocks>, id: u32, len: u32, dice: &mut Dice) {
+    let mut out = vec![0; 20_000];
+    for _ in 0..8 {
+        let at = dice.roll(len + 10);
+        let room = 1 + dice.roll(20_000) as usize;
+        let count = files.read(id, at, &mut out[..room]).unwrap();
+        assert_eq!(
+            count,
+            room.min(len.saturating_sub(at) as usize),
+            "{id} {at}"
+        );
+        assert!((0..count).all(|i| out[i] == byte(id, at + i as u32)));
+    }
+}
+
+/// How many clusters are free, as the other implementation counts them.
+fn free(blocks: &Blocks) -> u32 {
+    let mut bytes = blocks.0.borrow().0[START..].to_vec();
+    // Have it count, and not believe what the card says of itself.
+    bytes[512 + 488..512 + 492].fill(0xff);
+    let fs = fatfs::FileSystem::new(Cursor::new(bytes), fatfs::FsOptions::new()).unwrap();
+    fs.stats().unwrap().free_clusters()
+}
+
+#[test]
+fn files_come_and_go_beside_the_shelf_and_somebodys_photo() {
+    for kind in [fatfs::FatType::Fat16, fatfs::FatType::Fat32] {
+        let blocks = card(40, 3_000_000, kind);
+        let volume = Volume::open(blocks.clone()).unwrap();
+        let (mut shelf, _) = Card::open_on(volume.clone(), 1 << 20, 50, secret(9), random).unwrap();
+        let mut files = Files::open(volume, secret(1), random).unwrap();
+        let mut dice = Dice(7);
+        let mut there = BTreeMap::new();
+        let mut written = 0u64;
+        // Many times what the card holds, so any room that is not given back
+        // tells.
+        for id in 1..160 {
+            while there.values().sum::<u32>() > 18_000_000 || there.len() > 30 {
+                let old = *there
+                    .keys()
+                    .nth(dice.roll(there.len() as u32) as usize)
+                    .unwrap();
+                files.remove(old).unwrap();
+                there.remove(&old);
+                assert_eq!(files.read(old, 0, &mut [0; 9]), Ok(0));
+            }
+            // Lengths about where a block ends are the ones to get wrong.
+            let len = match id % 5 {
+                0 => dice.roll(3) * 4080 + dice.roll(3) + 4079,
+                1 => dice.roll(600),
+                _ => dice.roll(4_000_000),
+            };
+            put(&mut files, id, len, 1 + dice.roll(16_000)).unwrap_or_else(|e| {
+                panic!(
+                    "{e:?} id {id} len {len} there {} {}",
+                    there.len(),
+                    there.values().sum::<u32>()
+                )
+            });
+            written += u64::from(len);
+            there.insert(id, len);
+            assert!(shelf.put(&[id as u8 % 20], b"", &[id as u8; 5000]).unwrap());
+            let (&some, &len) = there
+                .iter()
+                .nth(dice.roll(there.len() as u32) as usize)
+                .unwrap();
+            check(&mut files, some, len, &mut dice);
+        }
+        assert!(written > 150_000_000, "{written}");
+        assert_eq!(shelf.get(&[159 % 20]).unwrap().unwrap(), [159; 5000]);
+        drop((files, shelf));
+        assert_eq!(look(&blocks).0, 3_000_000);
+
+        // After a restart they are all there, and in another device none.
+        let mut again = self::files(&blocks, 1);
+        assert_eq!(again.list().collect::<BTreeMap<_, _>>(), there);
+        for (&id, &len) in &there {
+            check(&mut again, id, len, &mut dice);
+        }
+        assert_eq!(self::files(&blocks, 2).list().count(), 0);
+        // All of the room comes back but a cluster for each place, which waits
+        // for the next file.
+        let (before, places) = (free(&blocks), 40);
+        again.retain(|_| false).unwrap();
+        drop(again);
+        let took: u64 = there
+            .values()
+            .map(|len| footprint(*len).div_ceil(512))
+            .sum();
+        let back = u64::from(free(&blocks) - before);
+        assert!(back + places >= took, "{back} of {took}");
+    }
+}
+
+#[test]
+fn the_power_goes_while_files_are_written() {
+    let mut dice = Dice(3);
+    let blocks = card(24, 1_000_000, fatfs::FatType::Fat16);
+    let mut there: Vec<(u32, u32)> = Vec::new();
+    for id in 1..120u32 {
+        let mut files = files(&blocks, 1);
+        assert_eq!(files.list().collect::<Vec<_>>().len(), there.len());
+        for &(id, len) in &there {
+            check(&mut files, id, len, &mut dice);
+        }
+        while there.len() > 3 {
+            files.remove(there.remove(0).0).unwrap();
+        }
+        let len = 100_000 + dice.roll(3_000_000);
+        // Most are cut short; what is left is a card as it was at that moment.
+        if dice.roll(4) == 0 {
+            put(&mut files, id, len, 12_288).unwrap();
+            there.push((id, len));
+        } else {
+            assert!(files.create(id, len).unwrap());
+            let cut = dice.roll(len);
+            for at in (0..cut).step_by(12_288) {
+                let bytes = vec![1; 12_288.min(len - at) as usize];
+                assert!(files.write(id, at, &bytes).unwrap());
+            }
+            if cut + 12_288 >= len {
+                // It was all there after all.
+                files.remove(id).unwrap();
+            }
+        }
+        drop(files);
+        blocks.0.borrow_mut().1 = true;
+    }
+    assert_eq!(look(&blocks).0, 1_000_000);
+    // None of the room was lost to those cut short.
+    let mut files = files(&blocks, 1);
+    files.retain(|_| false).unwrap();
+    put(&mut files, 1000, 20_000_000, 16_000).unwrap();
+}
+
+/// Between any two sectors, also those in which the card keeps its books.
+#[test]
+fn the_power_goes_between_any_two_sectors() {
+    let mut dice = Dice(17);
+    let blocks = card(24, 1_000_000, fatfs::FatType::Fat16);
+    let mut there: Vec<(u32, u32)> = Vec::new();
+    let (mut cuts, mut worst) = (0, 0);
+    for id in 1..1500u32 {
+        let before = free(&blocks);
+        blocks.0.borrow_mut().2 = u64::from(dice.roll(1200));
+        // What was asked for when the power went may or may not have been done.
+        let mut asked = None;
+        let mut work = || -> Result<(), Problem> {
+            let mut files = Files::open(Volume::open(blocks.clone())?, secret(1), random)?;
+            for _ in 0..3 {
+                if there.len() > 4 {
+                    let old = there.remove(0);
+                    asked = Some(old);
+                    files.remove(old.0)?;
+                }
+                let new = (id * 10 + dice.roll(9), dice.roll(200_000));
+                if there.iter().any(|(id, _)| *id == new.0) {
+                    continue;
+                }
+                asked = Some(new);
+                put(&mut files, new.0, new.1, 12_288)?;
+                there.push(new);
+            }
+            asked = None;
+            Ok(())
+        };
+        let cut = work().is_err();
+        cuts += u32::from(cut);
+        blocks.0.borrow_mut().2 = u64::MAX;
+        let mut files = files(&blocks, 1);
+        for (id, len) in files.list().collect::<Vec<_>>() {
+            assert!(there.contains(&(id, len)) || asked == Some((id, len)));
+            check(&mut files, id, len, &mut dice);
+        }
+        for &(id, len) in &there {
+            check(&mut files, id, len, &mut dice);
+        }
+        if let Some((id, len)) = asked
+            && files.list().any(|file| file == (id, len))
+        {
+            there.push((id, len));
+        }
+        drop(files);
+        if cut && there.is_empty() {
+            worst = worst.max(before.saturating_sub(free(&blocks)));
+        }
+        if free(&blocks) < 12_000 {
+            // Room lost to cuts while a file was being emptied: see the module.
+            break;
+        }
+    }
+    assert!(cuts > 200, "{cuts}");
+    assert_eq!(look(&blocks).0, 1_000_000);
+    println!("{cuts} cuts, {} of 45000 clusters left", free(&blocks));
+}
+
+#[test]
+fn a_changed_file_cannot_be_read() {
+    let mut dice = Dice(5);
+    let blocks = card(24, 10, fatfs::FatType::Fat16);
+    let mut files = files(&blocks, 1);
+    put(&mut files, 1, 300_000, 9000).unwrap();
+    put(&mut files, 2, 300_000, 9000).unwrap();
+    drop(files);
+    let clean = blocks.0.borrow().0.clone();
+    // Where the first file's bytes are, found by what the other one says.
+    let fs = fatfs::FileSystem::new(
+        Cursor::new(clean[START..].to_vec()),
+        fatfs::FsOptions::new(),
+    )
+    .unwrap();
+    let mut whole = Vec::new();
+    fs.root_dir()
+        .open_file(&format!("{DIRECTORY}/F0000000.DAT"))
+        .unwrap()
+        .read_to_end(&mut whole)
+        .unwrap();
+    let sealed = whole[512..1024].to_vec();
+    let place = clean.windows(512).position(|w| w == sealed).unwrap();
+    assert!(
+        !whole
+            .windows(16)
+            .any(|w| (0..16).all(|i| w[i] == byte(1, i as u32)))
+    );
+    for _ in 0..40 {
+        blocks.0.borrow_mut().0 = clean.clone();
+        blocks.0.borrow_mut().0[place + dice.roll(4096) as usize] ^= 1 << dice.roll(8);
+        let mut files = self::files(&blocks, 1);
+        let mut out = [0; 6000];
+        assert_eq!(files.read(1, 0, &mut out), Ok(0));
+        // The rest of it, and the other, are as they were.
+        assert_eq!(files.read(1, 4080, &mut out), Ok(6000));
+        assert_eq!(out[0], byte(1, 4080));
+        check(&mut files, 2, 300_000, &mut dice);
+        assert!(!files.is_lost());
+    }
+}
+
+#[test]
+fn a_full_card_and_one_that_is_taken_out() {
+    let blocks = card(24, 15_000_000, fatfs::FatType::Fat16);
+    let mut files = files(&blocks, 1);
+    put(&mut files, 1, 2_000_000, 12_288).unwrap();
+    for id in 2..6 {
+        assert_eq!(put(&mut files, id, 9_000_000, 12_288), Err(Problem::Full));
+        assert!(!files.is_lost());
+    }
+    // What failed took nothing with it.
+    put(&mut files, 9, 5_000_000, 12_288).unwrap();
+    check(&mut files, 1, 2_000_000, &mut Dice(1));
+    assert_eq!(files.list().count(), 2);
+
+    blocks.0.borrow_mut().1 = false;
+    // One block of it is in memory still.
+    let mut out = [0; 9000];
+    assert_eq!(files.read(1, 1_000_000, &mut out), Err(Problem::Gone));
+    assert!(files.is_lost());
+    let gone = Volume::open(blocks.clone()).err();
+    assert_eq!(gone, Some(Problem::Gone));
+    let blank = Blocks(Rc::new(RefCell::new((vec![0; 1 << 20], true, u64::MAX))));
+    assert_eq!(Volume::open(blank).err(), Some(Problem::Format));
+}
+
+#[test]
+fn several_are_written_and_read_at_once() {
+    let blocks = card(24, 10, fatfs::FatType::Fat16);
+    let mut files = files(&blocks, 1);
+    let mut dice = Dice(11);
+    put(&mut files, 1, 500_000, 9000).unwrap();
+    for id in 2..6 {
+        assert!(files.create(id, 200_000).unwrap());
+    }
+    for at in (0..200_000).step_by(8000) {
+        for id in 2..6 {
+            let bytes: Vec<u8> = (at..at + 8000).map(|at| byte(id, at)).collect();
+            assert_eq!(files.write(id, at + 1, &bytes), Ok(false), "not the next");
+            assert!(files.write(id, at, &bytes).unwrap());
+        }
+        check(&mut files, 1, 500_000, &mut dice);
+    }
+    for id in 2..6 {
+        assert_eq!(files.write(id, 200_000, b"x"), Ok(false), "past its end");
+        check(&mut files, id, 200_000, &mut dice);
+    }
+    // More being written than can be open: the next has to wait.
+    let mut begun = 0;
+    while files.create(100 + begun, 5000).unwrap() {
+        begun += 1;
+        assert!(begun < 20);
+    }
+    files.remove(100).unwrap();
+    assert!(files.create(200, 5000).unwrap());
+    // A number is used again for another file.
+    files.remove(200).unwrap();
+    put(&mut files, 1, 70_000, 9000).unwrap();
+    check(&mut files, 1, 70_000, &mut dice);
+    assert_eq!(files.list().filter(|f| f.0 == 1).count(), 1);
+}

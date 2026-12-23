@@ -3,118 +3,14 @@
 //! beside it.
 
 use std::cell::RefCell;
-use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 use hs_crypto::kdf::SymmetricKey;
-use hs_shelf::card::embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
-use hs_shelf::card::{Card, FILE, Problem};
+use hs_shelf::card::{Card, Problem};
 use hs_shelf::footprint;
+use pretend::{Blocks, card, look, random};
 
-const START: usize = 2048 * 512;
-
-/// The card's bytes, shared so that a test can look at them, and pull the
-/// card out.
-#[derive(Clone)]
-struct Blocks(Rc<RefCell<(Vec<u8>, bool)>>);
-
-#[derive(Debug)]
-struct Out;
-impl std::fmt::Display for Out {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no card")
-    }
-}
-impl std::error::Error for Out {}
-
-impl BlockDevice for Blocks {
-    type Error = Out;
-    fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Out> {
-        let card = self.0.borrow();
-        if !card.1 {
-            return Err(Out);
-        }
-        for (i, block) in blocks.iter_mut().enumerate() {
-            let at = (start.0 as usize + i) * 512;
-            block.contents.copy_from_slice(&card.0[at..at + 512]);
-        }
-        Ok(())
-    }
-    fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), Out> {
-        let mut card = self.0.borrow_mut();
-        if !card.1 {
-            return Err(Out);
-        }
-        for (i, block) in blocks.iter().enumerate() {
-            let at = (start.0 as usize + i) * 512;
-            card.0[at..at + 512].copy_from_slice(&block.contents);
-        }
-        Ok(())
-    }
-    fn num_blocks(&self) -> Result<BlockCount, Out> {
-        Ok(BlockCount((self.0.borrow().0.len() / 512) as u32))
-    }
-}
-
-/// A formatted card of `megabytes`, with a photo of `photo` bytes on it.
-fn card(megabytes: usize, photo: usize, kind: fatfs::FatType) -> Blocks {
-    let mut bytes = vec![0u8; megabytes << 20];
-    let sectors = (bytes.len() - START) / 512;
-    let id = match kind {
-        fatfs::FatType::Fat32 => 0x0c,
-        _ => 0x06,
-    };
-    let entry = &mut bytes[446..462];
-    entry[4] = id;
-    entry[8..12].copy_from_slice(&((START / 512) as u32).to_le_bytes());
-    entry[12..16].copy_from_slice(&(sectors as u32).to_le_bytes());
-    bytes[510..512].copy_from_slice(&[0x55, 0xaa]);
-    let mut volume = Cursor::new(bytes.split_off(START));
-    fatfs::format_volume(
-        &mut volume,
-        fatfs::FormatVolumeOptions::new()
-            .fat_type(kind)
-            .bytes_per_cluster(if megabytes < 100 { 512 } else { 4096 }),
-    )
-    .unwrap();
-    {
-        volume.seek(SeekFrom::Start(0)).unwrap();
-        let fs = fatfs::FileSystem::new(&mut volume, fatfs::FsOptions::new()).unwrap();
-        let root = fs.root_dir();
-        let mut file = root.create_file("holiday photo.jpg").unwrap();
-        file.write_all(&vec![0x42; photo]).unwrap();
-    }
-    bytes.extend_from_slice(volume.get_ref());
-    Blocks(Rc::new(RefCell::new((bytes, true))))
-}
-
-/// The photo's and the shelf's lengths, as the other implementation sees
-/// them; the photo's bytes checked.
-fn look(card: &Blocks) -> (usize, Option<usize>) {
-    let bytes = card.0.borrow().0[START..].to_vec();
-    let fs = fatfs::FileSystem::new(Cursor::new(bytes), fatfs::FsOptions::new()).unwrap();
-    let root = fs.root_dir();
-    let mut photo = Vec::new();
-    root.open_file("holiday photo.jpg")
-        .unwrap()
-        .read_to_end(&mut photo)
-        .unwrap();
-    assert!(photo.iter().all(|b| *b == 0x42), "the photo is untouched");
-    let mut ours = Vec::new();
-    let ours = root
-        .open_file(FILE)
-        .ok()
-        .map(|mut file| file.read_to_end(&mut ours).unwrap());
-    (photo.len(), ours)
-}
-
-fn random(out: &mut [u8]) {
-    static NEXT: AtomicU8 = AtomicU8::new(1);
-    for byte in out {
-        *byte = NEXT.fetch_add(41, Ordering::Relaxed);
-    }
-}
+mod pretend;
 
 fn secret(n: u8) -> SymmetricKey {
     SymmetricKey::from_bytes([n; 32])
@@ -205,7 +101,7 @@ fn a_card_taken_out_or_of_no_use_says_so() {
     assert_eq!(shelf.get(b"a"), Err(Problem::Gone));
 
     // Not formatted, and formatted as exFAT.
-    let blank = Blocks(Rc::new(RefCell::new((vec![0; 1 << 20], true))));
+    let blank = Blocks(Rc::new(RefCell::new((vec![0; 1 << 20], true, u64::MAX))));
     let open = |blocks| Card::open(blocks, 4 << 20, 100, secret(1), random).err();
     assert_eq!(open(blank), Some(Problem::Format));
     let exfat = card(24, 10, fatfs::FatType::Fat16);

@@ -5,6 +5,7 @@
 //! brings along with the web app that drives it. See `docs/protocols/app.md`,
 //! "The machine".
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::own::{NotWritten, Write};
@@ -41,8 +42,17 @@ pub trait Machine {
     }
 
     /// Takes back what [`Machine::keep`] gave last. Called once, before
-    /// anything else.
+    /// anything else but [`Machine::files`].
     fn restore(&mut self, _kept: &[u8]) {}
+
+    /// Whether it has a use for large files that outlast a restart.
+    fn wants_files(&self) -> bool {
+        false
+    }
+
+    /// Gives it the large files on the device's SD card, or `None` if there is
+    /// no card that can be used. Called once and first of all, if it wants them.
+    fn files(&mut self, _files: Option<Box<dyn Files>>) {}
 
     /// Something to write to the device's own data, which every device of its
     /// fleet can read (`docs/protocols/proofs.md`), if anything. Asked often;
@@ -60,4 +70,46 @@ pub trait Machine {
     fn busy(&self) -> bool {
         false
     }
+}
+
+/// Large files on the device's SD card, sealed so that only this device can read
+/// them. Each is written once, from start to end, and then read anywhere. See
+/// `docs/protocols/card.md`, "A machine's files".
+///
+/// Reading and writing 16 kB takes some tens of milliseconds, and the device
+/// does nothing else meanwhile.
+pub trait Files {
+    /// The files there are, whole: their numbers and lengths. One that was still
+    /// being written when the power went is not among them.
+    fn list(&self) -> Vec<(u32, u32)>;
+
+    /// Whether the card has failed or was taken out. Nothing works from then on
+    /// until the device starts again.
+    fn is_lost(&self) -> bool;
+
+    /// Begins a file of `len` bytes, in place of any with the same number.
+    /// `false` if there are too many files, or too many being written at once.
+    fn create(&mut self, id: u32, len: u32) -> Result<bool, FileProblem>;
+
+    /// Writes the next bytes of a file that was begun. `false` if they are not
+    /// the next, or more than it was to have.
+    fn write(&mut self, id: u32, at: u32, bytes: &[u8]) -> Result<bool, FileProblem>;
+
+    /// Reads from `at` on, and returns how many bytes: fewer than there is room
+    /// for only at the file's end, and none if there is no such file, whole, or
+    /// it has been changed.
+    fn read(&mut self, id: u32, at: u32, out: &mut [u8]) -> Result<usize, FileProblem>;
+
+    /// Forgets a file, whole or not, and gives its room back.
+    fn remove(&mut self, id: u32) -> Result<(), FileProblem>;
+}
+
+/// Why something could not be done with a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileProblem {
+    /// The card is full. The file that was being written is gone, and the rest
+    /// as it was.
+    Full,
+    /// See [`Files::is_lost`].
+    Lost,
 }

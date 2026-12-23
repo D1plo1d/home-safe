@@ -38,6 +38,8 @@ extern crate alloc;
 
 #[cfg(feature = "card")]
 pub mod card;
+#[cfg(feature = "card")]
+pub mod files;
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;

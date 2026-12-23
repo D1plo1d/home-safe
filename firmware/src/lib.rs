@@ -215,7 +215,7 @@ pub struct Parts {
     /// A microphone and speaker, if the board has them.
     pub sound: Option<Sound>,
     /// Where an SD card may be put, if the board has a holder: for what the
-    /// device keeps for others of its fleet.
+    /// device keeps for others of its fleet, and its machine's files.
     #[cfg(feature = "sd-card")]
     pub card: Option<CardHolder>,
     /// What the device remembers is here.
@@ -328,7 +328,33 @@ where
         device.set_spare(|| esp_alloc::HEAP.free());
         device.restore_data(&mut storage.own_data());
     }
+    // The SD card, if there is one: looked for when the machine or the
+    // device core first has a use for it.
+    #[cfg(feature = "sd-card")]
+    let mut card = match parts.card {
+        None => card::Slot::Empty,
+        Some(holder) => {
+            let bus = Spi::new(holder.spi, card::config(card::START))
+                .expect("a valid speed")
+                .with_sck(holder.clock)
+                .with_mosi(holder.to)
+                .with_miso(Input::new(
+                    holder.from,
+                    InputConfig::default().with_pull(Pull::Up),
+                ));
+            let select = Output::new(holder.select, Level::High, OutputConfig::default());
+            card::Slot::new(bus, select)
+        }
+    };
+
     if let Some(mut machine) = (product.machine)() {
+        if machine.wants_files() {
+            #[cfg(feature = "sd-card")]
+            let files = card.files(&device, entropy);
+            #[cfg(not(feature = "sd-card"))]
+            let files = None;
+            machine.files(files);
+        }
         if let Some(kept) = storage.load_product(KEPT) {
             machine.restore(&kept);
         }
@@ -410,25 +436,6 @@ where
     });
     let mut frames = [0u8; 4 * SOUND_CHUNK];
     let mut samples = [0i16; SOUND_CHUNK];
-
-    // The SD card, if there is one: looked for when the device core first
-    // has a use for it.
-    #[cfg(feature = "sd-card")]
-    let mut card = match parts.card {
-        None => card::Slot::Empty,
-        Some(holder) => {
-            let bus = Spi::new(holder.spi, card::config(card::START))
-                .expect("a valid speed")
-                .with_sck(holder.clock)
-                .with_mosi(holder.to)
-                .with_miso(Input::new(
-                    holder.from,
-                    InputConfig::default().with_pull(Pull::Up),
-                ));
-            let select = Output::new(holder.select, Level::High, OutputConfig::default());
-            card::Slot::new(bus, select)
-        }
-    };
 
     // The radio, which is the source of randomness from here on, and the
     // network stack on top of it.
