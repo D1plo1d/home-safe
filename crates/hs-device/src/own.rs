@@ -202,7 +202,6 @@ impl Own {
             branch,
             changes,
         } = write;
-        self.keep_keys();
         let waiting: usize = self.unsaved.iter().map(|(_, body)| body.len()).sum();
         if !self.is_kept() || !self.keys.can_seal(audience) || waiting > UNSAVED_AT_MOST {
             return Err(NotWritten::NotKept);
@@ -234,6 +233,8 @@ impl Own {
                 .map(|(name, value)| (key_of(&name), value.map(|value| item(&name, &value)))),
         );
         if audience != Audience::Fleet {
+            self.keys.begin();
+            self.keep_keys();
             let open = self.keys.opener(audience, id);
             let tree = shards.branch(&id);
             // Encrypted, the same would look like something new.
@@ -388,7 +389,6 @@ impl Own {
         }
         let journal = Journal::open(flash);
         let mut branches: Map<(Audience, Vec<u8>), Branch> = Map::new();
-        let mut has_keys = false;
         journal.read(flash, |kind, body| match kind {
             COMMIT => {
                 if let Some((version, name, changes)) = read_commit(body) {
@@ -414,10 +414,7 @@ impl Own {
                     self.floor = u64::from_be_bytes(floor);
                 }
             }
-            MINE => {
-                has_keys = true;
-                self.keys.restore_mine(body);
-            }
+            MINE => self.keys.restore_mine(body),
             THEIRS => self.keys.restore_theirs(body),
             _ => {}
         });
@@ -430,10 +427,6 @@ impl Own {
         }
         self.journal = Some(journal);
         self.flash_room = flash.len() as usize / 2 / 4 * 3;
-        if !has_keys {
-            self.keys.begin();
-        }
-        self.keep_keys();
     }
 }
 

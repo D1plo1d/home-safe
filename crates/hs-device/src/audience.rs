@@ -251,6 +251,8 @@ pub(crate) struct Keys {
     there: Vec<Member>,
     /// This device's key is new, and nobody has been told.
     fresh: bool,
+    /// This device's part is in flash, or on its way there.
+    begun: bool,
     keep: Vec<Keep>,
     outbox: Vec<(Fingerprint, Vec<u8>)>,
 }
@@ -277,6 +279,7 @@ impl Keys {
             collect_every: COLLECT,
             there: Vec::new(),
             fresh: false,
+            begun: false,
             keep: Vec::new(),
             outbox: Vec::new(),
         }
@@ -413,8 +416,8 @@ impl Keys {
         }
         if left || newer || group.len() != self.given.len() {
             self.given.clone_from(&group);
-            let mine = self.mine();
-            self.keep.push(Keep::Mine(mine));
+            self.begun = false;
+            self.begin();
         }
         self.asking.retain(|asking| group.contains(&asking.writer));
         self.group = group;
@@ -712,10 +715,14 @@ impl Keys {
         core::iter::once(Keep::Mine(self.mine())).chain(grants)
     }
 
-    /// There was nothing in flash: what there is now is to be there.
+    /// Something is about to be encrypted: what it takes to read it again is to be
+    /// in flash before. Until then there is nothing there.
     pub(crate) fn begin(&mut self) {
-        let mine = self.mine();
-        self.keep.push(Keep::Mine(mine));
+        if !self.begun {
+            self.begun = true;
+            let mine = self.mine();
+            self.keep.push(Keep::Mine(mine));
+        }
     }
 
     /// Reads one back.
@@ -724,6 +731,7 @@ impl Keys {
             && let Some((epoch, rest)) = rest.split_first_chunk::<2>()
             && let Some((revoked, members)) = rest.split_first_chunk::<8>()
         {
+            self.begun = true;
             self.age = *age;
             self.epoch = u16::from_be_bytes(*epoch);
             self.key = OnceCell::new();
