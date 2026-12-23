@@ -1508,6 +1508,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-fleet"
+version = "0.0.0"
+dependencies = [
+ "dlmalloc",
+ "hs-card",
+ "hs-cert",
+ "hs-crypto",
+ "hs-provision",
+]
+
+[[package]]
 name = "hs-lookup"
 version = "0.0.0"
 dependencies = [

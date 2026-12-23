@@ -443,6 +443,7 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 .as_mut()
                 .is_some_and(|fleet| fleet.take_roster(roster))
             {
+                shared.new_roster = true;
                 shared.actions.push_back(Action::PersistFleet);
                 status(STATUS_OK)
             } else {

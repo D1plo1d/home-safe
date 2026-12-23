@@ -366,6 +366,11 @@ jobs:
           node web/bootstrap/tests/changes.mjs | tee -a "$GITHUB_STEP_SUMMARY"
           node web/bootstrap/tests/devices.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # Which devices work together: the fleet's key, cards and rosters.
+      - name: Devices that work together
+        run: |
+          node web/bootstrap/tests/groups.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # The other ways to set a device up: over Bluetooth, and over the
       # device's own Wi-Fi, and which of them is taken when.
       - name: Set a device up over Bluetooth and over its own Wi-Fi

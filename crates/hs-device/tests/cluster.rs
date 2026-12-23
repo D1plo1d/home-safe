@@ -1175,3 +1175,96 @@ fn a_devices_own_keys_are_written_only_by_it() {
         );
     }
 }
+
+/// Says what it is told to, and keeps what it hears and the cell it is told of.
+#[derive(Clone, Default)]
+struct Talker(std::rc::Rc<std::cell::RefCell<Talked>>);
+
+#[derive(Default)]
+struct Talked {
+    to_say: Vec<(hs_device::Member, Vec<u8>)>,
+    heard: Vec<(hs_device::Member, Vec<u8>)>,
+    cell: hs_device::Cell,
+}
+
+impl hs_device::Machine for Talker {
+    fn request(&mut self, _: bool, _: &[u8]) -> Vec<u8> {
+        vec![STATUS_OK]
+    }
+    fn cell(&mut self, cell: &hs_device::Cell, _: u64) {
+        self.0.borrow_mut().cell = cell.clone();
+    }
+    fn say(&mut self) -> Option<(hs_device::Member, Vec<u8>)> {
+        self.0.borrow_mut().to_say.pop()
+    }
+    fn hear(&mut self, from: hs_device::Member, message: &[u8]) {
+        self.0.borrow_mut().heard.push((from, message.to_vec()));
+    }
+}
+
+#[test]
+fn machines_of_a_cell_talk_and_nobody_else_does() {
+    // Two cells of one fleet: devices 0 and 1, and device 2.
+    let mut network = cells(&[2, 1], true);
+    let talkers: Vec<Talker> = (0..3).map(|_| Talker::default()).collect();
+    for (i, talker) in talkers.iter().enumerate() {
+        network.device(i).set_machine(Box::new(talker.clone()));
+    }
+    let names: Vec<hs_device::Member> = (0..3)
+        .map(|i| {
+            network.devices[i].1.pairing_code().identity.0[..8]
+                .try_into()
+                .unwrap()
+        })
+        .collect();
+    network.run(20);
+    assert_eq!(talkers[0].0.borrow().cell.me, names[0]);
+    assert_eq!(talkers[0].0.borrow().cell.others, [(names[1], true)]);
+    assert_eq!(talkers[2].0.borrow().cell.others, []);
+
+    let long = vec![7; hs_device::MAX_MACHINE_MESSAGE];
+    talkers[0].0.borrow_mut().to_say = vec![(names[1], long.clone()), (names[2], vec![1])];
+    talkers[2].0.borrow_mut().to_say = vec![(names[0], vec![2])];
+    network.run(2);
+    assert_eq!(talkers[1].0.borrow().heard, [(names[0], long)]);
+    assert!(
+        talkers[0].0.borrow().heard.is_empty(),
+        "not from another cell"
+    );
+    assert!(talkers[2].0.borrow().heard.is_empty(), "nor to one");
+
+    // One that is switched off is told of as such.
+    network.unplugged = vec![addr(22)];
+    network.run(120);
+    assert_eq!(talkers[0].0.borrow().cell.others, [(names[1], false)]);
+}
+
+#[test]
+fn a_new_roster_goes_from_one_device_to_the_rest() {
+    let mut network = cells(&[3], true);
+    let talkers: Vec<Talker> = (0..3).map(|_| Talker::default()).collect();
+    for (i, talker) in talkers.iter().enumerate() {
+        network.device(i).set_machine(Box::new(talker.clone()));
+    }
+    network.run(30);
+    let others = |i: usize| talkers[i].0.borrow().cell.others.len();
+    assert_eq!([others(0), others(1), others(2)], [2, 2, 2]);
+
+    // The owner reaches one device only, takes the third out, and one packet
+    // in three is lost.
+    let key = fleet_key();
+    let two: Vec<Fingerprint> = (0..2)
+        .map(|i| network.devices[i].1.pairing_code().identity)
+        .collect();
+    let mut count = 0;
+    network.lose = Box::new(move |_, _| {
+        count += 1;
+        count % 3 == 0
+    });
+    let roster = roster_request(&key, 0, 2, &two);
+    assert_eq!(network.device(0).request(&roster), [STATUS_OK]);
+    network.run(180);
+    assert_eq!([others(0), others(1), others(2)], [1, 1, 0]);
+    // It does not take it again, nor an older one.
+    assert_eq!(network.device(1).request(&roster), [STATUS_BAD_CARD]);
+}

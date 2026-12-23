@@ -34,6 +34,9 @@ pub(crate) struct Fleet {
     pub(crate) revocations_bytes: Option<Vec<u8>>,
     /// The cell's members, once the owner has said who they are.
     pub(crate) roster: Option<CellRoster>,
+    /// That roster as the owner signed it, to pass on. Not kept across a
+    /// restart, for lack of room: the owner's browser has it too.
+    pub(crate) roster_bytes: Option<Vec<u8>>,
 }
 
 impl Fleet {
@@ -64,6 +67,7 @@ impl Fleet {
             revocations: Revocations::default(),
             revocations_bytes: None,
             roster: None,
+            roster_bytes: None,
         })
     }
 
@@ -143,7 +147,13 @@ impl Fleet {
                 .map(|m| Replica(m.0[..8].try_into().expect("eight bytes")))
                 .collect(),
         });
+        self.roster_bytes = Some(bytes.to_vec());
         true
+    }
+
+    /// The number of the roster this device has: zero for none.
+    pub(crate) fn roster_serial(&self) -> u64 {
+        self.roster.as_ref().map_or(0, |roster| roster.serial)
     }
 
     /// Whether a device is a member of this device's cell.

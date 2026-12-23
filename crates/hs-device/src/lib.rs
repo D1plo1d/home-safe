@@ -74,7 +74,10 @@ pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
 pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
-pub use machine::{FileProblem, Files, MAX_MACHINE_EVENT, MAX_MACHINE_REQUEST, Machine};
+pub use machine::{
+    Cell, FileProblem, Files, MAX_MACHINE_EVENT, MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine,
+    Member,
+};
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
@@ -288,6 +291,11 @@ pub(crate) struct Shared {
     wall_millis: u64,
     /// What the device is, beyond a switched output.
     machine: Option<Box<dyn Machine>>,
+    /// The cell as the machine was last told of it, and when to look next.
+    cell: Option<Cell>,
+    cell_look: u64,
+    /// The owner gave this device a roster: it is to be passed on.
+    pub(crate) new_roster: bool,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
     /// The Tailscale node, while Tailscale is on.
@@ -454,6 +462,9 @@ impl<A: Address> Device<A> {
                 publishing: lookup::Publishing::default(),
                 wall_millis: 0,
                 machine: None,
+                cell: None,
+                cell_look: 0,
+                new_roster: false,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -1388,6 +1399,19 @@ impl<A: Address> Device<A> {
             if let Some((peer, vote)) = received.election {
                 self.vote(now, peer, vote);
             }
+            if let Some(roster) = received.roster
+                && let Some(fleet) = &mut self.shared.fleet
+                && fleet.take_roster(&roster)
+            {
+                self.shared.actions.push_back(Action::PersistFleet);
+                self.roster_changed(now);
+            }
+            if let Some((peer, message)) = received.machine
+                && let Some(machine) = &mut self.shared.machine
+            {
+                let from = peer.0[..8].try_into().expect("eight bytes");
+                machine.hear(from, &message);
+            }
             if let Some((peer, message)) = received.update {
                 self.shared.updates.receive(peer, &message);
                 self.carry_updates(now);
@@ -1621,6 +1645,78 @@ impl<A: Address> Device<A> {
         self.shared.machine = Some(machine);
     }
 
+    /// The owner, or another device of the cell, has given this one a new roster:
+    /// it goes on to the others.
+    fn roster_changed(&mut self, now: Instant) {
+        if let Some(fleet) = &self.shared.fleet {
+            self.cluster.pass_roster_on(fleet);
+        }
+        self.tell_machine_of_cell(now, true);
+    }
+
+    /// Tells the machine who the other devices of its cell are, if that has
+    /// changed.
+    fn tell_machine_of_cell(&mut self, now: Instant, at_once: bool) {
+        let shared = &mut self.shared;
+        let ms = now.as_micros() / 1000;
+        if shared.machine.is_none() || (ms < shared.cell_look && !at_once) {
+            return;
+        }
+        shared.cell_look = ms + 500;
+        let short = |peer: &Fingerprint| -> Member { peer.0[..8].try_into().expect("eight bytes") };
+        let up: Vec<Member> = self.cluster.up(now).iter().map(short).collect();
+        let me = short(&shared.fingerprint);
+        let members = shared
+            .fleet
+            .as_ref()
+            .and_then(|fleet| fleet.roster.as_ref())
+            // One that is not in its own roster any more shares with nobody.
+            .filter(|roster| roster.members.iter().any(|member| member.0 == me))
+            .map(|roster| roster.members.iter().map(|member| member.0));
+        let mut others: Vec<(Member, bool)> = members
+            .into_iter()
+            .flatten()
+            .filter(|member| *member != me)
+            .map(|member| (member, up.contains(&member)))
+            .collect();
+        others.sort_unstable();
+        let cell = Cell { me, others };
+        if shared.cell.as_ref() == Some(&cell) {
+            return;
+        }
+        let mut random = [0; 8];
+        (shared.entropy)(&mut random);
+        if let Some(machine) = &mut shared.machine {
+            machine.cell(&cell, u64::from_le_bytes(random));
+        }
+        shared.cell = Some(cell);
+    }
+
+    /// Carries what the machine says to those of the other devices, once what is
+    /// to be sent already has gone.
+    fn carry_machine(&mut self, now: Instant) {
+        if core::mem::take(&mut self.shared.new_roster) {
+            self.roster_changed(now);
+        }
+        self.tell_machine_of_cell(now, false);
+        let shared = &mut self.shared;
+        let (Some(machine), Some(fleet)) = (&mut shared.machine, &shared.fleet) else {
+            return;
+        };
+        if self.cluster.has_to_send() {
+            return;
+        }
+        // A bound, in case it never runs out.
+        for _ in 0..4 {
+            let Some((to, message)) = machine.say() else {
+                return;
+            };
+            if message.len() <= MAX_MACHINE_MESSAGE {
+                self.cluster.say(to, &message, fleet);
+            }
+        }
+    }
+
     /// What the machine wants kept across restarts, if that has changed.
     pub fn machine_keeps(&mut self) -> Option<Vec<u8>> {
         self.shared.machine.as_mut()?.keep()
@@ -1659,6 +1755,7 @@ impl<A: Address> Device<A> {
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
         self.announce_machine();
+        self.carry_machine(now);
         #[cfg(feature = "tailscale")]
         if let Some(sent) = self.tailnet_udp(now, out) {
             return Some(sent);

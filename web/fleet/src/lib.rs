@@ -1,0 +1,182 @@
+//! What an owner's browser signs with their fleet key: membership cards and
+//! cells' rosters (`crates/hs-card`, `docs/protocols/cluster.md`).
+//!
+//! A module of its own, because most people never need it and the app has to
+//! open fast. The page (`web/bootstrap/www/groups.js`) fetches it when somebody
+//! makes a group. It is called as `web/bootstrap`'s module is, and imports
+//! nothing.
+//!
+//! | Operation | Input | Output |
+//! |---|---|---|
+//! | 1 | seed\[32\] | fleet public key\[1312\] ‖ fleet id\[8\] |
+//! | 2 | seed\[32\] ‖ signer\[32\] ‖ cell\[2\] ‖ issued\[8\] ‖ pairing code | card |
+//! | 3 | seed\[32\] ‖ cell\[2\] ‖ serial\[8\] ‖ (length\[2\] ‖ pairing code) × n | roster |
+//! | 4 | pairing code | identity\[32\] ‖ transport key\[64\] |
+
+#![cfg_attr(target_arch = "wasm32", no_std)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+use hs_card::{Card, FleetKey, MAX_MEMBERS, Roster};
+use hs_provision::PairingCode;
+
+fn pairing(text: &[u8]) -> Option<PairingCode> {
+    PairingCode::from_text(core::str::from_utf8(text).ok()?).ok()
+}
+
+/// Carries out one operation. `None`: the input makes no sense.
+pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
+    if op == 4 {
+        let code = pairing(input)?;
+        return Some([&code.identity.0[..], &code.transport.0].concat());
+    }
+    let (seed, rest) = input.split_first_chunk::<32>()?;
+    let key = FleetKey::from_seed(seed);
+    match op {
+        1 => {
+            let public = key.public();
+            Some([&public.as_bytes()[..], &public.id().0].concat())
+        }
+        2 => {
+            let (signer, rest) = rest.split_first_chunk::<32>()?;
+            let (cell, rest) = rest.split_first_chunk::<2>()?;
+            let (issued, code) = rest.split_first_chunk::<8>()?;
+            let code = pairing(code)?;
+            Some(key.sign_card(&Card {
+                identity: code.identity,
+                transport: code.transport.0,
+                signer: *signer,
+                cell: u16::from_be_bytes(*cell),
+                issued: u64::from_be_bytes(*issued),
+            }))
+        }
+        3 => {
+            let (cell, rest) = rest.split_first_chunk::<2>()?;
+            let (serial, mut rest) = rest.split_first_chunk::<8>()?;
+            let mut members = Vec::new();
+            while let Some((len, more)) = rest.split_first_chunk::<2>() {
+                let len = usize::from(u16::from_be_bytes(*len));
+                let (code, more) = more.split_at_checked(len)?;
+                members.push(pairing(code)?.identity);
+                rest = more;
+            }
+            if !rest.is_empty() || members.len() > MAX_MEMBERS {
+                return None;
+            }
+            Some(key.sign_roster(&Roster {
+                cell: u16::from_be_bytes(*cell),
+                serial: u64::from_be_bytes(*serial),
+                members,
+            }))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm {
+    use alloc::vec::Vec;
+    use core::cell::RefCell;
+
+    #[global_allocator]
+    static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
+
+    #[panic_handler]
+    fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+        core::arch::wasm32::unreachable()
+    }
+
+    struct SingleThreaded(RefCell<(Vec<u8>, Vec<u8>)>);
+
+    // SAFETY: wasm32-unknown-unknown has no threads; nothing else can reach
+    // the cell while a call is using it.
+    #[allow(unsafe_code)]
+    unsafe impl Sync for SingleThreaded {}
+
+    static GLOBAL: SingleThreaded = SingleThreaded(RefCell::new((Vec::new(), Vec::new())));
+
+    /// Makes room for `len` bytes of input and returns where to write them.
+    #[allow(unsafe_code)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn hs_input(len: u32) -> *mut u8 {
+        let input = &mut GLOBAL.0.borrow_mut().0;
+        input.clear();
+        input.resize(len as usize, 0);
+        input.as_mut_ptr()
+    }
+
+    /// Carries out an operation on the input. Returns the length of the output,
+    /// or -1 if the operation was refused.
+    #[allow(unsafe_code)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn hs_call(op: u32) -> i32 {
+        let (input, output) = &mut *GLOBAL.0.borrow_mut();
+        let result = super::call(op, input);
+        // The seed is a secret; do not leave it lying in memory.
+        input.iter_mut().for_each(|b| *b = 0);
+        let ok = result.is_some();
+        *output = result.unwrap_or_default();
+        if ok { output.len() as i32 } else { -1 }
+    }
+
+    /// Where the output of the last operation is.
+    #[allow(unsafe_code)]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn hs_output() -> *const u8 {
+        GLOBAL.0.borrow().1.as_ptr()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hs_card::{FLEET_PUBLIC_LEN, FleetPublic};
+    use hs_provision::DeviceSecrets;
+
+    #[test]
+    fn what_it_signs_is_what_a_device_takes() {
+        let seed = [7; 32];
+        let codes: Vec<PairingCode> = [1, 2]
+            .map(|n| {
+                let transport = transport_key(n);
+                DeviceSecrets::from_root_with_transport(&[n; 32], transport)
+                    .pairing_code()
+                    .clone()
+            })
+            .to_vec();
+        let texts: Vec<Vec<u8>> = codes
+            .iter()
+            .map(|code| code.to_text().as_str().as_bytes().to_vec())
+            .collect();
+        let public = call(1, &seed).unwrap();
+        assert_eq!(public.len(), FLEET_PUBLIC_LEN + 8);
+        let fleet = FleetPublic::from_bytes(&public[..FLEET_PUBLIC_LEN]).unwrap();
+        assert_eq!(fleet.id().0, public[FLEET_PUBLIC_LEN..]);
+
+        let card = [&seed[..], &[3; 32], &[0, 9], &5u64.to_be_bytes(), &texts[0]].concat();
+        let card = Card::verify(&call(2, &card).unwrap(), &fleet).unwrap();
+        assert_eq!(card.identity, codes[0].identity);
+        assert_eq!((card.signer, card.cell, card.issued), ([3; 32], 9, 5));
+
+        let mut roster = [&seed[..], &[0, 9], &6u64.to_be_bytes()].concat();
+        for text in &texts {
+            roster.extend_from_slice(&(text.len() as u16).to_be_bytes());
+            roster.extend_from_slice(text);
+        }
+        let signed = Roster::verify(&call(3, &roster).unwrap(), &fleet).unwrap();
+        assert_eq!((signed.cell, signed.serial), (9, 6));
+        assert_eq!(signed.members, [codes[0].identity, codes[1].identity]);
+        roster.pop();
+        assert!(call(3, &roster).is_none());
+
+        let who = call(4, &texts[1]).unwrap();
+        assert_eq!(who[..32], codes[1].identity.0);
+        assert_eq!(who[32..], codes[1].transport.0);
+    }
+
+    fn transport_key(n: u8) -> hs_cert::TransportPublic {
+        hs_cert::TransportPublic([n; 64])
+    }
+}
