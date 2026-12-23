@@ -1068,6 +1068,18 @@ async function openStream(transport) {
   }
 }
 
+// Sends all there is to say on a stream. Whether it arrived is for the answer to
+// tell: a device that has heard enough may be done with the stream before this
+// side of it is closed, and Safari calls that an error.
+function sayAll(stream, bytes) {
+  const writer = stream.writable.getWriter();
+  writer.write(bytes).catch(() => {});
+  writer.close().catch(() => {});
+}
+
+// What went wrong, and at what, for somebody who reads it out to us.
+const at = (doing, error) => new Error(`${doing} failed (${error?.message || error})`);
+
 // `transport` is a session that is already open, when finding the device
 // was how its setup was confirmed. It was found at the first place looked.
 async function connect(device, onEvent, transport) {
@@ -1086,9 +1098,7 @@ async function connect(device, onEvent, transport) {
   // code's fingerprint, then kept.
   if (!device.key) {
     const stream = await openStream(transport);
-    const writer = stream.writable.getWriter();
-    await writer.write(new Uint8Array([2]));
-    await writer.close();
+    sayAll(stream, new Uint8Array([2]));
     const key = await readExactly(stream.readable.getReader(), IDENTITY_KEY_LEN);
     call(OP.identityCheck, key, pairing);
     device.key = base64.encode(key);
@@ -1103,7 +1113,7 @@ async function connect(device, onEvent, transport) {
     const reader = stream.readable.getReader();
     await writer.write(concat(new Uint8Array([0]), call(OP.hello, random(32), vault.identity(), base64.decode(device.key))));
     await writer.write(call(OP.finish, await readExactly(reader, DEVICE_REPLY_LEN)));
-    await writer.close();
+    writer.close().catch(() => {});
     // The device closes its side once it has checked the finish.
     if (!(await reader.read()).done) throw new Error("Unexpected data after the handshake");
   } catch {
@@ -1157,22 +1167,20 @@ async function connect(device, onEvent, transport) {
 
     // On a stream of its own.
     async onStream(content) {
-      const stream = await openStream(transport);
+      const stream = await openStream(transport).catch((error) => { throw at("Asking", error); });
       const opened = call(OP.streamOpen);
       const handle = opened.slice(0, 4);
-      const writer = stream.writable.getWriter();
       const parts = [opened.slice(4)];
       for (let at = 0; at === 0 || at < content.length; at += MAX_RECORD) {
         const last = at + MAX_RECORD >= content.length;
         parts.push(call(OP.streamSeal, handle, new Uint8Array([last ? 1 : 0]), content.slice(at, at + MAX_RECORD)));
       }
-      await writer.write(concat(...parts));
-      await writer.close();
+      sayAll(stream, concat(...parts));
 
       const reader = stream.readable.getReader();
       const response = [];
       for (;;) {
-        const { value, done } = await reader.read();
+        const { value, done } = await reader.read().catch((error) => { throw at("Hearing the answer", error); });
         if (done) break;
         const records = call(OP.streamReceive, handle, value);
         for (let at = 0; at < records.length;) {
