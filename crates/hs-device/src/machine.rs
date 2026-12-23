@@ -40,11 +40,11 @@ pub type FileId = [u8; 32];
 /// What a shared file is encrypted with.
 pub type FileKey = [u8; 32];
 
-/// Names a file that machines share, and lets whoever has it read that file:
-/// give it to nobody else. Made with `FileNaming` (feature `files`).
+/// Names a file in the fleet, and lets whoever has it read that file, and have it
+/// forgotten: give it to nobody else. Made with `FileNaming` (feature `files`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct FileRef {
-    /// Which file: a hash of the key, the length and all of it.
+    /// Which file: a hash of its length and all of it, encrypted.
     pub id: FileId,
     /// What it is encrypted with.
     pub key: FileKey,
@@ -64,14 +64,15 @@ impl core::fmt::Debug for FileRef {
 pub struct Fetch {
     /// Which.
     pub file: FileRef,
-    /// Those of the cell that should have it. They are asked before the others.
+    /// Those of the cell that should have it, if that is known. They are asked
+    /// before the others.
     pub from: Vec<Member>,
 }
 
 /// Why a file did not come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FetchProblem {
-    /// No device of the cell that is there has it, or not as its reference says.
+    /// No device that is there has it, or not as its reference says.
     NotFound,
     /// [`Machine::fetched`] said to stop.
     Stopped,
@@ -143,8 +144,8 @@ pub trait Machine {
     /// say. Given once, when the device takes the machine.
     fn random(&mut self, _random: fn(&mut [u8])) {}
 
-    /// A file to bring here from another device of the cell, if any (feature
-    /// `files`, `docs/protocols/files.md`). Asked often: the same one until
+    /// A file to bring here from whichever devices of the fleet have it, if any
+    /// (feature `files`, `docs/protocols/files.md`). Asked often: the same one until
     /// [`Machine::fetch_over`], or something else to drop it.
     fn fetch(&mut self) -> Option<Fetch> {
         None
@@ -166,6 +167,27 @@ pub trait Machine {
     /// kB, fewer than there is room for only at the file's end. The device
     /// encrypts them.
     fn give(&mut self, _id: &FileId, _at: u32, _out: &mut [u8]) -> Option<(FileKey, usize)> {
+        None
+    }
+
+    /// The files that are to outlive this device, counted from 0, `None` after the
+    /// last. Others of the fleet with a card keep them then, in pieces, so that each
+    /// piece is on three devices, this one included if it has it, and
+    /// this device sees to it that it stays so. It need not have the file itself:
+    /// the more devices want one kept, the less it depends on any of them. Files that
+    /// nobody wants kept any more are forgotten after thirty days. Asked often.
+    fn kept_file(&mut self, _index: usize) -> Option<FileRef> {
+        None
+    }
+
+    /// How many devices there are that a kept file is on, counted now: if it is not
+    /// all on each, on how many the piece is that is on the fewest.
+    fn file_copies(&mut self, _id: &FileId, _copies: usize) {}
+
+    /// A file that is of no use to anybody any more: whoever keeps it for others is
+    /// told to forget it. Asked often; each is given once. Nobody may want it kept
+    /// any more, or it can come back.
+    fn file_to_forget(&mut self) -> Option<FileRef> {
         None
     }
 

@@ -103,6 +103,20 @@ pub const CARD_BYTES: u32 = 4 * 1024 * 1024;
 #[cfg(all(feature = "sd-card", feature = "esp32s31"))]
 pub const CARD_BYTES: u32 = 12 * 1024 * 1024;
 
+/// How much of the card is for pieces of the fleet's files, so that they outlive the
+/// devices they are from (feature `files`; `docs/protocols/files.md`). It is taken as
+/// files come, and what else is on the card may take it first.
+#[cfg(all(feature = "sd-card", feature = "files", feature = "esp32c5"))]
+pub const DEPOT: hs_device::DepotRoom = hs_device::DepotRoom {
+    bytes: 512 * 1024 * 1024,
+    files: 64,
+};
+#[cfg(all(feature = "sd-card", feature = "files", feature = "esp32s31"))]
+pub const DEPOT: hs_device::DepotRoom = hs_device::DepotRoom {
+    bytes: 2048 * 1024 * 1024,
+    files: 256,
+};
+
 /// Whether the board has an amplifier and speaker. Most products will not:
 /// the device then answers a request with its light alone, and the browser
 /// finds it on the network. With one, it also says how joining went.

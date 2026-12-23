@@ -95,7 +95,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
 use hs_device::{
-    AUDIO_RATE, Action, AddressCode, Device, Instant, Machine, Onboarding, ProvisionStatus,
+    AUDIO_RATE, Action, AddressCode, DepotRoom, Device, Files, Instant, Machine, Onboarding, ProvisionStatus,
     Showing, nearby,
 };
 use hs_programs::Channel as ProgramChannel;
@@ -799,6 +799,8 @@ pub struct Product {
     pub app: &'static [u8],
     /// What it does.
     pub machine: Option<Box<dyn Machine>>,
+    /// Where it keeps pieces of its fleet's files, if it has something like a card.
+    pub depot: Option<(Box<dyn Files>, DepotRoom)>,
     /// Further pages on the control port, for looking at the machine's side of
     /// the physical world: from the path to a content type and the page.
     pub page: Option<Page>,
@@ -813,6 +815,7 @@ impl Default for Product {
         Self {
             app: WEB_APP,
             machine: None,
+            depot: None,
             page: None,
         }
     }
@@ -854,6 +857,9 @@ pub fn run(product: Product) -> ! {
     let mut device = Device::new(&root, stored.state.as_deref(), product.app, random, 4);
     let mut own = OwnData::new(stored.own.clone());
     device.restore_data(&mut own);
+    if let Some((files, room)) = product.depot {
+        device.set_depot(files, room);
+    }
     if let Some(machine) = product.machine {
         device.set_machine(machine);
     }

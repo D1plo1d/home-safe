@@ -512,6 +512,11 @@ pub(crate) struct Cluster<A> {
     /// lookup → their tag; and what they found, since last asked.
     finding: Vec<(u32, u32)>,
     pub(crate) nearest: Vec<(u32, Vec<Peer>)>,
+    /// The same for files.
+    #[cfg(feature = "files")]
+    pub(crate) nearest_files: Vec<(u32, Vec<Peer>)>,
+    #[cfg(feature = "files")]
+    finding_files: Vec<(u32, u32)>,
     /// A roster that is arriving: its number, and the pieces so far.
     roster: Option<(u64, Vec<Option<Vec<u8>>>)>,
 }
@@ -576,6 +581,10 @@ impl<A: Address> Cluster<A> {
             tagged_found: Vec::new(),
             finding: Vec::new(),
             nearest: Vec::new(),
+            #[cfg(feature = "files")]
+            nearest_files: Vec::new(),
+            #[cfg(feature = "files")]
+            finding_files: Vec::new(),
             roster: None,
         }
     }
@@ -589,6 +598,18 @@ impl<A: Address> Cluster<A> {
                 self.finding.push((lookup, tag));
             }
             None => self.nearest.push((tag, Vec::new())),
+        }
+    }
+
+    /// The same for files; they come back in [`Cluster::nearest_files`].
+    #[cfg(feature = "files")]
+    pub(crate) fn dht_find_file(&mut self, now: Instant, id: dht::Key, tag: u32) {
+        match &mut self.dht {
+            Some(table) => {
+                let lookup = table.find(millis(now), id);
+                self.finding_files.push((lookup, tag));
+            }
+            None => self.nearest_files.push((tag, Vec::new())),
         }
     }
 
@@ -1295,6 +1316,13 @@ impl<A: Address> Cluster<A> {
                         None => entries.extend(found),
                     },
                     dht::Event::Nodes { lookup, nodes } => {
+                        #[cfg(feature = "files")]
+                        if let Some(at) = self.finding_files.iter().position(|(l, _)| *l == lookup)
+                        {
+                            let (_, tag) = self.finding_files.swap_remove(at);
+                            self.nearest_files.push((tag, nodes));
+                            continue;
+                        }
                         if let Some(at) = self.finding.iter().position(|(l, _)| *l == lookup) {
                             let (_, tag) = self.finding.swap_remove(at);
                             self.nearest.push((tag, nodes));

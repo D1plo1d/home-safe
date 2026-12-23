@@ -347,10 +347,16 @@ where
         }
     };
 
+    // Pieces of the fleet's files, for whoever they are from.
+    #[cfg(all(feature = "sd-card", feature = "files"))]
+    if let Some(kept) = card.files(hs_shelf::files::KEPT, device.depot_key(), entropy) {
+        device.set_depot(kept, board::DEPOT);
+    }
+
     if let Some(mut machine) = (product.machine)() {
         if machine.wants_files() {
             #[cfg(feature = "sd-card")]
-            let files = card.files(&device, entropy);
+            let files = card.files(hs_shelf::files::MACHINE, device.files_key(), entropy);
             #[cfg(not(feature = "sd-card"))]
             let files = None;
             machine.files(files);

@@ -10,16 +10,17 @@
 //! here each device lives on a thread with no more stack than the firmware
 //! promises it, and is taken through what goes deepest: starting up,
 //! joining a fleet, both ends of a handshake, writing and signing data of
-//! its own, checking another's, and checking revocations, a policy and a
-//! release. What the owner's browser signs is signed outside. A device that needs more aborts the program with "has
+//! its own, checking another's, keeping and fetching a file, and checking
+//! revocations, a policy and a release. What the owner's browser signs is signed outside. A device that needs more aborts the program with "has
 //! overflowed its stack"; the last line before says during what.
 //!
 //! Built as the firmware is, and for a 32-bit computer, whose frames are
 //! close to the chips' (`firmware/check-frames.py`).
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
@@ -29,7 +30,10 @@ use hs_device::app::{
     ADDRESS_IPV4, OP_FLEET, OP_READ, OP_REVOKE, OP_ROSTER, OP_SET, OP_UPDATE_POLICY,
     OP_UPDATE_RECORD, OP_WRITE, STATUS_NOT_YET, STATUS_OK,
 };
-use hs_device::{Action, Device, Firmware, Flash, Instant, Network, Room, State};
+use hs_device::{
+    Action, DepotRoom, Device, Fetch, FetchProblem, FileId, FileKey, FileNaming, FileProblem,
+    FileRef, Files, Firmware, Flash, Instant, Machine, Network, Room, State,
+};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_release::{Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_hashes, blocks_hash};
 
@@ -266,6 +270,88 @@ fn run(devices: &[&OnAChip; 2], from: u64, seconds: u64) -> u64 {
     now
 }
 
+/// A machine with a file, or that wants it.
+struct Works {
+    file: FileRef,
+    has: Option<Vec<u8>>,
+    got: Vec<u8>,
+}
+
+static FETCHED: AtomicBool = AtomicBool::new(false);
+
+impl Machine for Works {
+    fn request(&mut self, _owner: bool, _request: &[u8]) -> Vec<u8> {
+        Vec::new()
+    }
+    fn fetch(&mut self) -> Option<Fetch> {
+        let file = self.file.clone();
+        self.has.is_none().then_some(Fetch {
+            file,
+            from: Vec::new(),
+        })
+    }
+    fn fetched(&mut self, _id: &FileId, _at: u32, bytes: &[u8]) -> bool {
+        self.got.extend_from_slice(bytes);
+        true
+    }
+    fn fetch_over(&mut self, _id: &FileId, how: Result<(), FetchProblem>) {
+        assert_eq!(how, Ok(()));
+        self.has = Some(std::mem::take(&mut self.got));
+        FETCHED.store(true, Ordering::Relaxed);
+    }
+    fn give(&mut self, id: &FileId, at: u32, out: &mut [u8]) -> Option<(FileKey, usize)> {
+        let bytes = self.has.as_ref().filter(|_| *id == self.file.id)?;
+        let left = &bytes[bytes.len().min(at as usize)..];
+        let count = left.len().min(out.len());
+        out[..count].copy_from_slice(&left[..count]);
+        Some((self.file.key, count))
+    }
+    fn kept_file(&mut self, index: usize) -> Option<FileRef> {
+        (index == 0).then(|| self.file.clone())
+    }
+}
+
+/// Files, as on a card: how long each is to be, and what there is of it.
+#[derive(Default)]
+struct Pieces(BTreeMap<u32, (u32, Vec<u8>)>);
+
+impl Files for Pieces {
+    fn list(&self) -> Vec<(u32, u32)> {
+        let whole = self
+            .0
+            .iter()
+            .filter(|(_, (len, b))| b.len() == *len as usize);
+        whole.map(|(id, (len, _))| (*id, *len)).collect()
+    }
+    fn is_lost(&self) -> bool {
+        false
+    }
+    fn create(&mut self, id: u32, len: u32) -> Result<bool, FileProblem> {
+        self.0.insert(id, (len, Vec::new()));
+        Ok(true)
+    }
+    fn write(&mut self, id: u32, at: u32, bytes: &[u8]) -> Result<bool, FileProblem> {
+        let Some((_, there)) = self.0.get_mut(&id).filter(|(_, b)| b.len() == at as usize) else {
+            return Ok(false);
+        };
+        there.extend_from_slice(bytes);
+        Ok(true)
+    }
+    fn read(&mut self, id: u32, at: u32, out: &mut [u8]) -> Result<usize, FileProblem> {
+        let Some((_, there)) = self.0.get(&id) else {
+            return Ok(0);
+        };
+        let left = &there[there.len().min(at as usize)..];
+        let count = left.len().min(out.len());
+        out[..count].copy_from_slice(&left[..count]);
+        Ok(count)
+    }
+    fn remove(&mut self, id: u32) -> Result<(), FileProblem> {
+        self.0.remove(&id);
+        Ok(())
+    }
+}
+
 fn main() {
     release_public();
     let key = FleetKey::from_seed(&[42; 32]);
@@ -346,6 +432,43 @@ fn main() {
             break;
         }
         now = run(&both, now, 1);
+    }
+
+    // The first has a file and wants it kept; the second keeps a copy, on what is a
+    // card on a real one, and its machine fetches it as well.
+    let bytes: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+    let mut naming = FileNaming::new([5; 32], bytes.len() as u32);
+    naming.feed(&bytes);
+    let file = naming.finish();
+    let has = Some(bytes.clone());
+    let (one, two) = (file.clone(), file.clone());
+    devices[0].call("taking a file", move |device| {
+        let file = one;
+        device.set_machine(Box::new(Works {
+            file,
+            has,
+            got: Vec::new(),
+        }));
+    });
+    devices[1].call("getting room for files", move |device| {
+        let (bytes, files) = (64 << 20, 64);
+        device.set_depot(Box::new(Pieces::default()), DepotRoom { bytes, files });
+        let (file, has) = (two, None);
+        device.set_machine(Box::new(Works {
+            file,
+            has,
+            got: Vec::new(),
+        }));
+    });
+    eprintln!("keeping and fetching a file");
+    for left in (0..60).rev() {
+        now = run(&both, now, 5);
+        let kept = devices[1].call("", |device| device.depot());
+        let fetched = FETCHED.load(Ordering::Relaxed);
+        if kept.0 > bytes.len() as u64 && fetched {
+            break;
+        }
+        assert!(left > 0, "kept {kept:?}, fetched {fetched}");
     }
 
     // What the owner's app hands over.

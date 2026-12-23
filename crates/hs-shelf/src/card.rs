@@ -70,7 +70,7 @@ const OPEN: usize = 1 + crate::files::OPEN + 1;
 /// of these and its clones: two would undo each other's work.
 pub struct Volume<B: BlockDevice>(Rc<(Manager<B>, RawVolume)>);
 
-pub(crate) type Manager<B> = VolumeManager<B, NoClock, 2, OPEN, 1>;
+pub(crate) type Manager<B> = VolumeManager<B, NoClock, 3, OPEN, 1>;
 
 impl<B: BlockDevice> Clone for Volume<B> {
     fn clone(&self) -> Self {
