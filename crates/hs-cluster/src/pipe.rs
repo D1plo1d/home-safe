@@ -12,8 +12,9 @@
 //! flags  = 1: carries bytes, 2: they are the last of a message
 //! ```
 //!
-//! The one that dials sends `to = 0` until it is answered; the other one does to say
-//! that it does not know who that is. A few packets are under way at a time; if one
+//! The one that dials sends `to = 0` until it is answered. The other one does too, to say
+//! that it does not know who that is, and from its start until it is dialled: the one
+//! that dials may have nothing to send, and not know that it has to begin anew. A few packets are under way at a time; if one
 //! is lost, all from there on are sent again.
 //!
 //! No I/O, no clock and nothing secret: the packets are to go through something that
@@ -187,7 +188,7 @@ impl Pipe {
             return Some(self.packet(0, 0, 0, &[]));
         }
         let Some(theirs) = self.theirs else {
-            if !self.dials || now_millis < self.again_at {
+            if now_millis < self.again_at {
                 return None;
             }
             self.again_at = now_millis + self.wait;
@@ -234,7 +235,7 @@ impl Pipe {
             || self.owes && self.theirs.is_some();
         if self.lost || to_send {
             0
-        } else if self.dials && self.theirs.is_none() || !self.flight.is_empty() {
+        } else if self.theirs.is_none() || !self.flight.is_empty() {
             self.again_at
         } else {
             u64::MAX
@@ -257,6 +258,43 @@ mod tests {
         fn roll(&mut self, below: u64) -> u64 {
             self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005) + 1;
             (self.0 >> 33) % below
+        }
+    }
+
+    /// Neither has anything to say. That one of them has restarted they notice all the
+    /// same.
+    #[test]
+    fn an_end_that_restarts_is_dialled_though_nobody_has_anything_to_send() {
+        for restarts in 0..2 {
+            for lost in 0..4 {
+                let mut ends = [Pipe::new(true, 60, 11), Pipe::new(false, 60, 12)];
+                let mut linked = [0; 2];
+                let mut sent = 0;
+                for now in (0..20_000).step_by(20) {
+                    if now == 10_000 {
+                        assert_eq!(linked, [1, 1]);
+                        assert!(ends.iter().all(|end| end.next_due() > now));
+                        ends[restarts] = Pipe::new(restarts == 0, 60, 13);
+                        sent = 0;
+                    }
+                    for i in 0..2 {
+                        while let Some(packet) = ends[i].poll(now) {
+                            sent += 1;
+                            if now < 10_000 || sent > lost {
+                                let number = 100 + now as u32;
+                                ends[1 - i].receive(&packet, number, |event| {
+                                    linked[1 - i] += u32::from(event == Event::Linked);
+                                });
+                            }
+                        }
+                    }
+                }
+                assert_eq!(linked, [2, 2], "{restarts} {lost}");
+                assert!(
+                    ends[0].theirs == Some(ends[1].mine) && ends[1].theirs == Some(ends[0].mine)
+                );
+                assert!(sent < 40, "it goes quiet again: {sent}");
+            }
         }
     }
 
