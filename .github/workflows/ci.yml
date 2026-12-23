@@ -7,7 +7,11 @@ permissions:
 jobs:
   safari:
     name: In Safari against the simulated device
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [macos-26, macos-26-intel, macos-15]
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 30
     steps:
       # This repository uses Git's SHA-256 object format, which
@@ -34,4 +38,9 @@ jobs:
       - name: Run the app in Safari
         run: |
           sudo safaridriver --enable
+          cp -R web/bootstrap/dist old
+          cp old-boot.js old/boot.js
+          echo "=== as it was"
+          node web/bootstrap/tests/safari.mjs old tools/device-sim/target/release/device-sim || true
+          echo "=== as it is now"
           node web/bootstrap/tests/safari.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim

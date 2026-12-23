@@ -1047,6 +1047,27 @@ async function reach(device) {
   throw Object.assign(new Error(`Could not reach ${device.name}. Is this phone on the same network?`), { unreachable: true });
 }
 
+// The most requests under way at once. The device lets a page have four, and
+// takes a moment to notice that one is over.
+const AT_ONCE = 3;
+
+// Opens a stream. Chrome waits until the device allows one more; Safari fails
+// at once, so this waits and asks again. Nothing has been sent by then, so
+// asking again does nothing twice.
+async function openStream(transport) {
+  let over = false;
+  transport.closed.catch(() => {}).finally(() => { over = true; });
+  const from = performance.now();
+  for (let wait = 30; ; wait = Math.min(wait * 2, 500)) {
+    try { return await transport.createBidirectionalStream(); } catch (error) {
+      counters.refusedStreams = (counters.refusedStreams || 0) + 1;
+      if (over) throw new Error("The connection was lost");
+      if (performance.now() - from > 10000) throw error;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 // `transport` is a session that is already open, when finding the device
 // was how its setup was confirmed. It was found at the first place looked.
 async function connect(device, onEvent, transport) {
@@ -1064,7 +1085,7 @@ async function connect(device, onEvent, transport) {
   // The device's identity key: fetched once, checked against the pairing
   // code's fingerprint, then kept.
   if (!device.key) {
-    const stream = await transport.createBidirectionalStream();
+    const stream = await openStream(transport);
     const writer = stream.writable.getWriter();
     await writer.write(new Uint8Array([2]));
     await writer.close();
@@ -1077,7 +1098,7 @@ async function connect(device, onEvent, transport) {
   // The handshake. After it, the device knows who this is and this page
   // knows the device is the one whose QR code was scanned.
   try {
-    const stream = await transport.createBidirectionalStream();
+    const stream = await openStream(transport);
     const writer = stream.writable.getWriter();
     const reader = stream.readable.getReader();
     await writer.write(concat(new Uint8Array([0]), call(OP.hello, random(32), vault.identity(), base64.decode(device.key))));
@@ -1117,14 +1138,26 @@ async function connect(device, onEvent, transport) {
     }
     return datagramWriter.write(bytes);
   };
+  let underWay = 0;
+  const waiting = [];
   const connection = {
     closed: transport.closed,
     close: () => { call(OP.reset); transport.close(); },
     sendDatagram: (content) => writeDatagram(call(OP.datagramSeal, content)),
 
-    // One request, one response, on a stream of its own.
+    // One request, one response, in turn.
     async request(content) {
-      const stream = await transport.createBidirectionalStream();
+      if (underWay >= AT_ONCE) await new Promise((resolve) => waiting.push(resolve));
+      else underWay += 1;
+      try { return await this.onStream(content); } finally {
+        // Whoever waited longest takes this one's place.
+        if (waiting.length) waiting.shift()(); else underWay -= 1;
+      }
+    },
+
+    // On a stream of its own.
+    async onStream(content) {
+      const stream = await openStream(transport);
       const opened = call(OP.streamOpen);
       const handle = opened.slice(0, 4);
       const writer = stream.writable.getWriter();

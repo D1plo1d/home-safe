@@ -1,0 +1,2379 @@
+// The Home Secure bootstrap page.
+//
+// This script owns what only a browser can do: the passkey, storage, the
+// microphone and speaker, the WebTransport connection, and the frame the
+// device's app runs in. Everything Home Secure itself defines (pairing
+// codes, certificates, the request sent by sound, the session and its
+// records) is in the WebAssembly module, written in Rust and shared with
+// the device. See web/bootstrap/src/engine.rs for the operations.
+
+import { ROOTS } from "./roots.js";
+import { capture, compact, merge, stamper, view } from "./changes.js";
+import { rows } from "./rows.js";
+import { CONTROL as BUILT_IN_CONTROL } from "./tailscale.js";
+
+const OP = {
+  pairingCheck: 1, identity: 2, certificateHashes: 3, provision: 4, provisionHear: 5,
+  identityCheck: 6, hello: 7, finish: 8, streamOpen: 9, streamSeal: 10, streamReceive: 11,
+  streamEnd: 12, datagramSeal: 13, datagramOpen: 14, reset: 15, lookupKeys: 16, lookupOpen: 17,
+};
+const IDENTITY_KEY_LEN = 1184;
+const DEVICE_REPLY_LEN = 2192;
+const MAX_RECORD = 4096;
+
+const $ = (id) => document.getElementById(id);
+const utf8 = new TextEncoder();
+const text = new TextDecoder();
+const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+const concat = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+};
+const u32 = (n) => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
+const u64 = (n) => concat(u32(Math.floor(n / 2 ** 32)), u32(n >>> 0));
+const field = (bytes) => concat(new Uint8Array([bytes.length >> 8, bytes.length]), bytes);
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const unhex = (text) => Uint8Array.from(text.match(/../g) || [], (pair) => parseInt(pair, 16));
+const base64 = {
+  encode: (bytes) => btoa(String.fromCharCode(...bytes)),
+  decode: (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)),
+};
+
+// ---------------------------------------------------------------- module
+
+let wasm;
+async function loadModule() {
+  const response = await fetch(new URL("hs_bootstrap.wasm", import.meta.url));
+  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
+  wasm = instance.exports;
+}
+
+// Runs one operation of the module. Throws if the module refuses it.
+function call(op, ...parts) {
+  const input = concat(...parts);
+  // Ask for the space first: making it can grow the module's memory, which
+  // replaces `memory.buffer`.
+  const at = wasm.hs_input(input.length);
+  new Uint8Array(wasm.memory.buffer, at, input.length).set(input);
+  const length = wasm.hs_call(op);
+  if (length < 0) throw new Error("refused");
+  return new Uint8Array(wasm.memory.buffer, wasm.hs_output(), length).slice();
+}
+
+// ----------------------------------------------------------------- vault
+//
+// Everything the page keeps (the user's identity and the list of devices)
+// is encrypted with a random vault key. The list of devices is kept as
+// changes that merge in any order (changes.js), so that edits made on
+// different browsers, offline, can later be put together; in memory it is
+// the plain list they add up to, edited in place and turned back into
+// changes on every save. That key is stored twice, wrapped
+// two ways: under the passkey for everyday use, and under
+// a backup code that is shown once, when the vault is made. Whoever has the
+// stored vault and either of those can open it. Nobody else can, and that
+// includes the user who has lost both.
+
+const VAULT = "home-secure/vault/v1";
+// Which browser made a change: not secret, and not in the vault, which a
+// person's browsers will share. Made when a vault is first opened here.
+const replica = () => {
+  try {
+    let id = localStorage.getItem("home-secure/replica");
+    if (!id) localStorage.setItem("home-secure/replica", id = Array.from(random(6), (b) => b.toString(36).padStart(2, "0")).join(""));
+    return id;
+  } catch { return Array.from(random(6), (b) => b.toString(36).padStart(2, "0")).join(""); }
+};
+const vaultAad = utf8.encode(VAULT);
+const backupAad = utf8.encode(`${VAULT}/backup`);
+
+// Backup codes: 160 random bits as 32 characters, in groups of four. The
+// alphabet leaves out the letters that look like digits.
+const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const CODE_BYTES = 20;
+const backupCode = {
+  format(bytes) {
+    let bits = 0n;
+    for (const byte of bytes) bits = (bits << 8n) | BigInt(byte);
+    let out = "";
+    for (let i = CODE_BYTES * 8 / 5 - 1; i >= 0; i--) {
+      out += CODE_ALPHABET[Number((bits >> BigInt(5 * i)) & 31n)];
+    }
+    return out.match(/.{4}/g).join("-");
+  },
+  parse(typed) {
+    const cleaned = typed.toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0").replace(/[^0-9A-Z]/g, "");
+    if (cleaned.length !== CODE_BYTES * 8 / 5 || /[^0-9A-HJKMNP-TV-Z]/.test(cleaned)) {
+      throw new Error("A backup code is 32 letters and digits");
+    }
+    let bits = 0n;
+    for (const character of cleaned) bits = (bits << 5n) | BigInt(CODE_ALPHABET.indexOf(character));
+    const bytes = new Uint8Array(CODE_BYTES);
+    for (let i = CODE_BYTES - 1; i >= 0; i--) { bytes[i] = Number(bits & 255n); bits >>= 8n; }
+    return bytes;
+  },
+};
+
+// Said when a passkey cannot do the one thing the vault needs of it.
+const NO_KEYS = "That passkey cannot protect stored data. Use the one built into this phone or computer.";
+
+const vault = {
+  key: null,
+  data: null,
+  header: null,
+  // The save in progress, if any.
+  saving: null,
+  // A backup file that has been chosen but not yet opened.
+  imported: null,
+  record() { return this.imported || JSON.parse(localStorage.getItem(VAULT) || "null"); },
+
+  // Only ever from a secret with all its randomness already in it: a
+  // passkey's output or a backup code. Nothing a person chose.
+  async keyFromSecret(secret, salt, info = vaultAad) {
+    const raw = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt, info }, raw,
+      { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  },
+
+  async seal(key, plain, additionalData) {
+    const iv = random(12);
+    const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, plain);
+    return { iv: base64.encode(iv), data: base64.encode(new Uint8Array(sealed)) };
+  },
+
+  async open(key, sealed, additionalData) {
+    return new Uint8Array(await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: base64.decode(sealed.iv), additionalData }, key, base64.decode(sealed.data)));
+  },
+
+  // Asks the passkey for its PRF output for this vault's salt.
+  async prf(credential, salt) {
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: random(32),
+        allowCredentials: [{ type: "public-key", id: credential }],
+        userVerification: "required",
+        extensions: { prf: { eval: { first: salt } } },
+      },
+    });
+    const output = assertion.getClientExtensionResults().prf?.results?.first;
+    if (!output) throw new Error(NO_KEYS);
+    return new Uint8Array(output);
+  },
+
+  // The everyday lock: a passkey. Returns what to store about it and the
+  // key it yields.
+  async newPasskey() {
+    const salt = random(32);
+    const created = await navigator.credentials.create({
+      publicKey: {
+        rp: { name: "Home Secure" },
+        user: { id: random(16), name: "home-secure", displayName: "Home Secure" },
+        challenge: random(32),
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+        authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+        extensions: { prf: { eval: { first: salt } } },
+      },
+    });
+    const prf = created.getClientExtensionResults().prf;
+    if (!prf?.enabled && !prf?.results) throw new Error(NO_KEYS);
+    const credential = new Uint8Array(created.rawId);
+    const output = prf.results?.first ? new Uint8Array(prf.results.first) : await this.prf(credential, salt);
+    return {
+      about: { kind: "passkey", credential: base64.encode(credential), salt: base64.encode(salt) },
+      key: await this.keyFromSecret(output, salt),
+    };
+  },
+
+  // The passkeys that open this vault: one per browser (or per passkey
+  // manager) that shares it. A vault from before kept one, in the header.
+  locks() {
+    const { locks, kind, credential, salt, wrapped } = this.header || {};
+    return locks || (kind === "passkey" ? [{ kind, credential, salt, wrapped }] : []);
+  },
+
+  // Locks the vault's contents under a fresh vault key, wraps that key
+  // under `lock` and under a new backup code, and stores the result.
+  // Returns the backup code. It is not kept anywhere: show it to the user.
+  async lockWith(lock) {
+    const vaultKey = random(32);
+    const code = random(CODE_BYTES);
+    const backupSalt = random(32);
+    const backupKey = await this.keyFromSecret(code, backupSalt, backupAad);
+    this.header = {
+      locks: [{ ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }],
+      backup: { salt: base64.encode(backupSalt), ...(await this.seal(backupKey, vaultKey, backupAad)) },
+    };
+    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    vaultKey.fill(0);
+    await this.save();
+    const shown = backupCode.format(code);
+    code.fill(0);
+    return shown;
+  },
+
+  // A new vault, with a new identity for the user.
+  create(lock) {
+    this.adopt({ identity: base64.encode(random(64)), changes: [] });
+    return this.lockWith(lock);
+  },
+
+  // Takes what was stored: the list of devices from its changes. A vault
+  // from before changes has the list itself, which becomes changes.
+  adopt(stored) {
+    const { devices, ...data } = stored;
+    data.changes ||= [];
+    this.clock = stamper(replica(), data.changes);
+    if (devices && !data.changes.length) data.changes = capture([], devices, this.clock);
+    this.data = { ...data, devices: view(data.changes) };
+  },
+
+  async openWith(wrappingKey, wrapped, additionalData) {
+    const record = this.record();
+    const vaultKey = await this.open(wrappingKey, wrapped, additionalData);
+    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    vaultKey.fill(0);
+    this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
+    const { iv, data, ...header } = record;
+    this.header = header;
+  },
+
+  async unlock() {
+    const { iv, data, ...header } = this.record();
+    this.header = header;
+    const locks = this.locks();
+    let lock = locks[0];
+    let output;
+    if (locks.length === 1) {
+      output = await this.prf(base64.decode(lock.credential), base64.decode(lock.salt));
+    } else {
+      // Whichever of the vault's passkeys this browser has.
+      const url = (b64) => b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge: random(32),
+          allowCredentials: locks.map((l) => ({ type: "public-key", id: base64.decode(l.credential) })),
+          userVerification: "required",
+          extensions: { prf: { evalByCredential: Object.fromEntries(locks.map((l) => [url(l.credential), { first: base64.decode(l.salt) }])) } },
+        },
+      });
+      lock = locks.find((l) => l.credential === base64.encode(new Uint8Array(assertion.rawId)));
+      const first = assertion.getClientExtensionResults().prf?.results?.first;
+      if (!lock || !first) throw new Error(NO_KEYS);
+      output = new Uint8Array(first);
+    }
+    const salt = base64.decode(lock.salt);
+    const key = await this.keyFromSecret(output, salt);
+    await this.openWith(key, lock.wrapped, vaultAad).catch(() => { throw new Error("That did not unlock the vault"); });
+  },
+
+  // Joins a vault kept elsewhere (the person's account), as it is: the same
+  // key, identity and backup code, with this browser's passkey added to
+  // the ones that open it.
+  async join(record, typed, lock) {
+    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), backupAad);
+    let vaultKey;
+    try { vaultKey = await this.open(key, record.backup, backupAad); } catch { throw new Error("That is not this vault's backup code"); }
+    const { iv, data, ...header } = record;
+    this.header = header;
+    this.header.locks = [...this.locks(), { ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }];
+    delete this.header.kind; delete this.header.credential; delete this.header.salt; delete this.header.wrapped;
+    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    vaultKey.fill(0);
+    this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
+    await this.save();
+  },
+
+  // What another copy of this vault holds, if it is this vault (sealed
+  // with the same key), or null.
+  async read(record) {
+    try {
+      return JSON.parse(text.decode(await this.open(this.key, record, vaultAad)));
+    } catch {
+      return null;
+    }
+  },
+
+  // Takes in another copy's changes and passkeys. True if anything here
+  // changed. The devices in memory are updated in place, so that what is
+  // on screen or connected keeps its objects.
+  absorb(theirs, theirHeader) {
+    const before = JSON.stringify(compact(this.data.changes));
+    const changes = merge(this.data.changes, theirs.changes || []);
+    changes.forEach((change) => this.clock.seen(change.t));
+    const known = new Set(this.locks().map((l) => l.credential));
+    const added = (theirHeader.locks || []).filter((l) => !known.has(l.credential));
+    if (added.length) this.header.locks = [...this.locks(), ...added];
+    if (!this.data.lookup && theirs.lookup) this.data.lookup = theirs.lookup;
+    if (JSON.stringify(changes) === before && !added.length) return false;
+    this.data.changes = changes;
+    const list = this.data.devices;
+    const next = view(changes).map((device) => {
+      const kept = list.find((d) => d.pairing === device.pairing);
+      if (!kept) return device;
+      for (const f of Object.keys(kept)) if (!(f in device)) delete kept[f];
+      return Object.assign(kept, device);
+    });
+    list.splice(0, list.length, ...next);
+    return true;
+  },
+
+  // The way back in without the passkey.
+  async unlockWithBackupCode(typed) {
+    const record = this.record();
+    if (!record) throw new Error("There is nothing here to unlock");
+    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), backupAad);
+    await this.openWith(key, record.backup, backupAad).catch(() => { throw new Error("That is not this vault's backup code"); });
+  },
+
+  // Takes a backup file. Nothing is stored until it has been opened.
+  importFile(contents) {
+    let record;
+    try { record = JSON.parse(contents); } catch { record = null; }
+    if (!record?.backup?.salt || !(record.wrapped || record.locks?.length) || !record.iv || !record.data) {
+      throw new Error("That is not a Home Secure backup file");
+    }
+    this.imported = record;
+  },
+
+  // What a backup file holds: the stored vault, as encrypted as it is here.
+  exportFile() { return localStorage.getItem(VAULT); },
+
+  // One at a time, in the order asked for, so that an earlier save can
+  // never land on top of a later one.
+  save() {
+    const store = async () => {
+      // What the list has become since the last save, as changes.
+      const { devices, ...data } = this.data;
+      data.changes = this.data.changes = compact([...data.changes, ...capture(data.changes, devices, this.clock)]);
+      localStorage.setItem(VAULT, JSON.stringify({ ...this.header, ...(await this.seal(this.key, utf8.encode(JSON.stringify(data)), vaultAad)) }));
+      this.imported = null;
+    };
+    this.saving = (this.saving || Promise.resolve()).catch(() => {}).then(store);
+    this.saving.then(() => sync.soon()).catch(() => {});
+    return this.saving;
+  },
+
+  identity() { return base64.decode(this.data.identity); },
+};
+
+// ----------------------------------------------------------------- sound
+//
+// Plays the request, then looks for the device. The request is a short
+// piece of music: its hi-hat is the data and the rest is for the people in
+// the room. `makeRequest` gives the samples and how many of them the hi-hat
+// lasts. Once that is over the device joins the network, where `seeker`
+// looks for it; its light says how it is going. The page does not listen:
+// a device with a speaker also answers by sound, for the people in the
+// room, and the page needs no microphone. Resolves to { transport }, or {}
+// when the device is not found.
+
+const pcmBytes = (samples) => new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+
+async function overTheAir(makeRequest, progress, seeker) {
+  const context = new AudioContext();
+  const rate = context.sampleRate;
+  let played = Promise.resolve();
+  try {
+    const { samples: request, hiHat } = makeRequest(rate);
+    const buffer = context.createBuffer(1, request.length, rate);
+    buffer.getChannelData(0).set(Float32Array.from(request, (s) => s / 32768));
+    const speaker = context.createBufferSource();
+    speaker.buffer = buffer;
+    speaker.connect(context.destination);
+    // Making the music can outlast the tap that started this, and a
+    // browser may then hold the sound back. Better to say so than to play
+    // nothing and wait.
+    if (context.state !== "running") await context.resume().catch(() => {});
+    if (context.state !== "running") throw new Error("This browser held the sound back. Tap Send again.");
+    played = new Promise((resolve) => { speaker.onended = resolve; });
+    progress("sending", hiHat / rate);
+    speaker.start();
+    await new Promise((resolve) => setTimeout(resolve, hiHat / rate * 1000));
+    progress("listening");
+    const transport = await seeker.start();
+    return transport ? { transport } : {};
+  } finally {
+    // The device can be found before the piece is over. Let it finish:
+    // music that stops dead is worse than music that takes two more
+    // seconds.
+    played.then(() => context.close());
+  }
+}
+
+// For development and tests: a simulated room reached over HTTP stands in
+// for the air. The request is sealed either way. Whatever the device says
+// back is for the people in the room, as over the air.
+async function throughSimulatedRoom(room, makeRequest, progress, seeker) {
+  const rate = 48000;
+  progress("sending");
+  await fetch(`${room}/audio?rate=${rate}`, { method: "POST", body: pcmBytes(makeRequest(rate).samples) });
+  progress("listening");
+  const transport = await seeker.start();
+  return transport ? { transport } : {};
+}
+
+// What is wrong with the details, if anything.
+function checkDetails({ network, password, name }) {
+  if (!network || utf8.encode(network).length > 32) throw new Error("Enter the network's name (up to 32 characters)");
+  if (password && (password.length < 8 || password.length > 63)) throw new Error("Wi-Fi passwords are 8 to 63 characters");
+  if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) throw new Error("Name the device with letters, digits and hyphens");
+}
+
+// The sealed request: as sound at this many samples a second, or for zero
+// as it is.
+const sealedRequest = (rate, pairing, { network, password, name, lookup }) =>
+  call(OP.provision, u32(rate), u64(Math.floor(Date.now() / 1000)), random(32),
+    vault.identity(), field(utf8.encode(pairing)), field(utf8.encode(network)),
+    field(utf8.encode(password)), field(utf8.encode(name)),
+    // The device's lookup, if it is to have one: its token and server.
+    field(lookup ? concat(unhex(lookup.token), utf8.encode(lookup.device)) : new Uint8Array(0)));
+
+async function provision(pairing, details, progress, control = {}) {
+  const { name, lookup } = details;
+  const makeRequest = (rate) => {
+    const bytes = sealedRequest(rate, pairing, details);
+    // How many samples the hi-hat lasts, then the samples.
+    const hiHat = new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
+    return { samples: new Int16Array(bytes.slice(4).buffer), hiHat };
+  };
+  const device = { pairing, name, ...whereabouts(), ...(lookup ? { lookup } : {}) };
+  const seeker = seek(device);
+  // The person can stop the looking: the device's light says it did not
+  // hear the music.
+  control.stop = () => seeker.stop();
+  const room = new URLSearchParams(location.search).get("room");
+  let outcome;
+  try {
+    outcome = await (room
+      ? throughSimulatedRoom(room, makeRequest, progress, seeker)
+      : overTheAir(makeRequest, progress, seeker));
+  } finally {
+    seeker.stop();
+  }
+  const { transport } = outcome;
+  if (transport) return { device, transport };
+  // It is not there. Its light knows why.
+  throw Object.assign(new Error("Could not find the device on your network"), { askTheLight: true });
+}
+
+// ------------------------------------------------ the ways to set one up
+//
+// A device's code says how it can be set up: by sound, over Bluetooth, over
+// a Wi-Fi network it makes itself, or several of them. The best one this
+// browser can use is taken without asking (nearby.js has the order). The
+// others are offered only once that one has let the person down.
+
+const setup = {
+  routes: [], at: 0,
+  // What the device calls itself until it is set up.
+  name: "",
+  // It has let the person down.
+  troubled: false,
+  // This phone was on the device's own Wi-Fi a moment ago.
+  onItsWifi: false,
+  nearby: null,
+  async learn(pairing) {
+    const told = call(OP.pairingCheck, utf8.encode(pairing));
+    this.name = text.decode(told.subarray(1));
+    // Sound alone, as it was before there were others: nothing to fetch.
+    if (told[0] === 1) { this.routes = ["sound"]; return; }
+    this.nearby = await import("./nearby.js");
+    const { SOUND, WIFI, BLUETOOTH } = this.nearby;
+    const called = { [SOUND]: "sound", [WIFI]: "wifi", [BLUETOOTH]: "bluetooth" };
+    this.routes = (await this.nearby.routes(told[0])).map((route) => called[route]);
+  },
+  get route() { return this.routes[this.at]; },
+  get other() { return this.routes.length > 1 ? this.routes[(this.at + 1) % this.routes.length] : null; },
+  change() { this.at = (this.at + 1) % this.routes.length; this.troubled = false; },
+};
+const ANOTHER_WAY = { sound: "Use sound instead", wifi: "Use the device's own Wi-Fi instead", bluetooth: "Use Bluetooth instead" };
+
+// Two codes of one device: its keys are the same, whatever ways to set it up
+// the code goes on to list.
+const sameDevice = (a, b) => a.slice(4, 212) === b.slice(4, 212);
+
+// What the device says came of a request, as something to act on: where it
+// is, or an error saying which field to put right.
+function outcome(answer) {
+  let said;
+  try { said = call(OP.provisionHear, answer); } catch { throw new Error("The device's answer could not be read. Try again."); }
+  // It got through, whatever came of it.
+  setup.troubled = false;
+  if (said[0] === 0) return { ipv4: said.subarray(1, 5).join("."), port: (said[5] << 8) | said[6] };
+  const [message, field] = [
+    ["The device could not find that network. Check its name, exactly as it is written.", "network"],
+    ["That Wi-Fi password was refused. Check it and try again.", "password"],
+    ["The device joined your Wi-Fi, but was given no address. Restart your router, or try again.", ""],
+    ["This device already belongs to someone. They can let you in, or reset it.", ""],
+  ][said[0] - 1];
+  throw Object.assign(new Error(message), { field });
+}
+
+// Where a device will be once it is on the network: at its name, on the
+// port every device uses. The simulator cannot take that port or answer to
+// a name, so its link says where it is (`at=address:port`).
+function whereabouts() {
+  const at = new URLSearchParams(location.search).get("at");
+  const [, ipv4, port] = /^(\d+\.\d+\.\d+\.\d+):(\d+)$/.exec(at || "") || [];
+  return ipv4 ? { ipv4, port: Number(port) } : { port: 443 };
+}
+
+// Looks for a device on the network: a few well-timed attempts, not a
+// poll. Chrome counts every WebTransport connection that fails against the
+// page for minutes afterwards, and makes the next one wait, doubling each
+// time (ten failures cost five seconds, fourteen a minute). So an attempt
+// is made only when there is reason to think the device is there: when the
+// music ends, once more a few seconds later, and after that when the
+// person says its light has turned green.
+//
+// An attempt at a numbered address waits about four seconds for an answer,
+// so two of them cover the time a device usually takes to join a network.
+// Only the device whose QR code was scanned can answer: its certificate is
+// pinned by hash. Resolves to the open session, or to nothing.
+//
+// On a phone that cannot look names up, and has nothing but a name to go
+// on, no attempt is made at all: it would fail, and be paid for. The time
+// is still waited out, because the device takes it to join.
+const LOOKS = 2;
+const LOOK_MS = 4000;
+
+function seek(device, looks = LOOKS) {
+  let over = false;
+  let current;
+  let timer;
+  const looking = async () => {
+    for (let look = 0; look < looks && !over; look++) {
+      const started = Date.now();
+      await lookUp(device);
+      const [address] = inOrder(device);
+      try {
+        if (isName(address) && names.works === false) throw new Error("no names here");
+        current = dial(device, address);
+        await current.ready;
+        if (isName(address)) names.learn(true);
+        if (!over) return current;
+        current.close();
+      } catch {
+        // Not there yet. A name that is not on the network fails at once:
+        // give the device the rest of the four seconds before asking again.
+        const left = LOOK_MS - (Date.now() - started);
+        if (left > 0 && !over) await new Promise((resolve) => { timer = setTimeout(resolve, left); });
+      }
+    }
+    return undefined;
+  };
+  return {
+    start: looking,
+    stop() {
+      over = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
+// ------------------------------------------------------------ connection
+
+async function readExactly(reader, length) {
+  const out = new Uint8Array(length);
+  let at = 0;
+  while (at < length) {
+    const { value, done } = await reader.read();
+    if (done) throw new Error("The connection closed early");
+    if (at + value.length > length) throw new Error("More than expected");
+    out.set(value, at);
+    at += value.length;
+  }
+  return out;
+}
+
+// ------------------------------------------------------- the lookup server
+//
+// A small server where devices say where they are (docs/protocols/lookup.md).
+// It is for phones that cannot use a device's name and whose idea of its
+// number is out of date. Nothing depends on it: it is asked for at most a
+// second and a half, and without it a device is found by its name, its
+// address book or its light. Using it needs signing in, once, with Google,
+// Apple or GitHub; reading a record needs only the device's token, which
+// is in the vault of everyone the device has let in.
+//
+// `api` is where this page asks. `device` is the name a device is given,
+// which it reaches over HTTPS on HTTP/3, on the same port.
+const DEFAULT_LOOKUP = null;
+const LOOKUP = (() => {
+  const given = new URLSearchParams(location.search).get("lookup");
+  // A test or a trial on this computer may name its own server. A page
+  // anywhere else cannot be pointed at another by a link.
+  if (given && ["localhost", "127.0.0.1"].includes(location.hostname)) {
+    const url = new URL(given);
+    return { api: url.origin, device: url.host };
+  }
+  return DEFAULT_LOOKUP;
+})();
+const LOOKUP_WAIT_MS = 1500;
+
+// Tailscale's control server (tailscale.js). A test on this computer may
+// name its own, with its key: ?tailscale=http://127.0.0.1:port&tailscaleKey=hex.
+const CONTROL = (() => {
+  const params = new URLSearchParams(location.search);
+  const given = params.get("tailscale");
+  if (given && ["localhost", "127.0.0.1"].includes(location.hostname)) {
+    const url = new URL(given);
+    return { host: url.hostname, port: Number(url.port) || 80, key: params.get("tailscaleKey") || "" };
+  }
+  return BUILT_IN_CONTROL;
+})();
+const tailscaleOffered = () => /^[0-9a-f]{64}$/.test(CONTROL.key);
+const signedIn = () => Boolean(LOOKUP && vault.data?.lookup?.session);
+
+// Which sign-ins the server offers.
+async function providers() {
+  if (!LOOKUP) return [];
+  try {
+    return await (await fetch(`${LOOKUP.api}/providers`, { signal: AbortSignal.timeout(3000) })).json();
+  } catch {
+    return [];
+  }
+}
+
+// Signs in, in a pop-up the server runs: the session, once it is done.
+function session(provider) {
+  const popup = window.open(`${LOOKUP.api}/auth/${provider}?origin=${encodeURIComponent(location.origin)}`, "home-secure-sign-in", "width=480,height=640");
+  if (!popup) throw new Error("Allow this page to open a window, to sign in.");
+  return new Promise((resolve, reject) => {
+    const done = ({ origin, data }) => {
+      if (origin !== LOOKUP.api || data?.homeSecure !== "session") return;
+      removeEventListener("message", done);
+      if (!data.session) return reject(new Error("Not signed in."));
+      resolve({ session: data.session, provider: data.provider });
+    };
+    addEventListener("message", done);
+  });
+}
+
+// Signs in and keeps the session in the vault; then shares the vault.
+async function signIn(provider) {
+  vault.data.lookup = await session(provider);
+  await vault.save();
+  await sync.run();
+  return vault.data.lookup.provider;
+}
+
+// Sharing the vault between a person's browsers, through their account on
+// the server. This browser's copy is the one the page works from, online
+// or not; in the background it fetches the account's copy, merges it in
+// (the list of devices is changes that merge in any order, the passkeys
+// are added together), and puts the result back when the account's copy
+// lacks something. The server stores what it cannot read and merges
+// nothing. An account copy sealed with another key is another vault: it
+// is left alone, and said so.
+const SYNC_EVERY_MS = 5 * 60 * 1000;
+const sync = {
+  timer: null,
+  running: null,
+  // What happened last: "shared", "other" (the account keeps another
+  // vault), "signed-out", "offline".
+  state: "",
+  soon(delay = 1500) {
+    if (!signedIn() || !vault.key) return;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.run(), delay);
+  },
+  run() {
+    // One at a time. Asked again meanwhile, it runs once more after, and
+    // the promise given out settles only when that is done too.
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      do {
+        this.again = false;
+        await this.once().catch(() => { this.state = "offline"; });
+        counters.synced = (counters.synced || 0) + 1;
+      } while (this.again);
+    })().finally(() => {
+      this.running = null;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.run(), SYNC_EVERY_MS);
+    });
+    return this.running;
+  },
+  async once() {
+    if (!signedIn() || !vault.key) return;
+    const ask = (init = {}) => fetch(`${LOOKUP.api}/vault`, {
+      ...init, signal: AbortSignal.timeout(8000),
+      headers: { Authorization: `Bearer ${vault.data.lookup.session}`, "Content-Type": "application/json" },
+    });
+    const got = await ask();
+    if (got.status === 401) { this.state = "signed-out"; return; }
+    let put = got.status === 404;
+    if (got.ok) {
+      const record = await got.json();
+      const theirs = await vault.read(record);
+      if (!theirs || theirs.identity !== vault.data.identity) { this.state = "other"; return; }
+      if (vault.absorb(theirs, record)) {
+        await vault.save();
+        // What is on screen follows: the list, or the list being changed.
+        // Not while a row is held or the list is being edited.
+        if (document.querySelector("#panel .devices:not(.editing):not(.sorting)")) devices();
+      }
+      // The account's copy lacks something of ours.
+      const ours = vault.data.changes;
+      const theirChanges = merge(theirs.changes || [], []);
+      const theirLocks = new Set((record.locks || []).map((l) => l.credential));
+      put = JSON.stringify(theirChanges) !== JSON.stringify(ours) || vault.locks().some((l) => !theirLocks.has(l.credential));
+    }
+    if (put) {
+      await vault.saving;
+      const sent = await ask({ method: "PUT", body: vault.exportFile() });
+      // The account's copy was written a moment ago: try again shortly.
+      if (sent.status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 1100));
+        this.again = true;
+        return;
+      }
+      if (!sent.ok) throw new Error(`the server said ${sent.status}`);
+    }
+    this.state = "shared";
+  },
+};
+addEventListener("online", () => sync.soon(0));
+addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync.soon(0); });
+
+// The account's vault, for a browser that has none: the record, or null.
+async function accountVault(session) {
+  const got = await fetch(`${LOOKUP.api}/vault`, { headers: { Authorization: `Bearer ${session}` }, signal: AbortSignal.timeout(8000) });
+  if (got.status === 404) return null;
+  if (!got.ok) throw new Error("Could not reach your account. Try again in a moment.");
+  return got.json();
+}
+
+// Claims a record with the server, so that it takes the device's updates.
+async function claim(lookup) {
+  if (!signedIn() || lookup.server !== LOOKUP.api) return false;
+  const keys = call(OP.lookupKeys, unhex(lookup.token));
+  try {
+    const answer = await fetch(`${LOOKUP.api}/claims`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${vault.data.lookup.session}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: hex(keys.subarray(0, 16)), mac: hex(keys.subarray(16)) }),
+      signal: AbortSignal.timeout(3000),
+    });
+    return answer.ok;
+  } catch {
+    return false;
+  }
+}
+
+// A new device's lookup: a token of its own, claimed. Nothing if this page
+// is not signed in or the server does not answer.
+async function newLookup() {
+  if (!signedIn()) return null;
+  const lookup = { token: hex(random(16)), server: LOOKUP.api, device: LOOKUP.device };
+  return (await claim(lookup)) ? { ...lookup, claimed: true } : null;
+}
+
+// Asks the server where a device last said it was, and puts what it says
+// at the front of the device's address book.
+async function lookUp(device) {
+  const lookup = device.lookup;
+  if (!lookup) return;
+  const token = unhex(lookup.token);
+  const id = hex(call(OP.lookupKeys, token).subarray(0, 16));
+  let record;
+  try {
+    const answer = await fetch(`${lookup.server}/r/${id}`, { cache: "no-store", signal: AbortSignal.timeout(LOOKUP_WAIT_MS) });
+    if (!answer.ok) return;
+    record = new Uint8Array(await answer.arrayBuffer());
+  } catch {
+    return;
+  }
+  let opened;
+  try { opened = call(OP.lookupOpen, token, record); } catch { return; }
+  const counter = new DataView(opened.buffer, opened.byteOffset).getBigUint64(0);
+  // Older than what is known already: an answer from a cache.
+  if (counter <= BigInt(lookup.seen || 0)) return;
+  lookup.seen = counter.toString();
+  const told = reportedAddresses(concat(new Uint8Array([0]), opened.subarray(8)));
+  device.addresses = [...told, ...addresses(device).filter((known) => !told.some((t) => sameAddress(t, known)))].slice(0, MAX_ADDRESSES);
+  for (const old of ["ipv4", "port", "via"]) delete device[old];
+  counters.lookedUp = told.map(({ host, port }) => `${host}:${port}`).join(" ");
+}
+
+// Once connected: give the device this app's roots, if it has older ones,
+// can use them, and this phone is its owner's. It checks its lookup server's certificate against
+// them; a device built without that answers that it cannot.
+async function giveRoots(connection) {
+  // A test on this computer may give its own (with a server of its own).
+  const test = new URLSearchParams(location.search).get("roots");
+  const roots = unhex(test && ["localhost", "127.0.0.1"].includes(location.hostname) ? test : ROOTS);
+  const version = (bytes) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
+  const has = await connection.request(new Uint8Array([6]));
+  if (has[0] !== 0 || has.length !== 5 || version(has.subarray(1)) >= version(roots)) return;
+  // Only the device's owner may give them; anyone else is told so.
+  const given = await connection.request(concat(new Uint8Array([6]), roots));
+  if (given[0] === 0) counters.rootsGiven = version(roots);
+}
+
+// Once connected: share the device's lookup. If the device has one this
+// vault does not know, it is learned (someone else set the device up). If
+// this page is signed in, the record is claimed for this account too; and
+// if the device has none and this is its owner, it is given one.
+async function linkLookup(device, connection) {
+  const told = await connection.request(new Uint8Array([5]));
+  if (told[0] !== 0) return false;
+  let changed = false;
+  const has = told.length > 17 ? { token: hex(told.subarray(1, 17)), device: text.decode(told.subarray(17)) } : null;
+  if (has && has.token !== device.lookup?.token) {
+    const server = LOOKUP?.device === has.device ? LOOKUP.api : null;
+    if (!server) return false;
+    device.lookup = { token: has.token, server, device: has.device };
+    changed = true;
+  }
+  if (!has) {
+    if (!signedIn()) return false;
+    device.lookup = await newLookup();
+    if (!device.lookup) return false;
+    changed = true;
+  }
+  if (!device.lookup.claimed && (await claim(device.lookup))) {
+    device.lookup.claimed = true;
+    changed = true;
+  }
+  // The device is told again after a claim, which makes it send where it
+  // is at once. Only its owner may; for anyone else it is refused, and the
+  // device sends its next update when its address changes.
+  if (changed && device.lookup.claimed) {
+    await connection.request(concat(new Uint8Array([5]), unhex(device.lookup.token), utf8.encode(device.lookup.device))).catch(() => {});
+  }
+  return changed;
+}
+
+// The address book: the ways this page knows to reach a device, the one
+// to try first first. That is wherever it was reached last, and after it
+// wherever the device itself says it is, which it is asked every time it
+// is connected to. A device has a number on its network that the router
+// may change and a name that some phones cannot look up; in time it will
+// have others. The book lives in the vault with everything else.
+//
+// An address is only somewhere to try: nothing but the device whose QR
+// code was scanned can complete a connection there. But trying is not
+// free (see `seek`), so the book holds nothing the device has stopped
+// saying, and its entries are tried one at a time.
+
+const MAX_ADDRESSES = 8;
+const sameAddress = (a, b) => a.host === b.host && a.port === b.port;
+// An address on a Tailscale network: its number (100.64.0.0/10) or its
+// MagicDNS name. It works wherever this phone has Tailscale on, at home
+// and away.
+const isTailnet = ({ host }) => {
+  const number = /^100\.(\d+)\.\d+\.\d+$/.exec(host);
+  return number ? (Number(number[1]) & 0xc0) === 64 : /\.ts\.net$/.test(host);
+};
+// A name on the home network, as against a number.
+const isName = (address) => /[a-z]/i.test(address.host) && !address.host.startsWith("[") && !isTailnet(address);
+
+// Whether this phone can look devices' names up. Some cannot (an Android
+// phone with a VPN on never can), and nothing says so beforehand: it is
+// learned. A name that works where a device is known to be is "yes", for
+// good. A name that fails where a device is known to be, because a number
+// then reaches it, is "no", for a week: long enough not to keep paying for
+// attempts that fail, and not so long that switching a VPN off is never
+// noticed. It is a fact about this browser, not about the person, so it is
+// kept beside the vault and not in it.
+const NAMES = "home-secure/names/v1";
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+const names = {
+  // true, false, or undefined for not known.
+  get works() {
+    try {
+      const { works, at } = JSON.parse(localStorage.getItem(NAMES));
+      return works || Date.now() - at < WEEK_MS ? works : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  learn(works) {
+    if (this.works !== works) localStorage.setItem(NAMES, JSON.stringify({ works, at: Date.now() }));
+  },
+  // The device whose name was tried, and failed, at a time it was known
+  // to be on the network: its light was green. If a number reaches it
+  // next, names do not work here.
+  failedFor: null,
+};
+
+// Whether this phone reaches devices through Tailscale: learned the same
+// way. Yes once a tailnet address has worked, for good; no for a day when
+// one failed and a home address worked (Tailscale is off on this phone, or
+// it is at home with Tailscale switched off), so that it is not paid for
+// on every connection; not known before either.
+const TAILNET = "home-secure/tailnet/v1";
+const DAY_MS = 24 * 3600 * 1000;
+const tailnet = {
+  get works() {
+    try {
+      const { works, at } = JSON.parse(localStorage.getItem(TAILNET));
+      return works || Date.now() - at < DAY_MS ? works : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  learn(works) {
+    if (this.works !== works) localStorage.setItem(TAILNET, JSON.stringify({ works, at: Date.now() }));
+  },
+};
+
+// The order to try a device's addresses in. The owner's rule: the name
+// first, wherever names work, because a name is right when a number has
+// gone stale. Where they do not work, numbers first and names last, as a
+// last resort that costs one attempt. Where it is not known yet, the book's
+// own order: whatever worked last.
+//
+// Tailscale's addresses work at home and away alike, so a phone that
+// reaches the tailnet tries them first; any other phone tries them last,
+// for when it is away. Its number before its name: it does not go stale.
+function inOrder(device) {
+  const everything = addresses(device);
+  const named = (address) => (/[a-z]/i.test(address.host) ? 1 : 0);
+  const away = everything.filter(isTailnet).sort((a, b) => named(a) - named(b));
+  const book = everything.filter((address) => !isTailnet(address));
+  // A name that has just failed for this very device counts as "no" for
+  // it, whatever is believed of names in general.
+  const works = names.failedFor === device.pairing ? false : names.works;
+  let home = book;
+  if (works !== undefined) {
+    const named = book.filter(isName);
+    const numbered = book.filter((address) => !isName(address));
+    home = works ? [...named, ...numbered] : [...numbered, ...named];
+  }
+  return tailnet.works ? [...away, ...home] : [...home, ...away];
+}
+
+// Whether a device is on its owner's tailnet, as far as this phone knows:
+// it has said it has an address there.
+const onTailnet = (device) => addresses(device).some(isTailnet);
+
+function addresses(device) {
+  if (device.addresses) return device.addresses;
+  // Before it has a book: a device being set up, or one from before there
+  // were books. Its number on the network when that is known, and its name.
+  const known = [device.ipv4, `${device.name}.local`].filter(Boolean);
+  return [...new Set([device.via, ...known].filter((host) => known.includes(host)))]
+    .map((host) => ({ host, port: device.port }));
+}
+
+// Puts the address a device was just reached at first in its book.
+function reachedAt(device, address) {
+  device.addresses = [address, ...addresses(device).filter((known) => !sameAddress(known, address))];
+  for (const old of ["ipv4", "port", "via"]) delete device[old];
+}
+
+// What a device says its addresses are (docs/protocols/app.md), leaving
+// out any kind this page does not know and anything that is not what its
+// kind says it is.
+function reportedAddresses(response) {
+  const out = [];
+  if (response[0] !== 0) return out;
+  for (let at = 1; at + 4 <= response.length;) {
+    const [kind, high, low, length] = response.subarray(at);
+    const host = response.subarray(at + 4, at + 4 + length);
+    at += 4 + length;
+    const port = (high << 8) | low;
+    if (host.length < length || !port) continue;
+    if (kind === 1 && /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(text.decode(host))) out.push({ host: text.decode(host), port });
+    if (kind === 2 && length === 4) out.push({ host: host.join("."), port });
+    if (kind === 3 && length === 16) {
+      const groups = Array.from({ length: 8 }, (_, i) => ((host[2 * i] << 8) | host[2 * i + 1]).toString(16));
+      out.push({ host: `[${groups.join(":")}]`, port });
+    }
+  }
+  return out;
+}
+
+// After a connection the book is the address that worked, then what the
+// device said. What it no longer says is forgotten: it knows where it is,
+// and every address that fails costs time. A device that says nothing (one
+// too old to be asked) keeps the book it has. Returns whether the book
+// changed.
+function rememberAddresses(device, told) {
+  const before = JSON.stringify(device.addresses);
+  if (told.length) {
+    const [worked] = device.addresses;
+    device.addresses = [worked, ...told.filter((address) => !sameAddress(address, worked))].slice(0, MAX_ADDRESSES);
+  }
+  return JSON.stringify(device.addresses) !== before;
+}
+
+// Starts a WebTransport session to one address, with the device's
+// certificate pinned by hash.
+function dial(device, { host, port }) {
+  counters.dials = (counters.dials || 0) + 1;
+  const hashes = call(OP.certificateHashes, u64(Math.floor(Date.now() / 1000)), utf8.encode(device.pairing));
+  const serverCertificateHashes = [0, 32, 64].map((at) => ({ algorithm: "sha-256", value: hashes.slice(at, at + 32) }));
+  const transport = new WebTransport(`https://${host}:${port}/`, { serverCertificateHashes });
+  transport.closed.catch(() => {});
+  return transport;
+}
+
+// Opens a WebTransport session to the device: one address at a time, the
+// likeliest first. (Trying them all at once would be quicker, and every
+// one that lost the race would count against the page as a failure.)
+async function reach(device) {
+  await lookUp(device);
+  let nameFailed = false;
+  let tailnetFailed = false;
+  counters.tried = [];
+  for (const address of inOrder(device)) {
+    try {
+      counters.tried.push(address.host);
+      const transport = dial(device, address);
+      await transport.ready;
+      reachedAt(device, address);
+      // The device is there. If it answered to its name, names work on
+      // this phone; if its name was tried first and only a number found
+      // it, they do not. The same for Tailscale.
+      if (isTailnet(address)) tailnet.learn(true);
+      else if (tailnetFailed) tailnet.learn(false);
+      if (isName(address)) names.learn(true);
+      else if (nameFailed && !isTailnet(address)) names.learn(false);
+      return transport;
+    } catch {
+      nameFailed ||= isName(address);
+      tailnetFailed ||= isTailnet(address);
+    }
+  }
+  throw Object.assign(new Error(`Could not reach ${device.name}. Is this phone on the same network?`), { unreachable: true });
+}
+
+// `transport` is a session that is already open, when finding the device
+// was how its setup was confirmed. It was found at the first place looked.
+async function connect(device, onEvent, transport) {
+  if (transport) {
+    const [address] = inOrder(device);
+    reachedAt(device, address);
+    // Found by a number, a moment after its name failed while its light
+    // was green: names do not work on this phone.
+    if (!isName(address) && names.failedFor === device.pairing) names.learn(false);
+    names.failedFor = null;
+  }
+  transport ||= await reach(device);
+  const pairing = utf8.encode(device.pairing);
+
+  // The device's identity key: fetched once, checked against the pairing
+  // code's fingerprint, then kept.
+  if (!device.key) {
+    const stream = await transport.createBidirectionalStream();
+    const writer = stream.writable.getWriter();
+    await writer.write(new Uint8Array([2]));
+    await writer.close();
+    const key = await readExactly(stream.readable.getReader(), IDENTITY_KEY_LEN);
+    call(OP.identityCheck, key, pairing);
+    device.key = base64.encode(key);
+    await vault.save();
+  }
+
+  // The handshake. After it, the device knows who this is and this page
+  // knows the device is the one whose QR code was scanned.
+  try {
+    const stream = await transport.createBidirectionalStream();
+    const writer = stream.writable.getWriter();
+    const reader = stream.readable.getReader();
+    await writer.write(concat(new Uint8Array([0]), call(OP.hello, random(32), vault.identity(), base64.decode(device.key))));
+    await writer.write(call(OP.finish, await readExactly(reader, DEVICE_REPLY_LEN)));
+    await writer.close();
+    // The device closes its side once it has checked the finish.
+    if (!(await reader.read()).done) throw new Error("Unexpected data after the handshake");
+  } catch {
+    // The device is there and will not talk to this phone: it has an
+    // owner, and this is not one of the people it knows.
+    try { transport.close(); } catch {}
+    throw new Error(`${device.name} is on the network, but did not let this phone in. It may already belong to someone else.`);
+  }
+
+  // Events from the device arrive as datagrams.
+  (async () => {
+    const datagrams = transport.datagrams?.readable?.getReader();
+    if (!datagrams) return;
+    for (;;) {
+      const { value, done } = await datagrams.read();
+      if (done) return;
+      try { onEvent(call(OP.datagramOpen, value)); } catch { /* not ours, or a repeat */ }
+    }
+  })().catch(() => {});
+
+  // Browsers differ: Chrome has `datagrams.writable`; the current
+  // specification, and Safari, have `datagrams.createWritable()` instead.
+  // Made when first needed, so that a browser with neither can still use
+  // the device; only its datagrams (pings) are lost.
+  let datagramWriter;
+  const writeDatagram = (bytes) => {
+    if (!datagramWriter) {
+      const datagrams = transport.datagrams;
+      const writable = typeof datagrams?.createWritable === "function" ? datagrams.createWritable() : datagrams?.writable;
+      if (!writable) return Promise.resolve();
+      datagramWriter = writable.getWriter();
+    }
+    return datagramWriter.write(bytes);
+  };
+  const connection = {
+    closed: transport.closed,
+    close: () => { call(OP.reset); transport.close(); },
+    sendDatagram: (content) => writeDatagram(call(OP.datagramSeal, content)),
+
+    // One request, one response, on a stream of its own.
+    async request(content) {
+      const stream = await transport.createBidirectionalStream();
+      const opened = call(OP.streamOpen);
+      const handle = opened.slice(0, 4);
+      const writer = stream.writable.getWriter();
+      const parts = [opened.slice(4)];
+      for (let at = 0; at === 0 || at < content.length; at += MAX_RECORD) {
+        const last = at + MAX_RECORD >= content.length;
+        parts.push(call(OP.streamSeal, handle, new Uint8Array([last ? 1 : 0]), content.slice(at, at + MAX_RECORD)));
+      }
+      await writer.write(concat(...parts));
+      await writer.close();
+
+      const reader = stream.readable.getReader();
+      const response = [];
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const records = call(OP.streamReceive, handle, value);
+        for (let at = 0; at < records.length;) {
+          const length = new DataView(records.buffer, at + 1, 4).getUint32(0);
+          response.push(records.slice(at + 5, at + 5 + length));
+          at += 5 + length;
+        }
+      }
+      // Throws if the device's final record never came: the response was
+      // cut short by someone in between.
+      call(OP.streamEnd, handle);
+      return concat(...response);
+    },
+  };
+
+  // Where the device says it can be found, for next time. Nothing waits
+  // for the answer.
+  connection.request(new Uint8Array([4])).then(async (told) => {
+    const moved = rememberAddresses(device, reportedAddresses(told));
+    const linked = await linkLookup(device, connection).catch(() => false);
+    await giveRoots(connection).catch(() => {});
+    if ((moved || linked) && vault.data.devices.includes(device)) await vault.save();
+    const [{ host, port }] = device.addresses;
+    Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length, linked: Boolean(device.lookup?.claimed) });
+  }).catch(() => {});
+  return connection;
+}
+
+// ------------------------------------------------------- the device's app
+//
+// The device says which app it serves (by hash). The app is fetched from
+// the device once, checked against the hash, kept, and run in a sandboxed
+// frame whose only way out is to send requests through this page.
+
+const counters = { appDownloads: 0 };
+
+async function cachedApp(hash) {
+  try {
+    const hit = await (await caches.open("home-secure-apps")).match(`/app/${hash}`);
+    return hit ? new Uint8Array(await hit.arrayBuffer()) : null;
+  } catch { return null; }
+}
+
+async function deviceApp(connection) {
+  const info = await connection.request(new Uint8Array([1]));
+  if (info[0] !== 0) throw new Error("The device refused");
+  const hash = hex(info.slice(6, 38));
+  let app = await cachedApp(hash);
+  if (!app) {
+    const response = await connection.request(new Uint8Array([2]));
+    if (response[0] !== 0) throw new Error("The device refused");
+    app = response.slice(1);
+    counters.appDownloads += 1;
+    if (hex(new Uint8Array(await crypto.subtle.digest("SHA-256", app))) !== hash) {
+      throw new Error("The device's app does not match what it announced");
+    }
+    try { await (await caches.open("home-secure-apps")).put(`/app/${hash}`, new Response(app)); } catch {}
+  }
+  return { html: text.decode(app), name: text.decode(info.slice(38)) };
+}
+
+// `connected` runs once the device has let this phone in and before its
+// app takes the screen.
+async function open(device, transport, connected = async () => {}) {
+  say(`Connecting to ${device.name}…`);
+  const frame = $("app");
+  const toApp = (message) => frame.contentWindow?.postMessage({ homeSecure: 1, ...message }, "*");
+  const connection = await connect(device, (event) => toApp({ event }), transport);
+  await connected(connection);
+  const { html, name } = await deviceApp(connection);
+
+  addEventListener("message", async (e) => {
+    if (e.source !== frame.contentWindow || e.data?.homeSecure !== 1 || !e.data.id) return;
+    try {
+      toApp({ id: e.data.id, response: await connection.request(new Uint8Array(e.data.request)) });
+    } catch (error) {
+      toApp({ id: e.data.id, error: String(error.message || error) });
+    }
+  });
+  frame.addEventListener("load", () => toApp({ name: name || device.name }), { once: true });
+  frame.srcdoc = html;
+  frame.hidden = false;
+  $("shell").hidden = true;
+  connection.closed.catch(() => {}).finally(() => {
+    frame.hidden = true;
+    $("shell").hidden = false;
+    devices(`Lost the connection to ${device.name}.`);
+  });
+}
+
+// -------------------------------------------------------------------- UI
+//
+// One screen at a time: a heading, a sentence, what is asked for, and the
+// action at the bottom. Setting up for the first time is three of them
+// (lock, backup code, connect), counted off by the bars at the top.
+
+function say(message, isError = false) {
+  $("status").textContent = message;
+  $("status").classList.toggle("error", isError);
+}
+
+// A field for something secret, with a way to see what was typed.
+const secret = (id, autocomplete) => `<div class="field">
+  <input id="${id}" type="password" autocomplete="${autocomplete}" autocapitalize="none" spellcheck="false">
+  <button type="button" data-reveal>Show</button></div>`;
+
+// Sound in the air: rings leaving the middle while the request plays and
+// the outer ring fills, rings coming back while the device answers, a tick
+// when it has. At rest it is the mark on the screens that open and close the
+// flow. The drawing is in the page's style sheet.
+const stage = (phase) => `<div class="stage" id="stage" data-phase="${phase}"><svg viewBox="0 0 200 200" aria-hidden="true">
+  <circle class="ring" cx="100" cy="100" r="38"/><circle class="ring" cx="100" cy="100" r="38"/><circle class="ring" cx="100" cy="100" r="38"/>
+  <circle class="track" cx="100" cy="100" r="60"/><circle class="played" cx="100" cy="100" r="60"/>
+  <circle class="middle" cx="100" cy="100" r="38"/><path class="tick" d="M83 101l12 12 23-25"/></svg></div>`;
+
+// Puts a device's name in `element`, kept on one line where it fits:
+// "greenhouse-1" does not break at its hyphen (index.html, .whole).
+const whole = (element, name) => {
+  const span = document.createElement("span");
+  span.className = "whole";
+  span.textContent = name;
+  element.replaceChildren(span);
+};
+
+// Shows a screen. `handlers` are its buttons, by id; `step` is which of the
+// three steps of setting up it is, if it is one.
+function show(html, handlers = {}, step = 0) {
+  // Only the list of devices shows the gear.
+  $("settings").hidden = true;
+  const screen = document.createElement("section");
+  screen.className = "step";
+  screen.innerHTML = html;
+  // The message sits just above the actions, where the eye is when they
+  // are used. It is one element, moved from screen to screen.
+  screen.insertBefore($("status"), screen.querySelector(".actions"));
+  $("panel").replaceChildren(screen);
+  $("steps").hidden = !step;
+  [...$("steps").children].forEach((bar, i) => bar.classList.toggle("done", i < step));
+
+  for (const [id, handler] of Object.entries(handlers)) {
+    $(id).addEventListener("click", async (event) => {
+      event.preventDefault();
+      // One thing at a time: nothing else can be pressed until this is done,
+      // except a button that exists to stop it (marked data-meanwhile).
+      const buttons = [...screen.querySelectorAll("button:not([data-meanwhile])")];
+      buttons.forEach((button) => { button.disabled = true; });
+      try { await handler(); } catch (error) { say(String(error.message || error), true); }
+      buttons.forEach((button) => { button.disabled = false; });
+    });
+  }
+  for (const reveal of screen.querySelectorAll("[data-reveal]")) {
+    reveal.addEventListener("click", () => {
+      const input = reveal.previousElementSibling;
+      input.type = input.type === "password" ? "text" : "password";
+      reveal.textContent = input.type === "password" ? "Show" : "Hide";
+    });
+  }
+  // Enter in a field does what the main button does.
+  screen.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && event.target.matches("input:not([type=checkbox])")) {
+      screen.querySelector(".actions button:not([hidden])")?.click();
+    }
+  });
+}
+
+// Making the lock, for a new vault or one just recovered. It is a passkey
+// and nothing else: a lock a person makes up is the weakest thing that
+// could stand between a thief and a home. `more` is further buttons.
+function chooseLock(title, text, lockVault, after, step, more = "", moreHandlers = {}) {
+  show(`<h1>${title}</h1><p>${text} A passkey locks them with your face, fingerprint or screen lock.</p>
+    ${stage("still")}
+    <div class="actions"><button id="passkey">Create a passkey</button>${more}</div>`, {
+    passkey: async () => backup(await lockVault(await vault.newPasskey()), after, step && step + 1),
+    ...moreHandlers,
+  }, step);
+}
+
+function lock(pairing) {
+  const adding = pairing && !vault.record();
+  const after = () => (pairing && !vault.data.devices.some((d) => sameDevice(d.pairing, pairing)) ? add(pairing, adding ? 3 : 0) : devices());
+  const record = vault.record();
+  if (!record) {
+    return chooseLock("Keep your keys on this phone", "Your devices and your identity stay in this browser, encrypted.",
+      (lock) => vault.create(lock), after, pairing ? 1 : 0,
+      `${LOOKUP ? `<button id="fromAccount" class="quiet">Use the devices from your account</button>` : ""}
+      <button id="restore" class="quiet">Restore from a backup</button>`,
+      { restore: () => recover(after, true), ...(LOOKUP ? { fromAccount: () => fromAccount(after, () => lock(pairing)) } : {}) });
+  }
+  // A vault from before passphrases were dropped opens with its backup
+  // code, and gets a passkey then.
+  if (!record.locks?.length && record.kind !== "passkey") return recover(after, false, "This vault was locked with a passphrase, which is no longer supported.");
+  show(`<h1>Welcome back</h1><p>Unlock to reach your devices.</p>
+    ${stage("still")}
+    <div class="actions">
+      <button id="unlock">Unlock with passkey</button>
+      <button id="useBackup" class="quiet">Use backup code</button>
+    </div>`, {
+    unlock: async () => { await vault.unlock(); sync.soon(0); after(); },
+    useBackup: () => recover(after, false),
+  });
+}
+
+// A new browser taking the vault another of the person's browsers shares
+// through their account: sign in, then the backup code (which is what lets
+// this browser read it), then a passkey of its own.
+async function fromAccount(after, back) {
+  say("");
+  const offered = (await providers()).filter((name) => SIGN_INS[name]);
+  show(`<h1>Use the devices from your account</h1>
+    <p>If another of your phones or computers shares its devices through your account, sign in with the same account here.</p>
+    <p class="signins">${offered.map((name) => `<button id="with-${name}" class="quiet">${SIGN_INS[name]}</button>`).join("")}</p>
+    <div class="actions"><button id="back" class="quiet">Back</button></div>`, {
+    ...Object.fromEntries(offered.map((name) => [`with-${name}`, async () => {
+      const signed = await session(name);
+      const record = await accountVault(signed.session);
+      if (!record) {
+        back();
+        return say("Your account has no devices yet. Set this phone up, then sign in to share them.", true);
+      }
+      joinAccount(record, signed, after, back);
+    }])),
+    back,
+  });
+}
+
+function joinAccount(record, signed, after, back) {
+  say("");
+  show(`<h1>Enter your backup code</h1>
+    <p>The code you saved when you first set up. Your account keeps your devices encrypted, and only this code (or a passkey that already opens them) can read them.</p>
+    <label for="code">Backup code</label>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <div class="actions"><button id="join">Unlock and add a passkey</button><button id="back" class="quiet">Back</button></div>`, {
+    join: async () => {
+      backupCode.parse($("code").value);
+      await vault.join(record, $("code").value, await vault.newPasskey());
+      vault.data.lookup = signed;
+      await vault.save();
+      sync.soon(0);
+      after();
+    },
+    back,
+  });
+}
+
+function saveBackupFile() {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([vault.exportFile()], { type: "application/json" }));
+  link.download = "home-secure-backup.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// Shows a new backup code. There is no way on without saying it is saved.
+function backup(code, after, step = 0) {
+  say("");
+  show(`<h1>Save your backup code</h1>
+    <p>It is the only way back in if you lose your passkey. It will not be shown again.</p>
+    <output id="backupCode" class="code"></output>
+    <div class="pair"><button id="copy">Copy code</button><button id="download">Save backup file</button></div>
+    <p class="note">The backup file holds your devices and identity, still encrypted. With the file and the code
+      you can set up a new phone, so keep them in different places.</p>
+    <label class="check"><input type="checkbox" id="savedCode"> I have saved the backup code</label>
+    <div class="actions"><button id="saved">Continue</button></div>`, {
+    copy: async () => { await navigator.clipboard.writeText(code); say("Copied."); },
+    download: saveBackupFile,
+    saved: () => {
+      if (!$("savedCode").checked) throw new Error("Save the backup code first, then tick the box");
+      say("");
+      after();
+    },
+  }, step);
+  // Two lines of four groups. The hyphen between them is still there for
+  // whoever selects and copies the code; it is only not drawn.
+  const groups = code.split("-");
+  const half = Math.ceil(groups.length / 2);
+  const line = (part) => document.createTextNode(part.join("-"));
+  const join = Object.assign(document.createElement("span"), { className: "gone", textContent: "-" });
+  $("backupCode").replaceChildren(line(groups.slice(0, half)), join, document.createElement("br"), line(groups.slice(half)));
+}
+
+// Getting back in with the backup code: into the vault stored here, or
+// into one from a backup file. Either way the vault then gets a new lock
+// and a new backup code, and the old ones stop working here.
+function recover(after, fromFile, why = "") {
+  say("");
+  show(`<h1>${fromFile ? "Restore from a backup" : "Use your backup code"}</h1>
+    <p>${why} ${fromFile ? "Choose the backup file you saved, and enter the backup code that goes with it."
+      : "Enter the backup code you saved when you set up."}</p>
+    ${fromFile ? `<label for="backupFile">Backup file</label><input id="backupFile" type="file" accept="application/json,.json">` : ""}
+    <label for="code">Backup code</label>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <div class="actions"><button id="recover">Unlock</button></div>`, {
+    recover: async () => {
+      if (fromFile) {
+        const file = $("backupFile").files[0];
+        if (!file) throw new Error("Choose the backup file");
+        vault.importFile(await file.text());
+      }
+      await vault.unlockWithBackupCode($("code").value);
+      say("");
+      chooseLock("Choose a new lock", "You will get a new backup code. The old one stops working on this phone.",
+        (lock) => vault.lockWith(lock), after, 0);
+    },
+  });
+}
+
+// A device's light, drawn: the colour and the rhythm it shows for each
+// thing it can say. The same patterns are in `crates/hs-device/src/light.rs`.
+const light = (showing) => `<span class="light" data-light="${showing}" aria-hidden="true"></span>`;
+
+// What is on screen while the music plays and afterwards, and the light
+// the device should be showing meanwhile.
+const OVER_BLUETOOTH = {
+  sending: ["Sending your Wi-Fi details", "waiting", "Stay close to the device."],
+  joining: ["Joining your Wi-Fi", "joining", "Its light flickers yellow while it joins, then turns green."],
+  listening: ["Almost there", "online", "The device is on your Wi-Fi. Connecting to it."],
+};
+const OVER_ITS_WIFI = {
+  ...OVER_BLUETOOTH,
+  sending: ["Sending your Wi-Fi details", "waiting", "Stay on this page."],
+  joining: ["Joining your Wi-Fi", "joining", "Its light flickers yellow while it joins, then turns green. Stay on this page."],
+  listening: ["Almost there", "online", "The device's own Wi-Fi is closing, and this phone goes back to yours by itself."],
+};
+const IN_THE_AIR = {
+  sending: ["Sending your Wi-Fi details", "hearing",
+    "Keep the phone close while the music plays. The device's light flashes white in time with it."],
+  listening: ["Looking for your device", "joining",
+    "Its light flickers yellow while it joins your Wi-Fi, then turns green."],
+  done: ["Connected", "online", ""],
+};
+
+// How the details get to the device, each way.
+const HOW = {
+  sound: "Turn the volume up and hold this phone close to it. Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.",
+  bluetooth: "Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.",
+  wifi: "Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.",
+};
+
+// The device is on the network it was given, and this phone cannot reach it.
+function elsewhere(name, network, again, step) {
+  say("");
+  show(`<h1><b></b> is on your Wi-Fi</h1>
+    <p>This phone cannot reach it yet. Check that the phone is on <span class="name"></span> too, and allow this page to connect to devices on your network if the browser asked. If the phone uses a VPN, switch it off for a moment.</p>${stage("still")}
+    <div class="actions"><button id="act">Look again</button></div>`, { act: again }, step);
+  whole(document.querySelector("#panel b"), name);
+  whole(document.querySelector("#panel .name"), network);
+}
+
+// Setting a device up. `details` fills the form in again after an attempt
+// that did not work, and `focus` is the field to put right.
+function add(pairing, step = 0, details = {}, focus = "") {
+  say("");
+  const { route } = setup;
+  let name = details.name || "";
+  const air = (phase, seconds = 0) => {
+    say("");
+    $("asking").hidden = $("send").hidden = $("another").hidden = true;
+    $("air").hidden = false;
+    $("stage").dataset.phase = phase === "joining" ? "listening" : phase;
+    if (phase === "sending") $("stage").style.setProperty("--seconds", `${Math.max(seconds, 0.4)}s`);
+    const words = { bluetooth: OVER_BLUETOOTH, wifi: OVER_ITS_WIFI }[route]?.[phase] || IN_THE_AIR[phase];
+    const [title, showing, text] = words;
+    $("airTitle").textContent = title;
+    $("airLight").dataset.light = showing;
+    $("airText").textContent = phase === "done" ? `${name} is on your network. Its light is steady green.` : text;
+    // While looking, a device whose light is still blue did not hear the
+    // music: no point waiting for it.
+    $("unheard").hidden = phase !== "listening" || route !== "sound";
+  };
+  // What is looking for the device now, so that it can be stopped.
+  let control = {};
+  let unheard = false;
+  const form = () => {
+    $("air").hidden = $("unheard").hidden = true;
+    $("asking").hidden = $("send").hidden = false;
+    $("another").hidden = !(setup.troubled && setup.other);
+  };
+  // Being found is not being let in. The device is only this phone's once
+  // the handshake has gone through, and only then is it kept.
+  const finish = (device, transport) => open(device, transport, async (connection) => {
+    air("done");
+    vault.data.devices.push(device);
+    await vault.save();
+    // Long enough to see that it worked.
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    // Then how it is to be reached: at home, or from anywhere too.
+    await afterSetup(device, connection);
+  });
+  const again = {
+    // The same details, sent again.
+    play: () => { add(pairing, step, details); $("send").click(); },
+    // Back to the form, at the field to put right.
+    change: (field) => add(pairing, step, details, field),
+    // The device may be there by now: look without playing anything.
+    // The same details, another way: back to the form, which says how.
+    otherWay: () => { setup.change(); add(pairing, step, details); },
+    look: async (...how) => {
+      const { look } = add(pairing, step, details);
+      await look(...how);
+    },
+    // The device's light is green: it is on the network. Its name gets one
+    // more try, now that it is known to be there, unless names are known
+    // not to work on this phone. After that the light itself says where
+    // the device is, and the camera can read it.
+    camera: () => {
+      const camera = () => readTheLight(step, {
+        read: ({ host, port }) => again.look({ ipv4: host, port }),
+        back: () => askTheLight(name, again, step),
+      });
+      if (names.works === false) return camera();
+      return again.look(undefined, 1, (device) => {
+        if (isName(inOrder(device)[0])) names.failedFor = pairing;
+        camera();
+      });
+    },
+  };
+
+  // The device has said it is on the network, and where. Finding it there
+  // is this phone's to do: if it cannot, the two are on different networks.
+  const joined = async (where, looks = LOOKS) => {
+    const { look } = add(pairing, step, details);
+    await look({ ...whereabouts(), ...where }, looks, () => elsewhere(name, details.network, () => joined(where), step));
+  };
+  // Over Bluetooth. The browser's list comes first: it has to follow the
+  // tap. `air` starts once a device has been chosen.
+  const byBluetooth = async () => {
+    const chosen = await setup.nearby.choose(setup.name);
+    air("sending", 2);
+    details.lookup ||= await newLookup();
+    const answer = await setup.nearby.overBluetooth(chosen, sealedRequest(0, pairing, details), () => air("joining"));
+    await joined(outcome(answer));
+  };
+  // Over the device's own Wi-Fi: first the person has to join it, which a
+  // page cannot do for them. Coming back to the page is taken as having
+  // done so.
+  const joinItsWifi = () => {
+    say("");
+    const connect = async () => {
+      say("Connecting to the device…");
+      const transport = dial({ pairing }, setup.nearby.onItsWifi());
+      try {
+        await transport.ready;
+      } catch {
+        setup.troubled = true;
+        setup.onItsWifi = false;
+        $("another").hidden = !setup.other;
+        throw new Error(`This phone is not on ${setup.name} yet. Join it in the Wi-Fi settings, and stay connected if the phone says it has no internet.`);
+      }
+      const screen = add(pairing, step, details);
+      try {
+        screen.air("sending", 1);
+        const answer = await setup.nearby.overItsWifi(transport, sealedRequest(0, pairing, details), () => screen.air("joining"));
+        // Still on its Wi-Fi, if the details have to be put right.
+        setup.onItsWifi = true;
+        const where = outcome(answer);
+        transport.close();
+        screen.air("listening");
+        await setup.nearby.backOnline();
+        await joined(where, LOOKS + 1);
+      } catch (error) {
+        try { transport.close(); } catch {}
+        if (error.lost) {
+          // The phone was taken off the device's Wi-Fi before the answer
+          // came. The device may well be on the network: look for it, and
+          // if it is not there, its light knows.
+          screen.air("joining");
+          await setup.nearby.backOnline();
+          return again.look();
+        }
+        screen.fail(error);
+      }
+    };
+    show(`<h1>Join the device's Wi-Fi</h1>
+      <p>For a moment, this phone connects straight to the device.</p>
+      ${plan([
+    ["Open this phone's Wi-Fi settings", ""],
+    [`Join <span class="whole">${setup.name}</span>`, "It needs no password. If the phone says there is no internet, choose to stay connected."],
+    ["Come back to this page", "It carries on by itself."]])}
+      <div class="actions"><button id="onIt">I've joined it</button>
+        <button id="another" class="quiet" hidden>${ANOTHER_WAY[setup.other] || ""}</button>
+        <button id="back" class="quiet">Back</button></div>`, {
+      onIt: connect,
+      another: () => again.otherWay(),
+      back: () => add(pairing, step, details),
+    }, step);
+    // A few times at most: an attempt that fails is held against the page.
+    let returns = 0;
+    const button = $("onIt");
+    const returned = () => {
+      if (!button.isConnected) return document.removeEventListener("visibilitychange", returned);
+      if (document.visibilityState === "visible" && !button.disabled && returns++ < 3) button.click();
+    };
+    document.addEventListener("visibilitychange", returned);
+    if (setup.onItsWifi) button.click();
+  };
+
+  show(`<div id="asking">
+      <h1>Connect your device</h1>
+      <p>${HOW[route]}</p>
+      <p class="expect">${light("waiting")}<span>When it is ready${route === "sound" ? " to listen" : ""}, its light gives a short blue blink every two seconds.</span></p>
+      <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <label for="password">Wi-Fi password</label>${secret("password", "off")}
+      <label for="name">Name for the device</label>
+      <input id="name" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="greenhouse-1">
+      <div id="finding"></div>
+    </div>
+    <div id="air" hidden><h1 id="airTitle"></h1>
+      <p class="expect"><span id="airLight" class="light" aria-hidden="true"></span><span id="airText"></span></p>${stage("sending")}</div>
+    <div class="actions"><button id="send">${{ sound: "Send by sound", bluetooth: "Connect", wifi: "Continue" }[route]}</button>
+      <button id="another" class="quiet" hidden>${ANOTHER_WAY[setup.other] || ""}</button>
+      <button id="unheard" data-meanwhile hidden>${light("waiting")}<span>Still blinking blue?<small>Then it did not hear the music. Tap to try again.</small></span></button></div>`, {
+    // The music is over and the light has not moved on: the device did not
+    // hear it. Stop looking and say what to do.
+    unheard: () => {
+      unheard = true;
+      control.stop?.();
+      explainLight("waiting", name, again, step);
+    },
+    another: () => again.otherWay(),
+    send: async () => {
+      say("");
+      name = $("name").value.trim().toLowerCase();
+      details = { network: $("network").value, password: $("password").value, name };
+      checkDetails(details);
+      try {
+        if (route === "bluetooth") return await byBluetooth();
+        if (route === "wifi") {
+          // Fetched now, while there is internet to fetch it over.
+          details.lookup ||= await newLookup();
+          return joinItsWifi();
+        }
+        // Signed in: the device gets a lookup of its own, claimed before
+        // the music plays so that the device's first update is kept.
+        details.lookup ||= await newLookup();
+        control = {};
+        const { device, transport } = await provision(pairing, details, air, control);
+        await finish(device, transport);
+      } catch (error) {
+        // The person has said what the light is doing already.
+        if (unheard) return;
+        // The device said nothing and cannot be found: its light knows why.
+        if (error.askTheLight) return askTheLight(name, again, step);
+        // Back to the form, as it was, with what went wrong. A field to
+        // put right is the person's to fix; anything else, and there may be
+        // a better way.
+        if (!error.field) setup.troubled = true;
+        form();
+        if (error.field) { $(error.field).focus(); $(error.field).select(); }
+        throw error;
+      }
+    },
+  }, step);
+  $("another").hidden = !(setup.troubled && setup.other);
+  $("network").value = details.network || "";
+  $("password").value = details.password || "";
+  $("name").value = name;
+  offerSignIn($("finding"));
+  if (focus) { $(focus).focus(); $(focus).select(); }
+
+  return {
+    air,
+    // Back to the form, saying what went wrong.
+    fail(error) {
+      if (!error.field) setup.troubled = true;
+      form();
+      if (error.field) { $(error.field).focus(); $(error.field).select(); }
+      say(String(error.message || error), true);
+    },
+    // `where` is the device's address when its light has just said it.
+    // `otherwise` is what to do when the device is not found.
+    look: async (where = whereabouts(), looks = LOOKS, otherwise = () => askTheLight(name, again, step)) => {
+      const device = { pairing, name, ...where, ...(details.lookup ? { lookup: details.lookup } : {}) };
+      const seeker = seek(device, looks);
+      control = { stop: () => seeker.stop() };
+      air("listening");
+      const transport = await seeker.start();
+      seeker.stop();
+      if (unheard) return;
+      if (!transport) return otherwise(device);
+      try {
+        await finish(device, transport);
+      } catch (error) {
+        form();
+        throw error;
+      }
+    },
+  };
+}
+
+// What each thing the light can be doing means, and what to do about it.
+// The descriptions give the colour and the rhythm: either is enough.
+const LIGHTS = [
+  ["waiting", "Blue: a short blink every two seconds", "It did not hear the music",
+    "Hold the phone within a hand's width of the device, turn the volume all the way up and keep the room quiet. When the device can hear the music, its light flashes white in time with it.",
+    "Play the music again", "play"],
+  ["wrong-password", "Red: three quick flashes, then a pause", "The Wi-Fi password was wrong",
+    "The device found your network and was turned away. Check the password and send it again.",
+    "Change the password", "password"],
+  ["network-not-found", "Pink: two long flashes, then a pause", "It could not find that network",
+    "Check the network's name, exactly as it is written, capitals included, and that the device is within reach of it.",
+    "Change the network name", "network"],
+  ["garbled", "Light blue: one long flash, then a pause", "It heard the music, but not all of it",
+    "Hold the phone closer and keep it still until the music ends.",
+    "Play the music again", "play"],
+  ["not-for-this-device", "Light blue: one long flash and two short ones", "It heard the music, and it was not for this device",
+    "Either the code you scanned belongs to another device, or this device already belongs to someone. Scan the code on this device. If it already has an owner, they can let you in.",
+    "Play the music again", "play"],
+  ["joining", "Yellow: flickering fast", "It is still joining your Wi-Fi",
+    "That can take a little while on a busy network.",
+    "Look again", "look"],
+  ["online", "Green: flickering or steady", "It is on your Wi-Fi, but this phone cannot find it by name",
+    "Some phones cannot. While its light flickers green, the device is telling its address, and this phone's camera can read it. First check that this phone is on the same Wi-Fi network, and allow this page to connect to devices on your network if the browser asked.",
+    "Use the camera", "camera", "Look again", "look"],
+  ["off", "Nothing, or something else", "It may not be ready",
+    "Check that it has power. To make it listen, hold its button for five seconds, until its light gives a short blue blink every two seconds.",
+    "Play the music again", "play"],
+];
+
+const WITHOUT_MUSIC = {
+  waiting: ["It is still waiting for your details", "They did not reach it. Stay close to the device and send them again.", "Send again", "play"],
+  "not-for-this-device": ["That was not for this device",
+    "Either the code you scanned belongs to another device, or this device already belongs to someone. Scan the code on this device. If it already has an owner, they can let you in.",
+    "Send again", "play"],
+  off: ["It may not be ready",
+    "Check that it has power. To set it up, hold its button for five seconds, until its light gives a short blue blink every two seconds.",
+    "Send again", "play"],
+};
+
+function askTheLight(name, again, step) {
+  say("");
+  show(`<h1>What is its light doing?</h1>
+    <p>This phone could not find ${name ? "<b></b>" : "the device"} on your network. The device's light says why.</p>
+    <ul class="devices lights">${LIGHTS.map(([showing, looks], i) =>
+      `<li><button id="light${i}">${light(showing)}<span>${looks}</span></button></li>`).join("")}</ul>`,
+    Object.fromEntries(LIGHTS.map(([showing], i) => [`light${i}`, () => explainLight(showing, name, again, step)])), step);
+  const bold = document.querySelector("#panel b");
+  if (bold) bold.textContent = name;
+}
+
+// What a light means, and what to do about it.
+function explainLight(showing, name, again, step) {
+  say("");
+  const [, looks, ...says] = LIGHTS.find(([which]) => which === showing);
+  // No music was played: what it says of music is said of the details.
+  const [title, text, action, how, other, otherwise] = (setup.route !== "sound" && WITHOUT_MUSIC[showing]) || says;
+  // Sound that did not get through: another way may.
+  const instead = action === "Play the music again" && setup.route === "sound" && setup.other;
+  const act = (way) => (way === "play" ? again.play() : way === "look" ? again.look() : way === "camera" ? again.camera() : again.change(way));
+  show(`<h1>${title}</h1>
+    <p class="expect">${light(showing)}<span>${looks}</span></p>
+    <p>${text}</p>
+    <div class="actions"><button id="act">${action}</button>${other ? `<button id="other" class="quiet">${other}</button>` : ""}
+      ${instead ? `<button id="instead" class="quiet">${ANOTHER_WAY[setup.other]}</button>` : ""}
+      <button id="back" class="quiet">The light is doing something else</button></div>`, {
+    act: () => act(how),
+    ...(instead ? { instead: () => again.otherWay() } : {}),
+    ...(other ? { other: () => act(otherwise) } : {}),
+    back: () => askTheLight(name, again, step),
+  }, step);
+}
+
+// A line offering to sign in, so that phones can find devices through the
+// lookup server. Only where there is a server; once signed in, it says so.
+async function offerSignIn(place) {
+  if (!LOOKUP || !place) return;
+  if (signedIn()) {
+    const shared = {
+      other: "Your account already keeps the devices of another setup (with another backup code), so this list stays on this phone only.",
+      "signed-out": "Your sign-in has run out: sign in again to share this list.",
+    }[sync.state] || "Signed in: this list is shared with your other phones and computers, and they can find your devices from anywhere on your network.";
+    place.innerHTML = `<p class="note"></p>`;
+    place.firstChild.textContent = shared;
+    return;
+  }
+  const offered = (await providers()).filter((name) => SIGN_INS[name]);
+  if (!offered.length || !place.isConnected) return;
+  place.innerHTML = `<p class="note">Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:</p>
+    <p class="signins">${offered.map((name) => `<button type="button" class="quiet" data-sign-in="${name}">${SIGN_INS[name]}</button>`).join("")}</p>`;
+  for (const button of place.querySelectorAll("[data-sign-in]")) {
+    button.addEventListener("click", async () => {
+      try {
+        await signIn(button.dataset.signIn);
+        offerSignIn(place);
+      } catch (error) {
+        say(String(error.message || error), true);
+      }
+    });
+  }
+}
+const SIGN_INS = { google: "Google", apple: "Apple", github: "GitHub", dev: "Test account" };
+
+// Reading a device's address from its light. For a few minutes after it
+// joins a network a device blinks where it is, and the camera can follow
+// that when the network gives this phone no way to ask. The reader is
+// fetched only now: most people never need it.
+function readTheLight(step, { read, back }) {
+  say("");
+  const stop = new AbortController();
+  show(`<h1>Point the camera at its light</h1>
+    <p class="expect">${light("address")}<span>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</span></p>
+    <div class="view"><video id="eye" playsinline muted></video></div>
+    <p id="eyeText">Hold the phone still, about a hand's length from the light. It takes around ten seconds.</p>
+    <div class="actions"><button id="stopEye" class="quiet">Cancel</button></div>`, {
+    stopEye: () => { stop.abort(); back(); },
+  }, step);
+  // Long enough for two turns of the longest pattern. After that the
+  // likeliest reason is that the device has stopped telling.
+  const late = setTimeout(() => {
+    $("eyeText").textContent = "Nothing yet. If its light is steady green, it has stopped telling its address: switch the device off and on again, wait for its light to flicker green, and point the camera at it.";
+  }, 30000);
+  (async () => {
+    try {
+      const { watch } = await import("./blink.js");
+      const address = await watch($("eye"), stop.signal, (reading) => {
+        clearTimeout(late);
+        $("eyeText").textContent = reading ? "Reading its address. Keep still." : "Looking for a flickering green light.";
+      });
+      counters.addressRead = `${address.host}:${address.port}`;
+      await read(address);
+    } catch (error) {
+      if (stop.signal.aborted) return;
+      back();
+      say(error.name === "NotAllowedError" ? "Allow the camera, so that this phone can read the light." : String(error.message || error), true);
+    } finally {
+      clearTimeout(late);
+    }
+  })();
+}
+
+// A device this phone knows and cannot reach. It may be off, or the phone
+// may be somewhere else, or its address may have changed while this phone
+// has no way to ask for the new one: then the light can say.
+function lost(device) {
+  say("");
+  // A device on the tailnet: away from home, Tailscale is the way in.
+  if (onTailnet(device)) {
+    show(`<h1>Turn on Tailscale to reach <b></b></h1>
+      <p>This phone isn't on the same network as <span class="name"></span>, and can't reach it through Tailscale.</p>
+      ${plan([["Open the Tailscale app.", ""], ["Switch it on, then come back here.", ""]])}
+      <p class="note">Still nothing? Check that <span class="name"></span> has power.</p>
+      <div class="actions"><button id="retry">Try again</button><button id="others" class="quiet">Back to your devices</button></div>`, {
+      retry: () => visit(device),
+      others: () => devices(),
+    });
+    whole(document.querySelector("#panel b"), device.name);
+    for (const span of document.querySelectorAll("#panel .name")) whole(span, device.name);
+    return;
+  }
+  show(`<h1>Could not reach <b></b></h1>
+    <p>Check that it has power and that this phone is on the same Wi-Fi network. If the phone uses a VPN, switch it off for a moment.</p>
+    <p class="expect">${light("address")}<span>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</span></p>
+    <div class="actions"><button id="retry">Try again</button><button id="camera" class="quiet">Use the camera</button>
+      <button id="others" class="quiet">Back</button></div>`, {
+    retry: () => visit(device),
+    camera: () => readTheLight(0, {
+      read: async (address) => {
+        // Look there first, and forget it again if the device is not there.
+        const book = addresses(device);
+        device.addresses = [address, ...book.filter((known) => !sameAddress(known, address))];
+        try {
+          await open(device);
+        } catch (error) {
+          device.addresses = book;
+          lost(device);
+          say(error.unreachable ? `Read ${address.host} from the light, and could not connect there.` : String(error.message || error), true);
+        }
+      },
+      back: () => lost(device),
+    }),
+    others: () => devices(),
+  });
+  whole(document.querySelector("#panel b"), device.name);
+}
+
+// ------------------------------------------------------------- Tailscale
+//
+// Access from anywhere: the device joins its owner's Tailscale network
+// (docs/protocols/app.md#tailscale). The owner signs in to Tailscale in a
+// window the device's sign-in address opens, and approves it; or gives an
+// auth key. Then this phone checks, once, whether it reaches the device
+// there too. Offered after setup ("Local access only" chosen by default)
+// and in Settings, never pushed.
+
+const TS = { status: 0x40, on: 0x41, off: 0x42 };
+const TS_STATES = ["off", "starting", "sign-in", "joined", "trouble"];
+const TAILSCALE_APP = "https://tailscale.com/download";
+
+// What the device says of Tailscale, or null from one that has no
+// Tailscale (or would not say).
+function tailscaleState(response) {
+  if (response[0] !== 0 || response.length < 2) return null;
+  const state = { state: TS_STATES[response[1]] || "trouble" };
+  if (state.state === "sign-in") state.url = text.decode(response.subarray(3, 3 + response[2]));
+  if (state.state === "joined") {
+    state.ipv4 = Array.from(response.subarray(2, 6)).join(".");
+    state.name = text.decode(response.subarray(7, 7 + response[6]));
+  }
+  return state;
+}
+
+const tailscaleStatus = async (connection) =>
+  tailscaleState(await connection.request(new Uint8Array([TS.status])).catch(() => new Uint8Array([1])));
+
+async function tailscaleOn(device, connection, authKey = "") {
+  const host = utf8.encode(CONTROL.host);
+  const auth = utf8.encode(authKey);
+  const reply = await connection.request(concat(
+    new Uint8Array([TS.on, CONTROL.port >> 8, CONTROL.port & 255]), unhex(CONTROL.key),
+    new Uint8Array([host.length]), host, new Uint8Array([auth.length]), auth));
+  if (reply[0] === 6) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
+  if (reply[0] !== 0) throw new Error(`${device.name} cannot use Tailscale.`);
+}
+
+async function tailscaleOff(device, connection) {
+  const reply = await connection.request(new Uint8Array([TS.off]));
+  if (reply[0] === 6) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
+  await refreshAddresses(device, connection);
+}
+
+// The device's addresses again, now that its tailnet ones have come or
+// gone, kept for next time.
+async function refreshAddresses(device, connection) {
+  const told = reportedAddresses(await connection.request(new Uint8Array([4])));
+  const before = JSON.stringify(device.addresses);
+  device.addresses = [addresses(device)[0], ...told].filter((a, i, all) => a && all.findIndex((b) => sameAddress(a, b)) === i).slice(0, MAX_ADDRESSES);
+  // An address of the tailnet the device has left is not one any more.
+  if (!told.some(isTailnet)) device.addresses = device.addresses.filter((a) => !isTailnet(a));
+  if (JSON.stringify(device.addresses) !== before && vault.data.devices.includes(device)) await vault.save();
+}
+
+// Asks for the device's Tailscale state until `until` likes it, `stop` is
+// set or the time is up. The last state seen.
+async function tailscaleWait(connection, until, { seconds = 30, stop = {} } = {}) {
+  const deadline = Date.now() + seconds * 1000;
+  let state = null;
+  while (!stop.stopped && Date.now() < deadline) {
+    state = await tailscaleStatus(connection);
+    if (!state || until(state)) return state;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+  return state;
+}
+
+// Only Tailscale's own sign-in page, or a test's on this computer.
+const signInPage = (url) => {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol === "https:") return url;
+    return protocol === "http:" && ["127.0.0.1", "localhost"].includes(hostname) && ["127.0.0.1", "localhost"].includes(location.hostname) ? url : null;
+  } catch { return null; }
+};
+
+// Whether this phone reaches the device at its tailnet address: one try.
+async function reachesTailnet(device, ipv4) {
+  const port = addresses(device)[0]?.port || 443;
+  let transport;
+  try {
+    transport = dial(device, { host: ipv4, port });
+    const ok = await Promise.race([transport.ready.then(() => true), new Promise((resolve) => setTimeout(resolve, 8000, false))]);
+    if (ok) tailnet.learn(true);
+    return ok;
+  } catch {
+    return false;
+  } finally {
+    try { transport?.close(); } catch {}
+  }
+}
+
+// The three steps, as they stand: `at` is the one under way.
+const plan = (steps, at = -1) => `<ol class="plan">${steps.map(([title, detail], i) =>
+  `<li data-at="${at < 0 ? "" : i < at ? "done" : i === at ? "now" : "later"}"><span class="n">${at >= 0 && i < at ? TICK : i + 1}</span><span><b>${title}</b><small>${detail}</small></span></li>`).join("")}</ol>`;
+const TICK = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 6.2l2.3 2.3 4.7-5"/></svg>';
+
+// After setting a device up: how it is to be reached. Resolves when the
+// person goes on to the device.
+function afterSetup(device, connection) {
+  return new Promise((resolve) => (async () => {
+    if (!tailscaleOffered()) return resolve();
+    const state = await tailscaleStatus(connection);
+    // A device without Tailscale, or one already on a tailnet: nothing to ask.
+    if (!state || state.state !== "off") return resolve();
+    reachChoice(device, connection, resolve);
+  })().catch(() => resolve()));
+}
+
+function reachChoice(device, connection, done) {
+  say("");
+  show(`<h1><b></b> is set up</h1><p>How do you want to reach it?</p>
+    <div class="choices" role="radiogroup">
+      <label class="choice"><input type="radio" name="reach" value="local" checked><span><b>Local access only</b><small>From phones and computers on your home network.</small></span></label>
+      <label class="choice"><input type="radio" name="reach" value="anywhere"><span><b>Access from anywhere with Tailscale</b><small>For people who use Tailscale already. Can be added later in Settings.</small></span></label>
+    </div>
+    <div class="actions"><button id="go"></button></div>`, {
+    go: () => {
+      if (document.querySelector("[name=reach]:checked").value === "local") return done();
+      addToTailnet(device, connection, { done, back: () => reachChoice(device, connection, done) });
+    },
+  });
+  whole(document.querySelector("#panel h1 b"), device.name);
+  const label = () => {
+    const anywhere = document.querySelector("[name=reach]:checked").value === "anywhere";
+    $("go").textContent = anywhere ? "Set up Tailscale" : `Open ${device.name}`;
+  };
+  for (const radio of document.querySelectorAll("[name=reach]")) radio.addEventListener("change", label);
+  label();
+}
+
+// Puts the device on its owner's tailnet. `done` is where to go once it
+// is, by a button saying `onward`; `back` is where "Not now" and "Cancel" go.
+function addToTailnet(device, connection, { done, back, onward = `Open ${device.name}` }) {
+  const name = device.name;
+  const steps = [
+    ["Sign in to Tailscale", "Or make an account. A Tailscale window opens."],
+    [`Approve ${name}`, "It asks to join. Nothing to copy or type."],
+    ["Use Tailscale on this phone", "Signed in to the same account."],
+  ];
+  const named = (html) => html.replaceAll("{name}", `<span class="whole">${name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</span>`);
+  let stop = { stopped: true };
+
+  // Joined: the device's new addresses are kept, and this phone checks
+  // whether it reaches it there.
+  const joined = async (state) => {
+    stop.stopped = true;
+    await refreshAddresses(device, connection).catch(() => {});
+    if (await reachesTailnet(device, state.ipv4)) return reachable(state);
+    thisPhone(state);
+  };
+
+  const signIn = () => {
+    say("");
+    show(named(`<h1>Add {name} to your Tailscale network</h1>
+      <p>Tailscale connects your devices privately, wherever they are. It is free for personal use.</p>${plan(steps)}
+      <div class="actions"><button id="continue">Continue with Tailscale</button>
+        <button id="key" class="quiet">Use an auth key instead</button><button id="later" class="quiet">Not now</button></div>`), {
+      continue: async () => {
+        // Opened now, while the tap still counts, and pointed at the
+        // sign-in page once the device has one. Kept linked to this page so
+        // that this page can close it once the device is approved, which
+        // brings the person back here (Tailscale's sign-in has no way to
+        // send them back itself). The link is to Tailscale's own sign-in
+        // page only, which already decides who joins the tailnet.
+        const page = window.open("about:blank", "tailscale");
+        try {
+          await tailscaleOn(device, connection);
+          say(`${name} is asking Tailscale to join…`);
+          const state = await tailscaleWait(connection, (s) => ["sign-in", "joined", "trouble"].includes(s.state), { seconds: 30 });
+          if (state?.state === "joined") { page?.close(); return joined(state); }
+          const url = state?.state === "sign-in" && signInPage(state.url);
+          if (!url) throw new Error(`${name} could not reach Tailscale. Check that it is online, then try again.`);
+          if (page) page.location = url;
+          approve(url, page);
+        } catch (error) {
+          page?.close();
+          throw error;
+        }
+      },
+      key: () => withKey(),
+      later: () => back(),
+    });
+  };
+
+  // `page` is the Tailscale window, closed once the device is approved;
+  // none when the browser would not open one.
+  const approve = (url, page = null) => {
+    say(page ? "" : "This browser stopped the Tailscale window from opening. Open it with the button below.");
+    show(named(`<h1>Approve {name} in Tailscale</h1>
+      <p>A Tailscale window has opened. Sign in there and approve the device. This screen moves on by itself.</p>
+      <ol class="plan" id="progress"><li data-at="done"><span class="n">${TICK}</span><span><b>{name} asked to join</b></span></li>
+        <li data-at="now"><span class="n"></span><span><b>Waiting for your approval</b></span></li>
+        <li data-at="later"><span class="n"></span><span><b>Checking this phone</b></span></li></ol>
+      <div class="actions"><button id="reopen" class="quiet" data-meanwhile>Open the Tailscale window again</button>
+        <button id="cancel" class="quiet" data-meanwhile>Cancel</button></div>`), {
+      reopen: () => { page = window.open(url, "tailscale") || page; },
+      cancel: async () => {
+        stop.stopped = true;
+        await tailscaleOff(device, connection).catch(() => {});
+        back();
+      },
+    });
+    stop = { stopped: false };
+    const mine = stop;
+    (async () => {
+      const state = await tailscaleWait(connection, (s) => {
+        if (s.state === "sign-in" && signInPage(s.url)) url = s.url;
+        return s.state === "joined" || s.state === "trouble" || s.state === "off";
+      }, { seconds: 15 * 60, stop: mine });
+      if (mine.stopped) return;
+      if (state?.state === "joined") {
+        // Back here. Where Tailscale's page has cut the link itself, this
+        // does nothing and the person switches back by hand.
+        try { page?.close(); } catch {}
+        const rows = document.querySelectorAll("#progress li");
+        rows[1].dataset.at = "done"; rows[1].querySelector(".n").innerHTML = TICK;
+        rows[1].querySelector("b").textContent = "Approved";
+        rows[2].dataset.at = "now";
+        return joined(state);
+      }
+      signIn();
+      say(`${name} was not approved. Try again when you're ready.`, true);
+    })().catch((error) => say(String(error.message || error), true));
+  };
+
+  const withKey = () => {
+    say("");
+    show(named(`<h1>Add with an auth key</h1>
+      <p>For a tailnet that tags its devices or asks an admin to approve them. Make a key in the Tailscale admin console, under Settings, then Keys. A one-off key is best.</p>
+      <label for="authKey">Auth key</label>${secret("authKey", "off")}
+      <p class="note">It goes to {name} over your encrypted connection and is not kept anywhere else.</p>
+      <div class="actions"><button id="add">Add {name}</button><button id="signin" class="quiet">Sign in to Tailscale instead</button></div>`), {
+      add: async () => {
+        const key = $("authKey").value.trim();
+        if (!/^tskey-/.test(key)) throw new Error("That is not a Tailscale auth key. They start with tskey-.");
+        await tailscaleOn(device, connection, key);
+        say(`${name} is joining your tailnet…`);
+        const state = await tailscaleWait(connection, (s) => ["sign-in", "joined", "trouble"].includes(s.state), { seconds: 45 });
+        if (state?.state === "joined") return joined(state);
+        if (state?.state === "sign-in" && signInPage(state.url)) return approve(state.url);
+        await tailscaleOff(device, connection).catch(() => {});
+        throw new Error(state?.state === "trouble" ? "Tailscale did not accept that key." : `${name} could not reach Tailscale. Check that it is online, then try again.`);
+      },
+      signin: () => signIn(),
+    });
+    $("authKey").focus();
+  };
+
+  // On the tailnet, and this phone does not reach it there yet.
+  const thisPhone = (state) => {
+    say("");
+    show(named(`<h1>Now this phone</h1>
+      <p>{name} is on your Tailscale network. To reach it away from home, this phone needs Tailscale too, signed in to the same account.</p>
+      <div class="app"><span><b>Tailscale app</b><small>Install it, sign in, and switch it on.</small></span><a href="${TAILSCALE_APP}" target="_blank" rel="noopener noreferrer">Get</a></div>
+      <p class="note">Already on? Check, and this phone will use the Tailscale address from now on.</p>
+      <div class="actions"><button id="check">Check this phone</button><button id="home" class="quiet">Only at home on this phone</button></div>`), {
+      check: async () => {
+        say("Checking…");
+        if (await reachesTailnet(device, state.ipv4)) return reachable(state);
+        say("This phone cannot reach it through Tailscale yet. Is Tailscale on, and signed in to the same account?", true);
+      },
+      home: () => done(),
+    });
+  };
+
+  const reachable = (state) => {
+    say("");
+    show(named(`<h1>Reachable from anywhere</h1>
+      <p>{name} now answers on your Tailscale network as well as at home. This phone tries Tailscale first.</p>
+      <dl class="facts"><div><dt>On Tailscale as</dt><dd id="tsName"></dd></div><div><dt>Address</dt><dd id="tsAddress"></dd></div>
+        <div><dt>At home</dt><dd>{name}.local</dd></div></dl>
+      <div class="actions"><button id="open"></button></div>`), { open: () => done() });
+    $("open").textContent = onward;
+    $("tsName").textContent = state.name.split(".")[0] || name;
+    $("tsAddress").textContent = state.ipv4;
+  };
+
+  signIn();
+}
+
+// Settings: which devices are on the tailnet, each with its switch.
+function awayFromHome(message = "", isError = false) {
+  say("");
+  const list = vault.data.devices;
+  show(`<h1>Away from home</h1>
+    <p>Devices on your Tailscale network can be reached from anywhere this phone has Tailscale on.</p>
+    <ul class="switches" id="switches"></ul>
+    <p class="note" id="tsNote"></p>
+    <div class="actions"><button id="done">Done</button></div>`, { done: () => settings() });
+  $("tsNote").textContent = (tailnet.works ? "This phone has reached your tailnet, so it tries Tailscale first. " : "")
+    + "Switching a device on runs the same three steps as at setup. Switching it off takes it off your tailnet.";
+  for (const device of list) {
+    const on = onTailnet(device);
+    const li = document.createElement("li");
+    li.innerHTML = `<label><span><b></b><small></small></span><input type="checkbox" role="switch" class="switch"></label>`;
+    li.querySelector("b").textContent = device.name;
+    li.querySelector("small").textContent = on ? "On your tailnet" : "Home only. Switch on to add it.";
+    const toggle = li.querySelector("input");
+    toggle.checked = on;
+    toggle.setAttribute("aria-label", `Reach ${device.name} from anywhere`);
+    toggle.addEventListener("change", async () => {
+      for (const other of document.querySelectorAll("#switches input")) other.disabled = true;
+      let connection;
+      try {
+        say(`Connecting to ${device.name}…`);
+        connection = await connect(device, () => {});
+        if (toggle.checked) {
+          const back = () => { try { connection.close(); } catch {} awayFromHome(); };
+          return addToTailnet(device, connection, { done: back, back, onward: "Done" });
+        }
+        say(`Taking ${device.name} off your tailnet…`);
+        await tailscaleOff(device, connection);
+        connection.close();
+        awayFromHome(`${device.name} is reachable at home only.`);
+      } catch (error) {
+        try { connection?.close(); } catch {}
+        awayFromHome(error.unreachable ? `Could not reach ${device.name}. Try again at home.` : String(error.message || error), true);
+      }
+    });
+    $("switches").append(li);
+  }
+  say(message, isError);
+}
+
+// Opens a device from the list.
+const visit = (device) => open(device).catch((error) => {
+  if (!error.unreachable) throw error;
+  lost(device);
+});
+
+// The list of devices. Nothing is connected to until the person picks a
+// device. Its rows move and go the way a phone's do (rows.js): hold and
+// drag, swipe away, or "Edit" for the same as buttons. A device taken off
+// can be had back at once ("Undo"); it is not reset, and scanning its code
+// adds it back later. Every change is saved as it is made.
+function devices(message = "") {
+  say(message);
+  const list = vault.data.devices;
+  if (!list.length) {
+    return show(`<h1>No devices yet</h1><p>Scan the QR code on a device with this phone's camera to add it.</p>${stage("still")}`);
+  }
+  show(`<div class="title"><h1>Your devices</h1><button id="edit" class="text" data-meanwhile>Edit</button></div>
+    <ul class="devices" id="list"></ul>
+    <p id="hint" class="note hint"></p>
+    <div id="toast" class="toast" role="status" hidden><span></span><button id="undo" type="button" class="text">Undo</button></div>`);
+  // Everything that is not a device lives behind the gear.
+  $("settings").hidden = false;
+  let editing = false;
+  let undo = null;
+  let hide = 0;
+  // Where each can be reached, once any is on a tailnet.
+  const anyAway = list.some(onTailnet);
+  const control = rows($("list"), list, {
+    label: (device) => device.name,
+    detail: anyAway ? (device) => (onTailnet(device) ? "Anywhere" : "Home only") : null,
+    open: (device) => visit(device),
+    moved: async (from, to) => {
+      list.splice(to, 0, ...list.splice(from, 1));
+      await vault.save();
+    },
+    removed: async (device, at) => {
+      list.splice(list.indexOf(device), 1);
+      await vault.save();
+      const toast = $("toast");
+      toast.querySelector("span").textContent = `${device.name} removed`;
+      toast.hidden = false;
+      undo = async () => {
+        list.splice(Math.min(at, list.length), 0, device);
+        await vault.save();
+        devices();
+      };
+      clearTimeout(hide);
+      hide = setTimeout(() => { toast.hidden = true; undo = null; if (!list.length) devices(); }, 6000);
+    },
+  });
+  $("undo").addEventListener("click", () => { clearTimeout(hide); undo?.(); });
+  $("edit").addEventListener("click", () => {
+    editing = !editing;
+    control.edit(editing);
+    $("edit").textContent = editing ? "Done" : "Edit";
+  });
+  // Said once, on a phone that has more than one device to order.
+  const hint = "home-secure/hint/rows";
+  try {
+    if (list.length > 1 && !localStorage.getItem(hint)) {
+      $("hint").textContent = "Hold a device to move it, or swipe it away.";
+      localStorage.setItem(hint, "1");
+    }
+  } catch {}
+}
+
+// What is not a device: the account the list is shared through, and the
+// backup file. Reached from the gear on the list.
+function settings() {
+  say("");
+  const list = vault.data.devices;
+  const away = list.filter(onTailnet).length;
+  const tailscale = tailscaleOffered() && list.length ? `<h2>Away from home</h2>
+    <button id="away" class="row" type="button"><span><b>Tailscale</b><small>${away ? `On for ${away === list.length ? (list.length === 1 ? "your device" : `all ${list.length} devices`) : `${away} of ${list.length} devices`}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
+  show(`<h1>Settings</h1>${tailscale}
+    <h2>Your account</h2>
+    <div id="finding"><p class="note">No account server here: this list stays in this browser.</p></div>
+    <h2>Backup</h2>
+    <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. Save a new one after adding devices.</p>
+    <button id="download" class="quiet">Save backup file</button>
+    <div class="actions"><button id="done">Done</button></div>`, {
+    download: saveBackupFile,
+    done: () => devices(),
+    ...(tailscale ? { away: () => awayFromHome() } : {}),
+  });
+  offerSignIn($("finding"));
+}
+
+// What this browser lacks, in a sentence, or nothing. There is no lesser
+// mode for a browser that cannot do it all.
+async function unsupported() {
+  if (!("WebTransport" in window)) return "This one cannot open the kind of connection devices need.";
+  if (!window.PublicKeyCredential) return "This one has no passkeys.";
+  const can = await PublicKeyCredential.getClientCapabilities?.().catch(() => null);
+  if (can && can["extension:prf"] === false) return "This one's passkeys cannot protect stored data.";
+  return "";
+}
+
+$("settings").addEventListener("click", () => settings());
+
+async function boot() {
+  // The app's files, kept for opening with no internet (sw.js).
+  navigator.serviceWorker?.register("sw.js").catch(() => {});
+  await loadModule();
+  // The pairing code arrives in the URL fragment, which is never sent to
+  // the server. It is a secret: take it out of the address bar and history.
+  let pairing = location.hash.slice(1);
+  if (pairing) {
+    history.replaceState(null, "", location.pathname + location.search);
+    try { await setup.learn(pairing); } catch { pairing = ""; say("That is not a Home Secure code.", true); }
+  }
+  const missing = await unsupported();
+  if (missing) {
+    return show(`<h1>This browser can't be used</h1>
+      <p>Home Secure only runs where it can connect to your devices securely and keep your keys safe. ${missing}</p>
+      <p>The current Chrome on Android and Safari on an up-to-date iPhone both can.</p>${stage("still")}`);
+  }
+  if (pairing && !setup.routes.length) {
+    return show(`<h1>Set this device up in another browser</h1>
+      <p>It is set up over Bluetooth, which this browser cannot use. Scan its code again with Chrome on an Android phone, or open Chrome on a computer that has Bluetooth.</p>${stage("still")}`);
+  }
+  lock(pairing);
+}
+
+// For tests.
+window.homeSecure = {
+  counters, devices: () => vault.data?.devices.length ?? 0, names: () => names.works,
+  tailnet: () => tailnet.works, onTailnet: (i = 0) => onTailnet(vault.data?.devices[i] || {}),
+  lookup: (i = 0) => vault.data?.devices[i]?.lookup,
+  changes: () => vault.data?.changes,
+  route: () => setup.route,
+  sync: () => sync.run().then(() => sync.state),
+  signIn: (provider) => signIn(provider),
+};
+boot().catch((error) => say(String(error.message || error), true));
