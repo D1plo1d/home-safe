@@ -74,7 +74,7 @@ pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
 pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
-pub use machine::{MAX_MACHINE_EVENT, MAX_MACHINE_REQUEST, Machine};
+pub use machine::{FileProblem, Files, MAX_MACHINE_EVENT, MAX_MACHINE_REQUEST, Machine};
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
@@ -706,6 +706,12 @@ impl<A: Address> Device<A> {
     /// device to device and from fleet to fleet.
     pub fn card_key(&self) -> Option<hs_crypto::kdf::SymmetricKey> {
         self.shared.holding.card_key()
+    }
+
+    /// What the machine's files on an SD card are to be sealed with
+    /// ([`Machine::files`]). It differs from device to device.
+    pub fn files_key(&self) -> hs_crypto::kdf::SymmetricKey {
+        self.shared.holding.files_key()
     }
 
     /// The card is open, after [`Action::OpenCard`] or because one was put

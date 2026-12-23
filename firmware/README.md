@@ -68,7 +68,8 @@ classic ESP32, which cannot be in a fleet.
 ### An SD card (optional)
 
 `HS_FEATURES="--features sd-card"` lets the device keep what it holds for
-others of its fleet on an SD card, where it outlasts a restart; without a
+others of its fleet on an SD card, where it outlasts a restart, and its
+machine keep large files there; without a
 card in the holder the same firmware keeps a little in memory
 ([how](../docs/protocols/card.md)). Any plain SPI card holder will do; the
 pins are below. The card has to be formatted as FAT16 or FAT32 (cards over

@@ -6,10 +6,12 @@
 //! or FAT32 partition first, as cards up to 32 GB are sold; larger ones
 //! come as exFAT and have to be formatted as FAT32.
 
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use embedded_sdmmc::{
-    BlockDevice, Error as FatError, Mode, RawFile, TimeSource, Timestamp, VolumeIdx, VolumeManager,
+    BlockDevice, Error as FatError, Mode, RawFile, RawVolume, TimeSource, Timestamp, VolumeIdx,
+    VolumeManager,
 };
 use hs_crypto::kdf::SymmetricKey;
 
@@ -22,7 +24,7 @@ pub const FILE: &str = "HOMESAFE.DAT";
 
 /// Files are dated the first of January 1980, FAT's beginning: the device
 /// may not know the date.
-struct NoClock;
+pub(crate) struct NoClock;
 
 impl TimeSource for NoClock {
     fn get_timestamp(&self) -> Timestamp {
@@ -60,31 +62,63 @@ impl<E: core::error::Error> From<FatError<E>> for Problem {
     }
 }
 
+/// Files open at once: the shelf's, those of [`crate::files`], and one more there
+/// that is only opened to be looked at or emptied.
+const OPEN: usize = 1 + crate::files::OPEN + 1;
+
+/// The file system of a card. All that is kept on a card has to go through one
+/// of these and its clones: two would undo each other's work.
+pub struct Volume<B: BlockDevice>(Rc<(Manager<B>, RawVolume)>);
+
+pub(crate) type Manager<B> = VolumeManager<B, NoClock, 2, OPEN, 1>;
+
+impl<B: BlockDevice> Clone for Volume<B> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<B: BlockDevice> Volume<B> {
+    /// Finds the card's file system. Nothing is written.
+    pub fn open(blocks: B) -> Result<Self, Problem> {
+        let files = VolumeManager::new_with_limits(blocks, NoClock, 0);
+        let volume = files.open_raw_volume(VolumeIdx(0))?;
+        Ok(Self(Rc::new((files, volume))))
+    }
+
+    pub(crate) fn files(&self) -> &Manager<B> {
+        &self.0.0
+    }
+
+    pub(crate) fn raw(&self) -> RawVolume {
+        self.0.1
+    }
+}
+
 /// The file, as sectors.
 struct File<B: BlockDevice> {
-    files: VolumeManager<B, NoClock, 1, 1, 1>,
+    volume: Volume<B>,
     file: RawFile,
     /// How long the card's directory says the file is.
     recorded: u32,
 }
 
 impl<B: BlockDevice> File<B> {
-    fn open(blocks: B) -> Result<Self, Problem> {
-        let files = VolumeManager::new_with_limits(blocks, NoClock, 0);
-        let volume = files.open_raw_volume(VolumeIdx(0))?;
-        let root = files.open_root_dir(volume)?;
+    fn open(volume: Volume<B>) -> Result<Self, Problem> {
+        let files = volume.files();
+        let root = files.open_root_dir(volume.raw())?;
         let file = files.open_file_in_dir(root, FILE, Mode::ReadWriteCreateOrAppend)?;
         files.close_dir(root)?;
         let recorded = files.file_length(file)?;
         Ok(Self {
-            files,
+            volume,
             file,
             recorded,
         })
     }
 
     fn length(&self) -> u32 {
-        self.files.file_length(self.file).unwrap_or(0)
+        self.volume.files().file_length(self.file).unwrap_or(0)
     }
 }
 
@@ -96,9 +130,9 @@ impl<B: BlockDevice> Disk for File<B> {
     }
 
     fn read(&mut self, sector: u32, out: &mut [u8]) -> Result<(), Problem> {
-        self.files
-            .file_seek_from_start(self.file, sector * SECTOR as u32)?;
-        if self.files.read(self.file, out)? == out.len() {
+        let files = self.volume.files();
+        files.file_seek_from_start(self.file, sector * SECTOR as u32)?;
+        if files.read(self.file, out)? == out.len() {
             Ok(())
         } else {
             Err(Problem::Gone)
@@ -108,12 +142,12 @@ impl<B: BlockDevice> Disk for File<B> {
     fn write(&mut self, sector: u32, bytes: &[u8]) -> Result<(), Problem> {
         // A file has no holes: fill up to where this goes.
         let end = self.sectors();
-        self.files
-            .file_seek_from_start(self.file, sector.min(end) * SECTOR as u32)?;
+        let files = self.volume.files();
+        files.file_seek_from_start(self.file, sector.min(end) * SECTOR as u32)?;
         for _ in end..sector {
-            self.files.write(self.file, &[0; SECTOR])?;
+            files.write(self.file, &[0; SECTOR])?;
         }
-        self.files.write(self.file, bytes)?;
+        files.write(self.file, bytes)?;
         Ok(())
     }
 
@@ -122,7 +156,7 @@ impl<B: BlockDevice> Disk for File<B> {
         // word for how long the file is.
         let length = self.length();
         if length != self.recorded {
-            self.files.flush_file(self.file)?;
+            self.volume.files().flush_file(self.file)?;
             self.recorded = length;
         }
         Ok(())
@@ -156,7 +190,18 @@ impl<B: BlockDevice> Card<B> {
         secret: SymmetricKey,
         random: fn(&mut [u8]),
     ) -> Result<(Self, Vec<Found>), Problem> {
-        let mut file = File::open(blocks)?;
+        Self::open_on(Volume::open(blocks)?, bytes, most, secret, random)
+    }
+
+    /// The same on a card that has more on it than the shelf.
+    pub fn open_on(
+        volume: Volume<B>,
+        bytes: u32,
+        most: usize,
+        secret: SymmetricKey,
+        random: fn(&mut [u8]),
+    ) -> Result<(Self, Vec<Found>), Problem> {
+        let mut file = File::open(volume)?;
         let limit = bytes / SECTOR as u32;
         let (shelf, found) = shelve(&mut file, limit, most, &secret, random)?;
         let card = Self {

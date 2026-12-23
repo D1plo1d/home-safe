@@ -7,6 +7,9 @@ flash, card or no card.) With one it keeps many
 times as many, and they outlast a power cut. A card is optional: a board
 built for one works without, and goes on working if it is taken out.
 
+A product's [machine](app.md#the-machine) can keep large files on it too,
+such as what a printer is to print ([below](#a-machines-files)).
+
 Code: `crates/hs-shelf` (the store, and the file it is in),
 `crates/hs-cluster/src/shards.rs` (what is kept there and what in memory),
 `crates/hs-device/src/holding.rs` (carrying it between devices),
@@ -15,7 +18,8 @@ on a chip.**
 
 ## What is on it
 
-One file, `HOMESAFE.DAT`, beside whatever else is on the card. The device
+One file, `HOMESAFE.DAT`, and if the machine has files, a directory
+`HOMESAFE`, beside whatever else is on the card. The device
 touches nothing else, and never formats a card. It has to have a partition
 table (MBR) and FAT16 or FAT32 on its first partition, as cards up to 32 GB
 are sold; larger ones come as exFAT and have to be formatted as FAT32
@@ -108,6 +112,39 @@ If the card fails or is taken out, what was only there is no longer held.
 The device says so to whoever asks, they ask the next holder, and the
 fleet's hourly republishing makes the missing copies good. The device looks
 for a card again when it next starts.
+
+## A machine's files
+
+`hs_device::Files`, given to a machine that says it wants them
+(`Machine::wants_files`) when the device starts. Each has a number, is
+written once from start to end, and can then be read anywhere. In the
+directory `HOMESAFE` they are `F0000000.DAT` and so on:
+
+```text
+file   = head (one 512-byte sector) ‖ block × n
+head   = "HSF1" ‖ id[4] ‖ length[4] ‖ salt[16] ‖ tag[16]
+block  = sealed(4080 bytes) ‖ tag[16]; the last is shorter, and filled up to a whole sector
+secret = HKDF(salt = "home-safe/files/v1", HKDF("home-safe/holding/v1", root secret; "root"); "machine")
+key    = HKDF(salt, secret; "home-safe/file/v1")
+nonce  = 0 for the head (its first 28 bytes, not hidden), 1 + the block's number for a block
+```
+
+What is said [above](#anyone-can-take-it-out) of somebody with the card in
+hand goes for these too, except that they stay when the device joins another
+fleet, and that a file put back after it was removed is taken for one that
+is there: a machine has to remove what it does not know. A file is there once
+all of it is. One that the power went out on is not, and its room is used
+again.
+
+The FAT library does not give back the room of a file it deletes, but does
+for one it empties, so a file no longer wanted is emptied and its place used
+for the next. If the power goes in the very moment that one is emptied, what
+is left of its room is lost to the card until it is repaired or formatted.
+`hs-shelf`'s tests write many times what a card holds, look at it with
+another implementation of FAT, and cut the power between any two sectors
+over a thousand times: every file that was there is still there.
+
+A card taken out and put back is not seen again until the device restarts.
 
 ## Simulated
 

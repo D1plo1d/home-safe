@@ -325,6 +325,12 @@ impl Holding {
         Some(Prk::extract(fleet, &[self.root.expose()]).key(b"home-safe/card/v1"))
     }
 
+    /// What the machine's files are sealed with. They stay when the device joins
+    /// another fleet, as the rest of what the machine keeps does.
+    pub(crate) fn files_key(&self) -> SymmetricKey {
+        Prk::extract(b"home-safe/files/v1", &[self.root.expose()]).key(b"machine")
+    }
+
     /// Its part in the fleet's data, while it is in one.
     pub(crate) fn shards(&mut self) -> Option<&mut Shards> {
         self.fleet.is_some().then_some(&mut self.shards)

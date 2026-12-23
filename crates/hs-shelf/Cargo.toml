@@ -26,5 +26,9 @@ fatfs = "0.3.6"
 name = "card"
 required-features = ["card"]
 
+[[test]]
+name = "files"
+required-features = ["card"]
+
 [lints]
 workspace = true

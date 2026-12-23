@@ -1,10 +1,11 @@
-//! An SD card, for what the device keeps for others of its fleet (feature
-//! `sd-card`; `docs/protocols/card.md`).
+//! An SD card, for what the device keeps for others of its fleet and for its
+//! machine's large files (feature `sd-card`; `docs/protocols/card.md`).
 //!
 //! The card is on the chip's second SPI bus, as any plain card holder is
-//! wired. It is looked for once, when the device is first in a fleet; a
-//! device without one, or whose card fails or is taken out, goes on keeping
-//! a little in memory, and finds a card put in later when it next starts.
+//! wired. It is looked for once: when the device starts, if its machine has a
+//! use for files, or else when it is first in a fleet. A device without one, or
+//! whose card fails or is taken out, goes on keeping a little in memory, and
+//! finds a card put in later when it next starts.
 //!
 //! Reading and writing are done in the main loop, like flash: a shard takes
 //! some tens of milliseconds.
@@ -13,6 +14,7 @@
 //! the SPI bus (the file on the card, and the store in it) is `hs-shelf`,
 //! which is tested on a computer.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use embedded_hal_bus::spi::ExclusiveDevice;
@@ -21,10 +23,10 @@ use esp_hal::delay::Delay;
 use esp_hal::gpio::Output;
 use esp_hal::spi::master::{Config, Spi};
 use esp_hal::time::Rate;
-use hs_device::{Action, Device, Instant, Shelved};
+use hs_device::{Action, Device, FileProblem, Files, Instant, Shelved};
 use hs_shelf::Found;
 use hs_shelf::card::embedded_sdmmc::SdCard;
-use hs_shelf::card::{Card, Problem};
+use hs_shelf::card::{Card, Problem, Volume};
 
 use crate::board;
 
@@ -45,6 +47,8 @@ pub fn config(rate: Rate) -> Config {
 pub enum Slot {
     /// Not looked yet.
     Unknown(Bus, Output<'static>),
+    /// There is one, with nothing of the fleet's on it yet.
+    Started(Volume<Blocks>),
     /// There is one.
     Open(Card<Blocks>),
     /// There is none, or it is of no use.
@@ -55,6 +59,22 @@ impl Slot {
     /// `bus`: with its pins, at [`START`]; `select`: high.
     pub fn new(bus: Bus, select: Output<'static>) -> Self {
         Self::Unknown(bus, select)
+    }
+
+    /// Looks for the card, and opens the machine's files on it.
+    #[inline(never)]
+    pub fn files(
+        &mut self,
+        device: &Device<core::net::SocketAddr>,
+        entropy: fn(&mut [u8]),
+    ) -> Option<Box<dyn Files>> {
+        let Self::Unknown(bus, select) = core::mem::replace(self, Self::Empty) else {
+            return None;
+        };
+        let volume = start(bus, select).and_then(Volume::open).ok()?;
+        *self = Self::Started(volume.clone());
+        let files = hs_shelf::files::Files::open(volume, device.files_key(), entropy).ok()?;
+        Some(Box::new(MachineFiles(files)))
     }
 
     /// Does what the device core asks of the card. Anything but a card
@@ -71,10 +91,12 @@ impl Slot {
                 let Some(key) = device.card_key() else {
                     return;
                 };
+                let (bytes, most) = (board::CARD_BYTES, board::ROOM.copies);
                 let found = match core::mem::replace(self, Self::Empty) {
-                    Self::Unknown(bus, select) => start(bus, select).and_then(|blocks| {
-                        Card::open(blocks, board::CARD_BYTES, board::ROOM.copies, key, entropy)
-                    }),
+                    Self::Unknown(bus, select) => start(bus, select)
+                        .and_then(Volume::open)
+                        .and_then(|volume| Card::open_on(volume, bytes, most, key, entropy)),
+                    Self::Started(volume) => Card::open_on(volume, bytes, most, key, entropy),
                     Self::Open(mut card) => card.open_again(key).map(|found| (card, found)),
                     Self::Empty => return,
                 };
@@ -139,4 +161,40 @@ fn start(mut bus: Bus, select: Output<'static>) -> Result<Blocks, Problem> {
     card.spi(|device| device.bus_mut().apply_config(&config(FAST)))
         .map_err(|_| Problem::Gone)?;
     Ok(card)
+}
+
+/// The machine's files.
+struct MachineFiles(hs_shelf::files::Files<Blocks>);
+
+fn problem(problem: Problem) -> FileProblem {
+    match problem {
+        Problem::Full => FileProblem::Full,
+        Problem::Gone | Problem::Format => FileProblem::Lost,
+    }
+}
+
+impl Files for MachineFiles {
+    fn list(&self) -> Vec<(u32, u32)> {
+        self.0.list().collect()
+    }
+
+    fn is_lost(&self) -> bool {
+        self.0.is_lost()
+    }
+
+    fn create(&mut self, id: u32, len: u32) -> Result<bool, FileProblem> {
+        self.0.create(id, len).map_err(problem)
+    }
+
+    fn write(&mut self, id: u32, at: u32, bytes: &[u8]) -> Result<bool, FileProblem> {
+        self.0.write(id, at, bytes).map_err(problem)
+    }
+
+    fn read(&mut self, id: u32, at: u32, out: &mut [u8]) -> Result<usize, FileProblem> {
+        self.0.read(id, at, out).map_err(problem)
+    }
+
+    fn remove(&mut self, id: u32) -> Result<(), FileProblem> {
+        self.0.remove(id).map_err(problem)
+    }
 }
