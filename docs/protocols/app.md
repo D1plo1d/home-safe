@@ -290,7 +290,8 @@ machine is told whether it is the owner. A machine can also write
 [large files on the device's SD card](card.md#a-machines-files).
 
 A machine can also talk to those of the other devices of its cell
-([cluster](cluster.md#what-machines-say-to-each-other)).
+([cluster](cluster.md#what-machines-say-to-each-other)), and
+[fetch files](files.md) from them.
 
 ### Working together
 

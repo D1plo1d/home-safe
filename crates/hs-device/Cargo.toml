@@ -21,6 +21,10 @@ tailscale = ["dep:hs-tailnet", "dep:hs-chain"]
 # each browser, and slower transfers (src/transport.rs).
 compact = []
 
+# Files that machines of a cell fetch from each other (src/files.rs): for a
+# product that has some.
+files = []
+
 # Branches of the device's own, signed: for tests until devices have a use
 # for them. Holding other devices' copies needs none of it. Costs the
 # signing half of ML-DSA in flash.
@@ -54,7 +58,7 @@ hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches"] }
+hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files"] }
 hs-testcontrol = { path = "../hs-testcontrol" }
 tailscale = "0.5"
 ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }

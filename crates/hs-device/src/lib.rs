@@ -30,6 +30,8 @@ extern crate alloc;
 pub mod app;
 mod claims;
 mod cluster;
+#[cfg(feature = "files")]
+mod files;
 mod fleet;
 mod holding;
 mod https;
@@ -69,14 +71,16 @@ pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 /// room to spare. A write that would pass it is refused.
 pub const MAX_STORE_BYTES: usize = 3584;
 pub use embedded_quic::Instant;
+#[cfg(feature = "files")]
+pub use files::FileNaming;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
 pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::{
-    Cell, FileProblem, Files, MAX_MACHINE_EVENT, MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine,
-    Member,
+    Cell, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files, MAX_MACHINE_EVENT,
+    MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member,
 };
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
@@ -294,6 +298,9 @@ pub(crate) struct Shared {
     /// The cell as the machine was last told of it, and when to look next.
     cell: Option<Cell>,
     cell_look: u64,
+    /// Files the machine shares with those of other devices.
+    #[cfg(feature = "files")]
+    sharing: files::Sharing,
     /// The owner gave this device a roster: it is to be passed on.
     pub(crate) new_roster: bool,
     #[cfg(feature = "programs")]
@@ -464,6 +471,8 @@ impl<A: Address> Device<A> {
                 machine: None,
                 cell: None,
                 cell_look: 0,
+                #[cfg(feature = "files")]
+                sharing: files::Sharing::default(),
                 new_roster: false,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
@@ -1412,6 +1421,15 @@ impl<A: Address> Device<A> {
                 let from = peer.0[..8].try_into().expect("eight bytes");
                 machine.hear(from, &message);
             }
+            #[cfg(feature = "files")]
+            if let Some((peer, message)) = received.files
+                && let Some(machine) = &mut self.shared.machine
+            {
+                let ms = now.as_micros() / 1000;
+                self.shared
+                    .sharing
+                    .receive(ms, peer, &message, machine.as_mut());
+            }
             if let Some((peer, message)) = received.update {
                 self.shared.updates.receive(peer, &message);
                 self.carry_updates(now);
@@ -1641,7 +1659,8 @@ impl<A: Address> Device<A> {
 
     /// Makes the device a product of its own: requests `60` go to `machine`,
     /// and what it has to say goes to every browser.
-    pub fn set_machine(&mut self, machine: Box<dyn Machine>) {
+    pub fn set_machine(&mut self, mut machine: Box<dyn Machine>) {
+        machine.random(self.shared.entropy);
         self.shared.machine = Some(machine);
     }
 
@@ -1717,6 +1736,36 @@ impl<A: Address> Device<A> {
         }
     }
 
+    /// Fetches files for the machine and gives others its own, once what is to
+    /// be sent already has gone.
+    #[cfg(feature = "files")]
+    fn carry_files(&mut self, now: Instant) {
+        let ms = now.as_micros() / 1000;
+        let shared = &mut self.shared;
+        let (Some(machine), Some(fleet)) = (&mut shared.machine, &shared.fleet) else {
+            return;
+        };
+        if self.cluster.has_to_send() || shared.sharing.next_due().is_none_or(|due| due > ms) {
+            return;
+        }
+        let mut up = self.cluster.up(now);
+        up.retain(|peer| fleet.in_cell(peer));
+        shared.sharing.tick(ms, &up, machine.as_mut());
+        while let Some((to, message)) = shared.sharing.poll() {
+            self.cluster.send(&to, &message);
+        }
+    }
+
+    /// When files want something done.
+    fn files_due(&self) -> Option<Instant> {
+        #[cfg(feature = "files")]
+        if self.shared.machine.is_some() && self.shared.fleet.is_some() {
+            let due = self.shared.sharing.next_due();
+            return due.map(|ms| Instant::from_micros(ms * 1000));
+        }
+        None
+    }
+
     /// What the machine wants kept across restarts, if that has changed.
     pub fn machine_keeps(&mut self) -> Option<Vec<u8>> {
         self.shared.machine.as_mut()?.keep()
@@ -1756,6 +1805,8 @@ impl<A: Address> Device<A> {
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
         self.announce_machine();
         self.carry_machine(now);
+        #[cfg(feature = "files")]
+        self.carry_files(now);
         #[cfg(feature = "tailscale")]
         if let Some(sent) = self.tailnet_udp(now, out) {
             return Some(sent);
@@ -1837,6 +1888,7 @@ impl<A: Address> Device<A> {
             .chain((!self.shared.outgoing.is_empty()).then_some(Instant::from_micros(0)))
             .chain(lookup::due(&self.shared, self.clock.is_some()))
             .chain(self.tailnet_due())
+            .chain(self.files_due())
             .chain(lookup::deadline(
                 &self.shared,
                 self.slots.len() < self.max_connections,
