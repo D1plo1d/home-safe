@@ -6,7 +6,10 @@
 
 fn main() {
     let mut product = device_sim::Product::default();
-    if let Some(more) = std::env::var("HS_APP_PAD").ok().and_then(|n| n.parse().ok()) {
+    if let Some(more) = std::env::var("HS_APP_PAD")
+        .ok()
+        .and_then(|n| n.parse().ok())
+    {
         let mut app = product.app.to_vec();
         app.extend_from_slice(b"\n<!-- ");
         // Not something that shrinks.
