@@ -25,6 +25,10 @@ compact = []
 # product that has some.
 files = []
 
+# Records that the devices of a cell agree on, for their machines (src/records.rs).
+# All of a cell's devices have to have it. They are kept in flash with the branches.
+records = ["branches"]
+
 # Branches of the device's own, signed: for tests until devices have a use
 # for them. Holding other devices' copies needs none of it. Costs the
 # signing half of ML-DSA in flash.
@@ -58,7 +62,7 @@ hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files"] }
+hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files", "records"] }
 hs-testcontrol = { path = "../hs-testcontrol" }
 tailscale = "0.5"
 ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }

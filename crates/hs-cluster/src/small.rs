@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 const STEP: usize = 8;
 
 /// A map, in the order of its keys.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Map<K, V>(Vec<(K, V)>);
 
 impl<K, V> Default for Map<K, V> {

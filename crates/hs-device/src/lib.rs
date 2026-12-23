@@ -45,6 +45,8 @@ mod machine;
 pub mod mdns;
 mod own;
 mod provision;
+#[cfg(feature = "records")]
+mod records;
 pub mod sntp;
 mod state;
 #[cfg(feature = "tailscale")]
@@ -86,7 +88,8 @@ pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::{
     Cell, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files, MAX_MACHINE_EVENT,
-    MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member,
+    MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome, Proposal, Standing,
+    Version,
 };
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
@@ -307,6 +310,9 @@ pub(crate) struct Shared {
     /// Files the machine shares with those of other devices.
     #[cfg(feature = "files")]
     sharing: files::Sharing,
+    /// What the cell's machines agree on.
+    #[cfg(feature = "records")]
+    pub(crate) records: records::Records,
     /// The owner gave this device a roster: it is to be passed on.
     pub(crate) new_roster: bool,
     #[cfg(feature = "programs")]
@@ -332,8 +338,16 @@ impl Shared {
     /// something to.
     pub(crate) fn save_own(&mut self) {
         #[cfg(feature = "branches")]
-        if self.holding.asks_to_save() {
-            self.actions.push_back(Action::SaveData);
+        {
+            #[allow(unused_mut)]
+            let mut asks = self.holding.asks_to_save();
+            #[cfg(feature = "records")]
+            {
+                asks |= self.records.asks_to_save();
+            }
+            if asks {
+                self.actions.push_back(Action::SaveData);
+            }
         }
     }
 
@@ -479,6 +493,8 @@ impl<A: Address> Device<A> {
                 cell_look: 0,
                 #[cfg(feature = "files")]
                 sharing: files::Sharing::default(),
+                #[cfg(feature = "records")]
+                records: records::Records::new(fingerprint),
                 new_roster: false,
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
@@ -795,7 +811,16 @@ impl<A: Address> Device<A> {
     /// keeps none and refuses to be given any.
     #[cfg(feature = "branches")]
     pub fn restore_data(&mut self, flash: &mut impl Flash) {
-        self.shared.holding.restore(flash);
+        #[cfg(feature = "records")]
+        {
+            let Shared {
+                holding, records, ..
+            } = &mut self.shared;
+            holding.restore(flash, |kind, body| records.restore(kind, body));
+            records.restored();
+        }
+        #[cfg(not(feature = "records"))]
+        self.shared.holding.restore(flash, |_, _| {});
     }
 
     /// Saves the device's own data, when [`Action::SaveData`] asks, in the
@@ -803,7 +828,23 @@ impl<A: Address> Device<A> {
     /// device asks again later.
     #[cfg(feature = "branches")]
     pub fn save_data(&mut self, now: Instant, flash: &mut impl Flash) -> bool {
-        self.shared.holding.save(now.as_micros() / 1000, flash)
+        let ms = now.as_micros() / 1000;
+        #[cfg(feature = "records")]
+        {
+            let Shared {
+                holding, records, ..
+            } = &mut self.shared;
+            let done = holding.save(ms, flash, records.changes(), records.all());
+            records.saved(done);
+            // What waited for this can go out now.
+            self.carry_records(now);
+            done
+        }
+        #[cfg(not(feature = "records"))]
+        {
+            let (more, all) = (Some(Vec::new()), core::iter::empty());
+            self.shared.holding.save(ms, flash, more, all)
+        }
     }
 
     /// Tells the device how to find out how many bytes of heap are free, so
@@ -1429,6 +1470,13 @@ impl<A: Address> Device<A> {
                 let from = peer.0[..8].try_into().expect("eight bytes");
                 machine.hear(from, &message);
             }
+            #[cfg(feature = "records")]
+            if let Some((peer, packet)) = received.records {
+                let shared = &mut self.shared;
+                let fleet = shared.fleet.as_ref();
+                shared.records.receive(peer, &packet, fleet, shared.entropy);
+                self.carry_records(now);
+            }
             #[cfg(feature = "files")]
             if let Some((peer, message)) = received.files {
                 let ms = now.as_micros() / 1000;
@@ -1682,6 +1730,8 @@ impl<A: Address> Device<A> {
     pub fn set_machine(&mut self, mut machine: Box<dyn Machine>) {
         machine.random(self.shared.entropy);
         self.shared.machine = Some(machine);
+        #[cfg(feature = "records")]
+        self.shared.records.new_machine();
     }
 
     /// The owner, or another device of the cell, has given this one a new roster:
@@ -1788,6 +1838,49 @@ impl<A: Address> Device<A> {
         }
     }
 
+    /// Has the cell's devices agree, and tells the machine on what.
+    #[cfg(feature = "records")]
+    fn carry_records(&mut self, now: Instant) {
+        let ms = now.as_micros() / 1000;
+        let (up, free) = (self.cluster.up(now), !self.cluster.has_to_send());
+        let Shared {
+            records,
+            fleet,
+            machine,
+            entropy,
+            ..
+        } = &mut self.shared;
+        let election = self.election.as_mut().map(|(election, _)| election);
+        let cluster = &mut self.cluster;
+        records.tick(
+            ms,
+            fleet.as_ref(),
+            &up,
+            free,
+            *entropy,
+            election,
+            machine.as_deref_mut(),
+            |to, message| cluster.send(to, message),
+        );
+        self.shared.save_own();
+    }
+
+    fn records_due(&self) -> Option<Instant> {
+        #[cfg(feature = "records")]
+        if let Some(ms) = self.shared.records.next_due() {
+            return Some(Instant::from_micros(ms.saturating_mul(1000)));
+        }
+        None
+    }
+
+    /// How many bytes of [records](machine::Machine::propose) the cell's machines may
+    /// agree on, 8 kB unless this says otherwise: the same in all of them. To be
+    /// called before [`Device::restore_data`].
+    #[cfg(feature = "records")]
+    pub fn set_records_room(&mut self, bytes: usize) {
+        self.shared.records.set_room(bytes);
+    }
+
     /// When files want something done.
     fn files_due(&self) -> Option<Instant> {
         #[cfg(feature = "files")]
@@ -1862,6 +1955,8 @@ impl<A: Address> Device<A> {
         self.carry_machine(now);
         #[cfg(feature = "files")]
         self.carry_files(now);
+        #[cfg(feature = "records")]
+        self.carry_records(now);
         #[cfg(feature = "tailscale")]
         if let Some(sent) = self.tailnet_udp(now, out) {
             return Some(sent);
@@ -1944,6 +2039,7 @@ impl<A: Address> Device<A> {
             .chain(lookup::due(&self.shared, self.clock.is_some()))
             .chain(self.tailnet_due())
             .chain(self.files_due())
+            .chain(self.records_due())
             .chain(lookup::deadline(
                 &self.shared,
                 self.slots.len() < self.max_connections,
@@ -2290,6 +2386,10 @@ impl<A: Address> Device<A> {
         if !members.contains(&me) {
             members.push(me);
         }
+        #[cfg(feature = "records")]
+        if let Some(voters) = self.shared.records.voters() {
+            members = voters.to_vec();
+        }
         members.sort_unstable();
         let current = self.election.as_ref().map(|(election, made_for)| {
             (*made_for == members)
@@ -2320,6 +2420,10 @@ impl<A: Address> Device<A> {
         let Some((election, _)) = &mut self.election else {
             return;
         };
+        #[cfg(feature = "records")]
+        if !self.shared.records.votes() {
+            return;
+        }
         if election.next_due() <= millis {
             let out = election.tick(millis);
             self.election_sent(out);
@@ -2328,6 +2432,10 @@ impl<A: Address> Device<A> {
 
     /// A peer said something about the election.
     fn vote(&mut self, now: Instant, peer: Fingerprint, vote: hs_cluster::election::Message) {
+        #[cfg(feature = "records")]
+        if self.shared.records.is_apart_from(&peer) {
+            return;
+        }
         let Some((election, _)) = &mut self.election else {
             return;
         };

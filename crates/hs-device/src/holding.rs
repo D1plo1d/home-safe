@@ -818,8 +818,12 @@ impl Holding {
 
     /// Reads back what [`Holding::save`] kept in `flash`, and keeps it
     /// there from now on.
-    pub(crate) fn restore(&mut self, flash: &mut impl crate::journal::Flash) {
-        self.own.restore(&mut self.shards, flash);
+    pub(crate) fn restore(
+        &mut self,
+        flash: &mut impl crate::journal::Flash,
+        more: impl FnMut(u8, &[u8]),
+    ) {
+        self.own.restore(&mut self.shards, flash, more);
     }
 
     /// Whether the device can keep data of its own.
@@ -832,8 +836,14 @@ impl Holding {
         self.own.asks_to_save()
     }
 
-    pub(crate) fn save(&mut self, now: u64, flash: &mut impl crate::journal::Flash) -> bool {
-        self.own.save(now, &self.shards, flash)
+    pub(crate) fn save(
+        &mut self,
+        now: u64,
+        flash: &mut impl crate::journal::Flash,
+        more: Option<Vec<(u8, Vec<u8>)>>,
+        all: impl Iterator<Item = (u8, Vec<u8>)>,
+    ) -> bool {
+        self.own.save(now, &self.shards, flash, more, all)
     }
 
     /// `fleet` as for [`Holding::tend`]: who can read this is who is in the

@@ -91,8 +91,14 @@ fn value(state: u8, holder: &Fingerprint, lease: u64, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The cell's size by its roster; a device with none is a cell of one.
-fn members(shared: &Shared) -> usize {
+/// How many devices decide: the cell's roster, a
+/// device with none being a cell of one; or those that its machines' records rest on,
+/// which can be fewer if an admin said that some go on without the others.
+fn deciders(shared: &Shared) -> usize {
+    #[cfg(feature = "records")]
+    if let Some(voters) = shared.records.voters() {
+        return voters.len().max(1);
+    }
     shared
         .fleet
         .as_ref()
@@ -100,8 +106,16 @@ fn members(shared: &Shared) -> usize {
         .map_or(1, |roster| roster.members.len().max(1))
 }
 
+fn decides(shared: &Shared, peer: &Fingerprint) -> bool {
+    #[cfg(feature = "records")]
+    if let Some(voters) = shared.records.voters() {
+        return voters.contains(&crate::replica(peer));
+    }
+    shared.fleet.as_ref().is_some_and(|f| f.in_cell(peer))
+}
+
 fn majority(shared: &Shared) -> usize {
-    members(shared) / 2 + 1
+    deciders(shared) / 2 + 1
 }
 
 /// Statuses.
@@ -134,9 +148,7 @@ impl Claims {
         self.term = shared.term;
         if leading {
             for peer in matched {
-                if !self.caught_up.contains(&peer)
-                    && shared.fleet.as_ref().is_some_and(|f| f.in_cell(&peer))
-                {
+                if !self.caught_up.contains(&peer) && decides(shared, &peer) {
                     self.caught_up.push(peer);
                 }
             }
@@ -161,7 +173,7 @@ impl Claims {
             return;
         };
         let pending = &mut self.pending[at];
-        if !pending.holders.contains(&peer) {
+        if !pending.holders.contains(&peer) && decides(shared, &peer) {
             pending.holders.push(peer);
         }
         if pending.holders.len() + 1 >= need {
