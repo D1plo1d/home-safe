@@ -279,8 +279,7 @@ Devices write branches, hold copies for others, serve them and catch them up
 (`crates/hs-device/src/holding.rs` and `own.rs`). A browser reads any
 device's data through the one it is connected to, and takes that device's
 word for the check. Not built: the app's side; checking the proof in the
-browser itself;
-whole files; and keeping copies for others in the chip's own flash.
+browser itself; and keeping copies for others in the chip's own flash.
 
 ## Sizes
 
