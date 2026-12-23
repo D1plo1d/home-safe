@@ -28,6 +28,7 @@
 extern crate alloc;
 
 pub mod app;
+mod audience;
 mod claims;
 mod cluster;
 #[cfg(feature = "files")]
@@ -70,6 +71,7 @@ pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
 /// ([`Device::store_bytes`]), so that it fits a 4 kB sector of flash with
 /// room to spare. A write that would pass it is refused.
 pub const MAX_STORE_BYTES: usize = 3584;
+pub use audience::Audience;
 pub use embedded_quic::Instant;
 #[cfg(feature = "files")]
 pub use files::FileNaming;
@@ -811,7 +813,7 @@ impl<A: Address> Device<A> {
     /// Writes to the device's own data, as the app does with `70`.
     #[cfg(feature = "branches")]
     pub fn write(&mut self, write: Write) -> Result<(), NotWritten> {
-        let result = self.shared.holding.write(write);
+        let result = self.shared.holding.write(write, self.shared.fleet.as_ref());
         self.shared.save_own();
         result
     }
@@ -841,6 +843,8 @@ impl<A: Address> Device<A> {
         shared
             .holding
             .tick(ms, shared.wall_millis, shared.fleet.as_ref());
+        #[cfg(feature = "branches")]
+        shared.holding.tend_keys(ms, &self.cluster.up(now));
         shared.save_own();
         self.carry_holding(now);
     }
@@ -1433,6 +1437,15 @@ impl<A: Address> Device<A> {
             if let Some((peer, message)) = received.update {
                 self.shared.updates.receive(peer, &message);
                 self.carry_updates(now);
+            }
+            #[cfg(feature = "branches")]
+            if let Some((peer, message)) = received.keys {
+                let shared = &mut self.shared;
+                shared
+                    .holding
+                    .receive_keys(peer, &message, shared.fleet.as_ref());
+                self.shared.save_own();
+                self.carry_holding(now);
             }
             if let Some((peer, message)) = received.shards {
                 self.shared

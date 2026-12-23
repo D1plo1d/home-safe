@@ -953,6 +953,10 @@ impl<A: Address> Cluster<A> {
             [crate::holding::MESSAGE_SHARDS, rest @ ..] => {
                 received.shards = Some((peer, rest.to_vec()));
             }
+            #[cfg(feature = "branches")]
+            [crate::audience::MESSAGE_KEYS, rest @ ..] if cell => {
+                received.keys = Some((peer, rest.to_vec()));
+            }
             // Kinds from later versions are ignored.
             _ => {}
         }
@@ -1868,6 +1872,9 @@ pub(crate) struct Received {
     pub(crate) update: Option<(Fingerprint, Vec<u8>)>,
     /// What it said about data kept for others (after the kind byte).
     pub(crate) shards: Option<(Fingerprint, Vec<u8>)>,
+    /// Keys to what it wrote for its cell, or a question for some.
+    #[cfg(feature = "branches")]
+    pub(crate) keys: Option<(Fingerprint, Vec<u8>)>,
     /// What it wants of this device's files, or gives (after the kind byte).
     #[cfg(feature = "files")]
     pub(crate) files: Option<(Fingerprint, Vec<u8>)>,

@@ -10,11 +10,17 @@
 //! `hs_cluster::shards`.
 //!
 //! ```text
-//! item in a branch = name length[1] ‖ name ‖ value
-//! record 01        = version[8] ‖ name length[1] ‖ branch name ‖ change × n
-//! change           = 00 ‖ key[32] | 01 ‖ length[2] ‖ item
-//! record 02        = (00 | 01) ‖ fleet[32] ‖ floor[8]
+//! item      = name length[1] ‖ name ‖ value, for the whole fleet;
+//!             sealed for anybody else (crate::audience)
+//! record 02 = (00 | 01) ‖ fleet[32] ‖ floor[8]
+//! record 03 = version[8] ‖ audience[1] ‖ name length[1] ‖ branch name ‖ change × n
+//! change    = 00 ‖ key[32] | 01 ‖ key[32] ‖ length[2] ‖ item
+//! record 04 = age[16] ‖ key number[2] ‖ revocations[8] ‖ member[8] × n
+//! record 05 = sure[1] ‖ another device's key
 //! ```
+//!
+//! Records 04 and 05 are the keys of [`crate::audience`]. One 04 comes before
+//! anything encrypted with the key it speaks of.
 //!
 //! `fleet` is the one the data is for, by the hash of its key: a device
 //! that joins another forgets it all. `floor` is the highest version there
@@ -28,10 +34,11 @@ use alloc::vec::Vec;
 
 use hs_cluster::shards::Shards;
 use hs_cluster::small::Map;
-use hs_proof::checkpoint::branch_of;
+use hs_crypto::identity::Fingerprint;
 use hs_proof::shard::by_key;
-use hs_proof::{Change, Key, Prefix, Shard, key_of};
+use hs_proof::{Change, Key, Prefix, Shard};
 
+use crate::audience::{Audience, Keep, Keys};
 use crate::journal::{Error, Flash, Journal};
 
 /// The most bytes in a branch's name.
@@ -54,12 +61,17 @@ const UNSAVED_AT_MOST: usize = 2 * MAX_WRITE;
 /// Saving is tried again after this long, in milliseconds.
 const SAVE_AGAIN: u64 = 10_000;
 
-const COMMIT: u8 = 1;
 const ABOUT: u8 = 2;
+const COMMIT: u8 = 3;
+const MINE: u8 = 4;
+const THEIRS: u8 = 5;
 
 /// Something to change in one branch of the device's own data.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Write {
+    /// Who can read it. Branches for different ones have nothing to do with
+    /// each other, even if they are called the same.
+    pub audience: Audience,
     /// The branch, made if it is not there: 1 to [`MAX_BRANCH_NAME`] bytes.
     pub branch: Vec<u8>,
     /// Items by name (1 to [`MAX_ITEM_NAME`] bytes): their new values, at
@@ -94,8 +106,9 @@ pub(crate) fn read_item(item: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 /// The device's own data, as far as it is not in its [`Shards`].
-#[derive(Default)]
 pub(crate) struct Own {
+    /// Who can read what.
+    pub(crate) keys: Keys,
     /// `None`: there is nowhere to keep any.
     journal: Option<Journal>,
     /// Bytes of memory for it.
@@ -103,8 +116,8 @@ pub(crate) struct Own {
     /// Bytes of flash for it: less than an area of the journal, so that
     /// there is room for some writes after each snapshot.
     flash_room: usize,
-    /// What branches are called.
-    names: Map<[u8; 32], Vec<u8>>,
+    /// Whom branches are for, and what they are called.
+    names: Map<[u8; 32], (Audience, Vec<u8>)>,
     fleet: Option<[u8; 32]>,
     floor: u64,
     /// Not in flash yet.
@@ -118,6 +131,32 @@ pub(crate) struct Own {
 }
 
 impl Own {
+    pub(crate) fn new(root: &[u8; 32], me: Fingerprint, entropy: fn(&mut [u8])) -> Self {
+        Self {
+            keys: Keys::new(root, me, entropy),
+            journal: None,
+            room: 0,
+            flash_room: 0,
+            names: Map::new(),
+            fleet: None,
+            floor: 0,
+            unsaved: Vec::new(),
+            afresh: false,
+            save_at: None,
+            asks: false,
+        }
+    }
+
+    /// Has what is new of the keys saved, before anything that comes after.
+    pub(crate) fn keep_keys(&mut self) {
+        for keep in self.keys.to_keep() {
+            if self.journal.is_some() {
+                self.unsaved.push(record(keep));
+                self.asks = true;
+            }
+        }
+    }
+
     pub(crate) fn set_room(&mut self, room: usize) {
         self.room = room;
     }
@@ -150,15 +189,22 @@ impl Own {
     }
 
     /// The branches there are, by name.
-    pub(crate) fn names(&self) -> impl Iterator<Item = (&[u8; 32], &[u8])> {
-        self.names.iter().map(|(id, name)| (id, &name[..]))
+    pub(crate) fn names(&self) -> impl Iterator<Item = (&[u8; 32], Audience, &[u8])> {
+        self.names
+            .iter()
+            .map(|(id, (audience, name))| (id, *audience, &name[..]))
     }
 
     /// Makes a write, to be saved. The caller has the platform do that.
     pub(crate) fn write(&mut self, shards: &mut Shards, write: Write) -> Result<(), NotWritten> {
-        let Write { branch, changes } = write;
+        let Write {
+            audience,
+            branch,
+            changes,
+        } = write;
+        self.keep_keys();
         let waiting: usize = self.unsaved.iter().map(|(_, body)| body.len()).sum();
-        if !self.is_kept() || waiting > UNSAVED_AT_MOST {
+        if !self.is_kept() || !self.keys.can_seal(audience) || waiting > UNSAVED_AT_MOST {
             return Err(NotWritten::NotKept);
         }
         let fits = |len: usize, most: usize| len > 0 && len <= most;
@@ -170,7 +216,7 @@ impl Own {
         if !ok {
             return Err(NotWritten::TooLarge);
         }
-        let id = branch_of(&branch);
+        let id = self.keys.branch(audience, &branch);
         let new = !self.names.contains_key(&id);
         if new && self.names.len() >= MAX_BRANCHES {
             return Err(NotWritten::TooMany);
@@ -178,14 +224,29 @@ impl Own {
 
         let mut body = Vec::new();
         body.extend_from_slice(&[0; 8]);
-        body.push(branch.len() as u8);
+        body.extend_from_slice(&[audience as u8, branch.len() as u8]);
         body.extend_from_slice(&branch);
         // The last word on each item, in case one is there twice.
-        let changes = by_key(
+        let key_of = self.keys.items(audience);
+        let mut changes = by_key(
             changes
                 .into_iter()
                 .map(|(name, value)| (key_of(&name), value.map(|value| item(&name, &value)))),
         );
+        if audience != Audience::Fleet {
+            let open = self.keys.opener(audience, id);
+            let tree = shards.branch(&id);
+            // Encrypted, the same would look like something new.
+            changes.retain(|key, value| {
+                let old = tree.and_then(|tree| tree.get(key));
+                value.is_none() || old.and_then(|old| open(key, old)) != *value
+            });
+            for (key, value) in &mut changes {
+                if let Some(plain) = value.take() {
+                    *value = Some(self.keys.seal(audience, &id, key, plain));
+                }
+            }
+        }
         for (key, value) in &changes {
             put_change(&mut body, key, value.as_deref());
         }
@@ -206,7 +267,7 @@ impl Own {
             count = count + usize::from(value.is_some()) - usize::from(old.is_some());
         }
         if (bytes > before.0 || count > before.1)
-            && (bytes + count * ITEM_COST > self.room || bytes + count * 4 > self.flash_room)
+            && (bytes + count * ITEM_COST > self.room || bytes + count * 36 > self.flash_room)
         {
             return Err(NotWritten::TooLarge);
         }
@@ -219,7 +280,7 @@ impl Own {
             None => Change::Remove(key),
         });
         if let Some(version) = shards.write(id, changes) {
-            self.names.insert(id, branch);
+            self.names.insert(id, (audience, branch));
             body[..8].copy_from_slice(&version.to_be_bytes());
             self.unsaved.push((COMMIT, body));
             self.asks = true;
@@ -240,6 +301,7 @@ impl Own {
             self.floor = self.floor.max(highest.unwrap_or(0));
             self.names.clear();
             self.unsaved.clear();
+            self.keys.forget();
             self.afresh = true;
         } else {
             self.unsaved.push((ABOUT, self.about()));
@@ -261,9 +323,9 @@ impl Own {
     /// All of it as records.
     fn snapshot<'a>(&'a self, shards: &'a Shards) -> impl Iterator<Item = (u8, Vec<u8>)> + 'a {
         let branches = shards.branches().flat_map(|(id, version, tree)| {
-            let name = self.names.get(id).map(|name| &name[..]).unwrap_or_default();
+            let (audience, name) = self.names.get(id).expect("every branch has one");
             let mut head = version.to_be_bytes().to_vec();
-            head.push(name.len() as u8);
+            head.extend_from_slice(&[*audience as u8, name.len() as u8]);
             head.extend_from_slice(name);
             let mut items = tree.items().peekable();
             let mut first = true;
@@ -280,7 +342,9 @@ impl Own {
                 Some((COMMIT, body))
             })
         });
-        core::iter::once((ABOUT, self.about())).chain(branches)
+        core::iter::once((ABOUT, self.about()))
+            .chain(self.keys.all().map(record))
+            .chain(branches)
     }
 
     /// Saves what is not yet, and says whether all of it now is.
@@ -323,7 +387,8 @@ impl Own {
             items: Map<Key, Vec<u8>>,
         }
         let journal = Journal::open(flash);
-        let mut branches: Map<Vec<u8>, Branch> = Map::new();
+        let mut branches: Map<(Audience, Vec<u8>), Branch> = Map::new();
+        let mut has_keys = false;
         journal.read(flash, |kind, body| match kind {
             COMMIT => {
                 if let Some((version, name, changes)) = read_commit(body) {
@@ -349,17 +414,33 @@ impl Own {
                     self.floor = u64::from_be_bytes(floor);
                 }
             }
+            MINE => {
+                has_keys = true;
+                self.keys.restore_mine(body);
+            }
+            THEIRS => self.keys.restore_theirs(body),
             _ => {}
         });
-        for (name, branch) in branches {
-            let id = branch_of(&name);
+        for ((audience, name), branch) in branches {
+            let id = self.keys.branch(audience, &name);
             if let Some(tree) = Shard::from_parts(Prefix::ALL, Vec::new(), branch.items) {
                 shards.restore(id, branch.version, tree);
-                self.names.insert(id, name);
+                self.names.insert(id, (audience, name));
             }
         }
         self.journal = Some(journal);
         self.flash_room = flash.len() as usize / 2 / 4 * 3;
+        if !has_keys {
+            self.keys.begin();
+        }
+        self.keep_keys();
+    }
+}
+
+fn record(keep: Keep) -> (u8, Vec<u8>) {
+    match keep {
+        Keep::Mine(body) => (MINE, body),
+        Keep::Theirs(body) => (THEIRS, body),
     }
 }
 
@@ -371,40 +452,44 @@ fn put_change(out: &mut Vec<u8>, key: &Key, value: Option<&[u8]>) {
         }
         Some(item) => {
             out.push(1);
+            out.extend_from_slice(key);
             out.extend_from_slice(&(item.len() as u16).to_be_bytes());
             out.extend_from_slice(item);
         }
     }
 }
 
-type Commit = (u64, Vec<u8>, Vec<(Key, Option<Vec<u8>>)>);
+type Commit = (u64, (Audience, Vec<u8>), Vec<(Key, Option<Vec<u8>>)>);
 
 fn read_commit(body: &[u8]) -> Option<Commit> {
     let (version, rest) = body.split_first_chunk::<8>()?;
-    let (&len, rest) = rest.split_first()?;
-    let (name, mut rest) = rest.split_at_checked(usize::from(len))?;
+    let (&audience, rest) = rest.split_first()?;
+    let audience = Audience::from_byte(audience)?;
+    let (name, mut rest) = read_item(rest)?;
     let mut changes = Vec::new();
     while let Some((&kind, after)) = rest.split_first() {
+        let (key, after) = after.split_first_chunk::<32>()?;
         if kind == 0 {
-            let (key, after) = after.split_first_chunk::<32>()?;
             changes.push((*key, None));
             rest = after;
         } else {
             let (len, after) = after.split_first_chunk::<2>()?;
             let (item, after) = after.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
-            let (name, _) = read_item(item)?;
-            changes.push((key_of(name), Some(item.to_vec())));
+            changes.push((*key, Some(item.to_vec())));
             rest = after;
         }
     }
-    Some((u64::from_be_bytes(*version), name.to_vec(), changes))
+    let name = (audience, name.to_vec());
+    Some((u64::from_be_bytes(*version), name, changes))
 }
 
-/// A write as a request carries it: `name length[1] ‖ branch ‖ change × n`,
+/// A write as a request carries it: `audience[1] ‖ name length[1] ‖ branch ‖ change × n`,
 /// `change = 00 ‖ name length[1] ‖ name | 01 ‖ name length[1] ‖ name ‖
 /// value length[2] ‖ value`.
 pub(crate) fn read_write(bytes: &[u8]) -> Option<Write> {
-    let (branch, mut rest) = read_item(bytes)?;
+    let (&audience, rest) = bytes.split_first()?;
+    let audience = Audience::from_byte(audience)?;
+    let (branch, mut rest) = read_item(rest)?;
     let mut changes = Vec::new();
     while let Some((&kind, after)) = rest.split_first() {
         let (name, after) = read_item(after)?;
@@ -422,6 +507,7 @@ pub(crate) fn read_write(bytes: &[u8]) -> Option<Write> {
         rest = after;
     }
     Some(Write {
+        audience,
         branch: branch.to_vec(),
         changes,
     })
