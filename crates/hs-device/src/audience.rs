@@ -700,7 +700,7 @@ impl Keys {
     // ---- In flash ----
 
     /// What there is to keep since the last time, in this order.
-    pub(crate) fn to_keep(&mut self) -> Vec<Keep> {
+    pub(crate) fn take_new(&mut self) -> Vec<Keep> {
         core::mem::take(&mut self.keep)
     }
 

@@ -149,7 +149,7 @@ impl Own {
 
     /// Has what is new of the keys saved, before anything that comes after.
     pub(crate) fn keep_keys(&mut self) {
-        for keep in self.keys.to_keep() {
+        for keep in self.keys.take_new() {
             if self.journal.is_some() {
                 self.unsaved.push(record(keep));
                 self.asks = true;

@@ -171,6 +171,7 @@ ignores kinds it does not know.
 | `0d` | kind[1] ‖ … | data kept for others (below) |
 | `0e` | anything | from the sender's machine to the receiver's, within a cell (below) |
 | `10` | kind[1] ‖ … | files machines share ([files](files.md)) |
+| `11` | kind[1] ‖ … | keys to what members wrote for the cell (below) |
 | `0f` | `01` ‖ serial[8] ‖ piece[1] ‖ pieces[1] ‖ bytes, or `02` ‖ serial[8] | the cell's roster, passed on; or "the newest I have" |
 | `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |
 
@@ -548,6 +549,26 @@ device that never answered. A device too busy to take one says nothing and
 is offered it again; one that would have to be larger than it takes is
 refused with `04`. One device is offered three at a time, and four lookups
 in the DHT are under way at once: a chip has room for about eight packets.
+
+## Keys
+
+What a device writes for its cell is encrypted, and members give each other the keys
+([who can read it](proofs.md#who-can-read-it)). Kind `11`, taken only from
+members of the cell:
+
+```text
+11 00 ‖ member[8]        whose key do you have? (first bytes of an identity)
+11 01 ‖ writer[32] ‖ cell[2] ‖ roster[8] ‖ revocations[8] ‖ key number[2]
+      ‖ names key[32] ‖ key[32]
+```
+
+The numbers of the roster and the revocations are the writer's when it gave the key
+out. A key given under newer ones than the receiver has is dropped, and asked
+for again once it has them. Whoever wants one asks the writer twice, if it is
+there, and then the other members once each, two seconds apart. A writer with a new
+key tells the members that are there at once. Members also ask for keys they do
+not need yet: when another member turns up, when the roster changes, and
+after 20 seconds, 40 and so on up to an hour while any are missing.
 
 ## Costs
 

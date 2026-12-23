@@ -368,9 +368,12 @@ devices and networks:
   with, and whoever holds its copies can hand on that card and key. Tested
   with six whole devices on a network losing one packet in twenty: every
   copy arrives, and with the writer gone and the power cut everywhere,
-  every device reads everything. The app's side is not built. Neither is
-  encrypting copies from the devices that hold them: any device of the
-  fleet can read them, as it can the shared data.
+  every device reads everything. Each write is for the device alone, its
+  cell or the whole fleet, and anything but the last is encrypted, so that
+  the devices holding copies cannot read it
+  ([who can](protocols/proofs.md#who-can-read-it)). A device that joins a
+  cell can read what its members wrote for it, even with them off; one that
+  leaves can read nothing written after. The app's side is not built.
 
 - **Updates over the air** ([updates](protocols/updates.md)). Releases
   signed by the project's release key; each fleet's admins choose

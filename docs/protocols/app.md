@@ -201,16 +201,19 @@ kilobytes, only this device writes it, and not every device has all of it:
 it is in this device's flash, and others of the fleet hold copies, so it
 can be read while this device is off
 ([how](proofs.md#what-devices-write)). It is in named branches of named
-items.
+items, each branch for an *audience*: what is not for the whole fleet is
+encrypted, and the devices that hold copies cannot read it
+([who can](proofs.md#who-can-read-it)).
 
 | Operation | Request | Result |
 |---|---|---|
-| Write | `70` ‖ branch ‖ change × n | none |
-| Read | `71` ‖ writer[32] ‖ branch ‖ item's name | as of ‖ value |
-| Branches | `72` | for each branch of this device's: name length[1] ‖ name ‖ version[8] ‖ items[4] |
-| Items | `73` ‖ branch ‖ after | for each item: name length[1] ‖ name ‖ value length[2] ‖ value |
+| Write | `70` ‖ audience[1] ‖ branch ‖ change × n | none |
+| Read | `71` ‖ writer[32] ‖ audience[1] ‖ branch ‖ item's name | as of ‖ value |
+| Branches | `72` | for each branch of this device's: audience[1] ‖ name length[1] ‖ name ‖ version[8] ‖ items[4] |
+| Items | `73` ‖ audience[1] ‖ branch ‖ after | for each item: name length[1] ‖ name ‖ value length[2] ‖ value |
 
 ```text
+audience = 00 this device | 01 its cell | 02 the whole fleet
 branch = name length[1] ‖ name
 change = 01 ‖ name length[1] ‖ name ‖ value length[2] ‖ value    set an item
        | 00 ‖ name length[1] ‖ name                              remove it
@@ -220,7 +223,9 @@ as of  = newest[1] ‖ version[8] ‖ time[8]
 A write changes one branch, all of it or nothing, and is answered once it
 would outlast a power cut. A branch is made by the first write to it. Names
 are 1 to 64 bytes, values at most 2,048, and there are at most eight
-branches.
+branches. If in doubt, write for the cell (`01`): on a device in no cell, that is
+for nobody else until it is in one. The same name for another audience is
+another branch.
 
 `writer` is a device's identity: this one's, or any other's of the fleet,
 whose items this device finds, checks and hands on. That takes a moment, so
@@ -234,7 +239,7 @@ Items come in an order of their own, about three kilobytes at a time.
 `after` is empty at first and then the last name received; an answer with
 no items is the end.
 
-Any user of the device may read all of it and write this device's.
+Any user of the device may read all that it can, and write this device's.
 
 | Status | Meaning |
 |---|---|
@@ -243,7 +248,8 @@ Any user of the device may read all of it and write this device's.
 | `09` | a name or value is empty or too long, or there is no room |
 | `0d` | still asking other devices: ask again (the same request) shortly |
 | `11` | this device has nowhere to keep data of its own |
-| `12` | nobody that has the item answered with anything that checked out |
+| `12` | nobody that has the item, or the key to it, answered with anything that checked out |
+| `13` | it is for other devices than this one |
 
 ## Jobs
 
