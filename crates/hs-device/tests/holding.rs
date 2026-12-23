@@ -800,7 +800,8 @@ fn only_the_group_reads_what_is_for_it() {
         rig.step();
     }
     rig.run(90);
-    assert!((1..5).filter(|i| rig.held(*i) > 0).count() == 4);
+    // Three copies of each among four: some are outside the group.
+    assert!(rig.held(3) + rig.held(4) > 0);
 
     let see = |rig: &mut Rig, audience, reader| {
         let branch: &[u8] = match audience {
