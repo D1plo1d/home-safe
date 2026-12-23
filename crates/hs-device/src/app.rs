@@ -71,13 +71,16 @@ pub const OP_ROSTER: u8 = 0x27;
 /// to name: `28`, answered `00 ‖ fingerprint[32]`; zeros: it writes none.
 pub const OP_SIGNER: u8 = 0x28;
 
-/// Write to one branch of this device's own data: `70 ‖ name length[1] ‖
-/// branch ‖ change × n`, all of it or nothing. A change sets an item, `01 ‖
+/// Write to one branch of this device's own data: `70 ‖ audience[1] ‖ name
+/// length[1] ‖ branch ‖ change × n`, all of it or nothing. `audience` is who
+/// can read it: this device alone (`00`), its cell too (`01`), or the whole
+/// fleet (`02`). A change sets an item, `01 ‖
 /// name length[1] ‖ name ‖ value length[2] ‖ value`, or removes one, `00 ‖
 /// name length[1] ‖ name`. Any user. Answered once it is kept.
 pub const OP_WRITE: u8 = 0x70;
 /// Read an item of a device's own data, this one's or any other's of the
-/// fleet: `71 ‖ writer[32] ‖ name length[1] ‖ branch ‖ name`. Answered
+/// fleet: `71 ‖ writer[32] ‖ audience[1] ‖ name length[1] ‖ branch ‖ name`.
+/// [`STATUS_NOT_FOR_THIS`]: this device is none of the audience. Answered
 /// `00 ‖ as of ‖ value`, or `08 ‖ as of`: there is no such item. For another
 /// device's it is [`STATUS_NOT_YET`] at first: ask again shortly.
 ///
@@ -85,10 +88,10 @@ pub const OP_WRITE: u8 = 0x70;
 /// the writer is known to have said, which version of the branch, and when
 /// (Unix milliseconds, or zero: unknown).
 pub const OP_READ: u8 = 0x71;
-/// List this device's own branches: answered `00 ‖ (name length[1] ‖ name ‖
-/// version[8] ‖ items[4]) × n`.
+/// List this device's own branches: answered `00 ‖ (audience[1] ‖ name
+/// length[1] ‖ name ‖ version[8] ‖ items[4]) × n`.
 pub const OP_BRANCHES: u8 = 0x72;
-/// List the items of one of them: `73 ‖ name length[1] ‖ branch ‖ after`,
+/// List the items of one of them: `73 ‖ audience[1] ‖ name length[1] ‖ branch ‖ after`,
 /// `after` being the last name of the previous answer, or nothing. Answered
 /// `00 ‖ (name length[1] ‖ name ‖ value length[2] ‖ value) × n`, as many as
 /// make a few kilobytes; none: that was all.
@@ -180,8 +183,11 @@ pub const STATUS_NO_UPDATES: u8 = 16;
 
 /// This device has nowhere to keep data of its own.
 pub const STATUS_NOT_KEPT: u8 = 17;
-/// Nobody that has the item answered with anything that checked out.
+/// Nobody that has the item, or the key to it, answered with anything that
+/// checked out.
 pub const STATUS_UNREACHABLE: u8 = 18;
+/// The item is for other devices than this one.
+pub const STATUS_NOT_FOR_THIS: u8 = 19;
 
 /// Leave the output as it is and report it.
 pub const SWITCH_GET: u8 = 0;
@@ -608,8 +614,14 @@ fn store(shared: &mut Shared, request: &[u8]) -> Option<Vec<u8>> {
 #[cfg(feature = "branches")]
 #[inline(never)]
 fn own(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Option<Vec<u8>> {
+    use crate::audience::Audience;
     use crate::holding::Answer;
     use crate::own::{NotWritten, read_item, read_write};
+
+    fn audience(rest: &[u8]) -> Option<(Audience, &[u8])> {
+        let (&byte, rest) = rest.split_first()?;
+        Some((Audience::from_byte(byte)?, rest))
+    }
 
     /// Bytes of items in one answer, about.
     const PAGE: usize = 3 * 1024;
@@ -623,7 +635,9 @@ fn own(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Optio
     }
     match op {
         OP_WRITE => {
-            let outcome = shared.holding.write(read_write(rest)?);
+            let outcome = shared
+                .holding
+                .write(read_write(rest)?, shared.fleet.as_ref());
             shared.save_own();
             Some(alloc::vec![match outcome {
                 Ok(()) => STATUS_OK,
@@ -634,12 +648,16 @@ fn own(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Optio
         }
         OP_READ => {
             let (writer, rest) = rest.split_first_chunk::<32>()?;
+            let (audience, rest) = audience(rest)?;
             let (branch, name) = read_item(rest)?;
             let (now, wall) = (shared.now_ms, shared.wall_millis);
-            let answer = shared.holding.read(now, wall, *writer, branch, name);
+            let answer = shared
+                .holding
+                .read(now, wall, *writer, (audience, branch), name);
             Some(match answer {
                 Answer::NotYet => alloc::vec![STATUS_NOT_YET],
                 Answer::Unreachable => alloc::vec![STATUS_UNREACHABLE],
+                Answer::NotForThis => alloc::vec![STATUS_NOT_FOR_THIS],
                 Answer::Found {
                     value,
                     newest,
@@ -661,8 +679,8 @@ fn own(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Optio
         }
         OP_BRANCHES if rest.is_empty() => {
             let mut out = alloc::vec![STATUS_OK];
-            for (name, version, items) in shared.holding.branches() {
-                out.push(name.len() as u8);
+            for (audience, name, version, items) in shared.holding.branches() {
+                out.extend_from_slice(&[audience as u8, name.len() as u8]);
                 out.extend_from_slice(name);
                 out.extend_from_slice(&version.to_be_bytes());
                 out.extend_from_slice(&(items as u32).to_be_bytes());
@@ -670,12 +688,14 @@ fn own(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Optio
             Some(out)
         }
         OP_ITEMS => {
+            let (audience, rest) = audience(rest)?;
             let (branch, after) = read_item(rest)?;
-            let Some(items) = shared.holding.items(branch, after) else {
+            let Some(items) = shared.holding.items(audience, branch, after) else {
                 return Some(alloc::vec![STATUS_NOT_FOUND]);
             };
             let mut out = alloc::vec![STATUS_OK];
-            for (name, value) in items {
+            for item in items {
+                let (name, value) = read_item(&item)?;
                 if out.len() > 1 && out.len() + 3 + name.len() + value.len() > PAGE {
                     break;
                 }

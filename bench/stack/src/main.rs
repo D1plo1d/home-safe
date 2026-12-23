@@ -327,12 +327,13 @@ fn main() {
 
     // The first writes and signs data of its own; the second holds a copy,
     // checks whose it is, and reads it.
-    let mut request = vec![OP_WRITE, 6];
+    // For the cell, so that it is encrypted, and the other needs the key.
+    let mut request = vec![OP_WRITE, 1, 6];
     request.extend_from_slice(b"status\x01\x04heat\x00\x0239");
     devices[0].request("writing data of its own", request);
     let mut request = vec![OP_READ];
     request.extend_from_slice(&names[0].0.0);
-    request.extend_from_slice(b"\x06statusheat");
+    request.extend_from_slice(b"\x01\x06statusheat");
     eprintln!("signing it, and handing it to the other");
     let mut now = run(&both, now, 20);
     let held = devices[1].call("", |device| device.shards().unwrap().shards_held());

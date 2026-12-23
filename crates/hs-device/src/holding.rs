@@ -33,11 +33,13 @@ use hs_cluster::shards::{self, Message, Shards, Shelved};
 use hs_cluster::shards::{BranchRef, Read};
 use hs_crypto::identity::Fingerprint;
 use hs_crypto::kdf::{Prk, SymmetricKey, sha256};
-use hs_proof::checkpoint::SignerPublic;
 #[cfg(feature = "branches")]
-use hs_proof::checkpoint::{Signer, branch_of};
+use hs_proof::checkpoint::Signer;
+use hs_proof::checkpoint::SignerPublic;
 
 use crate::Action;
+#[cfg(feature = "branches")]
+use crate::audience::{Audience, Opened};
 use crate::cluster::{MAX_MESSAGE_LEN, Peer};
 use crate::fleet::Fleet;
 #[cfg(feature = "branches")]
@@ -194,7 +196,7 @@ impl Receiving {
 #[cfg(feature = "branches")]
 struct Asked {
     branch: BranchRef,
-    item: Vec<u8>,
+    item: hs_proof::Key,
     id: u32,
     /// What it came to, once it has.
     result: Option<Option<Read>>,
@@ -206,8 +208,11 @@ struct Asked {
 pub(crate) enum Answer {
     /// Still asking others.
     NotYet,
-    /// Nobody that has it answered with anything that checked out.
+    /// Nobody that has it answered with anything that checked out, or nobody
+    /// that has the key to it is there.
     Unreachable,
+    /// It is for others.
+    NotForThis,
     /// This, or proof that there is none.
     Found {
         value: Option<Vec<u8>>,
@@ -266,12 +271,18 @@ impl Holding {
     pub(crate) fn new(root: &[u8; 32], me: Fingerprint, entropy: fn(&mut [u8])) -> Self {
         let mut id = [0; 4];
         entropy(&mut id);
+        #[cfg(feature = "branches")]
+        let own = {
+            let mut own = Own::new(root, me, entropy);
+            own.set_room(Room::DEFAULT.own);
+            own
+        };
         let root = Prk::extract(b"home-safe/holding/v1", &[root]).key(b"root");
         Self {
             #[cfg(feature = "branches")]
             signer: signer(&root).public().fingerprint(),
             #[cfg(feature = "branches")]
-            own: Own::default(),
+            own,
             #[cfg(feature = "branches")]
             named: false,
             #[cfg(feature = "branches")]
@@ -391,6 +402,8 @@ impl Holding {
         #[cfg(feature = "branches")]
         {
             self.named = fleet.is_some_and(|fleet| fleet.card.signer == self.signer);
+            self.own.keys.settle(fleet);
+            self.own.keep_keys();
             self.own.tick(now);
             self.asked.retain(|asked| asked.until > now);
         }
@@ -775,10 +788,11 @@ impl Holding {
         #[cfg(feature = "branches")]
         let own = {
             let sign = self.can_sign().then_some(self.sign_at);
-            [sign, self.own.next_due(), self.stirred.then_some(0)]
+            let keys = self.own.keys.next_due(self.own.is_saved());
+            [sign, self.own.next_due(), self.stirred.then_some(0), keys]
         };
         #[cfg(not(feature = "branches"))]
-        let own = [None; 3];
+        let own = [None; 4];
         sending
             .chain(receiving)
             .chain(shards)
@@ -815,34 +829,70 @@ impl Holding {
         self.own.save(now, &self.shards, flash)
     }
 
-    pub(crate) fn write(&mut self, write: Write) -> Result<(), NotWritten> {
+    /// `fleet` as for [`Holding::tend`]: who can read this is who is in the
+    /// group now, not when anybody last looked.
+    pub(crate) fn write(&mut self, write: Write, fleet: Option<&Fleet>) -> Result<(), NotWritten> {
+        self.own.keys.settle(fleet);
         self.own.write(&mut self.shards, write)
     }
 
-    /// This device's branches: name, version and items.
-    pub(crate) fn branches(&self) -> impl Iterator<Item = (&[u8], u64, usize)> {
-        self.own.names().filter_map(|(id, name)| {
+    /// Asks the devices there are links with for keys, and gives them this
+    /// one's.
+    pub(crate) fn tend_keys(&mut self, now: u64, up: &[Fingerprint]) {
+        self.own.keys.tick(now, up, self.own.is_saved());
+        self.carry_keys();
+    }
+
+    /// A message of kind [`crate::audience::MESSAGE_KEYS`], without the kind.
+    pub(crate) fn receive_keys(
+        &mut self,
+        from: Fingerprint,
+        message: &[u8],
+        fleet: Option<&Fleet>,
+    ) {
+        self.own.keys.settle(fleet);
+        self.own.keep_keys();
+        let saved = self.own.is_saved();
+        self.own.keys.receive(from, message, saved);
+        self.own.keep_keys();
+        self.carry_keys();
+    }
+
+    fn carry_keys(&mut self) {
+        while let Some((to, message)) = self.own.keys.poll() {
+            self.outbox.push_back(Out::Reply(to, message));
+        }
+    }
+
+    /// This device's branches: whom for, name, version and items.
+    pub(crate) fn branches(&self) -> impl Iterator<Item = (Audience, &[u8], u64, usize)> {
+        self.own.names().filter_map(|(id, audience, name)| {
             let (_, version, tree) = self
                 .shards
                 .branches()
                 .find(|(branch, _, _)| *branch == id)?;
-            Some((name, version, tree.len()))
+            Some((audience, name, version, tree.len()))
         })
     }
 
-    /// The items of one of this device's branches after the one called
-    /// `after` (nothing: from the first), in an order of their own.
+    /// The items (`name length ‖ name ‖ value`) of one of this device's
+    /// branches after the one called `after` (nothing: from the first), in an
+    /// order of their own.
     pub(crate) fn items(
         &self,
+        audience: Audience,
         branch: &[u8],
         after: &[u8],
-    ) -> Option<impl Iterator<Item = (&[u8], &[u8])>> {
-        let tree = self.shards.branch(&branch_of(branch))?;
-        let after = (!after.is_empty()).then(|| hs_proof::key_of(after));
+    ) -> Option<impl Iterator<Item = Vec<u8>>> {
+        let keys = &self.own.keys;
+        let id = keys.branch(audience, branch);
+        let tree = self.shards.branch(&id)?;
+        let after = (!after.is_empty()).then(|| keys.items(audience)(after));
+        let open = keys.opener(audience, id);
         Some(
             tree.items()
                 .filter(move |(key, _)| after.is_none_or(|after| **key > after))
-                .filter_map(|(_, item)| read_item(item)),
+                .filter_map(move |(key, item)| open(key, item)),
         )
     }
 
@@ -853,21 +903,33 @@ impl Holding {
         now: u64,
         wall: u64,
         writer: [u8; 32],
-        branch: &[u8],
+        (audience, branch): (Audience, &[u8]),
         name: &[u8],
     ) -> Answer {
-        let branch = BranchRef {
-            writer,
-            branch: branch_of(branch),
+        let own = writer == self.me.0;
+        let keys = &mut self.own.keys;
+        let (id, key) = if own || audience == Audience::Fleet {
+            (keys.branch(audience, branch), keys.items(audience)(name))
+        } else if audience == Audience::Device {
+            return Answer::NotForThis;
+        } else {
+            match keys.theirs(now, &writer, branch, name) {
+                Ok([id, key]) => (id, key),
+                Err(why) => {
+                    self.stirred = true;
+                    return no_key(&why);
+                }
+            }
         };
-        let key = hs_proof::key_of(name);
+        let branch = BranchRef { writer, branch: id };
         // Its own name is in every item, so it cannot pass for another.
         let value = |item: &[u8]| {
             read_item(item)
                 .filter(|(named, _)| *named == name)
                 .map(|(_, value)| value.to_vec())
         };
-        if writer == self.me.0 {
+        if own {
+            let open = self.own.keys.opener(audience, id);
             let Some((_, version, tree)) = self
                 .shards
                 .branches()
@@ -881,7 +943,10 @@ impl Holding {
                 };
             };
             return Answer::Found {
-                value: tree.get(&key).and_then(value),
+                value: tree
+                    .get(&key)
+                    .and_then(|item| open(&key, item))
+                    .and_then(|item| value(&item)),
                 newest: true,
                 version,
                 time: wall,
@@ -893,7 +958,7 @@ impl Holding {
         let there = self
             .asked
             .iter_mut()
-            .find(|asked| asked.branch == branch && asked.item == name);
+            .find(|asked| asked.branch == branch && asked.item == key);
         let Some(asked) = there else {
             if self.asked.len() >= READS_AT_MOST {
                 // One that has been answered makes room, or none does.
@@ -906,7 +971,7 @@ impl Holding {
             self.stirred = true;
             self.asked.push(Asked {
                 branch,
-                item: name.to_vec(),
+                item: key,
                 id,
                 result: None,
                 until: now + READ_WANTED,
@@ -918,15 +983,38 @@ impl Holding {
                 asked.until = now + READ_WANTED;
                 Answer::NotYet
             }
-            Some(None) => Answer::Unreachable,
+            Some(None) => {
+                if audience == Audience::Group {
+                    self.own.keys.not_found(now, &writer);
+                }
+                Answer::Unreachable
+            }
             Some(Some(read)) => {
                 let found = match &read.value {
                     None => None,
-                    Some(item) => match value(item) {
-                        Some(value) => Some(value),
-                        // Not something a device writes.
-                        None => return Answer::Unreachable,
-                    },
+                    Some(item) => {
+                        let plain = match audience {
+                            Audience::Group => {
+                                let keys = &mut self.own.keys;
+                                match keys.open_theirs(now, &writer, &id, &key, item) {
+                                    Opened::Plain(plain) => value(&plain),
+                                    why => {
+                                        // It is not to be read anew when the
+                                        // key comes.
+                                        asked.until = now + READ_KEPT;
+                                        self.stirred = true;
+                                        return no_key(&why);
+                                    }
+                                }
+                            }
+                            _ => value(item),
+                        };
+                        match plain {
+                            Some(value) => Some(value),
+                            // Not something a device writes.
+                            None => return Answer::Unreachable,
+                        }
+                    }
                 };
                 Answer::Found {
                     value: found,
@@ -936,6 +1024,16 @@ impl Holding {
                 }
             }
         }
+    }
+}
+
+/// What an app is told of an item that cannot be opened.
+#[cfg(feature = "branches")]
+fn no_key(why: &Opened) -> Answer {
+    match why {
+        Opened::NotForMe => Answer::NotForThis,
+        Opened::NoKey => Answer::Unreachable,
+        Opened::NotYet | Opened::Plain(_) => Answer::NotYet,
     }
 }
 

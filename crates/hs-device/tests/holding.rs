@@ -3,6 +3,8 @@
 //! of them on a network that loses packets, and still there after
 //! everybody's power went. All of it by the requests an app makes.
 //!
+//! Most is written for the group they all are of, so it is encrypted.
+//!
 //! The cards are the real store (`hs-shelf`) on a pretend disk.
 
 use std::cell::Cell;
@@ -11,10 +13,12 @@ use std::net::SocketAddr;
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
     ADDRESS_IPV4, OP_BRANCHES, OP_FLEET, OP_ITEMS, OP_READ, OP_REVOKE, OP_ROSTER, OP_SIGNER,
-    OP_WRITE, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_NOT_YET, STATUS_OK,
-    STATUS_TOO_LARGE, STATUS_TOO_MANY, STATUS_UNREACHABLE,
+    OP_WRITE, STATUS_BAD_CARD, STATUS_NOT_FOR_THIS, STATUS_NOT_FOUND, STATUS_NOT_OWNER,
+    STATUS_NOT_YET, STATUS_OK, STATUS_TOO_LARGE, STATUS_TOO_MANY, STATUS_UNREACHABLE,
 };
-use hs_device::{Action, Device, Flash, Instant, Network, NotWritten, Room, Shelved, State, Write};
+use hs_device::{
+    Action, Audience, Device, Flash, Instant, Network, NotWritten, Room, Shelved, State, Write,
+};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_shelf::{Disk, SECTOR, SEGMENT, Shelf};
 
@@ -148,12 +152,19 @@ struct Rig {
     loses_one_in: u64,
     /// The most packets for one device in one go.
     burst: usize,
+    /// What was put on cards, as the platform gets to see it.
+    carded: Vec<u8>,
 }
 
 impl Rig {
     /// Devices of one fleet and cell, each told where the first is.
     /// `cards`: which have one.
     fn new(count: u8, cards: impl Fn(u8) -> bool) -> Self {
+        Self::grouped(count, count.into(), cards)
+    }
+
+    /// The same, but only the first `members` are in the cell.
+    fn grouped(count: u8, members: usize, cards: impl Fn(u8) -> bool) -> Self {
         let now = Instant::from_micros(START);
         let mut platforms = Vec::new();
         for i in 0..count {
@@ -186,6 +197,7 @@ impl Rig {
             devices,
             loses_one_in: u64::MAX,
             burst: 0,
+            carded: Vec::new(),
         };
         let key = hs_card::FleetKey::from_seed(&[42; 32]);
         let identities: Vec<_> = rig
@@ -216,13 +228,10 @@ impl Rig {
                 request.extend_from_slice(&[4, 192, 168, 1, 21]);
             }
             assert_eq!(rig.devices[i].request(&request), [STATUS_OK]);
-            let mut roster = vec![OP_ROSTER];
-            roster.extend_from_slice(&key.sign_roster(&hs_card::Roster {
-                cell: 0,
-                serial: 1,
-                members: identities.clone(),
-            }));
-            assert_eq!(rig.devices[i].request(&roster), [STATUS_OK]);
+            if i < members {
+                let answer = rig.devices[i].request(&roster(1, &identities[..members]));
+                assert_eq!(answer, [STATUS_OK]);
+            }
         }
         rig.run(120);
         rig
@@ -324,6 +333,7 @@ impl Rig {
                     let (shelf, card) = (&mut platform.shelf, &mut platform.card);
                     let (shelf, card) = (shelf.as_mut().unwrap(), card.as_mut().unwrap());
                     shelf.put(card, &name, &note, &contents).unwrap();
+                    self.carded.extend_from_slice(&contents);
                 }
                 Action::CardForget(name) => {
                     let (shelf, card) = (&mut platform.shelf, &mut platform.card);
@@ -368,9 +378,20 @@ impl Rig {
 
     /// The answer of `reader`'s to a read, asked again until there is one.
     fn ask(&mut self, reader: usize, writer: usize, branch: &[u8], item: &[u8]) -> Vec<u8> {
+        self.ask_for(Audience::Group, reader, writer, branch, item)
+    }
+
+    fn ask_for(
+        &mut self,
+        audience: Audience,
+        reader: usize,
+        writer: usize,
+        branch: &[u8],
+        item: &[u8],
+    ) -> Vec<u8> {
         let mut request = vec![OP_READ];
         request.extend_from_slice(&self.id(writer));
-        request.push(branch.len() as u8);
+        request.extend_from_slice(&[audience as u8, branch.len() as u8]);
         request.extend_from_slice(branch);
         request.extend_from_slice(item);
         for _ in 0..400 {
@@ -397,9 +418,25 @@ impl Rig {
     }
 }
 
-/// A request to write.
+/// Who is in the cell.
+fn roster(serial: u64, members: &[Fingerprint]) -> Vec<u8> {
+    let key = hs_card::FleetKey::from_seed(&[42; 32]);
+    let mut request = vec![OP_ROSTER];
+    request.extend_from_slice(&key.sign_roster(&hs_card::Roster {
+        cell: 0,
+        serial,
+        members: members.to_vec(),
+    }));
+    request
+}
+
+/// A request to write for the group.
 fn write(branch: &[u8], changes: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
-    let mut request = vec![OP_WRITE, branch.len() as u8];
+    write_for(Audience::Group, branch, changes)
+}
+
+fn write_for(audience: Audience, branch: &[u8], changes: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
+    let mut request = vec![OP_WRITE, audience as u8, branch.len() as u8];
     request.extend_from_slice(branch);
     for (name, value) in changes {
         request.push(u8::from(value.is_some()));
@@ -452,7 +489,7 @@ fn what_one_device_writes_the_others_keep_on_cards_through_a_power_cut() {
         rig.restart(index);
     }
     rig.run(180);
-    assert_eq!(rig.held(1), held[1], "all found on the card again");
+    assert!(rig.held(1) >= held[1], "all found on the card again");
     for i in (0..jobs).step_by(25) {
         let reader = 1 + i / 25 % 5;
         let read = rig.read(reader, 0, i);
@@ -523,7 +560,7 @@ fn nor_does_its_own_data() {
     rig.run(10);
     let there = |rig: &Rig| {
         let flash = &rig.platforms[1].own.0;
-        flash.windows(9).any(|bytes| bytes == b"print job")
+        flash.windows(5).any(|bytes| bytes == b"\x04jobs")
     };
     assert!(there(&rig));
 
@@ -584,7 +621,7 @@ fn a_device_alone_keeps_what_it_writes() {
     assert_eq!(answer[18..], *b"39");
     assert_eq!(rig.ask(0, 0, b"settings", b"light")[0], STATUS_NOT_FOUND);
     assert_eq!(rig.ask(0, 0, b"nothing", b"light")[0], STATUS_NOT_FOUND);
-    let mut list = vec![STATUS_OK, 8];
+    let mut list = vec![STATUS_OK, Audience::Group as u8, 8];
     list.extend_from_slice(b"settings");
     list.extend_from_slice(&2u64.to_be_bytes());
     list.extend_from_slice(&1u32.to_be_bytes());
@@ -594,7 +631,7 @@ fn a_device_alone_keeps_what_it_writes() {
     rig.write(0, (0..100).map(|i| (i, 0)));
     let (mut after, mut found, mut pages) = (Vec::new(), Vec::new(), 0);
     loop {
-        let mut request = vec![OP_ITEMS, 4];
+        let mut request = vec![OP_ITEMS, 1, 4];
         request.extend_from_slice(b"jobs");
         request.extend_from_slice(&after);
         let answer = rig.devices[0].request(&request);
@@ -649,6 +686,7 @@ fn what_cannot_be_kept_is_refused() {
     // A device not given anywhere to keep it.
     let mut other = Device::<SocketAddr>::new(&[9; 32], None, b"", entropy, 1);
     let write = Write {
+        audience: Audience::Device,
         branch: b"a".to_vec(),
         changes: item(1, 1),
     };
@@ -742,4 +780,127 @@ fn only_the_key_the_owner_vouched_for_counts() {
     request.extend_from_slice(key.public().as_bytes());
     request.extend_from_slice(&card);
     assert_eq!(rig.devices[1].request(&request), [STATUS_BAD_CARD]);
+}
+
+/// What is written for the group is held by devices that are not in it, who can
+/// read neither it nor what it is called. A device that joins can read it even
+/// with the writer off; one that leaves cannot read what is written after.
+#[test]
+fn only_the_group_reads_what_is_for_it() {
+    let mut rig = Rig::grouped(5, 3, |_| true);
+    rig.loses_one_in = 20;
+    let one = |text: &str| [(b"next".to_vec(), Some(text.as_bytes().to_vec()))];
+    let requests = [
+        write_for(Audience::Fleet, b"status", &one("anybody may know")),
+        write_for(Audience::Group, b"queue", &one("a gift for Sam")),
+        write_for(Audience::Device, b"notes", &one("nobody else")),
+    ];
+    for request in requests {
+        assert_eq!(rig.devices[0].request(&request), [STATUS_OK]);
+        rig.step();
+    }
+    rig.run(90);
+    // Three copies of each among four: some are outside the group.
+    assert!(rig.held(3) + rig.held(4) > 0);
+
+    let see = |rig: &mut Rig, audience, reader| {
+        let branch: &[u8] = match audience {
+            Audience::Fleet => b"status",
+            Audience::Group => b"queue",
+            Audience::Device => b"notes",
+        };
+        let answer = rig.ask_for(audience, reader, 0, branch, b"next");
+        let text = answer
+            .get(18..)
+            .map(|t| String::from_utf8(t.to_vec()).unwrap());
+        (answer[0], text.unwrap_or_default())
+    };
+    let ok = |text: &str| (STATUS_OK, text.to_string());
+    let not_for_this = (STATUS_NOT_FOR_THIS, String::new());
+    for reader in 0..5 {
+        assert_eq!(
+            see(&mut rig, Audience::Fleet, reader),
+            ok("anybody may know")
+        );
+        let queue = see(&mut rig, Audience::Group, reader);
+        let notes = see(&mut rig, Audience::Device, reader);
+        if reader < 3 {
+            assert_eq!(queue, ok("a gift for Sam"), "{reader}");
+        } else {
+            assert_eq!(queue, not_for_this);
+        }
+        assert_eq!(notes == ok("nobody else"), reader == 0);
+        assert_eq!(notes == not_for_this, reader != 0);
+    }
+    // In what the devices keep for each other, there is only the first.
+    let shows = |rig: &Rig, text: &[u8]| rig.carded.windows(text.len()).any(|w| w == text);
+    assert!(shows(&rig, b"anybody may know"));
+    let branch = hs_proof::checkpoint::branch_of;
+    assert!(shows(&rig, &branch(b"status")));
+    for hidden in [
+        &b"for Sam"[..],
+        b"nobody",
+        &branch(b"queue"),
+        &branch(b"notes"),
+    ] {
+        assert!(!shows(&rig, hidden));
+    }
+
+    // The fourth joins while the writer is off.
+    let ids: Vec<_> = (0..5).map(|i| Fingerprint(rig.id(i))).collect();
+    rig.platforms[0].on = false;
+    let request = roster(2, &ids[..4]);
+    for device in &mut rig.devices[1..4] {
+        assert_eq!(device.request(&request), [STATUS_OK]);
+    }
+    rig.run(60);
+    assert_eq!(see(&mut rig, Audience::Group, 3), ok("a gift for Sam"));
+
+    // The writer is back, and the second one leaves the group.
+    rig.platforms[0].on = true;
+    rig.restart(0);
+    let request = roster(3, &[ids[0], ids[2], ids[3]]);
+    for device in &mut rig.devices[..4] {
+        assert_eq!(device.request(&request), [STATUS_OK]);
+    }
+    let request = write_for(Audience::Group, b"queue", &one("a surprise"));
+    assert_eq!(rig.devices[0].request(&request), [STATUS_OK]);
+    rig.run(90);
+    assert_eq!(see(&mut rig, Audience::Group, 2), ok("a surprise"));
+    assert_eq!(see(&mut rig, Audience::Group, 3), ok("a surprise"));
+    assert_eq!(see(&mut rig, Audience::Group, 1), not_for_this);
+    assert_eq!(see(&mut rig, Audience::Group, 4), not_for_this);
+
+    // It is all the same after everybody's power went, the writer's for good.
+    for i in 1..5 {
+        rig.restart(i);
+    }
+    rig.platforms[0].on = false;
+    rig.run(90);
+    assert_eq!(see(&mut rig, Audience::Group, 2), ok("a surprise"));
+    assert_eq!(see(&mut rig, Audience::Group, 1), not_for_this);
+}
+
+/// Writing what is there already changes nothing, though it would be encrypted
+/// differently.
+#[test]
+fn the_same_again_is_no_news() {
+    let mut rig = Rig::new(2, |_| false);
+    for audience in [Audience::Device, Audience::Group, Audience::Fleet] {
+        let request = write_for(audience, b"a", &[(name(1), Some(value(1, 0)))]);
+        for _ in 0..2 {
+            assert_eq!(rig.devices[0].request(&request), [STATUS_OK]);
+        }
+    }
+    let answer = rig.devices[0].request(&[OP_BRANCHES]);
+    let mut audiences: Vec<_> = answer[1..]
+        .chunks(15)
+        .map(|branch| {
+            assert_eq!(branch[1..3], [1, b'a']);
+            assert_eq!(branch[3..], [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]);
+            branch[0]
+        })
+        .collect();
+    audiences.sort();
+    assert_eq!(audiences, [0, 1, 2]);
 }

@@ -44,7 +44,7 @@ After a restart the device signs and pushes its branches again. How much it
 keeps is set by its memory: 12 kB on the C5, 48 kB on the S31 (`ROOM` in
 `firmware/src/board.rs`), each item taking about 220 bytes besides its name
 and value. That is for settings, status and lists. Whole files, such as
-print jobs, need something on top that does not exist yet.
+print jobs, go another way ([files](files.md)).
 
 Signing takes about 34 kB of heap for a moment. A device without that much
 to spare waits until there is, which on the C5 is when no browser is
@@ -54,6 +54,70 @@ A device keeps its data when it leaves its fleet. When it joins another, it
 forgets it, and erases it from its flash: the next owner should not read
 it, nor the next fleet hold it. New branches then go on from the highest
 version there was, in case the device comes back.
+
+## Who can read it
+
+Each write says who it is for. Branches for different ones have nothing to do
+with each other, even if they have the same name.
+
+| | Audience | Who can read it |
+|---|---|---|
+| `00` | the device | the device that wrote it, and nobody else |
+| `01` | the group | it and the other members of its cell, those that join later too |
+| `02` | the fleet | every device of the fleet, as with shared data |
+
+Copies go to whichever devices of the fleet are nearest, so most holders are none
+of the audience. What is not for the fleet is encrypted before it goes into the
+branch, and the names are hidden. A holder still sees who wrote, when, how many
+items there are and about how long each is.
+
+```text
+branch     = HMAC-SHA-256(names key, "branch" ‖ name)     instead of the hashes
+key        = HMAC-SHA-256(names key, "item" ‖ name)       used for the fleet's
+item value = key number[2] ‖ salt[16] ‖ ciphertext ‖ tag[16]
+item key   = HKDF-SHA-256(salt: salt, secret: audience's key,
+                          info: "item" ‖ branch ‖ key)
+```
+
+The plaintext is the item value above, sealed with ChaCha20-Poly1305: nonce zero,
+as each key is used once, and the writer's identity as associated data. An item
+cannot be passed off under another name, in another branch or as another
+writer's. The signature and the proofs are over the ciphertext, so holders
+check and hand on what they cannot read.
+
+**The device's keys** come from its root secret and 16 random bytes, its *age*,
+which are new in each fleet and if its flash is ever lost.
+
+**The group's key** is one of 4,096 in a row, each the hash of the one after it:
+
+```text
+key[4095] = from the root secret and the age
+key[n]    = SHA-256("home-safe/before/v1" ‖ key[n + 1])
+```
+
+A writer starts with `key[0]` and goes to the next when a member leaves the
+group, when the owner revokes anything, or when it leaves itself. Whoever has a key
+can work out all those before it and none after. So a member needs one key for
+each writer, one that joins can read what is there already, and one that leaves
+can read nothing written from then on. **It can still read what was written
+before**, if it gets hold of a copy: it could have kept that anyway, and nothing
+is encrypted again. After the last key a writer writes nothing more for a group.
+
+**Members get keys from each other**, over their links ([kind
+`11`](cluster.md#keys)): from the writer, or from any member that has them, so
+that what a device wrote can be read with that device off, by members that were not
+there before. They collect them before they are needed and keep them in flash. A
+key says which roster and which revocations it was given out under. A member that
+has not seen those yet does not take it, and one never gives it to a device that is
+not in its own newest roster; otherwise the first key after somebody was sent
+away could reach them through a member that had not heard. A key from the
+writer itself is replaced only by the writer, or by one that hashes to it: a
+member can get in the way of another's reading, but cannot make it take
+something false, since the items are signed by their writer.
+
+What this does not do: a member that is broken into gives away all that the group
+can read, and, until the owner removes it, all that is written next. Like the rest
+of this page, it needs outside cryptographic review.
 
 ## Checkpoints
 
@@ -215,8 +279,7 @@ Devices write branches, hold copies for others, serve them and catch them up
 (`crates/hs-device/src/holding.rs` and `own.rs`). A browser reads any
 device's data through the one it is connected to, and takes that device's
 word for the check. Not built: the app's side; checking the proof in the
-browser itself; encrypting copies, which every device of the fleet can read;
-whole files; and keeping copies for others in the chip's own flash.
+browser itself; and keeping copies for others in the chip's own flash.
 
 ## Sizes
 
