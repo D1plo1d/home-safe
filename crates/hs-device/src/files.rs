@@ -42,6 +42,9 @@ const WAIT_LEAST: u64 = 60;
 const WAIT_MOST: u64 = 1500;
 /// A device from which nothing has come for this long is given up on.
 const SILENT: u64 = 8_000;
+/// With nobody left but some that are silent or not to be reached just now, it
+/// goes on trying for this long after the last packet.
+const PATIENCE: u64 = 20_000;
 /// Questions kept until there is time for them.
 const QUESTIONS: usize = 8;
 /// How often a machine without anything to fetch is asked whether it has.
@@ -117,8 +120,12 @@ struct Coming {
     from: Vec<Member>,
     naming: FileNaming,
     source: Option<Fingerprint>,
-    /// Devices that do not have it, fell silent, or gave something else.
+    /// Devices that do not have it, or gave something else.
     tried: Vec<Fingerprint>,
+    /// Devices that fell silent. The link may be bad, and get better.
+    silent: Vec<Fingerprint>,
+    /// When there was last a packet of it.
+    came: u64,
     /// Where what there is comes from: one of them is to blame if the whole is
     /// wrong.
     used: Vec<Fingerprint>,
@@ -158,6 +165,8 @@ impl Coming {
             from: fetch.from,
             source: None,
             tried: Vec::new(),
+            silent: Vec::new(),
+            came: now,
             used: Vec::new(),
             asked: Vec::new(),
             early: Vec::new(),
@@ -181,10 +190,15 @@ impl Coming {
         self.naming.len == self.file.len
     }
 
-    /// Tries somebody else, from where it was.
-    fn leave_source(&mut self) {
+    /// Tries somebody else, from where it was. `silent`: this one can be asked
+    /// again later.
+    fn leave_source(&mut self, silent: bool) {
         if let Some(source) = self.source.take() {
-            self.tried.push(source);
+            if silent {
+                self.silent.push(source);
+            } else {
+                self.tried.push(source);
+            }
         }
         self.asked.clear();
         self.window = FIRST_WINDOW;
@@ -221,7 +235,7 @@ impl Sharing {
                     && coming.source == Some(from)
                     && *id == coming.file.id[..8]
                 {
-                    coming.leave_source();
+                    coming.leave_source(false);
                 }
             }
             _ => {}
@@ -255,11 +269,12 @@ impl Sharing {
             || open(&key, u64::from(number), &coming.file.id, &mut bytes, tag).is_err()
         {
             // Nobody who has the file sends that.
-            coming.leave_source();
+            coming.leave_source(false);
             return;
         }
         let (_, asked_at, again) = coming.asked.swap_remove(at);
         coming.heard = now;
+        coming.came = now;
         if !again {
             // Three times what it takes, so that a little slower is not lost.
             let took = (now - asked_at) * 3;
@@ -329,6 +344,9 @@ impl Sharing {
         let Some(coming) = &self.coming else {
             return Some(self.look_at);
         };
+        if coming.source.is_none() {
+            return Some(self.look_at);
+        }
         let asked = coming.asked.iter().map(|(_, at, _)| at + coming.wait).min();
         Some(asked.unwrap_or(0).min(self.look_at))
     }
@@ -367,17 +385,36 @@ impl Sharing {
         if let Some(source) = coming.source
             && (now >= coming.heard + SILENT || !up.contains(&source))
         {
-            coming.leave_source();
+            coming.leave_source(true);
         }
         if coming.source.is_none() {
             // Those that should have it first.
-            let left = || up.iter().filter(|peer| !coming.tried.contains(peer));
-            let named = |peer: &&Fingerprint| coming.from.iter().any(|m| m[..] == peer.0[..8]);
-            let Some(source) = left().find(named).or_else(|| left().next()) else {
+            let named = |peer: &Fingerprint| coming.from.iter().any(|m| m[..] == peer.0[..8]);
+            let best = |but: &[Fingerprint]| {
+                let left = || {
+                    up.iter()
+                        .filter(|peer| !coming.tried.contains(peer) && !but.contains(peer))
+                };
+                left()
+                    .find(|peer| named(peer))
+                    .or_else(|| left().next())
+                    .copied()
+            };
+            let mut source = best(&coming.silent);
+            if source.is_none() && !coming.silent.is_empty() {
+                source = best(&[]);
+                if source.is_none() && now < coming.came + PATIENCE {
+                    // They are not even there; the next time, perhaps.
+                    return;
+                }
+                source = source.filter(|_| now < coming.came + PATIENCE);
+                coming.silent.clear();
+            }
+            let Some(source) = source else {
                 self.end(Err(FetchProblem::NotFound), machine);
                 return;
             };
-            coming.source = Some(*source);
+            coming.source = Some(source);
             coming.heard = now;
         }
         let Some(source) = coming.source else {
