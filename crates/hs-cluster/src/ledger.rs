@@ -357,6 +357,19 @@ fn enough(voters: &[Replica], casting: bool, mut these: impl FnMut(&Replica) -> 
     these * 2 > all
 }
 
+/// How many votes are given or taken away between the two. With more than one, those who
+/// were enough before and those who are after could have nobody in common.
+fn votes_changed(before: &[Replica], casting: bool, after: &[Replica], casting_after: bool) -> u32 {
+    let votes = |voters: &[Replica], casting: bool, who: &Replica| {
+        let at = voters.iter().position(|voter| voter == who);
+        at.map_or(0, |at| 1 + u32::from(casting && at == 0))
+    };
+    let left = before.iter().filter(|voter| !after.contains(voter));
+    let all = after.iter().chain(left);
+    all.map(|who| votes(before, casting, who).abs_diff(votes(after, casting_after, who)))
+        .sum()
+}
+
 impl State {
     /// About how many bytes it takes.
     pub fn size(&self) -> usize {
@@ -1110,7 +1123,9 @@ impl Ledger {
         let gone = voters.iter().find(|voter| !self.group.contains(voter));
         let mut casting = self.state.casting;
         let mut voters = voters.clone();
-        let two = self.group.len() == 2 && self.group.contains(&self.me);
+        // (It can lead and have no vote, if it has just taken itself out.)
+        let two =
+            self.group.len() == 2 && self.group.contains(&self.me) && voters.contains(&self.me);
         if casting && gone == voters.first() {
             casting = false;
         } else if two && !casting {
@@ -1128,7 +1143,9 @@ impl Ledger {
         } else {
             return;
         }
-        self.write(Change::Voters(voters, casting), None);
+        if votes_changed(&self.state.voters, self.state.casting, &voters, casting) == 1 {
+            self.write(Change::Voters(voters, casting), None);
+        }
     }
 
     /// Decides on a proposal, if it leads. The answer waits until all that it rests

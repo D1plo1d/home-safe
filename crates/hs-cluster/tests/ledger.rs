@@ -668,7 +668,8 @@ fn of_two_the_one_without_goes_on_once_it_is_told_to() {
 #[test]
 fn nothing_is_made_twice_while_the_group_changes() {
     let (mut claims, mut alone) = (0, 0);
-    for seed in start()..start() + runs() {
+    // The last one is where a leader that had been taken out gave itself two votes.
+    for seed in (start()..start() + runs()).chain([9_063_122]) {
         let count = 2 + seed as usize % 3;
         let mut world = World::new(seed ^ 0x5a5a, count, 2);
         world.run(5_000);
