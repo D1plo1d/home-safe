@@ -13,6 +13,7 @@
 //!           | 09 ‖ state                      mine
 //!           | 0a ‖ state                      taken
 //!           | 0b ‖ term[8]                    later
+//!           | 0c ‖ device[8]                  prefer
 //! saved     = 00 ‖ about ‖ state              all of it
 //!           | 01 ‖ about ‖ version ‖ version ‖ voters ‖ record × n
 //! about     = era ‖ term[8] ‖ (00 | 01 ‖ device[8])
@@ -319,6 +320,10 @@ impl Message {
             Self::Mine { state } => return with_state(MINE, None, state),
             Self::Taken { state } => return with_state(TAKEN, None, state),
             Self::Later { term } => begin(&mut out, 11, *term),
+            Self::Prefer { who } => {
+                out.push(12);
+                out.extend_from_slice(&who.0);
+            }
         }
         out
     }
@@ -384,6 +389,9 @@ impl Message {
                 state: read.state()?,
             },
             11 => Self::Later { term: read.long()? },
+            12 => Self::Prefer {
+                who: Replica(read.array()?),
+            },
             _ => return None,
         };
         reader.0.is_empty().then_some(message)

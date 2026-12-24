@@ -188,6 +188,19 @@ try {
   await page.getByText(`If they lose touch, ${first} goes on and ${other} waits`).waitFor({ timeout: 30000 });
   await picture("two");
   step("the page says which of two goes on without the other");
+
+  // Advanced: the owner picks the other one, and then the first one again.
+  check(!(await page.getByRole("radio", { name: other }).isVisible()), "it is out of the way");
+  await page.getByText("Advanced").click();
+  check(await page.getByRole("radio", { name: first }).isChecked(), "it shows how it is");
+  await picture("advanced");
+  for (const [one, two] of [[other, first], [first, other]]) {
+    await page.getByRole("radio", { name: one }).click();
+    await page.getByText(`If they lose touch, ${one} goes on and ${two} waits`).waitFor({ timeout: 30000 });
+    check(flags(await standing()).find((flag) => Boolean(flag & 4) === (one === first)) & 8, `${one} is first`);
+    check(await page.getByRole("radio", { name: one }).isChecked(), "and it says so");
+  }
+  step("their owner can choose which one, under Advanced");
   devices[at[other]].child.kill();
   await page.getByText(`${first} goes on by itself.`).waitFor({ timeout: 150000 });
   check((await standing())[1] === 2, "it decides, though nobody told it to");

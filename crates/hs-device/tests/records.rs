@@ -10,7 +10,8 @@ use std::rc::Rc;
 use hs_card::{CarryOn, FleetKey};
 use hs_crypto::identity::Fingerprint;
 use hs_device::app::{
-    ADDRESS_IPV4, OP_CARRY_ON, OP_FLEET, OP_ROSTER, OP_STANDING, STATUS_NOT_NEWER, STATUS_OK,
+    ADDRESS_IPV4, OP_CARRY_ON, OP_FIRST, OP_FLEET, OP_ROSTER, OP_STANDING, STATUS_BAD_REQUEST,
+    STATUS_NOT_NEWER, STATUS_NOT_YET, STATUS_OK,
 };
 use hs_device::{
     Action, Device, Flash, Instant, Machine, Network, Outcome, Proposal, Room, Standing, State,
@@ -513,6 +514,36 @@ fn left_of_two(mut rig: Rig, left: usize, gone: usize) {
     assert_eq!(rig.device(gone).request(&request), [STATUS_NOT_NEWER]);
     // The second vote stays where the owner has put it.
     assert_eq!(rig.first_of_two(), (left, gone));
+}
+
+#[test]
+fn the_owner_picks_which_of_two_goes_on() {
+    let mut rig = Rig::new(2);
+    let (first, other) = rig.first_of_two();
+    let id = rig.device(other).pairing_code().identity;
+    let request = [&[OP_FIRST][..], &id.0[..8]].concat();
+    // Said to the one that is not to be it any more.
+    assert_eq!(rig.device(first).request(&request), [STATUS_OK]);
+    assert!(rig.run(20_000, |rig| {
+        let casting = |i: usize| rig.standing(i).unwrap().casting;
+        casting(0) == casting(1) && casting(0).is_some_and(|c| c == id.0[..8])
+    }));
+    assert_eq!(
+        rig.device(first).request(&[OP_FIRST, 1]),
+        [STATUS_BAD_REQUEST]
+    );
+
+    rig.cut = vec![(0, 1)];
+    rig.claim(first, "cog, copy 1");
+    rig.claim(other, "cog, copy 1");
+    assert!(rig.run(20_000, |rig| rig.printed(other, "cog, copy 1")));
+    assert!(!rig.run(100_000, |rig| rig.printed(first, "cog, copy 1")));
+    // Neither side can change it while they are apart.
+    for i in 0..2 {
+        let id = rig.device(first).pairing_code().identity;
+        let request = [&[OP_FIRST][..], &id.0[..8]].concat();
+        assert_eq!(rig.device(i).request(&request), [STATUS_NOT_YET]);
+    }
 }
 
 #[test]

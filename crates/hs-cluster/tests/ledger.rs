@@ -579,6 +579,39 @@ fn of_two_one_goes_on_by_itself_and_the_other_does_not() {
 }
 
 #[test]
+fn the_owner_can_say_which_of_two_goes_on() {
+    for seed in 0..40 {
+        let mut world = World::new(seed, 2, 2);
+        world.run(5_000);
+        let (first, other) = first_of_two(&world);
+        // Said to either of them, whoever leads.
+        let told = seed as usize % 2;
+        assert!(world.devices[told].ledger.prefer(name(other)));
+        world.run(2_000);
+        assert_eq!(first_of_two(&world), (other, first));
+        // The same again changes nothing.
+        assert!(world.devices[told].ledger.prefer(name(other)));
+        world.run(2_000);
+        assert_eq!(first_of_two(&world), (other, first));
+
+        world.cut.insert((0, 1));
+        world.relink(0, 1);
+        world.run(10_000);
+        assert!(world.devices[other].ledger.decides());
+        assert!(!world.devices[first].ledger.decides());
+        // Not while they are apart, on neither of them.
+        assert!(!world.devices[first].ledger.prefer(name(first)));
+        assert!(!world.devices[other].ledger.prefer(name(first)));
+        world.heal(seed);
+        assert_eq!(first_of_two(&world), (other, first));
+    }
+    // Of three nobody is first.
+    let mut world = World::new(1, 3, 3);
+    world.run(5_000);
+    assert!(!world.devices[0].ledger.prefer(name(1)));
+}
+
+#[test]
 fn what_two_decided_together_both_have() {
     for seed in 0..200 {
         let mut world = World::new(seed, 2, 2);
@@ -667,7 +700,7 @@ fn of_two_the_one_without_goes_on_once_it_is_told_to() {
 /// times, if at all, while everything else happens as well.
 #[test]
 fn nothing_is_made_twice_while_the_group_changes() {
-    let (mut claims, mut alone) = (0, 0);
+    let (mut claims, mut alone, mut wishes) = (0, 0, 0);
     // The last one is where a leader that had been taken out gave itself two votes.
     for seed in (start()..start() + runs()).chain([9_063_122]) {
         let count = 2 + seed as usize % 3;
@@ -694,6 +727,14 @@ fn nothing_is_made_twice_while_the_group_changes() {
                     world.new_list(group);
                 }
             }
+            if world.dice.roll(6) == 0 {
+                // The owner would like another one to be first.
+                let (i, who) = (world.dice.roll(count as u64), world.dice.roll(count as u64));
+                let i = i as usize;
+                if world.is_in(i) {
+                    wishes += usize::from(world.devices[i].ledger.prefer(name(who as usize)));
+                }
+            }
             let i = world.dice.roll(count as u64) as usize;
             if world.dice.roll(3) > 0 && world.devices[i].group.0 != world.list {
                 world.hear_of_it(i);
@@ -709,7 +750,8 @@ fn nothing_is_made_twice_while_the_group_changes() {
         }
         claims += world.made.len();
     }
-    println!("{claims} made, {alone} times by one alone");
+    println!("{claims} made, {alone} times by one alone, {wishes} wishes");
+    assert!(wishes > runs() as usize / 10);
     assert!(claims > 1000 * runs() as usize / 300);
 }
 

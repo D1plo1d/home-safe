@@ -296,6 +296,11 @@ impl Records {
         self.ledger.carry_on(era)
     }
 
+    /// The owner says which of two goes on without the other. `false`: not now.
+    pub(crate) fn prefer(&mut self, who: Member) -> bool {
+        self.works && self.ledger.prefer(Replica(who))
+    }
+
     // ---- What devices say ----
 
     /// A packet from a device, without the kind byte.
