@@ -137,6 +137,7 @@ within it ([cluster protocol](cluster.md)).
 | Signer | `28` | the fingerprint of the key this device signs its data with[32]; zeros if it writes none |
 | Standing | `2a` | state[1] ‖ count[4] ‖ name[32] ‖ (device[8] ‖ flags[1]) × n |
 | Go on alone | `2b` ‖ statement | none |
+| Goes on first | `2c` ‖ device[8] | none |
 
 Fleet gives the device its owner's fleet key and its own membership card
 (`crates/hs-card`); the card must name this device's identity, its
@@ -177,7 +178,11 @@ votes, and of two devices is the one that goes on without the other. `statement`
 [signed](records.md#going-on-without-the-others) for the cell as it stands: `0f` if it
 is not, any more.
 
-Fleet, Revoke, Roster and Go on alone are the owner's alone: the first user enrolled on
+*Goes on first* sets which of a cell of two goes on when they lose touch
+([records](records.md#choosing-which-one)): `0d` if not both are there now. `00` says that
+it was asked for; Standing says when it is so.
+
+Fleet, Revoke, Roster, Go on alone and Goes on first are the owner's alone: the first user enrolled on
 the device.
 
 ## Shared data

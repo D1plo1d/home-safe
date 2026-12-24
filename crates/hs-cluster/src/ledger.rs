@@ -67,6 +67,8 @@ const BEHIND: usize = 32;
 /// How many [`Ledger::tick`]s the one of two that can go on by itself waits for the
 /// other while there is a link.
 pub const PATIENCE: u8 = 10;
+/// How many ticks somebody's wish for who is to have the second vote is good for.
+const WISH: u8 = 20;
 
 /// Where a state is in the order of all states.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -210,6 +212,11 @@ enum Message {
         /// What.
         proposal: Proposal,
     },
+    /// "Of the two of us, this one is to have the second vote." To the leader.
+    Prefer {
+        /// Which.
+        who: Replica,
+    },
     /// The answer.
     Answer {
         /// The number.
@@ -334,6 +341,8 @@ pub struct Ledger {
     mine: VecDeque<(u32, Proposal)>,
     outcomes: VecDeque<(u32, Outcome)>,
     next_id: u32,
+    /// Who is to have the second vote, and how long ago somebody said so.
+    wish: Option<(Replica, u8)>,
     room: usize,
     unsaved: Unsaved,
     /// A term that somebody has promised to follow nobody before.
@@ -430,6 +439,7 @@ impl Ledger {
             changed: Vec::new(),
             mine: VecDeque::new(),
             outcomes: VecDeque::new(),
+            wish: None,
             next_id: 0,
             room,
             unsaved: Unsaved::Nothing,
@@ -726,6 +736,7 @@ impl Ledger {
         self.counts = Version::default();
         self.state.voters = alloc::vec![self.me];
         self.state.casting = false;
+        self.wish = None;
         self.leading = None;
         self.leader = None;
         self.handing = None;
@@ -897,6 +908,10 @@ impl Ledger {
                 self.state.split = self.state.split.max(all);
             }
             Message::Propose { id, proposal } => self.decide(Some(from), id, &proposal),
+            Message::Prefer { who } => {
+                self.wish = Some((who, 0));
+                self.voters_as_group();
+            }
             Message::Answer { id, outcome } => self.answered(id, outcome),
             _ => {}
         }
@@ -1126,12 +1141,26 @@ impl Ledger {
         // (It can lead and have no vote, if it has just taken itself out.)
         let two =
             self.group.len() == 2 && self.group.contains(&self.me) && voters.contains(&self.me);
+        // Somebody would like the other one to have the second vote.
+        let wish = self.wish.map(|(who, _)| who);
+        let wish = wish.filter(|who| two && voters.len() == 2 && voters.contains(who));
         if casting && gone == voters.first() {
+            casting = false;
+        } else if casting && wish.is_some_and(|who| voters.first() != Some(&who)) {
+            // It is taken from the one first. Until the other has it both are needed, so
+            // not unless both are there.
+            let there = |(who, version): &(Replica, Version)| {
+                voters.contains(who) && *version == self.state.version
+            };
+            if !leading.saved.iter().any(there) {
+                return;
+            }
             casting = false;
         } else if two && !casting {
             // Before anybody goes, so that whoever is left of the two is enough.
-            voters.retain(|voter| *voter != self.me);
-            voters.insert(0, self.me);
+            let first = wish.unwrap_or(self.me);
+            voters.retain(|voter| *voter != first);
+            voters.insert(0, first);
             casting = true;
         } else if let Some(gone) = gone.filter(|_| voters.len() > 1) {
             let gone = *gone;
@@ -1231,6 +1260,43 @@ impl Ledger {
         }
     }
 
+    /// Of a group of two, this one is to have the [second vote](State::casting) from now
+    /// on. `false`: not now. Both have to be there, as it is taken from the one before
+    /// the other gets it; should they lose touch in that moment, neither can go on
+    /// without the other. Look at [`Ledger::casting`] for what came of it: it takes a
+    /// moment, and if something breaks meanwhile nothing may.
+    pub fn prefer(&mut self, who: Replica) -> bool {
+        let voters = self.voters();
+        let there = |voter: &Replica| *voter == self.me || self.is_with(*voter);
+        let two = self.group.len() == 2 && voters.len() == 2;
+        if !two || !voters.contains(&who) || !voters.iter().all(there) || !self.decides() {
+            return false;
+        }
+        self.wish = Some((who, 0));
+        self.wish_again();
+        self.voters_as_group();
+        true
+    }
+
+    /// Tells the leader, until it is so or was too long ago.
+    fn wish_again(&mut self) {
+        let Some((who, ticks)) = self.wish else {
+            return;
+        };
+        if self.casting() == Some(who) || ticks >= WISH {
+            self.wish = None;
+            return;
+        }
+        self.wish = Some((who, ticks + 1));
+        if self.leading.is_none()
+            && let Some(leader) = self.leader
+            && self.is_with(leader)
+            && self.handing.is_none()
+        {
+            self.say(leader, Message::Prefer { who });
+        }
+    }
+
     /// To be called now and then: asks again for what has no answer.
     pub fn tick(&mut self) {
         self.ask_again();
@@ -1246,6 +1312,7 @@ impl Ledger {
             }
             self.count();
         }
+        self.wish_again();
         self.voters_as_group();
         if let Some(leading) = &self.leading {
             // Some may have followed somebody else for a moment, and not have answered.

@@ -13,7 +13,7 @@
 // In the vault a device has `fleet` (whose card it was given) and `cell`.
 
 const OP = { public: 1, card: 2, roster: 3, who: 4, carryOn: 5 };
-const ASK = { addresses: 0x04, fleet: 0x24, roster: 0x27, signer: 0x28, standing: 0x2a, carryOn: 0x2b };
+const ASK = { addresses: 0x04, fleet: 0x24, roster: 0x27, signer: 0x28, standing: 0x2a, carryOn: 0x2b, first: 0x2c };
 const MOST = 16;
 
 const u16 = (n) => new Uint8Array([n >> 8, n & 255]);
@@ -83,10 +83,11 @@ export async function choose(page) {
     const reply = await connection.request(new Uint8Array([ASK.standing]));
     if (reply[0] !== 0 || !reply[1]) return null;
     const names = new Map(vault.data.devices.map((d) => [hex(sign(OP.who, code(d)).slice(0, 8)), d.name]));
-    const out = { decides: reply[1] === 2, count: new DataView(reply.buffer, reply.byteOffset).getUint32(2), after: reply.slice(6, 38), gone: [], alone: true, first: "" };
+    const out = { decides: reply[1] === 2, count: new DataView(reply.buffer, reply.byteOffset).getUint32(2), after: reply.slice(6, 38), gone: [], alone: true, first: "", members: [] };
     for (let at = 38; at < reply.length; at += 9) {
       const flags = reply[at + 8], me = flags & 4;
       const name = me ? device.name : names.get(hex(reply.slice(at, at + 8))) || "another device";
+      out.members.push({ id: hex(reply.slice(at, at + 8)), name, first: Boolean(flags & 8) });
       // The one of two that goes on without the other.
       if (flags & 8) { out.first = name; out.goes = Boolean(me); }
       if (me) continue;
@@ -118,7 +119,51 @@ export async function choose(page) {
       <div class="notice" id="standing" role="status" hidden></div>
       ${others.length ? `<ul class="switches" id="switches"></ul>` : `<p class="note">There is no other device like this one in your list. Set the next one up first: scan the QR code on it with this phone's camera.</p>`}
       <p class="note" id="two" hidden></p>
+      <details class="advanced" id="advanced" hidden><summary>Advanced</summary>
+        <fieldset id="first"><legend>Which one goes on if they lose touch?</legend></fieldset>
+        <p class="note">You will rarely need this. When two devices cannot reach each other, only one may go on alone, or both could make the same thing. The other starts nothing new until they are back in touch, or until you tell it here to go on.</p>
+        <p class="note">Pick the one that is more often on. While both are in touch it makes no difference: neither is faster, or gets more to do.</p>
+      </details>
       <div class="actions"><button id="done">Done</button></div>`, { done });
+    // Which of two goes on without the other. Both have to be there to change it.
+    let choosing = false;
+    function offer(how) {
+      if (choosing) return;
+      $("advanced").hidden = !how;
+      if (!how) return;
+      const members = how.members.sort((a, b) => a.id < b.id ? -1 : 1), field = $("first");
+      const drawn = members.map((one) => one.id + one.name).join();
+      if (field.dataset.drawn !== drawn) {
+        field.dataset.drawn = drawn;
+        for (const label of field.querySelectorAll("label")) label.remove();
+        for (const one of members) {
+          const label = document.createElement("label"), input = document.createElement("input");
+          Object.assign(input, { type: "radio", name: "first", value: one.id });
+          input.addEventListener("change", () => prefer(one));
+          label.append(input, one.name);
+          field.append(label);
+        }
+      }
+      for (const one of members) field.querySelector(`[value="${one.id}"]`).checked = one.first;
+    }
+    async function prefer(one) {
+      choosing = true;
+      $("first").disabled = true;
+      let right = false;
+      try {
+        const id = Uint8Array.from(one.id.match(/../g), (byte) => parseInt(byte, 16));
+        const [answer] = await connection.request(concat(new Uint8Array([ASK.first]), id));
+        if (answer === 6) throw new Error(`Only the person who set up ${device.name} can choose that.`);
+        if (answer === 1) throw new Error(`${device.name} needs newer firmware for that.`);
+        for (let i = 0; answer === 0 && !right && i < 20; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          right = (await standing())?.members.some((m) => m.id === one.id && m.first);
+        }
+        say(right ? "" : "That could not be changed just now. Both devices have to be on and in touch. Try again in a moment.", !right);
+      } catch (error) { say(String(error.message || error), true); }
+      choosing = false;
+      if ($("first")) { $("first").disabled = false; look(); }
+    }
     // Something is missing only once it has been for a moment: they may be starting.
     let missing = 0, asked = false, looking = 0;
     async function look() {
@@ -130,6 +175,7 @@ export async function choose(page) {
       const two = $("two");
       two.hidden = !(how?.first && how.second && how.decides && !how.gone.length);
       if (!two.hidden) two.textContent = `If they lose touch, ${how.first} goes on and ${how.goes ? how.second : device.name} waits, so that nothing is made twice.`;
+      offer(two.hidden ? null : how);
       box.hidden = !(missing > 2 || (how?.decides && (how.alone || how.goes) && how.gone.length));
       if (box.hidden) return;
       const gone = list(how.gone), one = how.gone.length === 1, they = one ? "it is" : "they are";

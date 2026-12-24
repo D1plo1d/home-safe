@@ -80,6 +80,27 @@ share one, the one with two votes, so nothing is done twice.
   enough. So if the one with two votes breaks for good, the other has all that was done
   until they lost touch. If it does not answer for five seconds it is not waited for.
 
+#### Choosing which one
+
+Hardly anybody needs this. The page "Work together" has it under "Advanced", only while
+there are two and both are in touch.
+
+*What it does:* it sets which of the two goes on alone when they lose touch, or when the
+other is switched off. *What it does not do:* while both are in touch it changes
+nothing. The one with two votes is no faster, gets no more to do, and is not the only one
+that can be asked for something. It is no way to go on without a device that is gone
+either: that is [below](#going-on-without-the-others), and moves the second vote too.
+
+*Which to pick:* the one that is more often on. If it is off, the other one waits.
+
+The owner's request [`2c`](app.md#cluster) to either of them asks for it, and the one that
+leads does it, in two steps of one vote: the second vote is taken from one, and then
+given to the other. In between both are needed. That is a moment, but if they lose touch
+right then, neither goes on by itself until they are in touch again or the owner says so.
+Therefore it is refused (`0d`) unless both are there. Who asked is not told how it came
+out: request `2a` says who has it. A wish that could not be granted within ten seconds is
+forgotten.
+
 **For a cell that is to go on with any one device off there have to be three**, and the
 third can be any device with the feature. In cells of three and more each device has one
 vote.

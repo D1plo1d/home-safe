@@ -79,6 +79,11 @@ pub const OP_STANDING: u8 = 0x2a;
 /// ([`hs_card::CarryOn`], signed with the fleet key). The owner only.
 /// [`STATUS_NOT_NEWER`]: it is not for the cell as it is now; look again.
 pub const OP_CARRY_ON: u8 = 0x2b;
+/// If this device's cell is of two, which of them goes on without the other when they
+/// lose touch: `2c ‖ device[8]`, by the first bytes of its identity. The owner only.
+/// [`STATUS_NOT_YET`]: both have to be there for that. `00` says that it is being done:
+/// [`OP_STANDING`] says when it is.
+pub const OP_FIRST: u8 = 0x2c;
 
 /// Write to one branch of this device's own data: `70 ‖ audience[1] ‖ name
 /// length[1] ‖ branch ‖ change × n`, all of it or nothing. `audience` is who
@@ -485,6 +490,21 @@ fn cluster(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> O
                 status(STATUS_OK)
             } else {
                 status(STATUS_NOT_NEWER)
+            }
+        }
+        #[cfg(feature = "records")]
+        [OP_FIRST, who @ ..] => {
+            if !owner {
+                return status(STATUS_NOT_OWNER);
+            }
+            let Ok(who) = who.try_into() else {
+                return status(STATUS_BAD_REQUEST);
+            };
+            if shared.records.prefer(who) {
+                shared.save_own();
+                status(STATUS_OK)
+            } else {
+                status(STATUS_NOT_YET)
             }
         }
         [OP_REVOKE, list @ ..] => {
