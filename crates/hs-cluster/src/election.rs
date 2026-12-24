@@ -15,6 +15,11 @@
 //! cluster who may decide, not what was decided. Data that needs more than
 //! "one device at a time may do this" needs the rest of Raft on top.
 //!
+//! **Of two.** More than half of two is both. One of them can be given a second vote
+//! ([`Election::with_casting`]): it leads by itself if the other is gone, and the other
+//! never does without it. Two that win still always share a member. Everybody has to
+//! know the same of it, like who the members are.
+//!
 //! **Pre-vote.** Before standing, a device asks whether it would win
 //! ([`Message::PreVote`]), without raising its term. A device that has heard
 //! from a leader recently says no. Only with a majority of yeses does it
@@ -116,6 +121,8 @@ enum Role {
 pub struct Election {
     me: Replica,
     members: Vec<Replica>,
+    /// The one that has two votes, if one has.
+    casting: Option<Replica>,
     term: u64,
     voted_for: Option<Replica>,
     role: Role,
@@ -149,6 +156,7 @@ impl Election {
         let mut election = Self {
             me,
             members: members.to_vec(),
+            casting: None,
             term,
             voted_for,
             role: Role::Follower,
@@ -182,6 +190,25 @@ impl Election {
         self.timing = timing;
         self.deadline = now_millis + self.timeout();
         self
+    }
+
+    /// This member has two votes.
+    pub fn with_casting(mut self, casting: Option<Replica>) -> Self {
+        self.casting = casting;
+        self
+    }
+
+    /// Others vote from now on, and whoever leads goes on. Only for a change of one vote
+    /// at a time that those before have agreed on, as in [`crate::ledger`]: more than
+    /// half before and more than half after share a member then, so a term still has
+    /// one leader. Anything else needs a new election.
+    pub fn change(&mut self, members: &[Replica], casting: Option<Replica>, now_millis: u64) {
+        self.members = members.to_vec();
+        self.casting = casting;
+        self.heard.retain(|heard| members.contains(heard));
+        if !members.contains(&self.me) && self.role != Role::Follower {
+            self.become_follower(self.term, now_millis);
+        }
     }
 
     /// For a device that keeps a ceiling: the new ceiling to store, when
@@ -228,8 +255,21 @@ impl Election {
         self.timing.timeout_millis + self.random % self.timing.timeout_millis
     }
 
-    fn majority(&self) -> usize {
-        self.members.len() / 2 + 1
+    /// Whether this device and those it has `heard` have more than half of the votes.
+    fn has_most(&self, heard: impl Fn(&Replica) -> bool) -> bool {
+        let votes = |member: &Replica| 1 + usize::from(self.casting == Some(*member));
+        let all: usize = self.members.iter().map(votes).sum();
+        let these = self.members.iter().filter(|m| **m == self.me || heard(m));
+        these.map(votes).sum::<usize>() * 2 > all
+    }
+
+    fn hears_most(&self) -> bool {
+        self.has_most(|member| self.heard.contains(member))
+    }
+
+    /// Whether it needs nobody.
+    fn is_enough(&self) -> bool {
+        self.has_most(|_| false)
     }
 
     fn to_others(&self, message: Message) -> Vec<(Replica, Message)> {
@@ -272,7 +312,7 @@ impl Election {
         self.leader_heard = None;
         self.heard.clear();
         self.deadline = now_millis + self.timeout();
-        if self.majority() == 1 {
+        if self.is_enough() {
             return self.become_leader(now_millis);
         }
         self.to_others(Message::RequestVote { term: self.term })
@@ -293,7 +333,7 @@ impl Election {
             Role::Leader => {
                 if now_millis >= self.deadline {
                     // Still in touch with most of the cluster?
-                    if self.heard.len() + 1 < self.majority() {
+                    if !self.hears_most() {
                         self.become_follower(self.term, now_millis);
                         return Vec::new();
                     }
@@ -310,7 +350,7 @@ impl Election {
                 if now_millis < self.deadline {
                     return Vec::new();
                 }
-                if self.majority() == 1 {
+                if self.is_enough() {
                     return self.stand(now_millis);
                 }
                 // Nothing from a leader: ask whether standing would work.
@@ -369,7 +409,7 @@ impl Election {
                 // asked to vote in.
                 if granted && self.role == Role::PreCandidate {
                     self.heard.insert(from);
-                    if self.heard.len() + 1 >= self.majority() {
+                    if self.hears_most() {
                         return self.stand(now_millis);
                     }
                 }
@@ -392,7 +432,7 @@ impl Election {
             Message::Vote { granted, .. } => {
                 if !stale && granted && self.role == Role::Candidate {
                     self.heard.insert(from);
-                    if self.heard.len() + 1 >= self.majority() {
+                    if self.hears_most() {
                         return self.become_leader(now_millis);
                     }
                 }

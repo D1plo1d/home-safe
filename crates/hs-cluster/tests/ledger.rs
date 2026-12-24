@@ -28,6 +28,10 @@ struct Device {
     ledger: Ledger,
     election: Election,
     voters: Vec<Replica>,
+    casting: Option<Replica>,
+    voted_in: Era,
+    /// Who is in the group, as far as it has heard: the owner's list, and its number.
+    group: (u32, Vec<Replica>),
     /// What is in flash: the ledger, all of it and changes to that since; and a term
     /// above any it voted in.
     flash: Vec<Vec<u8>>,
@@ -48,6 +52,7 @@ struct World {
     dice: Dice,
     devices: Vec<Device>,
     group: Vec<Replica>,
+    list: u32,
     /// Which pairs can hear each other, and what is on its way.
     cut: BTreeSet<(usize, usize)>,
     air: BTreeMap<(usize, usize), VecDeque<(u64, Said)>>,
@@ -79,6 +84,9 @@ impl World {
                 ledger: Ledger::new(name(i), 4000),
                 election: Election::new(name(i), &[name(i)], None, 0, i as u64),
                 voters: Vec::new(),
+                casting: None,
+                voted_in: Era::default(),
+                group: (0, Vec::new()),
                 flash: Vec::new(),
                 ceiling: 0,
                 asked: BTreeMap::new(),
@@ -90,6 +98,7 @@ impl World {
             dice: Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
             devices,
             group: Vec::new(),
+            list: 0,
             cut: BTreeSet::new(),
             air: BTreeMap::new(),
             era: 0,
@@ -104,22 +113,40 @@ impl World {
     }
 
     fn regroup(&mut self, group: Vec<Replica>) {
-        self.group = group;
+        self.new_list(group);
         for i in 0..self.group.len() {
-            if self.devices[i].on {
-                self.devices[i].ledger.set_group(&self.group);
-            }
-            for j in 0..self.group.len() {
-                self.relink(i, j);
-            }
+            self.hear_of_it(i);
         }
+    }
+
+    /// The owner changes who is in the group. Nobody knows yet.
+    fn new_list(&mut self, group: Vec<Replica>) {
+        self.group = group;
+        self.list += 1;
+    }
+
+    /// A device learns who is in the group.
+    fn hear_of_it(&mut self, i: usize) {
+        self.devices[i].group = (self.list, self.group.clone());
+        if self.devices[i].on {
+            self.devices[i].ledger.set_group(&self.group);
+        }
+        for j in 0..self.devices.len() {
+            self.relink(i.min(j), i.max(j));
+        }
+    }
+
+    /// Whether it takes part, as far as it knows.
+    fn is_in(&self, i: usize) -> bool {
+        self.devices[i].on && self.devices[i].group.1.contains(&name(i))
     }
 
     fn hears(&self, i: usize, j: usize) -> bool {
         i != j
-            && i.max(j) < self.group.len()
-            && self.devices[i].on
-            && self.devices[j].on
+            && self.is_in(i)
+            && self.is_in(j)
+            && self.devices[i].group.1.contains(&name(j))
+            && self.devices[j].group.1.contains(&name(i))
             && !self.cut.contains(&(i.min(j), i.max(j)))
     }
 
@@ -159,7 +186,7 @@ impl World {
         }
         device.seen.clear();
         device.voters.clear();
-        device.ledger.set_group(&self.group);
+        device.ledger.set_group(&device.group.1);
         for j in 0..self.devices.len() {
             self.relink(i.min(j), i.max(j));
         }
@@ -212,22 +239,31 @@ impl World {
     fn step(&mut self) {
         self.now += 10;
         let now = self.now;
-        for i in 0..self.group.len() {
-            if !self.devices[i].on {
+        for i in 0..self.devices.len() {
+            if !self.is_in(i) {
                 continue;
             }
             // Votes are among those that decide.
             let device = &mut self.devices[i];
             let mut voters = device.ledger.voters().to_vec();
             voters.sort_unstable();
-            if voters != device.voters {
+            let casting = device.ledger.casting();
+            if (&voters, casting) != (&device.voters, device.casting) {
                 let (term, vote) = if device.voters.is_empty() {
                     (device.ceiling, None)
                 } else {
                     device.election.to_store()
                 };
                 let seed = self.dice.roll(1 << 30);
-                device.election = Election::new(name(i), &voters, Some((term, vote)), now, seed);
+                if !device.voters.is_empty() && device.voted_in == device.ledger.era() {
+                    device.election.change(&voters, casting, now);
+                } else {
+                    device.election =
+                        Election::new(name(i), &voters, Some((term, vote)), now, seed)
+                            .with_casting(casting);
+                }
+                device.voted_in = device.ledger.era();
+                device.casting = casting;
                 device.voters = voters;
             }
             let mut out = if device.ledger.votes() {
@@ -236,7 +272,7 @@ impl World {
                 Vec::new()
             };
             // What has arrived.
-            for j in 0..self.group.len() {
+            for j in 0..self.devices.len() {
                 while self
                     .air
                     .get(&(j, i))
@@ -336,6 +372,12 @@ impl World {
     fn heal(&mut self, seed: u64) {
         self.cut.clear();
         for i in 0..self.devices.len() {
+            self.devices[i].group = (self.list, self.group.clone());
+            if self.devices[i].on {
+                self.devices[i].ledger.set_group(&self.group);
+            }
+        }
+        for i in 0..self.devices.len() {
             if !self.devices[i].on {
                 self.start(i);
             }
@@ -350,6 +392,7 @@ impl World {
         let mut voters = first.voters.clone();
         voters.sort_unstable();
         assert_eq!(voters, self.group, "run {seed}: everybody decides again");
+        assert_eq!(first.casting, voters.len() == 2, "run {seed}");
         for device in &self.devices[..self.group.len()] {
             assert_eq!(*device.ledger.state(), first, "run {seed}");
             assert!(device.ledger.decides(), "run {seed}");
@@ -366,7 +409,7 @@ impl World {
 
 /// Breaks something, mends something, or has somebody want something.
 fn happen(world: &mut World) {
-    let count = world.group.len() as u64;
+    let count = world.devices.len() as u64;
     let i = world.dice.roll(count) as usize;
     let j = world.dice.roll(count) as usize;
     match world.dice.roll(20) {
@@ -480,56 +523,135 @@ fn groups_told_to_carry_on_alone_become_one_again() {
     assert!(eras > 100 && both > 20);
 }
 
-#[test]
-fn of_two_the_one_that_is_left_decides_once_it_is_told_to() {
-    let mut world = World::new(1, 2, 2);
-    world.run(5_000);
-    world.claim(0);
-    world.run(1_000);
-    assert_eq!(world.made.len(), 1);
-    // The second is switched off. The first decides nothing.
-    world.crash(1);
-    world.run(3_000);
-    assert!(!world.devices[0].ledger.decides());
-    let claim = |world: &mut World, i: usize, key: &str, value: &str| {
-        let proposal = Proposal {
-            key: key.into(),
-            was: None,
-            value: Some(value.into()),
-        };
-        world.propose(i, proposal);
+fn claim(world: &mut World, i: usize, key: &str, value: &str) {
+    let proposal = Proposal {
+        key: key.into(),
+        was: None,
+        value: Some(value.into()),
     };
-    claim(&mut world, 0, "a", "first");
+    world.propose(i, proposal);
+}
+
+/// Which of two has the second vote, and which has not.
+fn first_of_two(world: &World) -> (usize, usize) {
+    let casting = world.devices[0].ledger.casting().unwrap();
+    assert_eq!(world.devices[1].ledger.casting(), Some(casting));
+    let first = usize::from(casting.0[0]) - 1;
+    (first, 1 - first)
+}
+
+#[test]
+fn of_two_one_goes_on_by_itself_and_the_other_does_not() {
+    for seed in 0..40 {
+        let mut world = World::new(seed, 2, 2);
+        world.run(5_000);
+        let (first, other) = first_of_two(&world);
+        claim(&mut world, other, "before", "both");
+        world.run(1_000);
+        assert_eq!(world.made.len(), 1);
+        // They lose touch, whichever leads. One goes on within seconds.
+        world.cut.insert((0, 1));
+        world.relink(0, 1);
+        claim(&mut world, first, "a", "first");
+        claim(&mut world, other, "a", "second");
+        claim(&mut world, other, "b", "second");
+        world.run(10_000);
+        assert!(world.devices[first].ledger.decides());
+        assert!(!world.devices[other].ledger.decides());
+        assert_eq!(world.made.len(), 2);
+        assert_eq!(world.made[1], (b"a".to_vec(), b"first".to_vec()));
+        // Also after a power cut.
+        world.crash(first);
+        world.start(first);
+        claim(&mut world, first, "c", "first");
+        world.run(10_000);
+        assert_eq!(world.made.len(), 3);
+        // The other one is told that it was too late with one, and makes the other.
+        world.cut.clear();
+        world.relink(0, 1);
+        world.run(5_000);
+        assert_eq!(world.made.len(), 4);
+        assert_eq!(world.made[3], (b"b".to_vec(), b"second".to_vec()));
+        assert!(world.conflicts.is_empty());
+        world.heal(seed);
+        assert_eq!(first_of_two(&world), (first, other));
+    }
+}
+
+#[test]
+fn what_two_decided_together_both_have() {
+    for seed in 0..200 {
+        let mut world = World::new(seed, 2, 2);
+        world.run(5_000);
+        let (first, other) = first_of_two(&world);
+        let mut made = 0;
+        for n in 0..20 {
+            claim(&mut world, first, &format!("{n}"), "first");
+            let millis = world.dice.roll(100);
+            world.run(millis);
+            if world.made.len() > made {
+                made = world.made.len();
+                // That moment the first one burns down.
+                let state = world.devices[other].ledger.state();
+                for (key, _) in &world.made {
+                    assert!(state.records.get(key).is_some(), "run {seed}");
+                }
+            }
+        }
+        assert!(made > 5);
+    }
+}
+
+#[test]
+fn one_that_does_not_answer_is_not_waited_for_long() {
+    let mut world = World::new(3, 2, 2);
+    world.run(5_000);
+    let (first, other) = first_of_two(&world);
+    // The link is there, and nothing comes back.
+    world.devices[other].on = false;
+    claim(&mut world, first, "a", "first");
     world.run(20_000);
     assert_eq!(world.made.len(), 1);
-    // Until it is told that it is all there is.
-    world.carry_on(0);
-    world.run(3_000);
+    // From then on not at all.
+    claim(&mut world, first, "b", "first");
+    world.run(300);
     assert_eq!(world.made.len(), 2);
-    // The second starts, cut off, and does not know. It decides nothing either.
-    world.cut.insert((0, 1));
-    world.start(1);
-    claim(&mut world, 1, "a", "second");
-    world.run(10_000);
-    assert!(!world.devices[1].ledger.decides());
-    assert_eq!(world.made.len(), 2);
-    // When it is back it learns what there is, is told that it was too late, and has
-    // a vote again.
-    world.heal(0);
-    assert_eq!(world.made.len(), 2);
-    assert!(world.devices[1].asked.is_empty() && world.conflicts.is_empty());
+}
 
-    // The same again, but the admin tells both. Then there are two of it.
+#[test]
+fn of_two_the_one_without_goes_on_once_it_is_told_to() {
+    let mut world = World::new(1, 2, 2);
+    world.run(5_000);
+    let (first, other) = first_of_two(&world);
+    // The first is switched off. The other decides nothing.
+    world.crash(first);
+    claim(&mut world, other, "a", "other");
+    world.run(20_000);
+    assert!(!world.devices[other].ledger.decides());
+    assert_eq!(world.made.len(), 0);
+    // Until it is told that it is all there is.
+    world.carry_on(other);
+    world.run(3_000);
+    assert_eq!(world.made.len(), 1);
+    // When the first one is back it hears what there is, and the second vote is the
+    // other's now.
+    world.heal(0);
+    claim(&mut world, first, "a", "first");
+    world.run(3_000);
+    assert_eq!(world.made.len(), 1);
+    assert_eq!(first_of_two(&world), (other, first));
+
+    // Told so while the first one goes on by itself. Then there are two of it.
+    let (first, other) = (other, first);
     world.cut.insert((0, 1));
     world.relink(0, 1);
-    world.run(3_000);
-    world.carry_on(0);
-    world.carry_on(1);
-    claim(&mut world, 0, "b", "first");
-    claim(&mut world, 1, "b", "second");
-    claim(&mut world, 1, "c", "only here");
+    world.run(10_000);
+    world.carry_on(other);
+    claim(&mut world, first, "b", "first");
+    claim(&mut world, other, "b", "other");
+    claim(&mut world, first, "c", "only here");
     world.run(5_000);
-    assert_eq!(world.made.len(), 5);
+    assert_eq!(world.made.len(), 4);
     world.heal(0);
     assert_eq!(
         world.conflicts.len(),
@@ -539,6 +661,55 @@ fn of_two_the_one_that_is_left_decides_once_it_is_told_to() {
     let state = world.devices[0].ledger.state();
     let c = state.records.get(&b"c".to_vec()).unwrap();
     assert_eq!(c.value.as_deref(), Some(&b"only here"[..]));
+}
+
+/// Members come and go, two of them now and then, and devices hear of it at different
+/// times, if at all, while everything else happens as well.
+#[test]
+fn nothing_is_made_twice_while_the_group_changes() {
+    let (mut claims, mut alone) = (0, 0);
+    for seed in start()..start() + runs() {
+        let count = 2 + seed as usize % 3;
+        let mut world = World::new(seed ^ 0x5a5a, count, 2);
+        world.run(5_000);
+        for _ in 0..200 {
+            happen(&mut world);
+            if world.dice.roll(12) == 0 {
+                // One more or one less, and always at least two.
+                let i = name(world.dice.roll(count as u64) as usize);
+                let mut group = world.group.clone();
+                if !group.contains(&i) {
+                    group.push(i);
+                } else if group.len() > 2 {
+                    group.retain(|member| *member != i);
+                }
+                group.sort_unstable();
+                // Some that are all new are a group of their own, and rightly.
+                let knows = |member: &Replica| {
+                    let device = &world.devices[usize::from(member.0[0]) - 1];
+                    device.flash.len() > 1 && !device.ledger.state().voters.is_empty()
+                };
+                if group.iter().any(knows) {
+                    world.new_list(group);
+                }
+            }
+            let i = world.dice.roll(count as u64) as usize;
+            if world.dice.roll(3) > 0 && world.devices[i].group.0 != world.list {
+                world.hear_of_it(i);
+            }
+            let millis = world.dice.roll(400);
+            world.run(millis);
+            let on = (0..count).filter(|i| world.is_in(*i)).count();
+            alone += usize::from(on == 1 && world.devices.iter().any(|d| d.ledger.decides()));
+        }
+        let mut keys = BTreeSet::new();
+        for (key, _) in &world.made {
+            assert!(keys.insert(key.clone()), "run {seed}: made twice");
+        }
+        claims += world.made.len();
+    }
+    println!("{claims} made, {alone} times by one alone");
+    assert!(claims > 1000 * runs() as usize / 300);
 }
 
 #[test]
@@ -569,5 +740,13 @@ fn new_members_join_and_do_not_make_a_group_of_their_own() {
         let mut voters = world.devices[1].ledger.voters().to_vec();
         voters.sort_unstable();
         assert_eq!(voters, world.group);
+        // And one more: of two, one is enough again, and of three it is not.
+        world.regroup((0..2).map(name).collect());
+        world.run(10_000);
+        first_of_two(&world);
+        world.regroup((0..3).map(name).collect());
+        world.run(10_000);
+        assert_eq!(world.devices[0].ledger.voters().len(), 3);
+        assert_eq!(world.devices[0].ledger.casting(), None);
     }
 }

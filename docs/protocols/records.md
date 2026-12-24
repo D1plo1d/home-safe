@@ -60,13 +60,33 @@ by itself once there is a link again.
   all there is; one that is taken out of the roster stops. One at a time, so that the
   halves before and after share a device. The very first time all of the cell have to be
   there at once.
-- With two devices more than half is both. **For a cell that is to go on with any one
-  device off there have to be three**, and the third can be any device with the
-  feature.
+
+### Two devices
+
+More than half of two is both, so each could stop the other by being off. Therefore,
+in a cell of two, **one of them has two votes** of the three. It decides without the
+other; the other decides nothing without it. Any two sets of devices that may decide still
+share one, the one with two votes, so nothing is done twice.
+
+- It is the one that led when they became two, and stays it, whoever leads later,
+  until the cell has other members or the owner has the [other one go
+  on](#going-on-without-the-others): then it is that one. `Standing::casting` and flag
+  8 of request `2a` say which; the page "Work together" says it in words.
+- **It is part of who votes, and changes like that: one vote at a time.** When a third
+  device joins, it has its vote first, and then the second vote goes; the other way round
+  when three become two. In one step it could go wrong: the one with two votes, cut off,
+  would still think that it is enough, while the two others are more than half of three.
+- While both are there, a change is done only once *both* have it, though one would be
+  enough. So if the one with two votes breaks for good, the other has all that was done
+  until they lost touch. If it does not answer for five seconds it is not waited for.
+
+**For a cell that is to go on with any one device off there have to be three**, and the
+third can be any device with the feature. In cells of three and more each device has one
+vote.
 
 ## Going on without the others
 
-With half or more of the voters gone, nothing is decided. If they stay away, the
+With too few of the voters there, nothing is decided. If they stay away, the
 owner can say, on a device that is left, that it goes on without them:
 
 ```text
@@ -92,8 +112,9 @@ made copy 2, say. Nothing is thrown away unseen. "Since they were last together"
 kept with the records: the last version that all of the cell had. It can be older than
 it might be, so a machine may be asked about something that it need not have been.
 
-The page tells the owner before that something could be made twice, and that it is to be
-done on one device only (`web/bootstrap/www/groups.js`). If a device is taken out of a
+Of two, the one with two votes goes on by itself, so if it is only cut off, this has the
+same effect as telling both. The page tells the owner before that something could be made
+twice, and that it is to be done only if the other is off or broken, or on one device only (`web/bootstrap/www/groups.js`). If a device is taken out of a
 cell and too few of those that vote are left because of that, the page signs the
 statement by itself.
 
@@ -127,7 +148,8 @@ it. A device sends nothing that rests on something that is not in its flash yet.
 
 Over a hundred thousand courses of events at random, with one to five devices, links that
 break, restarts in the middle of writing, and an owner who tells some of them to go on
-again and again: nothing was made twice in a cell that was not told so, nothing that was
+again and again, or who adds and removes devices while not all hear of it: nothing was
+made twice in a cell that was not told so, nothing that was
 done was lost, and in the end all agreed. It found the faults that reading had not: a
 leader that led the same term twice, two leaders of one term with different voters, an
 answer to an old question taken for the answer to a new one. With whole devices, on a

@@ -377,6 +377,16 @@ struct Slot<A> {
     deadline: Instant,
 }
 
+/// Who votes for a leader.
+#[derive(PartialEq, Eq)]
+struct Electorate {
+    members: Vec<hs_cluster::Replica>,
+    /// The one of them that has two votes, if one has.
+    casting: Option<hs_cluster::Replica>,
+    /// What this rests on, if they have agreed on it themselves (`records`).
+    era: Option<hs_cluster::ledger::Era>,
+}
+
 /// A device. `A` is whatever the platform uses for a peer's address.
 pub struct Device<A> {
     shared: Shared,
@@ -413,7 +423,7 @@ pub struct Device<A> {
     cluster: Cluster<A>,
     /// Its part in choosing the cluster's leader, and the members it was
     /// made for.
-    election: Option<(hs_cluster::election::Election, Vec<hs_cluster::Replica>)>,
+    election: Option<(hs_cluster::election::Election, Electorate)>,
 }
 
 /// The device's identity and its public half as bytes, on the heap. A
@@ -2395,7 +2405,26 @@ impl<A: Address> Device<A> {
         if let Some(voters) = self.shared.records.voters() {
             members = voters.to_vec();
         }
+        #[cfg(feature = "records")]
+        let (casting, era) = (self.shared.records.casting(), self.shared.records.era());
+        #[cfg(not(feature = "records"))]
+        let (casting, era) = (None, None);
         members.sort_unstable();
+        let members = Electorate {
+            members,
+            casting,
+            era,
+        };
+        if let Some((election, made_for)) = &mut self.election
+            && era.is_some()
+            && made_for.era == era
+            && *made_for != members
+        {
+            // They changed it one vote at a time, and whoever leads goes on.
+            election.change(&members.members, casting, millis);
+            *made_for = members;
+            return self.tick_election(millis);
+        }
         let current = self.election.as_ref().map(|(election, made_for)| {
             (*made_for == members)
                 .then_some(())
@@ -2412,16 +2441,20 @@ impl<A: Address> Device<A> {
                 };
                 let seed =
                     u64::from_be_bytes(self.shared.fingerprint.0[8..16].try_into().expect("8"));
-                let election = Election::new(me, &members, Some(stored), millis, seed).with_timing(
-                    Timing {
-                        heartbeat_millis: 1000,
-                        timeout_millis: 3000,
-                    },
-                    millis,
-                );
+                let timing = Timing {
+                    heartbeat_millis: 1000,
+                    timeout_millis: 3000,
+                };
+                let election = Election::new(me, &members.members, Some(stored), millis, seed)
+                    .with_casting(casting)
+                    .with_timing(timing, millis);
                 self.election = Some((election, members));
             }
         }
+        self.tick_election(millis);
+    }
+
+    fn tick_election(&mut self, millis: u64) {
         let Some((election, _)) = &mut self.election else {
             return;
         };

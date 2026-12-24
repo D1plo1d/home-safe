@@ -188,6 +188,23 @@ impl Records {
         self.works.then(|| self.ledger.voters())
     }
 
+    /// Votes are about something else in another era.
+    pub(crate) fn era(&self) -> Option<Era> {
+        self.works.then(|| self.ledger.era())
+    }
+
+    /// The one of two that has two votes.
+    pub(crate) fn casting(&self) -> Option<Replica> {
+        self.ledger.casting().filter(|_| self.works)
+    }
+
+    /// Whether this device and these are enough to decide something. `None`: it is not
+    /// for the records to say.
+    pub(crate) fn is_enough(&self, others: &[Fingerprint]) -> Option<bool> {
+        let these = |voter: &Replica| others.iter().any(|other| replica(other) == *voter);
+        self.works.then(|| self.ledger.is_enough(these))
+    }
+
     /// Whether this device may stand for election.
     pub(crate) fn votes(&self) -> bool {
         !self.works || self.ledger.votes()
@@ -470,12 +487,14 @@ impl Records {
             decides: self.ledger.decides(),
             alone: self.ledger.era().count,
             voters: self.ledger.voters().iter().map(|v| v.0).collect(),
+            casting: self.ledger.casting().map(|v| v.0),
         }
     }
 
     /// For the app: `state[1] ‖ count[4] ‖ name[32] ‖ (device[8] ‖ flags[1]) × n`.
     /// State: 0, it is in no cell with others; 1, nothing can be decided now; 2, it
-    /// can. Flags: 1, there is a link; 2, it votes; 4, it is this device.
+    /// can. Flags: 1, there is a link; 2, it votes; 4, it is this device;
+    /// 8, it has two votes, and decides without the other.
     pub(crate) fn status(&self, fleet: Option<&Fleet>, up: &[Fingerprint]) -> Vec<u8> {
         let state = match (self.works, self.ledger.decides()) {
             (false, _) => 0,
@@ -492,7 +511,10 @@ impl Records {
             let linked = up.iter().any(|peer| replica(peer) == *member);
             let votes = self.works && self.ledger.voters().contains(member);
             out.extend_from_slice(&member.0);
-            out.push(u8::from(linked) | u8::from(votes) << 1 | u8::from(member.0 == me) << 2);
+            let casting = self.casting() == Some(*member);
+            let flags = [linked, votes, member.0 == me, casting];
+            let flags = flags.iter().enumerate();
+            out.push(flags.fold(0, |all, (bit, is)| all | u8::from(*is) << bit));
         }
         out
     }

@@ -20,6 +20,16 @@
 //! nothing yet. Otherwise some that have just been added could think that they are the
 //! group.
 //!
+//! **Of two, one has a second vote.** More than half of two is both, so either would
+//! stop the other by being off. In a group of two one of them, the leader at the time
+//! it became two, therefore has two votes of three ([`State::casting`]): it goes on
+//! without the other, and the other never without it. Any two sets of devices that
+//! may decide still share one. That it gets this vote, or loses it when there are
+//! more than two, is a change like any other of who votes, one vote at a time: a third
+//! that joins has its vote before the second one goes. While both are there a change
+//! counts only once both have it, unless one does not answer for [`PATIENCE`]; so the
+//! one without knows all that was decided until they lost touch.
+//!
 //! **Carrying on without the others.** With half of the voters or more gone nothing
 //! can be decided. An admin can say then that one of those who are left carries on
 //! without the others: a new [`Era`], signed, with that one as its only voter; whoever it
@@ -54,6 +64,9 @@ const WAITING: usize = 64;
 /// Changes for a device that does not take them, past which it gets all there is
 /// instead.
 const BEHIND: usize = 32;
+/// How many [`Ledger::tick`]s the one of two that can go on by itself waits for the
+/// other while there is a link.
+pub const PATIENCE: u8 = 10;
 
 /// Where a state is in the order of all states.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -107,6 +120,8 @@ pub struct State {
     pub split: Version,
     /// Who decides. None yet: everybody in the group.
     pub voters: Vec<Replica>,
+    /// Whether the first of them has two votes.
+    pub casting: bool,
     /// The records, deleted ones too.
     pub records: Map<Vec<u8>, Record>,
 }
@@ -224,8 +239,8 @@ enum Message {
 enum Change {
     /// A record, or that it is gone.
     Record(Vec<u8>, Option<Vec<u8>>),
-    /// Who decides.
-    Voters(Vec<Replica>),
+    /// Who decides, and whether the first of them has two votes.
+    Voters(Vec<Replica>, bool),
 }
 
 /// What is to be sent. Those with a state take it when they go out: it can only have
@@ -273,6 +288,9 @@ struct Leading {
     gathered: Option<Vec<(Replica, State)>>,
     /// What each has saved, of those that follow it.
     saved: Vec<(Replica, Version)>,
+    /// Those of them that something new was sent to, and for how long they have saved
+    /// nothing since.
+    late: Vec<(Replica, u8)>,
     waiting: VecDeque<Waiting>,
     /// What a device of a lower era had, still to be merged, and that device once
     /// all of it is.
@@ -330,8 +348,13 @@ fn term_of(message: &Message) -> u64 {
     }
 }
 
-fn majority(count: usize) -> usize {
-    count / 2 + 1
+/// Whether those are more than half of the votes. `casting`: the first voter has two.
+fn enough(voters: &[Replica], casting: bool, mut these: impl FnMut(&Replica) -> bool) -> bool {
+    let votes = |i: usize| 1 + usize::from(casting && i == 0);
+    let all: usize = (0..voters.len()).map(votes).sum();
+    let of = |(i, voter)| if these(voter) { votes(i) } else { 0 };
+    let these: usize = voters.iter().enumerate().map(of).sum();
+    these * 2 > all
 }
 
 impl State {
@@ -347,7 +370,10 @@ impl State {
     fn apply(&mut self, version: Version, change: &Change) {
         self.version = version;
         match change {
-            Change::Voters(voters) => self.voters.clone_from(voters),
+            Change::Voters(voters, casting) => {
+                self.voters.clone_from(voters);
+                self.casting = *casting;
+            }
             Change::Record(key, value) => {
                 let record = Record {
                     value: value.clone(),
@@ -471,6 +497,18 @@ impl Ledger {
         }
     }
 
+    /// The one of them that has two votes, if one has: it can decide without the other.
+    pub fn casting(&self) -> Option<Replica> {
+        let first = self.state.voters.first().copied();
+        first.filter(|_| self.state.casting)
+    }
+
+    /// Whether this device and `others` have more than half of the votes.
+    pub fn is_enough(&self, others: impl Fn(&Replica) -> bool) -> bool {
+        let these = |voter: &Replica| *voter == self.me || others(voter);
+        enough(self.voters(), self.state.casting, these)
+    }
+
     /// Whether this device's vote counts.
     pub fn votes(&self) -> bool {
         self.voters().contains(&self.me) && self.handing.is_none()
@@ -528,6 +566,7 @@ impl Ledger {
         }
         if let Some(leading) = &mut self.leading {
             leading.saved.retain(|(who, _)| *who != peer);
+            leading.late.retain(|(who, _)| *who != peer);
             // If it started anew, the same number is of another question now. If not,
             // it asks again.
             for waiting in &mut leading.waiting {
@@ -595,6 +634,7 @@ impl Ledger {
             term,
             gathered: Some(Vec::new()),
             saved: Vec::new(),
+            late: Vec::new(),
             waiting: VecDeque::new(),
             merging: None,
             taken: Vec::new(),
@@ -672,6 +712,7 @@ impl Ledger {
         };
         self.counts = Version::default();
         self.state.voters = alloc::vec![self.me];
+        self.state.casting = false;
         self.leading = None;
         self.leader = None;
         self.handing = None;
@@ -824,6 +865,9 @@ impl Ledger {
                 };
                 if let Some((_, saved)) = leading.saved.iter_mut().find(|(who, _)| *who == from) {
                     let first = *saved == Version::default();
+                    if version > *saved {
+                        leading.late.retain(|(who, _)| *who != from);
+                    }
                     *saved = version.max(*saved);
                     self.count();
                     if first && self.counts.term == term {
@@ -883,16 +927,14 @@ impl Ledger {
         } else {
             &state.voters
         };
-        let heard = voters
-            .iter()
-            .filter(|v| **v == self.me || gathered.iter().any(|(who, _)| who == *v))
-            .count();
-        let enough = if state.voters.is_empty() {
-            voters.len()
+        let casting = state.casting;
+        let heard = |v: &Replica| *v == self.me || gathered.iter().any(|(who, _)| who == v);
+        let go = if state.voters.is_empty() {
+            voters.iter().all(heard)
         } else {
-            majority(voters.len())
+            enough(voters, casting, heard)
         };
-        if heard < enough {
+        if !go {
             return;
         }
         if !voters.contains(&self.me) {
@@ -908,6 +950,7 @@ impl Ledger {
         }
         self.state.version = Version { term, count: 1 };
         self.state.voters = voters;
+        self.state.casting = casting;
         self.unsave();
         let peers: Vec<Replica> = self.links.iter().map(|(peer, _)| *peer).collect();
         for peer in peers {
@@ -973,23 +1016,6 @@ impl Ledger {
         if leading.gathered.is_some() {
             return;
         }
-        let voters = &self.state.voters;
-        let mut saved: Vec<Version> = voters
-            .iter()
-            .map(|voter| {
-                if *voter == me {
-                    return self.state.version;
-                }
-                let theirs = leading.saved.iter().find(|(who, _)| who == voter);
-                theirs.map_or(Version::default(), |(_, version)| *version)
-            })
-            .collect();
-        saved.sort_unstable();
-        // As many have this or more as make a majority.
-        let counts = saved[voters.len() - majority(voters.len())];
-        if counts.term != leading.term {
-            return;
-        }
         let has = |member: &Replica| {
             if *member == me {
                 return self.state.version;
@@ -997,6 +1023,29 @@ impl Ledger {
             let theirs = leading.saved.iter().find(|(who, _)| who == member);
             theirs.map_or(Version::default(), |(_, version)| *version)
         };
+        // The newest that those who have it are enough for.
+        let (voters, casting) = (&self.state.voters, self.state.casting);
+        let more_than_half = |least: &Version| enough(voters, casting, |v| has(v) >= *least);
+        let newest = voters.iter().map(has).filter(more_than_half).max();
+        let mut counts = newest.unwrap_or_default();
+        if casting {
+            // One could be enough. The other is to have it all the same, if it is there.
+            let given_up = |who: &Replica| {
+                let late = leading.late.iter();
+                late.clone()
+                    .any(|(l, ticks)| l == who && *ticks >= PATIENCE)
+            };
+            let there = |(who, _): &&(Replica, Version)| voters.contains(who) && !given_up(who);
+            let theirs = leading
+                .saved
+                .iter()
+                .filter(there)
+                .map(|(_, version)| *version);
+            counts = counts.min(theirs.min().unwrap_or(counts));
+        }
+        if counts.term != leading.term {
+            return;
+        }
         // It need not be written down at once: an earlier one is as true.
         let all = self.group.iter().map(has).min().unwrap_or_default();
         let news = counts > self.counts || self.counts.term != counts.term;
@@ -1037,7 +1086,9 @@ impl Ledger {
     }
 
     /// Makes voters of members that have caught up, and takes those out that are not
-    /// in the group any more: one at a time, each once the one before counts.
+    /// in the group any more; and gives one of two a second vote, or takes it away. One
+    /// vote more or less at a time, each once the one before counts: then more than half
+    /// of the votes before and more than half of those after share a device.
     fn voters_as_group(&mut self) {
         if self.is_unsaved() || self.counts != self.state.version || self.group.is_empty() {
             return;
@@ -1057,16 +1108,27 @@ impl Ledger {
                     .any(|(who, version)| who == *member && *version == self.state.version)
         });
         let gone = voters.iter().find(|voter| !self.group.contains(voter));
+        let mut casting = self.state.casting;
         let mut voters = voters.clone();
-        match (gone, new) {
-            (Some(gone), _) if voters.len() > 1 => {
-                let gone = *gone;
-                voters.retain(|voter| *voter != gone);
-            }
-            (_, Some(new)) => voters.push(*new),
-            _ => return,
+        let two = self.group.len() == 2 && self.group.contains(&self.me);
+        if casting && gone == voters.first() {
+            casting = false;
+        } else if two && !casting {
+            // Before anybody goes, so that whoever is left of the two is enough.
+            voters.retain(|voter| *voter != self.me);
+            voters.insert(0, self.me);
+            casting = true;
+        } else if let Some(gone) = gone.filter(|_| voters.len() > 1) {
+            let gone = *gone;
+            voters.retain(|voter| *voter != gone);
+        } else if let Some(new) = new {
+            voters.push(*new);
+        } else if casting && !two && voters.len() == self.group.len() {
+            casting = false;
+        } else {
+            return;
         }
-        self.write(Change::Voters(voters), None);
+        self.write(Change::Voters(voters, casting), None);
     }
 
     /// Decides on a proposal, if it leads. The answer waits until all that it rests
@@ -1155,6 +1217,18 @@ impl Ledger {
     /// To be called now and then: asks again for what has no answer.
     pub fn tick(&mut self) {
         self.ask_again();
+        if let Some(leading) = &mut self.leading {
+            for (who, version) in &leading.saved {
+                if *version == self.state.version {
+                    continue;
+                }
+                match leading.late.iter_mut().find(|(late, _)| late == who) {
+                    Some((_, ticks)) => *ticks = ticks.saturating_add(1),
+                    None => leading.late.push((*who, 1)),
+                }
+            }
+            self.count();
+        }
         self.voters_as_group();
         if let Some(leading) = &self.leading {
             // Some may have followed somebody else for a moment, and not have answered.

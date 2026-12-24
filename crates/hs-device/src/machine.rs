@@ -90,6 +90,9 @@ pub struct Standing {
     pub alone: u32,
     /// The devices that decide: more than half of them have to be there.
     pub voters: Vec<Member>,
+    /// If there are two, the one of them that goes on without the other; the other does
+    /// not without it.
+    pub casting: Option<Member>,
 }
 
 /// What a device is, beyond a switched output.

@@ -43,7 +43,7 @@ async function startDevice(kind, state) {
   const room = `http://127.0.0.1:${sim.control_port}`;
   return { child, sim, room, state: async () => (await fetch(`${room}/state`)).json() };
 }
-const devices = [await startDevice("lamps", "ada"), await startDevice("lamps"), await startDevice("lamps"), await startDevice("blinds")];
+const devices = [await startDevice("lamps", "ada"), await startDevice("lamps", "bo"), await startDevice("lamps"), await startDevice("blinds")];
 
 // The static site.
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
@@ -156,7 +156,7 @@ try {
   await page.locator(".devices li .open", { hasText: "bo" }).click();
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
   await until("the second one knows the third", async () => (await others()).filter((up) => up === 1).length === 2);
-  const again = fromApp({ share: true });
+  fromApp({ share: true }).catch(() => {});
   await toggle("cy").waitFor();
   check(await toggle("cy").isChecked() && await toggle("ada").isChecked(), "it knows who is in the group");
   devices[2].child.kill();
@@ -164,37 +164,66 @@ try {
   await page.getByText("cy is on its own again.").waitFor({ timeout: 60000 });
   step("one that is switched off is taken out of the group");
 
-  // The other one goes too: this one can agree with nobody.
+  // One of the two that are left has a second vote.
   const standing = () => fromApp({ request: [0x2a] });
-  await until("the two agree on things", async () => (await standing())[1] === 2);
-  devices[0].child.kill();
-  await page.getByText("ada cannot be reached.").waitFor({ timeout: 150000 });
+  const flags = (now) => now.slice(38).filter((_, i) => i % 9 === 8);
+  const agree = (count) => until("both decide", async () => {
+    const now = await standing(), both = flags(now);
+    return now[1] === 2 && now[5] === count && both.length === 2 && both.every((one) => one & 2 && one & 5) && both.some((one) => one & 8);
+  }, 90);
+  await agree(0);
+  const first = flags(await standing()).find((one) => one & 4) & 8 ? "bo" : "ada", other = first === "bo" ? "ada" : "bo";
+  const at = { ada: 0, bo: 1 };
+  let sharing;
+  const open = async (name) => {
+    await page.goto(origin);
+    await page.click("#unlock");
+    await page.locator(".devices li .open", { hasText: name }).click();
+    await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
+    sharing = fromApp({ share: true });
+    sharing.catch(() => {}); // The page is opened anew before it is answered.
+    await toggle(name === "ada" ? "bo" : "ada").waitFor();
+  };
+  await open(first);
+  await page.getByText(`If they lose touch, ${first} goes on and ${other} waits`).waitFor({ timeout: 30000 });
+  await picture("two");
+  step("the page says which of two goes on without the other");
+  devices[at[other]].child.kill();
+  await page.getByText(`${first} goes on by itself.`).waitFor({ timeout: 150000 });
+  check((await standing())[1] === 2, "it decides, though nobody told it to");
+  await picture("goes-on");
+  devices[at[other]] = await startDevice("lamps", other);
+  await agree(0);
+  step("it does, and the other joins in again");
+
+  // The other way round: without the first, the other one can agree with nobody.
+  await open(other);
+  devices[at[first]].child.kill();
+  await page.getByText(`${first} cannot be reached`).waitFor({ timeout: 150000 });
   check((await standing())[1] === 1, "nothing is decided");
   await picture("gone");
-  await page.getByRole("button", { name: "Go on without ada" }).click();
+  await page.getByRole("button", { name: `Go on without ${first}` }).click();
   await page.getByText("something could be made twice").waitFor();
   await picture("sure");
-  await page.getByRole("button", { name: "Go on without ada" }).click();
-  await page.getByText("bo goes on by itself.").waitFor({ timeout: 30000 });
+  await page.getByRole("button", { name: `Go on without ${first}` }).click();
+  await page.getByText(`${other} goes on by itself.`).waitFor({ timeout: 30000 });
   check((await standing())[1] === 2, "it decides alone");
   await picture("alone");
   step("the one that is left of two goes on when its owner says so");
-  devices[0] = await startDevice("lamps", "ada");
-  await page.getByText("bo goes on by itself.").waitFor({ state: "hidden", timeout: 120000 });
-  await until("both decide again", async () => {
-    const now = await standing();
-    return now[1] === 2 && now[5] === 1 && now.length === 38 + 2 * 9 && (now[46] & now[55] & 2) !== 0;
-  });
+  devices[at[first]] = await startDevice("lamps", first);
+  await page.getByText(`${other} goes on by itself.`).waitFor({ state: "hidden", timeout: 120000 });
+  await agree(1);
+  await page.getByText(`If they lose touch, ${other} goes on and ${first} waits`).waitFor({ timeout: 30000 });
   await picture("again");
   step("the other joins in again when it is back, by itself");
 
   // Gone for good: taken out of the group, it is waited for no more.
-  devices[0].child.kill();
-  await toggle("ada").click();
-  await page.getByText("ada is on its own again.").waitFor({ timeout: 90000 });
+  devices[at[first]].child.kill();
+  await toggle(first).click();
+  await page.getByText(`${first} is on its own again.`).waitFor({ timeout: 90000 });
   await until("nobody is waited for", async () => (await standing())[1] === 0);
   await page.click("#done");
-  await again;
+  await sharing;
   step("one of two that is gone for good is taken out, and the other goes on");
 
   // Nothing but an app that says it works together gets the screen.

@@ -172,7 +172,8 @@ cell agree on, in products that have them; others answer `01`. `state`: `00`, th
 device is in no cell with others; `01`, nothing can be decided now; `02`, it can.
 `count` and `name` say when the cell was last told to go on without some of it, and
 then come its members by the first eight bytes of their identity. `flags`: 1, there is
-a link with it; 2, it votes; 4, it is this device. `statement` is
+a link with it; 2, it votes; 4, it is this device; 8, it has two
+votes, and of two devices is the one that goes on without the other. `statement` is
 [signed](records.md#going-on-without-the-others) for the cell as it stands: `0f` if it
 is not, any more.
 

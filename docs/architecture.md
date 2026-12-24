@@ -377,7 +377,8 @@ devices and networks:
 
 - **Records a cell agrees on** ([records](protocols/records.md)), for a product's
   machine: which printer makes which copy, each once. A change is done once more than
-  half of the cell has it in flash; the elected leader puts them in order. With too
+  half of the cell has it in flash; the elected leader puts them in order. Of two
+  devices one has two votes, and goes on without the other. With too
   few devices left, the owner can sign that one goes on without the others, and when
   they are back what both sides did is put together. Tested with over a hundred thousand
   random courses of events, with whole devices and in Chrome.
