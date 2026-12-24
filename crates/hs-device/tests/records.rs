@@ -128,6 +128,7 @@ struct Kept {
 
 struct Rig {
     now: u64,
+    keys: u8,
     key: FleetKey,
     devices: Vec<Option<Device<SocketAddr>>>,
     printers: Vec<Printer>,
@@ -144,6 +145,11 @@ fn addr(i: usize) -> SocketAddr {
 
 impl Rig {
     fn new(count: usize) -> Self {
+        Self::with_keys(count, 1)
+    }
+
+    /// `keys`: which leads first follows from them.
+    fn with_keys(count: usize, keys: u8) -> Self {
         let state = State {
             network: Some(Network {
                 ssid: Ssid::new(b"Attic").unwrap(),
@@ -160,6 +166,7 @@ impl Rig {
         };
         let mut rig = Self {
             now: 5_000_000,
+            keys,
             key: FleetKey::from_seed(&[42; 32]),
             devices: (0..count).map(|_| None).collect(),
             printers: vec![Printer::default(); count],
@@ -173,7 +180,11 @@ impl Rig {
         }
         rig.join(&(0..count).collect::<Vec<_>>(), 1);
         rig.run(60_000, |rig| {
-            (0..count).all(|i| rig.decides(i) && rig.standing(i).unwrap().voters.len() == count)
+            (0..count).all(|i| {
+                let settled =
+                    |s: Standing| s.voters.len() == count && s.casting.is_some() == (count == 2);
+                rig.decides(i) && rig.standing(i).is_some_and(settled)
+            })
         });
         assert!((0..count).all(|i| rig.decides(i)));
         rig
@@ -182,7 +193,13 @@ impl Rig {
     fn start(&mut self, i: usize) {
         let at = Instant::from_micros(self.now);
         let kept = &mut self.kept[i];
-        let mut device = Device::new(&[i as u8 + 1; 32], Some(&kept.state), b"", entropy, 1);
+        let mut device = Device::new(
+            &[i as u8 + self.keys; 32],
+            Some(&kept.state),
+            b"",
+            entropy,
+            1,
+        );
         device.set_room(Room {
             memory: 16 * 1024,
             copies: 48,
@@ -313,6 +330,15 @@ impl Rig {
         self.printers[i].0.borrow().standing.clone()
     }
 
+    /// Which of two has two votes, and which has one.
+    fn first_of_two(&self) -> (usize, usize) {
+        let casting = self.standing(0).unwrap().casting.unwrap();
+        assert_eq!(self.standing(1).unwrap().casting, Some(casting));
+        let device = self.devices[0].as_ref().unwrap();
+        let first = usize::from(device.pairing_code().identity.0[..8] != casting);
+        (first, 1 - first)
+    }
+
     fn decides(&self, i: usize) -> bool {
         self.devices[i].is_some() && self.standing(i).is_some_and(|standing| standing.decides)
     }
@@ -409,19 +435,55 @@ fn a_copy_is_printed_once_whoever_wants_to() {
 }
 
 #[test]
-fn of_two_printers_the_one_that_is_left_goes_on_when_the_admin_says_so() {
+fn of_two_printers_one_goes_on_by_itself_and_the_other_when_the_admin_says_so() {
     // Whichever it is: one of them dials, and the other answers.
-    for (left, gone) in [(0, 1), (1, 0)] {
-        left_of_two(left, gone);
+    let mut tried = [false; 2];
+    for keys in 1..20 {
+        let rig = Rig::with_keys(2, keys);
+        let (first, other) = rig.first_of_two();
+        if !std::mem::replace(&mut tried[first], true) {
+            left_of_two(rig, other, first);
+            let rig = Rig::with_keys(2, keys);
+            let (first, other) = rig.first_of_two();
+            first_of_two(rig, first, other);
+        }
     }
+    assert_eq!(tried, [true; 2]);
 }
 
-fn left_of_two(left: usize, gone: usize) {
-    let mut rig = Rig::new(2);
+fn first_of_two(mut rig: Rig, first: usize, other: usize) {
+    // They lose touch. Both would like to print the same.
+    rig.cut = vec![(0, 1)];
+    rig.claim(first, "tyre, copy 1");
+    rig.claim(other, "tyre, copy 1");
+    rig.claim(other, "tyre, copy 2");
+    assert!(rig.run(20_000, |rig| rig.printed(first, "tyre, copy 1")));
+    assert!(!rig.run(100_000, |rig| rig.printed(other, "tyre, copy 1")));
+    assert!(rig.decides(first) && !rig.decides(other));
+    // A power cut changes nothing about that, on either side.
+    for i in 0..2 {
+        rig.stop(i);
+        rig.start(i);
+    }
+    rig.claim(first, "tyre, copy 3");
+    assert!(rig.run(20_000, |rig| rig.printed(first, "tyre, copy 3")));
+    assert!(!rig.decides(other));
+    // Together again, by themselves.
+    rig.cut.clear();
+    assert!(rig.run(60_000, |rig| rig.known(other, "tyre, copy 3").is_some()));
+    rig.claim(other, "tyre, copy 1");
+    rig.claim(other, "tyre, copy 4");
+    assert!(rig.run(20_000, |rig| rig.printed(other, "tyre, copy 4")));
+    assert!(!rig.printed(other, "tyre, copy 1"));
+    assert_eq!(rig.standing(other).unwrap().alone, 0);
+}
+
+/// `left`: the one without the second vote.
+fn left_of_two(mut rig: Rig, left: usize, gone: usize) {
     rig.claim(gone, "wheel, copy 1");
     assert!(rig.run(10_000, |rig| rig.printed(gone, "wheel, copy 1")));
 
-    // The second one is switched off. The first cannot know whether it goes on.
+    // The one with two votes is switched off. The other cannot know whether it goes on.
     rig.stop(gone);
     rig.claim(left, "wheel, copy 2");
     assert!(!rig.run(30_000, |rig| rig.printed(left, "wheel, copy 2")));
@@ -437,7 +499,8 @@ fn left_of_two(left: usize, gone: usize) {
     rig.claim(left, "wheel, copy 3");
     assert!(rig.run(20_000, |rig| rig.printed(left, "wheel, copy 3")));
 
-    // The second one is back, long after its link was given up on: it hears what there is, and decides with it again.
+    // It is back, long after its link was given up on: it hears what there is, and
+    // decides with it again.
     rig.run(100_000, |_| false);
     rig.start(gone);
     assert!(rig.run(60_000, |rig| {
@@ -448,21 +511,21 @@ fn left_of_two(left: usize, gone: usize) {
     assert!(rig.run(20_000, |rig| rig.printed(gone, "wheel, copy 4")));
     assert!(!rig.printed(gone, "wheel, copy 3"));
     assert_eq!(rig.device(gone).request(&request), [STATUS_NOT_NEWER]);
-    // Neither decides alone any more.
-    rig.stop(left);
-    rig.claim(gone, "wheel, copy 5");
-    assert!(!rig.run(30_000, |rig| rig.printed(gone, "wheel, copy 5")));
+    // The second vote stays where the owner has put it.
+    assert_eq!(rig.first_of_two(), (left, gone));
 }
 
 #[test]
 fn told_on_both_sides_they_print_twice_and_lose_nothing() {
     let mut rig = Rig::new(2);
+    let (first, other) = rig.first_of_two();
     rig.claim(0, "hinge, copy 1");
     assert!(rig.run(10_000, |rig| rig.known(1, "hinge, copy 1").is_some()));
     rig.cut = vec![(0, 1)];
     rig.run(20_000, |_| false);
-    rig.carry_on(0);
-    rig.carry_on(1);
+    // One of them goes on without being told.
+    assert!(rig.decides(first));
+    rig.carry_on(other);
     for i in 0..2 {
         rig.claim(i, "hinge, copy 2");
         rig.claim(i, &format!("only of {i}"));
@@ -498,19 +561,20 @@ fn told_on_both_sides_they_print_twice_and_lose_nothing() {
 #[test]
 fn only_the_admin_can_say_so() {
     let mut rig = Rig::new(2);
-    rig.stop(1);
+    let (first, i) = rig.first_of_two();
+    rig.stop(first);
     rig.run(20_000, |_| false);
-    let standing = rig.device(0).request(&[OP_STANDING]);
-    let device = rig.device(0).pairing_code().identity;
+    let standing = rig.device(i).request(&[OP_STANDING]);
+    let device = rig.device(i).pairing_code().identity;
     let carry_on = CarryOn {
         cell: 1,
         count: 1,
         after: standing[6..38].try_into().unwrap(),
         device,
     };
-    let ask = |rig: &mut Rig, key: &FleetKey, carry_on: &CarryOn| {
+    let ask = move |rig: &mut Rig, key: &FleetKey, carry_on: &CarryOn| {
         let request = [&[OP_CARRY_ON][..], &key.sign_carry_on(carry_on)].concat();
-        rig.device(0).request(&request)
+        rig.device(i).request(&request)
     };
     let other = FleetKey::from_seed(&[43; 32]);
     let right = FleetKey::from_seed(&[42; 32]);
@@ -536,9 +600,9 @@ fn only_the_admin_can_say_so() {
     for wrong in &wrong {
         assert_eq!(ask(&mut rig, &right, wrong), [STATUS_NOT_NEWER]);
     }
-    assert!(!rig.run(10_000, |rig| rig.decides(0)));
+    assert!(!rig.run(10_000, |rig| rig.decides(i)));
     assert_eq!(ask(&mut rig, &right, &carry_on), [STATUS_OK]);
-    assert!(rig.run(20_000, |rig| rig.decides(0)));
+    assert!(rig.run(20_000, |rig| rig.decides(i)));
 }
 
 #[test]

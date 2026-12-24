@@ -91,19 +91,21 @@ fn value(state: u8, holder: &Fingerprint, lease: u64, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// How many devices decide: the cell's roster, a
-/// device with none being a cell of one; or those that its machines' records rest on,
-/// which can be fewer if an admin said that some go on without the others.
-fn deciders(shared: &Shared) -> usize {
+/// Whether this device and these [`others` that decide](decides) are more than half:
+/// of the cell's roster, a device with none being a cell of one; or of those that its
+/// machines' records rest on, which can be fewer if an admin said that some go on without
+/// the others, and of which one of two has two votes.
+fn is_enough(shared: &Shared, others: &[Fingerprint]) -> bool {
     #[cfg(feature = "records")]
-    if let Some(voters) = shared.records.voters() {
-        return voters.len().max(1);
+    if let Some(enough) = shared.records.is_enough(others) {
+        return enough;
     }
-    shared
+    let members = shared
         .fleet
         .as_ref()
         .and_then(|fleet| fleet.roster.as_ref())
-        .map_or(1, |roster| roster.members.len().max(1))
+        .map_or(1, |roster| roster.members.len());
+    (others.len() + 1) * 2 > members
 }
 
 fn decides(shared: &Shared, peer: &Fingerprint) -> bool {
@@ -112,10 +114,6 @@ fn decides(shared: &Shared, peer: &Fingerprint) -> bool {
         return voters.contains(&crate::replica(peer));
     }
     shared.fleet.as_ref().is_some_and(|f| f.in_cell(peer))
-}
-
-fn majority(shared: &Shared) -> usize {
-    deciders(shared) / 2 + 1
 }
 
 /// Statuses.
@@ -159,12 +157,11 @@ impl Claims {
     /// Whether this device may decide: it leads, and has compared jobs
     /// with a majority of the cell since it began to.
     fn ready(&self, shared: &Shared) -> bool {
-        self.leading && self.caught_up.len() + 1 >= majority(shared)
+        self.leading && is_enough(shared, &self.caught_up)
     }
 
     /// A cell peer holds a change this device made.
     pub(crate) fn acked(&mut self, shared: &Shared, peer: Fingerprint, key: &[u8], time: u64) {
-        let need = majority(shared);
         let Some(at) = self
             .pending
             .iter()
@@ -176,7 +173,7 @@ impl Claims {
         if !pending.holders.contains(&peer) && decides(shared, &peer) {
             pending.holders.push(peer);
         }
-        if pending.holders.len() + 1 >= need {
+        if is_enough(shared, &pending.holders) {
             let done = self.pending.remove(at);
             self.commit(done.key, done.time);
         }
@@ -212,7 +209,7 @@ impl Claims {
         shared.store_changed = true;
         shared.actions.push_back(Action::PersistStore);
         self.pending.retain(|p| p.key != key);
-        if majority(shared) <= 1 {
+        if is_enough(shared, &[]) {
             self.commit(key.to_vec(), time);
         } else {
             self.pending.push(Pending {

@@ -17,7 +17,7 @@
 //!           | 01 ‖ about ‖ version ‖ version ‖ voters ‖ record × n
 //! about     = era ‖ term[8] ‖ (00 | 01 ‖ device[8])
 //! state     = version ‖ version ‖ voters ‖ record × n
-//! voters    = count[1] ‖ device[8] × count
+//! voters    = count[1] ‖ device[8] × count   count + 80 hex: the first has two votes
 //! record    = key ‖ version ‖ value
 //! change    = 00 ‖ key ‖ value | 01 ‖ voters
 //! era       = count[4] ‖ name[32]
@@ -33,6 +33,8 @@ use super::{Change, Era, Message, Outcome, Promise, Proposal, Record, State, Ver
 use crate::Replica;
 
 const GONE: u16 = 0xffff;
+/// The first voter has two votes.
+const CASTING: u8 = 0x80;
 const ALL: u8 = 0;
 const SOME: u8 = 1;
 
@@ -71,10 +73,11 @@ impl<'a> Reader<'a> {
         Some(Era { count, name })
     }
 
-    fn voters(&mut self) -> Option<Vec<Replica>> {
-        let count = usize::from(self.byte()?);
-        let bytes = self.take(count * 8)?;
-        Some(bytes.as_chunks().0.iter().map(|id| Replica(*id)).collect())
+    fn voters(&mut self) -> Option<(Vec<Replica>, bool)> {
+        let count = self.byte()?;
+        let bytes = self.take(usize::from(count & !CASTING) * 8)?;
+        let voters = bytes.as_chunks().0.iter().map(|id| Replica(*id)).collect();
+        Some((voters, count & CASTING != 0))
     }
 
     fn key(&mut self) -> Option<Vec<u8>> {
@@ -92,10 +95,13 @@ impl<'a> Reader<'a> {
     }
 
     fn state(&mut self) -> Option<State> {
+        let (version, split) = (self.version()?, self.version()?);
+        let (voters, casting) = self.voters()?;
         let mut state = State {
-            version: self.version()?,
-            split: self.version()?,
-            voters: self.voters()?,
+            version,
+            split,
+            voters,
+            casting,
             ..State::default()
         };
         self.records(&mut state)?;
@@ -123,8 +129,8 @@ fn put_era(out: &mut Vec<u8>, era: Era) {
     out.extend_from_slice(&era.name);
 }
 
-fn put_voters(out: &mut Vec<u8>, voters: &[Replica]) {
-    out.push(voters.len() as u8);
+fn put_voters(out: &mut Vec<u8>, voters: &[Replica], casting: bool) {
+    out.push(voters.len() as u8 | if casting { CASTING } else { 0 });
     for voter in voters {
         out.extend_from_slice(&voter.0);
     }
@@ -144,7 +150,7 @@ fn put_value(out: &mut Vec<u8>, value: Option<&[u8]>) {
 fn put_head(out: &mut Vec<u8>, state: &State) {
     put_version(out, state.version);
     put_version(out, state.split);
-    put_voters(out, &state.voters);
+    put_voters(out, &state.voters, state.casting);
 }
 
 fn put_record(out: &mut Vec<u8>, key: &[u8], record: &Record) {
@@ -209,10 +215,13 @@ pub(super) fn restore(bytes: &[u8], state: &mut State) -> Option<(Era, Promise)>
     let new = if kind == ALL {
         reader.state()?
     } else {
+        let (version, split) = (reader.version()?, reader.version()?);
+        let (voters, casting) = reader.voters()?;
         let mut new = State {
-            version: reader.version()?,
-            split: reader.version()?,
-            voters: reader.voters()?,
+            version,
+            split,
+            voters,
+            casting,
             records: core::mem::take(&mut state.records),
         };
         reader.records(&mut new)?;
@@ -276,9 +285,9 @@ impl Message {
                         put_key(&mut out, key);
                         put_value(&mut out, value.as_deref());
                     }
-                    Change::Voters(voters) => {
+                    Change::Voters(voters, casting) => {
                         out.push(1);
-                        put_voters(&mut out, voters);
+                        put_voters(&mut out, voters, *casting);
                     }
                 }
             }
@@ -336,7 +345,10 @@ impl Message {
                 version: read.version()?,
                 change: match read.byte()? {
                     0 => Change::Record(read.key()?, read.value()?),
-                    _ => Change::Voters(read.voters()?),
+                    _ => {
+                        let (voters, casting) = read.voters()?;
+                        Change::Voters(voters, casting)
+                    }
                 },
             },
             5 => Self::Saved {

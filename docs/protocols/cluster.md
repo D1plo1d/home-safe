@@ -349,7 +349,8 @@ store's 3584 bytes, a few dozen per cell.
 
 For the few things that cannot be merged, the cluster agrees on one
 device that decides: Raft's leader election (`crates/hs-cluster`), with
-its pre-vote extension, over the sealed links. A cell's members are the
+its pre-vote extension, over the sealed links. (In products with
+[records](records.md) one of two devices has two votes.) A cell's members are the
 devices its roster names, so every member agrees on who they are; a device
 with no roster yet is a cell of one.
 

@@ -83,12 +83,15 @@ export async function choose(page) {
     const reply = await connection.request(new Uint8Array([ASK.standing]));
     if (reply[0] !== 0 || !reply[1]) return null;
     const names = new Map(vault.data.devices.map((d) => [hex(sign(OP.who, code(d)).slice(0, 8)), d.name]));
-    const out = { decides: reply[1] === 2, count: new DataView(reply.buffer, reply.byteOffset).getUint32(2), after: reply.slice(6, 38), gone: [], alone: true };
+    const out = { decides: reply[1] === 2, count: new DataView(reply.buffer, reply.byteOffset).getUint32(2), after: reply.slice(6, 38), gone: [], alone: true, first: "" };
     for (let at = 38; at < reply.length; at += 9) {
-      const flags = reply[at + 8];
-      if (flags & 4) continue;
-      if (flags & 2) out.alone = false;
-      if (!(flags & 1)) out.gone.push(names.get(hex(reply.slice(at, at + 8))) || "another device");
+      const flags = reply[at + 8], me = flags & 4;
+      const name = me ? device.name : names.get(hex(reply.slice(at, at + 8))) || "another device";
+      // The one of two that goes on without the other.
+      if (flags & 8) { out.first = name; out.goes = Boolean(me); }
+      if (me) continue;
+      if (flags & 2) { out.alone = false; out.second = name; }
+      if (!(flags & 1)) out.gone.push(name);
     }
     return out;
   }
@@ -109,10 +112,12 @@ export async function choose(page) {
   return new Promise((done, failed) => {
     page.lost.catch(() => {}).finally(() => failed(new Error("The connection was lost")));
     const others = vault.data.devices.filter((d) => d !== device && (!d.kind || d.kind === kind));
+    say("");
     show(`<h1>Work together</h1>
       <p>Devices that work together share what there is to do. Whoever may use one of them can then use them all.</p>
       <div class="notice" id="standing" role="status" hidden></div>
       ${others.length ? `<ul class="switches" id="switches"></ul>` : `<p class="note">There is no other device like this one in your list. Set the next one up first: scan the QR code on it with this phone's camera.</p>`}
+      <p class="note" id="two" hidden></p>
       <div class="actions"><button id="done">Done</button></div>`, { done });
     // Something is missing only once it has been for a moment: they may be starting.
     let missing = 0, asked = false, looking = 0;
@@ -122,7 +127,10 @@ export async function choose(page) {
       const how = await standing().catch(() => null);
       missing = how && !how.decides && how.gone.length ? missing + 1 : 0;
       if (asked) return;
-      box.hidden = !(missing > 2 || (how?.decides && how.alone && how.gone.length));
+      const two = $("two");
+      two.hidden = !(how?.first && how.second && how.decides && !how.gone.length);
+      if (!two.hidden) two.textContent = `If they lose touch, ${how.first} goes on and ${how.goes ? how.second : device.name} waits, so that nothing is made twice.`;
+      box.hidden = !(missing > 2 || (how?.decides && (how.alone || how.goes) && how.gone.length));
       if (box.hidden) return;
       const gone = list(how.gone), one = how.gone.length === 1, they = one ? "it is" : "they are";
       if (how.decides) {
@@ -133,7 +141,8 @@ export async function choose(page) {
       if (box.dataset.gone === gone && box.querySelector("button")) return;
       box.dataset.gone = gone;
       box.innerHTML = `<p></p><button class="quiet"></button>`;
-      box.querySelector("p").textContent = `${gone} cannot be reached. Until ${they} back, ${device.name} starts nothing that they share, so that nothing is made twice.`;
+      const may = how.first && !how.goes;
+      box.querySelector("p").textContent = `${gone} cannot be reached${may ? ", and goes on by itself if it is only cut off" : ""}. Until ${they} back, ${device.name} starts nothing that they share, so that nothing is made twice.`;
       const button = box.querySelector("button");
       button.textContent = `Go on without ${gone}`;
       button.addEventListener("click", () => {
@@ -141,8 +150,8 @@ export async function choose(page) {
         box.innerHTML = `<h2></h2><p></p><p></p><div class="actions"><button></button><button class="quiet">Wait</button></div>`;
         const [first, second] = box.querySelectorAll("p"), [yes, no] = box.querySelectorAll("button");
         box.querySelector("h2").textContent = `Go on without ${gone}?`;
-        first.textContent = `${device.name} does not know what ${gone} did since they lost touch, so something could be made twice. When ${they} back, they put together what each has done; nothing is thrown away.`;
-        second.textContent = `Do this on one device only. Another that is told the same makes everything too.`;
+        first.textContent = `${may ? `If ${gone} is still on, both go on, and something could be made twice.` : `${device.name} does not know what ${gone} did since they lost touch, so something could be made twice.`} When ${they} back, they put together what each has done; nothing is thrown away.`;
+        second.textContent = may ? `Do this only if ${gone} is off or broken.` : `Do this on one device only. Another that is told the same makes everything too.`;
         yes.textContent = `Go on without ${gone}`;
         const over = () => { asked = false; missing = 0; box.hidden = true; delete box.dataset.gone; };
         no.addEventListener("click", over);
