@@ -95,8 +95,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
 use hs_device::{
-    AUDIO_RATE, Action, AddressCode, DepotRoom, Device, Files, Instant, Machine, Onboarding, ProvisionStatus,
-    Showing, nearby,
+    AUDIO_RATE, Action, AddressCode, DepotRoom, Device, Files, Instant, Machine, Onboarding,
+    ProvisionStatus, Showing, nearby,
 };
 use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
@@ -569,6 +569,7 @@ impl Sim {
             "/nearby.js" => ("nearby.js", "text/javascript"),
             "/blink.js" => ("blink.js", "text/javascript"),
             "/groups.js" => ("groups.js", "text/javascript"),
+            "/lend.js" => ("lend.js", "text/javascript"),
             "/hs_fleet.wasm" => ("hs_fleet.wasm", "application/wasm"),
             "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
             _ => return None,

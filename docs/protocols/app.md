@@ -387,6 +387,21 @@ messages:
 | page | `{homeSecure: 1, id, response}` or `{…, id, error}` | the device's answer |
 | page | `{homeSecure: 1, event}` | a datagram from the device |
 | page | `{homeSecure: 1, name}` | the device's name, once the app has loaded |
+| app | `{homeSecure: 1, id, keep}` | keep these bytes, by their SHA-256 |
+| app | `{homeSecure: 1, id, kept}` | give back the bytes with this SHA-256, in hexadecimal: `response` has them, or `null` |
+| app | `{homeSecure: 1, id, picture, width, height, name, how}` | put a PNG on paper of so many millimetres (`how`: `"print"`), or into a file (`"save"`) |
+
+**Keeping files.** For what is large and seldom changes, so that an app has to get it
+from its device only once. The page keeps six files of up to 32 MB, for all apps
+together, and the browser may drop them at any time. They are named by what is in them
+and checked again when they are given back, so no app can leave something for another
+that is not what it asked for. An app can find out whether another has kept a file that
+it knows the hash of. They are not encrypted: nothing private belongs there.
+
+**Pictures**, for labels. The browser's print screen opens, or the file is saved, which
+on a phone means that its other apps are offered it. Only just after somebody has
+tapped something in the app, where the browser can tell. An older page asks the
+device with an empty request for each of these, and the answer is `01`.
 
 The app never sees keys, the pairing code or other devices. Everything it
 sends travels inside the session the page holds.

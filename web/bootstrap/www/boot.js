@@ -1298,6 +1298,13 @@ async function open(device, transport, connected = async () => {}) {
         await share(device, connection, html, frame);
         return toApp({ id: e.data.id, response: new Uint8Array() });
       }
+      // What a frame without storage or printing cannot do by itself (lend.js).
+      if (e.data.kept || e.data.keep || e.data.picture) {
+        const lend = await import("./lend.js");
+        const { kept, keep, picture } = e.data;
+        const response = kept ? await lend.kept(kept) : keep ? await lend.keep(new Uint8Array(keep)) : await lend.picture({ ...e.data, picture: new Uint8Array(picture) });
+        return toApp({ id: e.data.id, response: response ?? null });
+      }
       toApp({ id: e.data.id, response: await connection.request(new Uint8Array(e.data.request)) });
     } catch (error) {
       toApp({ id: e.data.id, error: String(error.message || error) });

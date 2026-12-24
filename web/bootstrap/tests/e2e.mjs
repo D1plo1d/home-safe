@@ -9,6 +9,7 @@
 // and the device's Wi-Fi.
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -148,6 +149,40 @@ try {
   await fetch(`${room}/button`, { method: "POST" });
   await app.locator("#switch", { hasText: "Off" }).waitFor();
   step("pressing the device's button updates the app (datagram event)");
+
+  // 6b. The page keeps a large file for the app, and puts a label on paper or into a file.
+  const lend = (message) => app.locator("body").evaluate((_, message) => new Promise((done) => {
+    const id = Math.random() + 1;
+    const heard = (e) => { if (e.data?.id !== id) return; removeEventListener("message", heard); done(e.data.error ? `error: ${e.data.error}` : e.data.response && [...e.data.response].slice(0, 9)); };
+    addEventListener("message", heard);
+    for (const key of ["keep", "picture"]) if (message[key]) message[key] = Uint8Array.from(message[key]);
+    parent.postMessage({ homeSecure: 1, id, ...message }, "*");
+  }), message);
+  const file = Uint8Array.from({ length: 5000 }, (_, i) => i * 7), named = createHash("sha256").update(file).digest("hex");
+  check(await lend({ kept: named }) === null, "nothing is kept yet");
+  await lend({ keep: [...file] });
+  check(String(await lend({ kept: named })) === String([...file.slice(0, 9)]), "a file that was kept comes back");
+  check(/^error/.test(await lend({ kept: "../app" })), "by its hash and nothing else");
+  // Somebody has changed what is there.
+  await page.evaluate(async (name) => (await caches.open("home-secure-kept")).put(`/kept/${name}`, new Response("no")), named);
+  check(await lend({ kept: named }) === null, "and only if it is what it should be");
+  for (let i = 0; i < 8; i += 1) await lend({ keep: [i, 1, 2] });
+  check(await page.evaluate(async () => (await (await caches.open("home-secure-kept")).keys()).length) === 6, "the oldest make room");
+  const png = [...Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64")];
+  await page.evaluate(() => { window.printed = 0; window.print = () => { window.printed += 1; }; });
+  const label = { picture: png, name: "Roll K7QM/../x", width: 62, height: 29 };
+  await app.locator("#name").click();
+  check(!/^error/.test(await lend({ ...label, how: "print" })), "a label is printed");
+  check(await page.evaluate(() => window.printed) === 1, "in the browser's own way");
+  const paper = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString("latin1");
+  const box = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(paper).slice(1).map((v) => Math.round((v / 72) * 25.4));
+  check(String(box) === "62,29" && paper.match(/\/Type \/Page\b/g).length === 1, `on one page of its size (${box})`);
+  await app.locator("#name").click();
+  const [saved] = await Promise.all([page.waitForEvent("download"), lend({ ...label, how: "save" })]);
+  check(saved.suggestedFilename() === "Roll K7QMx.png", `or saved (${saved.suggestedFilename()})`);
+  check(/^error/.test(await lend({ ...label, picture: [60, 104, 49], how: "print" })), "nothing but a picture");
+  check(await app.locator("#switch").isVisible(), "and the app is still there");
+  step("the page keeps large files for the app, and prints or saves a label for it");
 
   // 7. Nothing readable is left in storage.
   const stored = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)));
