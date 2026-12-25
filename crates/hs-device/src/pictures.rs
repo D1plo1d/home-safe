@@ -45,6 +45,10 @@ const SAVED: u64 = 20;
 /// last for a second.
 const JPEGS: usize = 2;
 const FRAMES: usize = 30;
+/// So many under way are more than the way to the browser and back takes.
+const CROWD: usize = 10;
+/// For so long, in microseconds: a new watcher gets a crowd of them at first.
+const LONG: u64 = 300_000;
 
 /// A picture on its way to one browser.
 struct Going {
@@ -132,6 +136,10 @@ pub(crate) struct Watcher {
     heard: Option<Instant>,
     /// Bytes a second that got through, while there was something to send.
     gets: u32,
+    /// Since when bytes that came are counted, how many, and whether many were under way.
+    counted: Option<(Instant, u64, bool)>,
+    /// Since when many are.
+    crowd: Option<Instant>,
 }
 
 impl Watcher {
@@ -144,6 +152,8 @@ impl Watcher {
             again: VecDeque::new(),
             heard: None,
             gets: 0,
+            counted: None,
+            crowd: None,
         }
     }
 
@@ -163,15 +173,7 @@ impl Watcher {
         };
         self.heard = Some(now);
         let whole = u32::from_be_bytes(*whole);
-        if let Some(going) = self.going.iter().find(|going| going.number == whole) {
-            let took = now.since(going.began).max(1000);
-            let gets = (going.len() as u64 * 1_000_000 / took).min(u64::from(u32::MAX)) as u32;
-            self.gets = match self.gets {
-                0 => gets,
-                // Slowly, as one picture says little.
-                was => was - was / 8 + gets / 8,
-            };
-        }
+        self.measure(now, whole);
         // What is older is of no use to it any more.
         self.going
             .retain(|going| going.number > whole || going.next < going.pieces());
@@ -188,6 +190,51 @@ impl Watcher {
             if from < to && !self.again.contains(&(number, from, to)) && self.again.len() < 16 {
                 self.again.push_back((number, from, to));
             }
+        }
+    }
+
+    /// Finds out how much gets through, from what has come.
+    ///
+    /// A JPEG is large, and how long it takes says how wide the road is. H.264 is mostly small
+    /// pictures, whose time says only how far away the browser is. So of those what counts is
+    /// whether they pile up: then as much came as could, and otherwise there may be room for
+    /// more.
+    fn measure(&mut self, now: Instant, whole: u32) {
+        let come = self.going.iter().filter(|going| going.number <= whole);
+        let bytes: u64 = come.map(|going| going.len() as u64).sum();
+        let last = self.going.iter().find(|going| going.number == whole);
+        if let Some(going) = last.filter(|going| going.kind.is_whole()) {
+            let took = now.since(going.began).max(1000);
+            let gets = (going.len() as u64 * 1_000_000 / took).min(u64::from(u32::MAX)) as u32;
+            self.gets = match (self.gets, going.kind) {
+                (0, _) => gets,
+                // Slowly, as one picture says little.
+                (was, Kind::Jpeg) => was - was / 8 + gets / 8,
+                (was, _) => was,
+            };
+        }
+        if self
+            .going
+            .back()
+            .is_none_or(|going| going.kind == Kind::Jpeg)
+        {
+            return;
+        }
+        if self.going.len() <= CROWD {
+            self.crowd = None;
+        }
+        let since = *self.crowd.get_or_insert(now);
+        let (began, sum, crowded) = self.counted.get_or_insert((now, 0, false));
+        *sum += bytes;
+        *crowded |= self.going.len() > CROWD && now.since(since) > LONG;
+        let took = now.since(*began);
+        if took > 1_000_000 {
+            let gets = (*sum * 1_000_000 / took).clamp(1, u64::from(u32::MAX)) as u32;
+            self.gets = match (*crowded, self.gets) {
+                (true, was) => was.min(gets).max(1),
+                (false, was) => was.saturating_add(was / 4),
+            };
+            self.counted = Some((now, 0, false));
         }
     }
 
@@ -457,6 +504,38 @@ mod tests {
         let (number, _, index, _) = take(&mut watcher, &mut camera, 4);
         assert_eq!((number, index), (FRAMES as u32 + 3, 0));
         assert_eq!(watcher.going.len(), 1);
+    }
+
+    #[test]
+    fn a_film_that_piles_up_is_more_than_gets_through() {
+        let mut camera = Camera(1, 10_000, Kind::Key);
+        let mut watcher = Watcher::new(KEY);
+        let mut out = [0; PIECE_ROOM];
+        let mut run = |watcher: &mut Watcher, from: u64, seconds: u64, behind: u32| {
+            for ms in (from..from + seconds * 1000).step_by(33) {
+                camera.2 = Kind::Follows;
+                while watcher
+                    .next(at(ms), &mut camera, &WATCHED, &mut out)
+                    .is_some()
+                    && watcher.going.back().is_some_and(|g| g.next < g.pieces())
+                {}
+                let whole = watcher.count.saturating_sub(behind);
+                watcher.hear(at(ms + 5), &whole.to_be_bytes());
+            }
+        };
+        // Pictures take a while, but do not pile up: there may be room for more and more.
+        watcher.gets = 500_000;
+        run(&mut watcher, 0, 5, 3);
+        assert!(watcher.gets() > 900_000, "{}", watcher.gets());
+        // 30 of 10 kB a second is all that gets through, and less while it falls behind.
+        run(&mut watcher, 5000, 5, 20);
+        assert!(
+            (100_000..330_000).contains(&watcher.gets()),
+            "{}",
+            watcher.gets()
+        );
+        run(&mut watcher, 10_000, 5, 1);
+        assert!(watcher.gets() > 330_000);
     }
 
     #[test]
