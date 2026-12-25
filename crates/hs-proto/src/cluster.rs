@@ -146,7 +146,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Hello {
+pub struct Hello<'a> {
     /// Digests of what the sender has of the shared data. The cell's and the jobs' only
     /// to a device of the same cell.
     pub fleet: Option<Root>,
@@ -154,18 +154,30 @@ pub struct Hello {
     pub jobs: Option<Root>,
     /// "Say hello back at once."
     pub answer: bool,
+    /// The sender is on a network: its radio cannot go to another channel.
+    pub on_network: bool,
+    /// Off its network, and in touch with others by radio: the channel they stay on, the
+    /// one of them that all go by (the first eight bytes of its identity), and whether that
+    /// one is on a network.
+    pub channel: u32,
+    pub anchor: &'a [u8],
+    pub anchor_on_network: bool,
 }
 
-impl<'a> Message<'a> for Hello {
+impl<'a> Message<'a> for Hello<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), bytes(3, false), number(4, false)];
-        let mut found = [Slot::default(); 4];
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), bytes(3, false), number(4, false), number(5, false), number(6, false), bytes(7, false), number(8, false)];
+        let mut found = [Slot::default(); 8];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
             fleet: if found[0].there { Some(Root::decode(found[0].bytes)?) } else { None },
             cell: if found[1].there { Some(Root::decode(found[1].bytes)?) } else { None },
             jobs: if found[2].there { Some(Root::decode(found[2].bytes)?) } else { None },
             answer: found[3].number != 0,
+            on_network: found[4].number != 0,
+            channel: found[5].number as u32,
+            anchor: found[6].bytes,
+            anchor_on_network: found[7].number != 0,
         })
     }
 
@@ -174,6 +186,10 @@ impl<'a> Message<'a> for Hello {
         if let Some(v) = self.cell { let at = begin(out, 2); v.encode(out); end(out, at); }
         if let Some(v) = self.jobs { let at = begin(out, 3); v.encode(out); end(out, at); }
         some_u64(out, 4, u64::from(self.answer));
+        some_u64(out, 5, u64::from(self.on_network));
+        some_u64(out, 6, u64::from(self.channel));
+        some_bytes(out, 7, self.anchor);
+        some_u64(out, 8, u64::from(self.anchor_on_network));
     }
 }
 

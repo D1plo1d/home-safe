@@ -391,6 +391,7 @@ fn cluster(
                     up: shared.peers_up.contains(&peer.identity),
                     ipv4: peer.address.as_ref().map_or(&[], |(ip, _)| ip),
                     port: peer.address.map_or(0, |(_, port)| port.into()),
+                    by_radio: shared.peers_near.contains(&peer.identity),
                 })
                 .collect();
             let peer = hs_proto::Repeated::Of(&peers);
@@ -701,6 +702,22 @@ fn itself(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) 
             shared.state.published.clear();
             shared.publishing.now();
             shared.actions.push_back(crate::Action::Persist);
+            Some(status(Status::OK))
+        }
+        #[cfg(feature = "nearby")]
+        RequestAsk::Nearby => Some(done(AnswerResult::Nearby(hs_proto::app::Nearby {
+            can: shared.radio,
+            on: shared.radio && !shared.state.radio_off,
+        }))),
+        #[cfg(feature = "nearby")]
+        RequestAsk::SetNearby(on) => {
+            if !owner {
+                return Some(status(Status::NOT_OWNER));
+            }
+            if shared.state.radio_off == on {
+                shared.state.radio_off = !on;
+                shared.actions.push_back(crate::Action::Persist);
+            }
             Some(status(Status::OK))
         }
         #[cfg(feature = "certificates")]

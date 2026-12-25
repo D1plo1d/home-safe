@@ -326,6 +326,15 @@ devices and networks:
   refuse a device of another fleet, find each other again after
   a restart or an outage, and follow a device that changes address.
 
+- **The same links by radio** ([without the network](protocols/nearby.md)). When the
+  network is gone, devices of a cell send the same packets straight from radio to
+  radio over ESP-NOW. It is one more kind of address to the device core and is
+  trusted no more than the network. ESP-NOW was chosen because it runs beside a
+  Wi-Fi connection on every chip here. Wi-Fi Aware is the standard for this and
+  phones have it, but web pages cannot use it, and Espressif's chips cannot run it
+  beside an ordinary Wi-Fi connection; it is worth another look when either changes.
+  Tested over simulated radios, never on a chip.
+
 - **The store over those links.** Changes are deltas that merge in any
   order, pushed on to every peer as soon as they are made or arrive.
   Hellos carry the copy's root digest; copies that differ narrow the

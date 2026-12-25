@@ -181,7 +181,7 @@ within it ([cluster protocol](cluster.md)).
 
 | Request | Answer | |
 |---|---|---|
-| `peers` | `peers` | each device known: its identity, whether it is up, its IPv4 address and port if known |
+| `peers` | `peers` | each device known: its identity, whether it is up, its IPv4 address and port if known, whether it is reached by radio |
 | `leader` | `leader` | the term, and the identity of the leader if one is known; `here` if it is this device |
 | `join_fleet` | | the fleet's public key[1312], a card[2567] and perhaps a device to start from; owner only |
 | `leave_fleet` | | owner only |
@@ -229,6 +229,18 @@ as it stands: `NOT_NEWER` if it is not, any more.
 `goes_first` sets which of a cell of two goes on when they lose touch
 ([records](records.md#choosing-which-one)): `NOT_YET` if not both are there now. That it
 was done says that it was asked for; `standing` says when it is so.
+
+## Without the network
+
+Devices of a cell go on [by radio](nearby.md) when there is no network between
+them.
+
+| Request | Answer | |
+|---|---|---|
+| `nearby` | `nearby` | whether this device can (`can`), and whether it does (`on`) |
+| `set_nearby` | | on or off; owner only |
+
+Builds without it answer both with `BAD_REQUEST`.
 
 ## Shared data
 

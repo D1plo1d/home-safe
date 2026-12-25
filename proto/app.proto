@@ -108,6 +108,12 @@ message Request {
     TailscaleOn tailscale_on = 81;
     // The owner only.
     Nothing tailscale_off = 82;
+
+    // Whether the device reaches the others of its cell by radio when there is no
+    // network between them: Answer.nearby.
+    Nothing nearby = 88;
+    // Whether it is to. The owner only.
+    bool set_nearby = 89;
   }
 }
 
@@ -147,6 +153,7 @@ message Answer {
     Wanted wanted = 72;
     Updates updates = 75;
     Tailscale tailscale = 80;
+    Nearby nearby = 88;
   }
 }
 
@@ -248,6 +255,8 @@ message Peer {
   // Where it was last. No bytes: not known.
   bytes ipv4 = 3;
   uint32 port = 4;
+  // It is up, and reached by radio, not over the network.
+  bool by_radio = 5;
 }
 
 message Peers {
@@ -420,6 +429,13 @@ message TailscaleOn {
   bytes control_key = 3;
   // Used once and not kept.
   string auth_key = 4;
+}
+
+message Nearby {
+  // Its radio and its firmware can.
+  bool can = 1;
+  // It does.
+  bool on = 2;
 }
 
 message Tailscale {
