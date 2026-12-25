@@ -1356,8 +1356,8 @@ impl<'a> Message<'a> for OwnWifi<'a> {
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
             on: found[0].number != 0,
-            name: crate::text(found[1].bytes)?,
-            password: crate::text(found[2].bytes)?,
+            name: hs_proto::text(found[1].bytes)?,
+            password: hs_proto::text(found[2].bytes)?,
         })
     }
 
