@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 pub use hs_cluster::ledger::{Outcome, Proposal, Version};
 
+use crate::light::Showing;
 use crate::own::{NotWritten, Write};
 
 /// The longest request a machine is sent, after the operation byte: room for
@@ -80,6 +81,28 @@ pub enum FetchProblem {
     Stopped,
 }
 
+/// How the device stands with being set up, for a machine with a screen of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Setup<'a> {
+    /// The link to draw as a QR code, for a phone to scan. Only while the device has no
+    /// owner: whoever has seen it could set the device up in their place if it were ever
+    /// put back to how it was new. So it is not to be kept, nor shown once this is
+    /// `None`.
+    pub link: Option<&'a str>,
+    /// What the status light says, for those who would rather read it.
+    pub showing: Showing,
+}
+
+impl core::fmt::Debug for Setup<'_> {
+    /// Without the link, which has a secret in it.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Setup")
+            .field("has_link", &self.link.is_some())
+            .field("showing", &self.showing)
+            .finish()
+    }
+}
+
 /// How a cell stands with what its machines agree on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
@@ -122,6 +145,9 @@ pub trait Machine {
     /// Takes back what [`Machine::keep`] gave last. Called once, before
     /// anything else but [`Machine::files`].
     fn restore(&mut self, _kept: &[u8]) {}
+
+    /// How the device stands with being set up. Told at first, and when it changes.
+    fn setup(&mut self, _setup: &Setup<'_>) {}
 
     /// Whether it has a use for large files that outlast a restart.
     fn wants_files(&self) -> bool {

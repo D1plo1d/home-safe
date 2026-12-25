@@ -1010,6 +1010,24 @@ pub fn run(product: Product) -> ! {
         sim.device.set_unix_time(now, unix);
     }
     let pairing = sim.device.pairing_code().to_text().as_str().to_owned();
+    // A machine with a screen has it lead to where this one can be set up from.
+    match &options.app {
+        Some(app) if options.no_hint => {
+            let app = app.trim_end_matches('/');
+            sim.device.set_app_address(&format!("{app}/"));
+        }
+        Some(app) => {
+            let app = app.trim_end_matches('/');
+            let link = format!("{app}/?at={address}:{udp_port}");
+            sim.device.set_app_address(&link);
+        }
+        None if sim.site.is_some() => {
+            let here = format!("http://localhost:{http_port}");
+            let link = format!("{here}/?room={here}&at=127.0.0.1:{udp_port}");
+            sim.device.set_app_address(&link);
+        }
+        None => {}
+    }
     println!(
         r#"{{"udp_port":{udp_port},"control_port":{http_port},"address":"{address}","pairing":"{pairing}"}}"#
     );
@@ -1034,7 +1052,11 @@ pub fn run(product: Product) -> ! {
                 say!("It is new. To set it up, open this in Chrome (it stands in for");
                 say!("scanning the device's QR code):");
                 say!();
-                say!("  {here}/?room={here}&at=127.0.0.1:{udp_port}#{pairing}");
+                if options.app.is_none() {
+                    say!("  {}", sim.device.setup_link());
+                } else {
+                    say!("  {here}/?room={here}&at=127.0.0.1:{udp_port}#{pairing}");
+                }
             }
             Some(network) => {
                 say!(
@@ -1067,11 +1089,7 @@ pub fn run(product: Product) -> ! {
                 // Unless asked not to: then the phone has to read the
                 // address from the light, as it would have to from a real
                 // device whose name it cannot look up.
-                let link = if options.no_hint {
-                    format!("{app}/#{pairing}")
-                } else {
-                    format!("{app}/?at={address}:{udp_port}#{pairing}")
-                };
+                let link = sim.device.setup_link();
                 say!("To set it up from a phone instead, scan this with the phone's camera");
                 say!("(it is the QR code a real device would have on it):");
                 say!();

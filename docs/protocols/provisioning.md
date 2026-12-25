@@ -567,7 +567,8 @@ If the attacker has also seen the pairing code:
   attacker nothing new, but the device should leave provisioning mode after
   the first accepted request. That is firmware policy and not yet written.
 - **Static pairing secret.** A previous owner still knows it. Rotating it on
-  factory reset needs a way to show the new code.
+  factory reset needs a way to show the new code. A device with a screen has one
+  since `Machine::setup`; that it makes a new secret then is not built.
 - **No forward secrecy against device compromise.** Someone who later
   extracts the device root can decrypt old recorded requests. Changing the
   Wi-Fi password after decommissioning a device covers the exposure.

@@ -410,6 +410,12 @@ machine is told whether it is the owner. A machine can also write
 says that it has to be on time it does not fetch any. It can have
 [large files on the device's SD card](card.md#a-machines-files).
 
+A machine with a screen of its own can show the device's QR code on it: while the
+device has no owner it is told the link, and all the while what the status light says
+(`Machine::setup`). Once there is an owner it is not told the link any more, and has to
+take it off the screen: whoever has seen it could set the device up in the owner's place
+if it were ever put back to how it was new.
+
 A machine can also talk to those of the other devices of its cell
 ([cluster](cluster.md#what-machines-say-to-each-other)), and
 [fetch files](files.md) from them.

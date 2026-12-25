@@ -60,6 +60,7 @@ mod update;
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use embedded_quic::{Config, Event, Identity};
@@ -95,7 +96,7 @@ pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::{
     Cell, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files, MAX_MACHINE_EVENT,
-    MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome, Proposal, Standing,
+    MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome, Proposal, Setup, Standing,
     Version,
 };
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
@@ -322,6 +323,10 @@ pub(crate) struct Shared {
     wall_millis: u64,
     /// What the device is, beyond a switched output.
     machine: Option<Box<dyn Machine>>,
+    /// Where the app is that its QR code leads to, and what the machine was told last of
+    /// being set up: whether there was a link, and what the light said.
+    app_address: String,
+    told_setup: Option<(bool, Showing)>,
     /// The cell as the machine was last told of it, and when to look next.
     cell: Option<Cell>,
     cell_look: u64,
@@ -470,6 +475,10 @@ fn expand_identity(secrets: &DeviceSecrets) -> (Box<IdentitySecret>, Box<[u8; PU
     (identity, public)
 }
 
+/// Where the app is that sets devices up, unless
+/// [`Device::set_app_address`] says otherwise.
+pub const DEFAULT_APP_ADDRESS: &str = "https://d1plo1d.github.io/home-safe/";
+
 impl<A: Address> Device<A> {
     /// Brings a device up.
     ///
@@ -538,6 +547,8 @@ impl<A: Address> Device<A> {
                 publishing: lookup::Publishing::default(),
                 wall_millis: 0,
                 machine: None,
+                app_address: DEFAULT_APP_ADDRESS.into(),
+                told_setup: None,
                 cell: None,
                 cell_look: 0,
                 #[cfg(feature = "files")]
@@ -585,6 +596,21 @@ impl<A: Address> Device<A> {
     /// [`Device::pairing_code`].
     pub fn set_onboarding(&mut self, ways: Onboarding) {
         self.secrets.set_onboarding(ways);
+        self.shared.told_setup = None;
+    }
+
+    /// Has the device's QR code lead to the app at another address than
+    /// [`DEFAULT_APP_ADDRESS`].
+    pub fn set_app_address(&mut self, address: &str) {
+        self.shared.app_address = address.into();
+        self.shared.told_setup = None;
+    }
+
+    /// What to draw as this device's QR code: a link to the app, with the
+    /// [pairing code](Device::pairing_code) where no web server is told of it.
+    pub fn setup_link(&self) -> String {
+        let code = self.secrets.pairing_code().to_text();
+        alloc::format!("{}#{}", self.shared.app_address, code.as_str())
     }
 
     /// What the device calls itself while it waits to be set up: its Wi-Fi
@@ -1925,6 +1951,7 @@ impl<A: Address> Device<A> {
     pub fn set_machine(&mut self, mut machine: Box<dyn Machine>) {
         machine.random(self.shared.entropy);
         self.shared.machine = Some(machine);
+        self.shared.told_setup = None;
         #[cfg(feature = "records")]
         self.shared.records.new_machine();
     }
@@ -2124,6 +2151,24 @@ impl<A: Address> Device<A> {
         self.shared.machine.as_mut()?.keep()
     }
 
+    /// Tells the machine how the device stands with being set up, if that has changed.
+    fn tell_machine_of_setup(&mut self, now: Instant) {
+        if self.shared.machine.is_none() {
+            return;
+        }
+        let new = self.shared.state.users.is_empty();
+        let showing = self.light(now).showing;
+        if self.shared.told_setup == Some((new, showing)) {
+            return;
+        }
+        self.shared.told_setup = Some((new, showing));
+        let link = new.then(|| self.setup_link());
+        if let Some(machine) = &mut self.shared.machine {
+            let link = link.as_deref();
+            machine.setup(&Setup { link, showing });
+        }
+    }
+
     /// Tells every authenticated connection what the machine has to say.
     fn announce_machine(&mut self) {
         // A bound, in case it never runs out.
@@ -2156,6 +2201,7 @@ impl<A: Address> Device<A> {
 
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        self.tell_machine_of_setup(now);
         self.announce_machine();
         self.carry_machine(now);
         #[cfg(feature = "files")]

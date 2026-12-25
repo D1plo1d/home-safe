@@ -250,8 +250,9 @@ If a board restarts when a browser connects, one of the two has run out:
 
 - Turn on flash encryption and secure boot. The root secret and the Wi-Fi
   password are in flash.
-- Print the QR code. The pairing code comes from `Device::pairing_code()`;
-  nothing shows it yet.
+- Print the QR code: it is `Device::setup_link()`. A product with a screen can show
+  it there instead (`Machine::setup`); the switch has none, and nothing shows its code
+  yet.
 - More than one browser at a time on the C5 needs the heap in external RAM.
 - On-device programs (`--features programs`) are off: the interpreter adds
   about 600 kB of flash, and a running program needs at least 64 kB of
