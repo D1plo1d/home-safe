@@ -1735,6 +1735,7 @@ dependencies = [
  "hs-chain",
  "hs-cluster",
  "hs-crypto",
+ "hs-film",
  "hs-lookup",
  "hs-modem",
  "hs-programs",
@@ -1747,6 +1748,10 @@ dependencies = [
  "hs-webtransport",
  "sha2",
 ]
+
+[[package]]
+name = "hs-film"
+version = "0.0.0"
 
 [[package]]
 name = "hs-firmware"

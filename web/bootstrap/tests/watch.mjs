@@ -5,6 +5,7 @@
 //   node web/bootstrap/tests/watch.mjs <dist dir> <device-sim binary>
 
 import { Pieces, open, said } from "../www/watch.js";
+import { frames, mp4, parts, sequence } from "../../film/film.js";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import http from "node:http";
@@ -23,9 +24,9 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- By itself: a device made of a few lines, and a road that loses things. ----
 {
-  const PIECE = 1120, piece = (number, sealed, index) => {
+  const PIECE = 1120, piece = (number, sealed, index, kind = 0) => {
     const part = sealed.subarray(index * PIECE, (index + 1) * PIECE), out = new Uint8Array(11 + part.length), view = new DataView(out.buffer);
-    out[0] = 0x50; view.setUint32(1, number); view.setUint32(5, sealed.length); view.setUint16(9, index); out.set(part, 11);
+    out[0] = 0x50; view.setUint32(1, number); view.setUint32(5, kind * 2 ** 24 + sealed.length); view.setUint16(9, index); out.set(part, 11);
     return out;
   };
   let seed = 7;
@@ -61,6 +62,33 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   const before = got.length;
   for (const bad of [new Uint8Array(3), piece(99, new Uint8Array(3000), 0).subarray(0, 500), Uint8Array.from([0x50, 0, 0, 0, 99, 255, 255, 255, 255, 0, 0, 1])]) pieces.take(bad, now);
   check(got.length === before && said(5, [[6, 1, 3]]).join() === "83,0,0,0,5,0,0,0,6,0,1,0,3", "nonsense does nothing");
+  // H.264: a key frame now and then, and the others need the one before. The device holds all
+  // until they are here.
+  {
+    const film = [], shown = [];
+    let whole = 0, road = [], now = 0;
+    const kinds = (number) => (number % 20 === 1 ? 1 : 2);
+    const send = (number, index) => { if (chance() > 0.1) road.push([now + 2 + chance() * 20, piece(number, film[number], index, kinds(number))]); };
+    const pieces = new Pieces((is, missing) => {
+      whole = Math.max(whole, is);
+      for (const [number, from, to] of missing) for (let i = from; i < to; i += 1) if (film[number] && number > whole) send(number, i);
+    }, (number, sealed, kind) => shown.push([number, sealed, kind]));
+    const run = (until) => { for (; now < until; now += 1) { road.sort((a, b) => a[0] - b[0]); while (road.length && road[0][0] <= now) pieces.take(road.shift()[1], now); if (now % 25 === 0) pieces.miss(now, false); } };
+    for (let number = 1; number <= 200; number += 1) {
+      film[number] = Uint8Array.from({ length: kinds(number) === 1 ? 30000 : 3000 }, (_, i) => (i * 31 + number) & 255);
+      for (let i = 0; i < Math.ceil(film[number].length / PIECE); i += 1) send(number, i);
+      run(now + 33);
+    }
+    run(now + 1000);
+    check(shown.every(([number, , kind], i) => kind === kinds(number) && (kind === 1 || (i && shown[i - 1][0] === number - 1))), "none is shown before the one it needs");
+    check(shown.length > 190 && shown.at(-1)[0] === 200, `and few are passed over (${shown.length} of 200)`);
+    check(shown.every(([number, sealed]) => sealed.every((b, i) => b === ((i * 31 + number) & 255))), "each as it was sent");
+    // One that needs another that never was.
+    const alone = new Pieces(() => {}, () => shown.push(null)), length = shown.length;
+    alone.take(piece(7, new Uint8Array(500), 0, 2), 1);
+    alone.take(piece(8, new Uint8Array(500), 0, 9), 1);
+    check(shown.length === length, "and none without it");
+  }
   // A changed bit, a piece of another picture, one that is cut short.
   const raw = crypto.getRandomValues(new Uint8Array(32)), key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt", "encrypt"]);
   const plain = Uint8Array.from({ length: 40000 }, (_, i) => i % 251), sealed = [];
@@ -73,6 +101,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
   check((await open(key, 9, all)).every((b, i) => b === plain[i]), "it is decrypted");
   const fails = async (number, bytes) => open(key, number, bytes).then(() => false, () => true);
   const bent = all.slice(); bent[20000] ^= 1;
+  check(await open(key, 9, all, 1).then(() => false, () => true), "nor what is said to be of another kind");
   check(await fails(9, bent) && await fails(8, all) && await fails(9, all.subarray(0, 2 * 16400)), "and nothing that was tampered with is");
   step("pictures are put together from pieces that get lost, and nothing forged is shown");
 }
@@ -100,7 +129,7 @@ const origin = `http://localhost:${site.address().port}`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox"] });
 let failed = false, child;
 try {
-  for (const [camera, loss] of [["1280x720x30", ""], ["1280x720x30", "50"], [null, ""]]) {
+  for (const [camera, loss] of [["1280x720x30", ""], ["1280x720x30", "50"], ["1280x720x30xh264", ""], ["1280x720x30xh264", "50"], [null, ""]]) {
     child = spawn(simulator, ["--no-speaker"], { env: { ...process.env, ...(camera ? { HS_CAMERA: camera } : {}), HS_LOSS: loss }, stdio: ["ignore", "pipe", "ignore"] });
     const sim = await new Promise((r) => createInterface({ input: child.stdout }).once("line", (line) => r(JSON.parse(line))));
     const context = await browser.newContext(), page = await context.newPage(), cdp = await context.newCDPSession(page);
@@ -134,7 +163,44 @@ try {
       await new Promise((r) => setTimeout(r, ms));
       return { ...seen, sizes: [...seen.sizes] };
     }, [on, ms]);
-    if (!camera) {
+    if (camera?.endsWith("h264")) {
+      // As a product's app does it: with web/film/film.js, on a canvas.
+      const film = readFileSync(new URL("../../film/film.js", import.meta.url), "utf8").replace(/^export /gm, "");
+      const seen = await app.locator("body").evaluate(new Function("body", `${film}
+        return (async () => {
+          const canvas = body.appendChild(document.createElement("canvas"));
+          let failed = null, bytes = 0, count = 0, keep = [], last = 0, gaps = 0;
+          addEventListener("message", (e) => {
+            if (!e.data?.shown) return;
+            bytes += e.data.shown.byteLength; count += 1;
+            if (e.data.kind === 2 && e.data.number !== last + 1) gaps += 1;
+            last = e.data.number;
+            if (keep.length || e.data.kind === 1) keep.push({ kind: e.data.kind, ms: Math.round(keep.length * 100 / 3), bytes: new Uint8Array(e.data.shown).slice() });
+          }, true);
+          const stop = live(canvas, (why) => { failed = why; });
+          const pen = () => canvas.getContext("2d");
+          await new Promise((r) => setTimeout(r, 1500));
+          const before = [count, bytes], spots = new Set();
+          for (let i = 0; i < 60; i += 1) {
+            await new Promise((r) => setTimeout(r, 50));
+            const row = pen().getImageData(0, Math.floor(canvas.height * 0.42), canvas.width, 1).data;
+            for (let x = 0; x < canvas.width; x += 4) if (row[4 * x] > 190 && row[4 * x + 2] < 110) { spots.add(x); break; }
+          }
+          const rate = (count - before[0]) / 3, kB = (bytes - before[1]) / 3000;
+          stop();
+          // What was seen, as a video.
+          const player = body.appendChild(document.createElement("video"));
+          player.muted = true;
+          player.src = URL.createObjectURL(new Blob([mp4(keep)], { type: "video/mp4" }));
+          const played = await new Promise((r) => { player.onloadeddata = () => r([player.videoWidth, player.videoHeight, player.duration]); player.onerror = () => r(player.error.message); });
+          return { size: [canvas.width, canvas.height].join("x"), failed, rate, kB, spots: spots.size, gaps, played, kept: keep.length };
+        })();`));
+      console.log(`    ${seen.rate.toFixed(1)} pictures a second, ${seen.kB.toFixed(0)} kB a second${loss ? `, one in ${loss} packets lost` : ""}`);
+      check(seen.size === "1280x720" && !seen.failed && !seen.gaps, `a film without gaps (${seen.size}, ${seen.failed}, ${seen.gaps})`);
+      check(seen.rate > (loss ? 15 : 24) && seen.spots > 15, `that moves (${seen.rate.toFixed(1)} a second, ${seen.spots} places)`);
+      check(seen.played[0] === 1280 && seen.played[2] > 3, `and is a video when it was kept (${seen.played})`);
+      step(`H.264 gets to the app${loss ? " over a road that loses packets" : ""}, and is a video afterwards`);
+    } else if (!camera) {
       check(/no camera/.test((await watch(true, 100)).error), "a device without a camera says so");
       step("a device that has no camera says so");
     } else {

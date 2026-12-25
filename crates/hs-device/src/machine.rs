@@ -103,16 +103,6 @@ impl core::fmt::Debug for Setup<'_> {
     }
 }
 
-/// A picture from a machine's camera.
-#[cfg(feature = "pictures")]
-#[derive(Clone)]
-pub struct Picture {
-    /// Another for every picture, and larger for a later one.
-    pub number: u32,
-    /// The picture, whole in itself: a JPEG, for what browsers show without help.
-    pub jpeg: alloc::sync::Arc<Vec<u8>>,
-}
-
 /// Who watches a machine's pictures.
 #[cfg(feature = "pictures")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,11 +168,13 @@ pub trait Machine {
         None
     }
 
-    /// The newest picture, if there is one after this number. Asked only while somebody
+    /// The picture to show somebody who was shown the one with this number last: a newer
+    /// one, or of H.264 the next. Its number says whether any was passed over, and then it
+    /// has to be one that needs none ([`hs_film::Reel::after`]). Asked only while somebody
     /// watches, each time a browser has been sent the last one
     /// (`docs/protocols/pictures.md`).
     #[cfg(feature = "pictures")]
-    fn picture(&mut self, _after: Option<u32>, _watched: &Watched) -> Option<Picture> {
+    fn picture(&mut self, _after: Option<u32>, _watched: &Watched) -> Option<hs_film::Frame> {
         None
     }
 

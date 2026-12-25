@@ -24,6 +24,7 @@ hs-device = { path = "crates/hs-device" }
 hs-programs = { path = "crates/hs-programs" }
 hs-cluster = { path = "crates/hs-cluster" }
 hs-lookup = { path = "crates/hs-lookup" }
+hs-film = { path = "crates/hs-film" }
 hs-chain = { path = "crates/hs-chain" }
 hs-card = { path = "crates/hs-card" }
 hs-mldsa = { path = "crates/hs-mldsa" }
