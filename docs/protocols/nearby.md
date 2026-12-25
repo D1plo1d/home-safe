@@ -86,8 +86,14 @@ How long until all are in touch, in simulation, with one frame in twenty lost
 The second is slow because every pair needs a handshake, some 25 kB on a channel
 that carries 1 Mbit/s, and a device does one at a time.
 
+## A new device
+
+Devices that are set up can also reach one that is not, to set it up. It is in no
+cell yet, so that goes [differently](provisioning.md#through-a-device-near-it): its
+packets begin with `01`, where those of the cell begin with `00` or are QUIC's.
+
 ## Switching it off
 
 It is on. The owner can switch it off for a device, over the network
 ([app protocol](app.md#without-the-network)): `set_nearby`. The device then
-neither calls nor answers.
+neither calls nor answers, nor does it help to set up others.

@@ -15,15 +15,16 @@ cargo run -p hs-sim --example provision
 | Channel | Direction | Capacity | Who else can observe |
 |---|---|---|---|
 | QR code | device to browser | about 160 bytes, static | anyone who sees the device |
+| Radio, through a device near it | both | a request in 2 ms, once the new device listens there | anyone in radio range |
 | Bluetooth | both | a request in under a second | anyone in radio range |
 | The device's own Wi-Fi | both | not a limit | anyone in radio range |
 | Sound | browser to device | about 40 bytes/s | anyone in the room |
 | Sound | device to browser (the app does not listen) | about 40 bytes/s | anyone in the room |
 
-Sound, Bluetooth and the device's own Wi-Fi are three ways to carry the same
-two frames, a sealed request and a sealed reply. None is trusted: which one
-is used changes who might notice, and nothing about who can read, forge or
-replay what.
+Another device's radio, Bluetooth, sound and the device's own Wi-Fi are four
+ways to carry the same two frames, a sealed request and a sealed reply. None is
+trusted: which one is used changes who might notice, and nothing about who can
+read, forge or replay what.
 
 ## Which way is used
 
@@ -31,17 +32,22 @@ The [pairing code](#pairing-code) says which ways the device has. The app
 takes the first of these that the device and the browser both have, without
 asking:
 
-1. **Bluetooth**, whenever the browser has Web Bluetooth (Chrome on Android
+1. **Through a device near it**, if the person has one that is set up. Nothing to
+   choose, hear or join, the phone need not be near, and the device says what
+   went wrong and where it is.
+2. **Bluetooth**, whenever the browser has Web Bluetooth (Chrome on Android
    and on computers; no browser on an iPhone). Nothing to join or to hear,
    and the device says what went wrong and where it is.
-2. **Sound.** Every browser has it.
-3. **The device's own Wi-Fi**, only when it is the only way both have. The
+3. **Sound.** Every browser has it.
+4. **The device's own Wi-Fi**, only when it is the only way both have. The
    person has to leave the page to join the network, and their phone is off
    the internet meanwhile.
 
 Another way is offered (a button, "Use sound instead") only after the first
 has let the person down. When there is none in common, the app says so and
-which browsers have one, before asking for anything.
+which browsers have one, before asking for anything. If no device of the
+person's gets through to the new one, the app goes to the next way by itself and
+says so.
 
 ## Flow
 
@@ -94,7 +100,7 @@ https://<bootstrap app>/#<215 or 216 characters>
 | 65 | 32 | identity fingerprint: SHA-256("home-safe/identity/v1" ‖ ML-KEM-768 public key) |
 | 97 | 64 | transport key: the X and Y coordinates of a P-256 point, for [certificates](certificates.md) |
 
-| 161 | 1 | version 2 only: the ways the device can be set up, added together: 1 sound, 2 its own Wi-Fi, 4 Bluetooth |
+| 161 | 1 | version 2 only: the ways the device can be set up, added together: 1 sound, 2 its own Wi-Fi, 4 Bluetooth, 8 through a device near it |
 
 A device set up by sound alone has a version 1 code, the same as before there
 were other ways; a version 2 code that says so is refused, so that a code has
@@ -124,6 +130,61 @@ k_reply(salt)    = HKDF-Expand(prk, "reply" ‖ salt, 32)
 HKDF is HKDF-SHA-256. The AEAD is ChaCha20-Poly1305 with an all-zero nonce:
 every key encrypts exactly one message. X25519 outputs of low-order points are
 rejected by both sides.
+
+## Through a device near it
+
+A device that is set up can call a request out by radio ([ESP-NOW](nearby.md)) for
+a new one that has no network yet, and hand its reply back. Implemented in
+`crates/hs-device/src/introduce.rs`, `firmware/src/near.rs` and
+`web/bootstrap/www/nearby.js`.
+
+```text
+app              device that is set up           the others of its cell       new device
+ | introduce ------->|                                                            |
+ |                   | -- "call this out too" ------->|                           |
+ |                   | == request, every 50 ms ==============================>    |
+ |                   |                                | == every 100 ms ======>   |
+ |                   | <============================================== heard ==   |
+ | <-- heard --------|                                                            | joins
+ |                   | <============================================ answer ==    |
+ | <-- answer -------| == got it ============================================>    |
+```
+
+The app connects to a few of the person's devices at once, one of each cell and at
+most three, and asks each again and again (`introduce`, [app protocol](app.md#a-new-device-near-this-one)).
+The new device may be near any device of those cells. A device calls out for as long
+as it is asked: it stops three seconds after the last time.
+
+Every packet goes to everyone in reach:
+
+```text
+01 ‖ 01 ‖ id[4] ‖ hint[4] ‖ request     to the new device
+01 ‖ 02 ‖ id[4]                         "I have it"
+01 ‖ 03 ‖ id[4] ‖ reply                 until somebody has it, for at most 8 s
+01 ‖ 04 ‖ id[4]                         "I have the reply"
+
+id   = SHA-256("home-safe/introduce/v1" ‖ request)[0..4]
+hint = SHA-256("home-safe/introduce-to/v1" ‖ identity fingerprint ‖ id)[0..4]
+```
+
+`request` and `reply` are the sealed frames below. Devices in between can neither
+read nor change them; one that lies about them can only make this way fail. By the
+hint a new device knows that a request is for it without trying to open each. Requests
+for others leave no trace on its light.
+
+**The channel.** The devices that are set up are on the owner's network and cannot
+leave its channel, and the new one does not know which that is. So it goes round: it
+leaves the channel of its own Wi-Fi four times a second to listen on another for 120
+ms, the usual ones (1, 6, 11) first. All of 2.4 GHz takes about 3 seconds, and with
+the 5 GHz channels of a C5 about 5. It does not while a phone is connected to it.
+After a failure it answers on the channel the request came on.
+
+If the new device cannot use the network's band (a 2.4 GHz chip, and the owner's
+devices on 5 GHz), it hears nothing, and the app takes the next way after 12 seconds.
+
+**Tested** over simulated radios (`crates/hs-device/tests/introducing.rs`: 40% of
+packets lost, a cell of which only one is near, a wrong password), and in Chrome
+against simulators (`nearby.mjs`). Never on a chip.
 
 ## Over Bluetooth
 

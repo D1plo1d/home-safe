@@ -177,6 +177,7 @@ device ignores what it does not know.
 | `file` | files, fetched and kept for each other ([files](files.md)) |
 | `keys` | keys to what members wrote for the cell (below) |
 | `records` | what the cell agrees on ([records](records.md)) |
+| `introduce`, `introduced` | "call this request out for a new device", and what became of it ([provisioning](provisioning.md#through-a-device-near-it)); within a cell |
 
 ```text
 hello = 01 ‖ lowest[1] ‖ highest[1] ‖ Hello

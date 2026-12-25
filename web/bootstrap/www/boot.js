@@ -486,15 +486,23 @@ const setup = {
     // Sound alone, as it was before there were others: nothing to fetch.
     if (told[0] === 1) { this.routes = ["sound"]; return; }
     this.nearby = await import("./nearby.js");
-    const { SOUND, WIFI, BLUETOOTH } = this.nearby;
+    const { SOUND, WIFI, BLUETOOTH, NEIGHBOUR } = this.nearby;
+    this.hasNeighbours = Boolean(told[0] & NEIGHBOUR);
     const called = { [SOUND]: "sound", [WIFI]: "wifi", [BLUETOOTH]: "bluetooth" };
     this.routes = (await this.nearby.routes(told[0])).map((route) => called[route]);
+  },
+  // It hears of its owner's network through another device near it. Known only
+  // once the vault is open: whoever has none yet has nothing to ask.
+  hasNeighbours: false,
+  meet() {
+    if (this.hasNeighbours && vault.data.devices.length) this.routes = ["neighbour", ...this.routes];
+    this.hasNeighbours = false;
   },
   get route() { return this.routes[this.at]; },
   get other() { return this.routes.length > 1 ? this.routes[(this.at + 1) % this.routes.length] : null; },
   change() { this.at = (this.at + 1) % this.routes.length; this.troubled = false; },
 };
-const ANOTHER_WAY = { sound: "Use sound instead", wifi: "Use the device's own Wi-Fi instead", bluetooth: "Use Bluetooth instead" };
+const ANOTHER_WAY = { neighbour: "Try through another device again", sound: "Use sound instead", wifi: "Use the device's own Wi-Fi instead", bluetooth: "Use Bluetooth instead" };
 
 // Two codes of one device: its keys are the same, whatever ways to set it up
 // the code goes on to list.
@@ -1576,6 +1584,10 @@ const OVER_ITS_WIFI = {
   joining: ["Joining your Wi-Fi", "joining", "Its light flickers yellow while it joins, then turns green. Stay on this page."],
   listening: ["Almost there", "online", "The device's own Wi-Fi is closing, and this phone goes back to yours by itself."],
 };
+const THROUGH_ANOTHER = {
+  ...OVER_BLUETOOTH,
+  sending: ["Sending your Wi-Fi details", "waiting", "Your other devices are passing them on. This takes a few seconds."],
+};
 const IN_THE_AIR = {
   sending: ["Sending your Wi-Fi details", "hearing",
     "Keep the phone close while the music plays. The device's light flashes white in time with it."],
@@ -1586,10 +1598,37 @@ const IN_THE_AIR = {
 
 // How the details get to the device, each way.
 const HOW = {
+  neighbour: "Your Wi-Fi details go to it through a device you already have nearby, sealed so that only this device can read them.",
   sound: "Turn the volume up and hold this phone close to it. Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.",
   bluetooth: "Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.",
   wifi: "Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.",
 };
+
+// Connects to a few devices at once that may be near a new one: one of each group,
+// because those of a group pass a request on among themselves. Only the likeliest
+// address of each is tried: an attempt that fails is held against the page. The open
+// connections to those that can reach a new device.
+async function neighbours() {
+  const groups = new Map();
+  for (const device of vault.data.devices) {
+    const group = device.cell ? `${device.fleet}/${device.cell}` : device;
+    groups.set(group, [...(groups.get(group) || []), device]);
+  }
+  const some = [...groups.values()].slice(0, 3).map(async (group) => {
+    for (const device of group.slice(0, 2)) {
+      try {
+        const transport = dial(device, inOrder(device)[0]);
+        await transport.ready;
+        const connection = await connect(device, () => {}, transport, await loadModule());
+        const { nearby } = await connection.ask({ nearby: {} });
+        if (nearby?.on) return connection;
+        connection.close();
+      } catch { /* off, or somewhere else */ }
+    }
+    return null;
+  });
+  return (await Promise.all(some)).filter(Boolean);
+}
 
 // The device is on the network it was given, and this phone cannot reach it.
 function elsewhere(name, network, again, step) {
@@ -1605,6 +1644,7 @@ function elsewhere(name, network, again, step) {
 // that did not work, and `focus` is the field to put right.
 function add(pairing, step = 0, details = {}, focus = "") {
   say("");
+  setup.meet();
   const { route } = setup;
   let name = details.name || "";
   const air = (phase, seconds = 0) => {
@@ -1613,7 +1653,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     $("air").hidden = false;
     $("stage").dataset.phase = phase === "joining" ? "listening" : phase;
     if (phase === "sending") $("stage").style.setProperty("--seconds", `${Math.max(seconds, 0.4)}s`);
-    const words = { bluetooth: OVER_BLUETOOTH, wifi: OVER_ITS_WIFI }[route]?.[phase] || IN_THE_AIR[phase];
+    const words = { neighbour: THROUGH_ANOTHER, bluetooth: OVER_BLUETOOTH, wifi: OVER_ITS_WIFI }[route]?.[phase] || IN_THE_AIR[phase];
     const [title, showing, text] = words;
     $("airTitle").textContent = title;
     $("airLight").dataset.light = showing;
@@ -1675,6 +1715,27 @@ function add(pairing, step = 0, details = {}, focus = "") {
   const joined = async (where, looks = LOOKS) => {
     const { look } = add(pairing, step, details);
     await look({ ...whereabouts(), ...where }, looks, () => elsewhere(name, details.network, () => joined(where), step));
+  };
+  // Through devices that are set up already and may be near it. If none of them
+  // gets through, this phone does it itself, the next way.
+  const byNeighbours = async () => {
+    air("sending", 12);
+    const asked = await neighbours();
+    try {
+      details.lookup ||= await newLookup();
+      const identity = base64.decode(pairing.replaceAll("-", "+").replaceAll("_", "/")).slice(65, 97);
+      const answer = await setup.nearby.throughNeighbours(asked, identity, sealedRequest(0, pairing, details), () => air("joining"));
+      asked.forEach((one) => one.close());
+      await joined(outcome(answer));
+    } catch (error) {
+      asked.forEach((one) => one.close());
+      // It has the details, and may well be on the network.
+      if (error.lost) return again.look();
+      if (!error.unheard) throw error;
+      if (!setup.other) throw new Error("None of your devices could reach it. Bring it closer to one of them, and check that its light gives a short blue blink every two seconds.");
+      again.otherWay();
+      say("None of your other devices could reach it, so this phone will.");
+    }
   };
   // Over Bluetooth. The browser's list comes first: it has to follow the
   // tap. `air` starts once a device has been chosen.
@@ -1761,7 +1822,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     </div>
     <div id="air" hidden><h1 id="airTitle"></h1>
       <p class="expect"><span id="airLight" class="light" aria-hidden="true"></span><span id="airText"></span></p>${stage("sending")}</div>
-    <div class="actions"><button id="send">${{ sound: "Send by sound", bluetooth: "Connect", wifi: "Continue" }[route]}</button>
+    <div class="actions"><button id="send">${{ neighbour: "Connect", sound: "Send by sound", bluetooth: "Connect", wifi: "Continue" }[route]}</button>
       <button id="another" class="quiet" hidden>${ANOTHER_WAY[setup.other] || ""}</button>
       <button id="unheard" data-meanwhile hidden>${light("waiting")}<span>Still blinking blue?<small>Then it did not hear the music. Tap to try again.</small></span></button></div>`, {
     // The music is over and the light has not moved on: the device did not
@@ -1778,6 +1839,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
       details = { network: $("network").value, password: $("password").value, name };
       checkDetails(details);
       try {
+        if (route === "neighbour") return await byNeighbours();
         if (route === "bluetooth") return await byBluetooth();
         if (route === "wifi") {
           // Fetched now, while there is internet to fetch it over.

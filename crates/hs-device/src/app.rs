@@ -18,6 +18,8 @@ use hs_proto::app::{
 };
 
 use crate::Shared;
+#[cfg(feature = "nearby")]
+use crate::introduce;
 
 /// An address that is a DNS name, such as `greenhouse-1.local`, in the list that a
 /// device gives its lookup server (`docs/protocols/lookup.md`).
@@ -709,6 +711,20 @@ fn itself(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) 
             can: shared.radio,
             on: shared.radio && !shared.state.radio_off,
         }))),
+        // Anyone let in may: the new device is whose the request says.
+        #[cfg(feature = "nearby")]
+        RequestAsk::Introduce(asked) => {
+            let device = Fingerprint(asked.device.try_into().ok()?);
+            Some(match introduce::ask_for(shared, &device, asked.request)? {
+                introduce::Progress::Busy => status(Status::NOT_YET),
+                introduce::Progress::Going(heard, answer) => {
+                    done(AnswerResult::Introduction(hs_proto::app::Introduction {
+                        heard,
+                        answer,
+                    }))
+                }
+            })
+        }
         #[cfg(feature = "nearby")]
         RequestAsk::SetNearby(on) => {
             if !owner {

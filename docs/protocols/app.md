@@ -242,6 +242,18 @@ them.
 
 Builds without it answer both with `BAD_REQUEST`.
 
+### A new device near this one
+
+| Request | Answer | |
+|---|---|---|
+| `introduce` | `introduction` | call a request out by radio for a new device ([how](provisioning.md#through-a-device-near-it)) |
+
+`device` is the new device's identity fingerprint, and `request` what is sealed for it.
+The device has the others of its cell call too. It stops three seconds after it was
+last asked, so the client asks again with the same every 300 ms or so until `answer`
+has the sealed reply. `heard` says that the new device has the request. `NOT_YET`
+means that another request is being called out. Anyone who is let in may ask.
+
 ## Shared data
 
 The data the devices of a cluster share ([cluster protocol](cluster.md#the-shared-store)).

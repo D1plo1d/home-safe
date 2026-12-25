@@ -1,5 +1,6 @@
-// Reaching a device that has no network yet, other than by sound: over
-// Bluetooth, or over a Wi-Fi network it makes itself. Both carry one sealed
+// Reaching a device that has no network yet, other than by sound: through one
+// near it that is set up already, over Bluetooth, or over a Wi-Fi network it
+// makes itself. All carry one sealed
 // request there and one sealed answer back (docs/protocols/provisioning.md);
 // what is in them is boot.js's business and the WebAssembly module's.
 //
@@ -7,7 +8,7 @@
 // these ways, and before it is needed: a phone on the device's own Wi-Fi has
 // no internet to fetch it from.
 
-export const SOUND = 1, WIFI = 2, BLUETOOTH = 4;
+export const SOUND = 1, WIFI = 2, BLUETOOTH = 4, NEIGHBOUR = 8;
 
 const SERVICE = "7d5c0001-6b1e-4f0a-9a53-486f6d655365";
 const REQUEST = "7d5c0002-6b1e-4f0a-9a53-486f6d655365";
@@ -21,7 +22,8 @@ const ANSWER_MS = 45000;
 // The ways to set this device up from this browser, best first. Bluetooth
 // whenever both have it: nothing to join, nothing to hear, and the device
 // says what went wrong. Its own Wi-Fi last: the person has to leave the page
-// to join it, and their phone loses the internet meanwhile.
+// to join it, and their phone loses the internet meanwhile. (Through another
+// device comes before all of them, for somebody who has one: boot.js sees to it.)
 export async function routes(ways) {
   const bluetooth = ways & BLUETOOTH && (await navigator.bluetooth?.getAvailability?.().catch(() => false));
   return [bluetooth && BLUETOOTH, ways & SOUND && SOUND, ways & WIFI && WIFI].filter(Boolean);
@@ -34,6 +36,37 @@ const within = (ms, promise, why) => {
 };
 const problem = (message, more = {}) => Object.assign(new Error(message), more);
 const NOT_THIS_DEVICE = "The device did not accept that. Check that you scanned the code on this device, and that its light gives a short blue blink every two seconds.";
+
+// ------------------------------------------ through a device that is near it
+
+// How long a new device may take to notice: it goes round the channels in under
+// five seconds, and may miss a turn.
+const NOTICE_MS = 12000;
+
+// Has devices that are set up call the sealed request out by radio, and waits for
+// the answer. `asked` are open connections to them; each has the others of its
+// group call too. Asking again is what keeps them at it. `heard` is called once the
+// new device has the request. An error marked `unheard` is that nobody reached it;
+// one marked `lost`, that it has the request and its answer did not come back.
+export async function throughNeighbours(asked, device, request, heard) {
+  let has = false;
+  let end = Date.now() + NOTICE_MS;
+  while (Date.now() < end) {
+    const told = await Promise.all(asked.map((one) => one.ask({ introduce: { device, request } }).catch(() => null)));
+    // All of them gone: there is nobody left to hear it from.
+    if (told.every((one) => !one)) break;
+    const introductions = told.map((one) => one?.introduction).filter(Boolean);
+    const answer = introductions.map((one) => one.answer).find((bytes) => bytes.length === REPLY_LEN);
+    if (answer) return answer;
+    if (!has && introductions.some((one) => one.heard)) {
+      has = true;
+      end = Date.now() + ANSWER_MS;
+      heard();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  throw has ? problem("lost", { lost: true }) : problem("unheard", { unheard: true });
+}
 
 // ------------------------------------------------------------- Bluetooth
 

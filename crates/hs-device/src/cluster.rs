@@ -1168,6 +1168,20 @@ impl<A: Address> Cluster<A> {
                         received.machine = Some((peer, message.to_vec()));
                     }
                 }
+                #[cfg(feature = "nearby")]
+                Some(Say::Introduce(asked)) => {
+                    if cell && let Ok(hint) = asked.hint.try_into() {
+                        received.introduce = Some((peer, hint, asked.request.to_vec()));
+                    }
+                }
+                #[cfg(feature = "nearby")]
+                Some(Say::Introduced(told)) => {
+                    if cell && let Ok(id) = told.id.try_into() {
+                        received.introduced = Some((id, told.answer.to_vec()));
+                    }
+                }
+                #[cfg(not(feature = "nearby"))]
+                Some(Say::Introduce(_) | Say::Introduced(_)) => {}
                 Some(Say::Roster(part)) => {
                     if let Some(fleet) = fleet {
                         received.roster = self.roster_piece(index, fleet.roster_serial(), &part);
@@ -2378,6 +2392,12 @@ pub(crate) struct Received {
     pub(crate) machine: Option<(Fingerprint, Vec<u8>)>,
     /// A roster it passed on, not looked at yet.
     pub(crate) roster: Option<Vec<u8>>,
+    /// It asks for a request to be called out: the hint, and the request.
+    #[cfg(feature = "nearby")]
+    pub(crate) introduce: Option<(Fingerprint, [u8; 4], Vec<u8>)>,
+    /// What became of one: which, and the answer.
+    #[cfg(feature = "nearby")]
+    pub(crate) introduced: Option<([u8; 4], Vec<u8>)>,
 }
 
 /// A message, as the content of a packet.

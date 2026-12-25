@@ -63,6 +63,9 @@ pub(crate) enum Via {
     Bluetooth,
     /// The WebTransport stream given this ticket.
     Stream(u32),
+    /// By radio, from a device near it (`introduce`).
+    #[cfg(feature = "nearby")]
+    Radio,
 }
 
 pub(crate) struct Provisioning {
@@ -83,6 +86,9 @@ pub(crate) struct Provisioning {
     pub(crate) notifications: VecDeque<Vec<u8>>,
     /// The answer to a request that came on a stream, and its ticket.
     pub(crate) stream_answer: Option<(u32, Vec<u8>)>,
+    /// The answer to one that came by radio.
+    #[cfg(feature = "nearby")]
+    pub(crate) radio_answer: Option<Vec<u8>>,
     damaged: u32,
     not_for_this_device: u32,
     requests: u32,
@@ -103,6 +109,8 @@ impl Provisioning {
             assembler: Assembler::new(),
             notifications: VecDeque::new(),
             stream_answer: None,
+            #[cfg(feature = "nearby")]
+            radio_answer: None,
             damaged: 0,
             not_for_this_device: 0,
             requests: 0,
@@ -199,6 +207,11 @@ impl Provisioning {
             }
             Via::Stream(ticket) => {
                 self.stream_answer = Some((ticket, frame.to_vec()));
+                return;
+            }
+            #[cfg(feature = "nearby")]
+            Via::Radio => {
+                self.radio_answer = Some(frame.to_vec());
                 return;
             }
         }

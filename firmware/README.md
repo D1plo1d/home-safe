@@ -238,6 +238,9 @@ If a board restarts when a browser connects, one of the two has run out:
 6. **Without a router**, two boards of one cell. Whether ESP-NOW reaches the other
    while both are on the network, whether a handshake gets through in 4 seconds,
    and whether the radio goes to the channel the loop asks for (`near.rs`).
+   And whether a new board hears one that is set up while its own Wi-Fi and
+   Bluetooth are on (`near::visit`): the driver has to go to another channel for
+   120 ms and come back.
 7. **The time.** Without a time server and after a power cut longer than
    three days, the device cannot present a certificate browsers accept.
 

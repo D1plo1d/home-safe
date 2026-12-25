@@ -718,6 +718,12 @@ where
             if let Some(channel) = radio.channel() {
                 device.on_channel(channel);
             }
+        } else if offering {
+            // Its own Wi-Fi stays where it is; the radio goes to listen for a
+            // device near it that would set it up.
+            if let Some(channel) = device.visit(now(), near::CHANNELS) {
+                near::visit(channel);
+            }
         } else if let Some(channel) = device.tune(now()) {
             radio.tune(channel);
         }
@@ -731,7 +737,9 @@ where
                     if address.take().is_some() {
                         device.network_lost(now());
                     }
-                    next_join = Clock::now();
+                    // Whoever sent the request may still have to be told
+                    // that it is here, on the channel it came on.
+                    next_join = Clock::now() + Duration::from_millis(50);
                 }
                 Action::Persist => storage.save(device.state(), device.unix_time(now())),
                 Action::PersistStore => storage.save_store(&device.store_bytes()),

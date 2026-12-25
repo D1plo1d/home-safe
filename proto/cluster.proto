@@ -47,6 +47,9 @@ message PeerMessage {
     Keys keys = 15 [lazy = true];
     // What the cell agrees on. Within a cell.
     Packet records = 16 [lazy = true];
+    // Setting up a new device that may be near the receiver. Within a cell.
+    Introduce introduce = 17;
+    Introduced introduced = 18;
   }
 }
 
@@ -656,4 +659,20 @@ message ProposeAnswer {
   }
   fixed32 id = 1;
   Outcome outcome = 2;
+}
+
+// "Call this request out by radio, for a few seconds": again and again while it is wanted.
+message Introduce {
+  // By which the new device sees that it is for it: four bytes.
+  bytes hint = 1;
+  // Sealed for the new device.
+  bytes request = 2;
+}
+
+// The new device has it.
+message Introduced {
+  // Which request: the first four bytes of a hash of it.
+  bytes id = 1;
+  // Its sealed answer. None: it has not answered yet.
+  bytes answer = 2;
 }
