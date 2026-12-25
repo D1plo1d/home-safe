@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use crate::{Slot, Message, Repeated, all, begin, bytes, end, find, fixed, number, put_bytes, put_fixed32, put_fixed64, put_length, put_u64, some_bytes, some_u64};
+use hs_proto::{Message, Numbers, Repeated, Slot, all, all_numbers, begin, bytes, eight, end, find, four, number, put_bytes, put_fixed32, put_fixed64, put_i32, put_length, put_u64, signed, some_bytes, some_u64, unsigned};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VoteKind(pub u32);
@@ -212,7 +212,7 @@ pub struct Root {
 
 impl<'a> Message<'a> for Root {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), number(2, false)];
+        const FIELDS: &[u16] = &[eight(1, false), number(2, false)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -628,7 +628,7 @@ pub struct Shuffle<'a> {
 
 impl<'a> Message<'a> for Shuffle<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false), number(4, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false), number(4, false)];
         let mut found = [Slot::default(); 3];
         let which = find(message, FIELDS, &mut found)?;
         all(message, 3, |v| Device::decode(v).is_some())?;
@@ -656,7 +656,7 @@ pub struct ShuffleReply<'a> {
 
 impl<'a> Message<'a> for ShuffleReply<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false)];
+        const FIELDS: &[u16] = &[four(1, false)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         all(message, 2, |v| Device::decode(v).is_some())?;
@@ -698,7 +698,7 @@ pub struct Dht<'a> {
 
 impl<'a> Message<'a> for Dht<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, true), fixed(2, true), bytes(3, true), bytes(4, true), bytes(5, true)];
+        const FIELDS: &[u16] = &[four(1, true), four(2, true), bytes(3, true), bytes(4, true), bytes(5, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -736,7 +736,7 @@ pub struct Find<'a> {
 
 impl<'a> Message<'a> for Find<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false), number(3, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false), number(3, false)];
         let mut found = [Slot::default(); 3];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -763,7 +763,7 @@ pub struct Found<'a> {
 
 impl<'a> Message<'a> for Found<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false)];
+        const FIELDS: &[u16] = &[four(1, false)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         all(message, 2, |v| Device::decode(v).is_some())?;
@@ -988,7 +988,7 @@ pub struct Kept<'a> {
 
 impl<'a> Message<'a> for Kept<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), fixed(5, true)];
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), four(5, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1023,7 +1023,7 @@ pub struct Offer {
 
 impl<'a> Message<'a> for Offer {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), number(2, false)];
+        const FIELDS: &[u16] = &[four(1, false), number(2, false)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1046,7 +1046,7 @@ pub struct Ask {
 
 impl<'a> Message<'a> for Ask {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), number(2, false)];
+        const FIELDS: &[u16] = &[four(1, false), number(2, false)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1070,7 +1070,7 @@ pub struct Piece<'a> {
 
 impl<'a> Message<'a> for Piece<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), number(2, false), bytes(3, false)];
+        const FIELDS: &[u16] = &[four(1, false), number(2, false), bytes(3, false)];
         let mut found = [Slot::default(); 3];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1282,7 +1282,7 @@ pub struct GetHead<'a> {
 
 impl<'a> Message<'a> for GetHead<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false), number(3, false), number(4, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false), number(3, false), number(4, false)];
         let mut found = [Slot::default(); 4];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1312,7 +1312,7 @@ pub struct HeadIs<'a> {
 
 impl<'a> Message<'a> for HeadIs<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false), number(3, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false), number(3, false)];
         let mut found = [Slot::default(); 3];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1343,7 +1343,7 @@ pub struct ReadShard<'a> {
 
 impl<'a> Message<'a> for ReadShard<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false), bytes(3, false), number(4, false), number(5, false), number(6, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false), bytes(3, false), number(4, false), number(5, false), number(6, false)];
         let mut found = [Slot::default(); 6];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1375,7 +1375,7 @@ pub struct ReadIs<'a> {
 
 impl<'a> Message<'a> for ReadIs<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1515,7 +1515,7 @@ pub struct Witness<'a> {
 
 impl<'a> Message<'a> for Witness<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false), number(3, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false), number(3, false)];
         let mut found = [Slot::default(); 3];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -1945,7 +1945,7 @@ pub struct Packet<'a> {
 
 impl<'a> Message<'a> for Packet<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), fixed(2, false), number(3, false), number(4, false), number(5, false), bytes(6, false)];
+        const FIELDS: &[u16] = &[four(1, false), four(2, false), number(3, false), number(4, false), number(5, false), bytes(6, false)];
         let mut found = [Slot::default(); 6];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -2410,7 +2410,7 @@ pub struct Propose<'a> {
 
 impl<'a> Message<'a> for Propose<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), bytes(2, false), bytes(3, false), bytes(4, false)];
+        const FIELDS: &[u16] = &[four(1, false), bytes(2, false), bytes(3, false), bytes(4, false)];
         let mut found = [Slot::default(); 4];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -2437,7 +2437,7 @@ pub struct ProposeAnswer {
 
 impl<'a> Message<'a> for ProposeAnswer {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[fixed(1, false), number(2, false)];
+        const FIELDS: &[u16] = &[four(1, false), number(2, false)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {

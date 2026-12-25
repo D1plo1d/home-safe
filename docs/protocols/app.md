@@ -57,10 +57,40 @@ ESP32-C5's flash:
 | `femtopb` 0.9 | 40,900 |
 
 Reading copies and allocates nothing. Both implementations are tested
-against another library's with random messages (`tools/proto-gen/tests`,
+against another library's with random messages, and with a description that has everything
+in it which there can be (`tools/proto-gen/tests`,
 `web/bootstrap/tests/proto.mjs`). In a firmware image the change from
 hand-written bytes to messages cost 16.8 kB, those between devices included, and no
 static memory.
+
+### A product's own messages
+
+What a product's app asks of its [machine](#the-machine), and what its machines say to each
+other, is up to the product. If it is Protocol Buffers too, the same code reads and writes it:
+`hs-proto` on the device, and `web/bootstrap/www/proto.js` in the app. A product has a
+description of its own and makes its types with the library `tools/proto-gen`:
+
+```rust
+let shop = hs_proto_gen::Schema::read(Path::new("proto"), "shop.proto");
+let by = "cargo run -p shop --example make";
+hs_proto_gen::write(vec![
+    ("src/shop.rs".into(), hs_proto_gen::rust(&shop, Shape::Owned, by)),
+    ("web/messages.js".into(), hs_proto_gen::javascript(&shop, &["Request", "Answer"], by)),
+]);
+```
+
+and has a test call `hs_proto_gen::check` with the same, so that they are never old.
+
+- **`Shape::Borrowed`** is what the messages here are: a type borrows from the bytes that it
+  was read from, and nothing is copied. For what is looked at and done with.
+- **`Shape::Owned`** has `String` and `Vec` in it. For what is kept, or put together from many
+  parts: a list in a list needs no lists of borrowed ones beside it. `hs_proto::unknown` finds
+  the fields that a newer device has put in, for whoever writes such a message again.
+
+Both have `bool`, `uint32`, `uint64`, `sint32`, `float`, `fixed32`, `fixed64`, `string`, `bytes`,
+enumerations, messages, `optional`, one `oneof` in a message, and `repeated` messages and
+numbers (`uint32`, `uint64`, `sint32`, `float`). JavaScript has all of that but `fixed64`. A
+message cannot be in itself, so that nobody can send one that takes all of the stack.
 
 ### What is not in messages
 
