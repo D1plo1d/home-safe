@@ -64,10 +64,12 @@ static RELEASE_KEY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/release-ke
 
 use alloc::boxed::Box;
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either, Either4, select, select4};
+use embassy_futures::select::{Either, Either4, select, select3, select4};
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, IpEndpoint, StackResources};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::TrySendError;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant as Clock, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull};
@@ -202,14 +204,24 @@ fn tend_setup(device: &mut Device<core::net::SocketAddr>) {
     }
 }
 
+/// Rung by [`look_now`].
+static SOONER: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// Has the device ask its machine at once whether there is something to send, and not at the
+/// next tick: for what others wait for by the millisecond, such as sound. May be called from
+/// either core, and from an interrupt.
+pub fn look_now() {
+    SOONER.signal(());
+}
+
 /// Waits for something that did not come over a network: from a phone on the
-/// device's own Wi-Fi, or by radio from another device.
+/// device's own Wi-Fi, by radio from another device, or from the machine.
 async fn direct() {
     #[cfg(feature = "esp-now")]
     let near = near::IN.ready_to_receive();
     #[cfg(not(feature = "esp-now"))]
     let near = core::future::pending::<()>();
-    select(own_wifi::IN.ready_to_receive(), near).await;
+    select3(own_wifi::IN.ready_to_receive(), near, SOONER.wait()).await;
 }
 
 /// The Wi-Fi network the device makes itself.
