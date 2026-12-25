@@ -69,8 +69,8 @@ function place(page, code, session) {
 function draw(call, code, page) {
   // The page itself, with nothing in its address but where it is; on this
   // computer, for a test, also where its server is.
-  const url = new URL(location.pathname, location.origin);
-  if (["localhost", "127.0.0.1"].includes(location.hostname)) url.search = location.search;
+  const url = new URL(page.address);
+  url.search = page.query;
   url.hash = `join.${toUrl(code)}`;
   page.shown(url.href);
   const modules = call(OP.qr, page.utf8.encode(url.href));
@@ -102,8 +102,8 @@ async function letIn(page, call, { code, seed, name }, said, again) {
     vaultKey = call(OP.open, code, seed, new Uint8Array([label.length]), label, fromUrl(sealed));
   } catch { throw new Error("What came back was not from the one that scanned the code. Start again."); }
   page.say("");
-  page.show(`<h1>You're in</h1><p>One last thing: a passkey, so that this ${thisOne()} opens with your face, fingerprint or screen lock.</p>${page.stage("done")}
-    <div class="actions"><button id="passkey">Create a passkey</button></div>`, {
+  page.show(`<h1>You're in</h1><p>${page.lock.last}</p>${page.stage("done")}
+    <div class="actions"><button id="passkey">${page.lock.make}</button></div>`, {
     passkey: async () => {
       await page.vault.joinWith(record, vaultKey.slice(), await page.vault.newPasskey());
       vaultKey.fill(0);
@@ -216,7 +216,7 @@ async function invite(page, session) {
     ${draw(call, code, page)}
     <p class="note">For a computer, open <b class="whole"></b> there, choose “Use the devices from your account”, and scan the code it shows with this ${thisOne()}.</p>
     <div class="actions"><button id="back" class="quiet" data-meanwhile>Cancel</button></div>`, { back: () => { page.stop(); there.forget(); others(page, session); } });
-  document.querySelector("#panel .note b").textContent = (location.host + location.pathname).replace(/\/$/, "");
+  document.querySelector("#panel .note b").textContent = page.address.replace(/^https?:\/\/|\/$/g, "");
   (async () => {
     const request = fromUrl(await there.hear("ask"));
     const name = page.text.decode(call(OP.name, code, request));

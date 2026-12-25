@@ -8,10 +8,18 @@ const SHELF = "home-secure-kept", MOST = 6, LARGEST = 32 << 20;
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 const nameOf = async (bytes) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 
+// Inside the iPhone app (ios/) the app keeps them: a page that does not come from
+// the web has no such storage of its own.
+const app = window.homeSecureHost, inApp = app?.shelf;
+
 /** The bytes with this SHA-256, or null. They are checked, as whoever gave them is not to be trusted by others. */
 export async function kept(name) {
   if (!/^[0-9a-f]{64}$/.test(name)) throw new Error("That is not a SHA-256");
   try {
+    if (inApp) {
+      const bytes = await inApp.get("kept", name);
+      return bytes && await nameOf(bytes) === name ? bytes : null;
+    }
     const shelf = await caches.open(SHELF), at = `/kept/${name}`, hit = await shelf.match(at);
     if (!hit) return null;
     const bytes = new Uint8Array(await hit.arrayBuffer());
@@ -25,6 +33,7 @@ export async function kept(name) {
 export async function keep(bytes) {
   if (bytes.length > LARGEST) throw new Error("That is too large to keep");
   try {
+    if (inApp) return void await inApp.put("kept", await nameOf(bytes), bytes, MOST);
     const shelf = await caches.open(SHELF), at = `/kept/${await nameOf(bytes)}`;
     await shelf.delete(at);
     await shelf.put(at, new Response(bytes));
@@ -48,6 +57,8 @@ export async function picture({ picture: bytes, name, width, height, how }) {
   const [ending, type] = KINDS.find(([, , is]) => is(bytes)) || [];
   if (!ending || (ending !== "png" && how !== "save")) throw new Error("That is not a PNG picture");
   const called = `${String(name || "picture").replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "picture"}.${ending}`;
+  // The app has the phone's own share sheet and printers.
+  if (app && how === "save") return void await app.save(called, bytes);
   const file = new File([bytes], called, { type }), address = URL.createObjectURL(file);
   if (how === "save") {
     try {
@@ -61,6 +72,10 @@ export async function picture({ picture: bytes, name, width, height, how }) {
     return;
   }
   if (![width, height].every((v) => v >= 5 && v <= 500)) throw new Error("Paper is from 5 to 500 mm");
+  if (app) {
+    URL.revokeObjectURL(address);
+    return void await app.print(bytes, +width, +height);
+  }
   tidy();
   const paper = document.createElement("div"), image = new Image(), style = document.createElement("style");
   paper.id = "paper";

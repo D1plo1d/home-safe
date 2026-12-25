@@ -1,0 +1,76 @@
+name: iOS app
+
+# On a Mac, like Safari's: nothing else should wait for one.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: The iPhone app in the simulator
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Build the page and the simulated device
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+          web/bootstrap/build.sh
+          cargo build --release --locked --manifest-path tools/device-sim/Cargo.toml
+      - name: Build the app and test it against the simulated device
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | grep -E "^--|iPhone 17 \(" || true
+          IOS_RESULT="$PWD/result.xcresult" ios/test.sh 2>&1 | tee xcode.log | grep -E "error:|Test Case|PICTURE|TEST|device-sim" | cut -c1-16000
+      - name: Why the app stopped, if it did
+        if: failure()
+        run: |
+          python3 - <<'END'
+          import glob, json, os
+          for path in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/HomeSecure*.ips")):
+              head, _, body = open(path).read().partition("\n")
+              report = json.loads(body)
+              print(path, json.dumps(report.get("exception")), json.dumps(report.get("termination")), json.dumps(report.get("asi")))
+              images = report["usedImages"]
+              thread = report["threads"][report.get("faultingThread", 0)]
+              for frame in (report.get("lastExceptionBacktrace") or [])[:30] + thread["frames"][:40]:
+                  print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
+          END
+      # Pictures of each screen.
+      - name: Take the pictures out
+        if: always()
+        run: |
+          mkdir -p pictures
+          xcrun xcresulttool export attachments --path result.xcresult --output-path pictures || true
+          tail -c 200000 xcode.log > pictures/xcode.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios
+          path: pictures
+          retention-days: 14

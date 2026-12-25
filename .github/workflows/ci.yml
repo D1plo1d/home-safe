@@ -445,6 +445,13 @@ jobs:
         run: |
           node web/bootstrap/tests/join.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # The page inside the iPhone app (ios/), with a stand-in for the app: its
+      # landing page, and the app's own bridge.
+      - name: Run the page as inside the iPhone app
+        run: |
+          node web/bootstrap/tests/places.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          node web/bootstrap/tests/host.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # What the device shows of what it hears, through the path a real
       # microphone takes (the microphone itself is a pretend one).
       - name: Check what the device says it hears
