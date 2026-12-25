@@ -16,6 +16,8 @@
 #                        is: it has to read the address from the device's
 #                        light with its camera. The light is shown big on a
 #                        page to open on this computer
+#   ./try-it.sh filming  start a Home Secure camera instead, which looks at a
+#                        house and records it (docs/camera.md)
 #
 # The words combine: ./try-it.sh fresh phone
 #
@@ -34,15 +36,24 @@ fresh=
 phone=
 speaker=
 camera=
+filming=
 for word in "$@"; do
   case "$word" in
     fresh) fresh=1 ;;
     phone) phone=1 ;;
     speaker) speaker=1 ;;
     camera) camera=1 ;;
-    *) echo "try-it.sh: unknown word '$word' (fresh, phone, speaker, camera)" >&2; exit 2 ;;
+    filming) filming=1 ;;
+    *) echo "try-it.sh: unknown word '$word' (fresh, phone, speaker, camera, filming)" >&2; exit 2 ;;
   esac
 done
+device=device-sim
+if [ -n "$filming" ]; then
+  device=camera-sim
+  state="$state.camera"
+  HS_CARD="${HS_CARD:-$state.card}"
+  export HS_CARD
+fi
 if [ -n "$fresh" ] && [ -f "$state" ]; then
   rm -f -- "$state"
 fi
@@ -81,4 +92,4 @@ echo "Building the app and the device (the first time takes a few minutes)..."
 web/bootstrap/build.sh >/dev/null
 # shellcheck disable=SC2086 # $features is empty or two words
 cargo build --quiet --release --locked --manifest-path tools/device-sim/Cargo.toml $features
-exec tools/device-sim/target/release/device-sim "$@"
+exec "tools/device-sim/target/release/$device" "$@"

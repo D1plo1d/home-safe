@@ -20,6 +20,7 @@ hs-song = { path = "crates/hs-song" }
 hs-cert = { path = "crates/hs-cert" }
 hs-session = { path = "crates/hs-session" }
 hs-webtransport = { path = "crates/hs-webtransport" }
+hs-camera = { path = "crates/hs-camera" }
 hs-device = { path = "crates/hs-device" }
 hs-programs = { path = "crates/hs-programs" }
 hs-cluster = { path = "crates/hs-cluster" }

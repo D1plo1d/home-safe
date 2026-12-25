@@ -1,0 +1,134 @@
+// What the app of a camera (web/camera-app) and the camera (crates/hs-camera) say to each
+// other, and what the camera keeps across a restart. `docs/camera.md`.
+//
+// Rust (crates/hs-camera/src/messages.rs) and JavaScript (web/camera-app/messages.js) are
+// made from this file:
+//
+//     cargo run -p hs-proto-gen
+//
+// To change a message, add fields. Never give a number a new meaning, and reserve the
+// numbers of fields that go: the app may be of another age than the camera.
+syntax = "proto3";
+
+package home_secure.camera;
+
+message Nothing {}
+
+message Request {
+  oneof ask {
+    // How everything stands: Answer.state.
+    Nothing state = 1;
+    // The owner only, as is forgetting: Answer.state.
+    Settings set = 2;
+    // Some of a recording: Answer.piece.
+    Read read = 3;
+    // Recordings to delete: Answer.state.
+    Films forget = 4;
+    // All of them: Answer.state.
+    Nothing forget_all = 5;
+  }
+}
+
+message Settings {
+  // The camera sees nothing: it is not read at all.
+  bool off = 1;
+  // It is only to be watched live. Nothing is recorded.
+  bool live_only = 2;
+  // After how many days recordings are deleted. 0: when there is no more room for others.
+  uint32 days = 3;
+}
+
+message Films { repeated uint32 number = 1; }
+
+message Read {
+  uint32 film = 1;
+  // Where in the film's file to begin.
+  uint32 at = 2;
+  // Or from the last picture that needs no other and that was taken by then, counted in
+  // milliseconds from when the film begins.
+  optional uint32 ms = 3;
+}
+
+message Answer {
+  oneof answer {
+    State state = 1;
+    Piece piece = 2;
+    // Why not.
+    Refusal refused = 3;
+  }
+}
+
+enum Refusal {
+  UNKNOWN = 0;
+  // Only the device's owner may.
+  NOT_THE_OWNER = 1;
+  // There is no such recording any more.
+  NOT_THERE = 2;
+}
+
+enum Eye {
+  // No camera is connected.
+  NONE = 0;
+  // It is being started.
+  BEGINS = 1;
+  WORKS = 2;
+  // It is of no use: State.trouble.
+  FAILS = 3;
+  OFF = 4;
+}
+
+enum Card {
+  // There is none, or none that can be used.
+  NO_CARD = 0;
+  GOOD = 1;
+  // It has failed, or was taken out. The device has to be started again.
+  LOST = 2;
+}
+
+message State {
+  Eye eye = 1;
+  // Why the camera is of no use.
+  string trouble = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  uint32 a_second = 5;
+  // Whether it makes H.264, or else JPEGs.
+  bool film = 6;
+  Settings settings = 7;
+  Card card = 8;
+  // The recordings, the oldest first.
+  repeated Film films = 9;
+  // The time of day here, in milliseconds since 1970. 0: not known.
+  uint64 now = 10;
+  // Who asks is the owner.
+  bool owner = 11;
+  // The film that is being recorded now, or 0.
+  uint32 recording = 12;
+}
+
+message Film {
+  uint32 number = 1;
+  // When it began, in milliseconds since 1970. 0: the device did not know then.
+  uint64 began = 2;
+  // How long it is, in milliseconds.
+  uint32 lasts = 3;
+  uint32 bytes = 4;
+}
+
+message Piece {
+  // Where in the film's file this begins.
+  uint32 at = 1;
+  // As it is in the file: `docs/protocols/pictures.md`, "Recordings". It ends anywhere.
+  bytes bytes = 2;
+  // There is no more of it, or not yet if it is being recorded.
+  bool over = 3;
+}
+
+// What the camera keeps across a restart.
+message Kept {
+  Settings settings = 1;
+  repeated Film films = 2;
+  // How many bytes of recordings there turned out to be room for on the card, in millions.
+  // 0: it has not been full yet.
+  uint32 room = 3;
+}

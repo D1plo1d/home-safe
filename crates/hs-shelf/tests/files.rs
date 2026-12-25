@@ -370,3 +370,82 @@ fn what_the_machine_has_and_what_is_kept_for_others_do_not_mix() {
         assert_eq!((own.list().count(), kept.list().count()), (8, 8));
     }
 }
+
+/// A recording: written on and on, read while it is, and ended when it is over or when the
+/// power goes.
+#[test]
+fn a_recording_outlasts_a_power_cut() {
+    let mut dice = Dice(23);
+    let blocks = card(24, 1_000_000, fatfs::FatType::Fat16);
+    let (mut cuts, mut out) = (0, vec![0; 20_000]);
+    for id in 1..400u32 {
+        blocks.0.borrow_mut().2 = u64::from(400 + dice.roll(5_000));
+        let (mut saved, mut at, mut ended) = (0, 0, None);
+        let mut work = || -> Result<(), Problem> {
+            let mut files = files(&blocks, 1);
+            // The one before.
+            files.remove(id - 1)?;
+            assert!(files.create(id, 2_000_000)?);
+            let stop = dice.roll(3_000_000);
+            while at < stop.min(2_000_000) {
+                let len = (1 + dice.roll(16_000)).min(2_000_000 - at);
+                let bytes: Vec<u8> = (at..at + len).map(|at| byte(id, at)).collect();
+                assert!(files.write(id, at, &bytes)?);
+                at += len;
+                if dice.roll(5) == 0 {
+                    files.save(id)?;
+                    saved = at / 4080 * 4080;
+                }
+                let from = dice.roll(at + 5);
+                let count = files.peek(id, from, &mut out)?;
+                assert_eq!(count, out.len().min(at.saturating_sub(from) as usize));
+                assert!((0..count).all(|i| out[i] == byte(id, from + i as u32)));
+                assert!(files.read(id, from, &mut out)? == 0 || at == 2_000_000);
+            }
+            assert_eq!(files.finish(id)?, at < 2_000_000);
+            assert!(!files.finish(id)?, "once");
+            ended = Some(at);
+            let len = at.next_multiple_of(4080).min(2_000_000);
+            assert_eq!(files.list().collect::<Vec<_>>(), [(id, len)]);
+            assert_eq!(files.read(id, len - 1, &mut out)?, 1);
+            assert!(at == len || out[0] == 0);
+            Ok(())
+        };
+        cuts += u32::from(work().is_err());
+        blocks.0.borrow_mut().2 = u64::MAX;
+        let mut files = files(&blocks, 1);
+        let found: Vec<_> = files.cut().chain(files.list()).collect();
+        let is_whole = files.list().count() == 1;
+        let len = found
+            .iter()
+            .find(|(there, _)| *there == id)
+            .map_or(0, |f| f.1);
+        assert!(len >= saved && len <= at.next_multiple_of(4080));
+        if let Some(at) = ended {
+            assert_eq!(len, at.next_multiple_of(4080).min(2_000_000));
+        }
+        if len > 0 {
+            assert_eq!(files.rescue(id), !is_whole);
+            for _ in 0..4 {
+                let from = dice.roll(len);
+                let count = files.read(id, from, &mut out).unwrap();
+                assert_eq!(count, out.len().min((len - from) as usize));
+                let end = ended.unwrap_or(len);
+                assert!(
+                    (from..)
+                        .zip(&out[..count])
+                        .all(|(at, b)| at >= end || *b == byte(id, at))
+                );
+            }
+        }
+        if free(&blocks) < 6_000 {
+            break;
+        }
+    }
+    assert!(cuts > 30, "{cuts}");
+    assert_eq!(look(&blocks).0, 1_000_000);
+    // Nobody wants the last one: its room is used again.
+    let mut files = files(&blocks, 1);
+    files.retain(|_| false).unwrap();
+    assert_eq!(files.cut().count() + files.list().count(), 0);
+}

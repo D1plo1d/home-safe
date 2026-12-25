@@ -87,6 +87,7 @@
 
 mod air;
 pub mod camera;
+pub mod card;
 mod meter;
 mod qr;
 mod sound;

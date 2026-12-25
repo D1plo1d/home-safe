@@ -125,7 +125,8 @@ Behind it come the pictures:
 kind[1] ‖ length of the picture[4] ‖ milliseconds since the first picture[4] ‖ picture
 ```
 
-Nothing in it says how long it is: one that was cut short is a film that ends earlier.
+Nothing in it says how long it is: one that was cut short is a film that ends earlier. A
+picture of no bytes ends it too, as what follows may be there to fill the file up.
 `video(file, apart)` of `film.js` makes an MP4 of it in the browser, for a `<video>` and for
 saving. H.264 goes into that as it is; JPEGs are encoded there. With `apart` every
 picture is shown for so many milliseconds, which makes a time lapse.
