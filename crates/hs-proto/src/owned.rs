@@ -7,7 +7,6 @@ use crate::numbers::several_of;
 use crate::{Fields, Message, Number, Value, begin, end, signed, text};
 
 /// Where what is read of a field goes.
-#[derive(Debug)]
 pub enum To<'a> {
     /// `uint32`, `fixed32` or an enumeration.
     U32(&'a mut u32),
@@ -37,7 +36,10 @@ pub enum To<'a> {
 
 /// A message that owns what is in it: `hs-proto-gen` writes this for each. It is a
 /// [`Message`] by that.
-pub trait Owned: core::fmt::Debug {
+///
+/// It does not ask for `Debug`: then a chip would have the code to print every message,
+/// as what is used by way of a `dyn Owned` is all there.
+pub trait Owned {
     /// Where that field goes. `tag` is its number and how it is written, as in the message:
     /// `number << 3 | Value::wire`. `None` for one that is not known, or that should be
     /// written otherwise.
