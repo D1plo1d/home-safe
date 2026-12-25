@@ -44,7 +44,7 @@ final class HomeSecureUITests: XCTestCase {
         keep("1 lock")
         lock.tap()
 
-        let saved = page.switches.firstMatch
+        let saved = page.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'I have saved'")).firstMatch
         see(saved, "the backup code")
         keep("2 backup code")
         XCTAssertFalse(app.buttons["close"].exists, "no leaving before the code is written down")
