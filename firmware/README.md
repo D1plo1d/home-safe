@@ -17,6 +17,7 @@ Expect the first hours on a board to go into this crate.
 | `src/main.rs` | Start-up and the one loop that moves packets, sound, button presses and time between the hardware and the device core |
 | `src/network.rs` | Joining Wi-Fi and reporting why not; asking the time |
 | `src/own_wifi.rs` | The network the device makes to be set up over (the frames are `crates/hs-softap`) |
+| `src/near.rs` | Reaching other devices with no network between, over ESP-NOW (feature `esp-now`, on by default; [how](../docs/protocols/nearby.md)) |
 | `src/bluetooth.rs` | Being set up over Bluetooth (feature `bluetooth`, on by default) |
 | `src/storage.rs` | The root secret and the device's state in flash |
 | `src/card.rs` | An SD card (feature `sd-card`) |
@@ -185,11 +186,11 @@ which gets what is left. In kB, with one browser connected:
 
 | | C5 | C5, no Bluetooth | C5, Tailscale, no Bluetooth | C5, Tailscale and Bluetooth | Classic ESP32 |
 |---|---|---|---|---|---|
-| Stack | 67 | 69 | 63 | 61 | 64 |
-| Heap | 178 | 204 | 194 | 168 | 167 |
+| Stack | 66 | 68 | 62 | 61 | 64 |
+| Heap | 178 | 204 | 194 | 166 | 167 |
 | of it for the device core | 105 | 105 | 134 | 134 | 105 |
-| left for the radio | 73 | 99 | 60 | 34 | 62 |
-| the same, in a fleet | 44 | 70 | 31 | 5 | |
+| left for the radio | 73 | 99 | 60 | 32 | 62 |
+| the same, in a fleet | 44 | 70 | 31 | 3 | |
 
 **What the radio needs is not measured**; 50 to 60 is likely, so Tailscale
 and Bluetooth together on a C5 are doubtful, and so are a fleet and either
@@ -234,7 +235,10 @@ If a board restarts when a browser connects, one of the two has run out:
 5. **The SD card**, if the board has one. Whether it starts at all (400 kHz,
    then 20 MHz), whether `HOMESAFE.DAT` appears on it and other files stay,
    and how long the main loop stands still while a shard is written.
-6. **The time.** Without a time server and after a power cut longer than
+6. **Without a router**, two boards of one cell. Whether ESP-NOW reaches the other
+   while both are on the network, whether a handshake gets through in 4 seconds,
+   and whether the radio goes to the channel the loop asks for (`near.rs`).
+7. **The time.** Without a time server and after a power cut longer than
    three days, the device cannot present a certificate browsers accept.
 
 ## Before it is a product

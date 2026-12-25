@@ -10,12 +10,16 @@ publish = false
 [workspace]
 
 [features]
-default = ["bluetooth", "data"]
+default = ["bluetooth", "data", "esp-now"]
 
 # Being set up over Bluetooth (src/bluetooth.rs), beside sound and the
 # device's own Wi-Fi. About 330 kB of flash, so not with `flash-4mb`: build
 # that with --no-default-features.
 bluetooth = ["dep:trouble-host", "dep:embassy-sync-for-trouble", "esp-radio/ble", "esp-radio/coex"]
+
+# Reaching the others of its cell by radio when there is no network between them
+# (src/near.rs, docs/protocols/nearby.md).
+esp-now = ["hs-device/nearby", "esp-radio/esp-now"]
 
 # Exactly one chip. See README.md for the target that goes with each.
 # Those with little RAM have smaller connections (`compact` in hs-device).

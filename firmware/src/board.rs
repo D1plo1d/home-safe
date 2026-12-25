@@ -29,7 +29,7 @@ pub const HEAP_BYTES: usize = 1024
         (false, false) => 140,
         (true, false) => 114,
         (false, true) => 130,
-        (true, true) => 104,
+        (true, true) => 102,
     };
 #[cfg(all(
     feature = "esp32s31",

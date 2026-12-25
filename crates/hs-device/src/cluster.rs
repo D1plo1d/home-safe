@@ -137,6 +137,9 @@ pub(crate) fn scope_of(key: &[u8]) -> usize {
 /// still learn they cannot talk. Everything else devices say is a [`PeerMessage`],
 /// and none of those begins with this byte.
 const MESSAGE_HELLO: u8 = 1;
+/// Whether this build can reach devices by radio. In one that cannot, what is only for
+/// that is left out: the smallest images have no room for it.
+const NEARBY: bool = cfg!(feature = "nearby");
 /// Bytes of a roster in one packet.
 const ROSTER_PIECE: usize = 1024;
 /// Bytes that a [`proto::Device`] takes in a message, at most.
@@ -172,8 +175,37 @@ const UP_FOR: u64 = 90 * SECOND;
 const REKEY_AFTER: u64 = 3600 * SECOND;
 /// A dial that has not finished by then is given up.
 const DIAL_FOR: u64 = 10 * SECOND;
+/// The same by radio, where the other is there or is not. The connection
+/// itself is given up then too.
+pub(crate) const NEAR_DIAL_FOR: u64 = 4 * SECOND;
 /// A nudge brings a handshake forward at most this often.
 const NUDGE_HEEDED_EVERY: u64 = 30 * SECOND;
+/// A nudge heard by radio is heeded sooner: whoever sends it has no other way.
+const NEAR_HEEDED_EVERY: u64 = 5 * SECOND;
+/// A peer not heard from for this long over the network is looked for by
+/// radio: two hellos have not come, and there is time left before it counts
+/// as down.
+const QUIET_AFTER: u64 = 65 * SECOND;
+/// The same for one that was last heard by radio.
+const NEAR_QUIET_AFTER: u64 = 16 * SECOND;
+/// By radio, hellos are this far apart: who is there decides which channel to be
+/// on, and should be known soon.
+const NEAR_HELLO_EVERY: u64 = 5 * SECOND;
+/// A device goes by those it has heard by radio this lately when it chooses one.
+const MET_WITHIN: u64 = 11 * SECOND;
+/// And by what one of those said of where the rest are, for long enough to go
+/// there and hear them.
+const TOLD_WITHIN: u64 = 5 * SECOND;
+/// What arrives by radio does not move a peer that was heard from over the
+/// network this lately.
+const NETWORK_WINS_FOR: u64 = 2 * SECOND;
+/// The first calls for a peer by radio are this far apart, each wait twice the
+/// last, up to [`CALL_AT_MOST`].
+const CALL_FIRST: u64 = 2 * SECOND;
+const CALL_AT_MOST: u64 = 60 * SECOND;
+/// How often a peer that is reached by radio is tried over the network, while
+/// this device is on one.
+const PROBE_EVERY: u64 = 60 * SECOND;
 /// After a failed dial, or a nudge that was not answered, wait this long,
 /// doubling with each failure in a row, up to [`RETRY_AT_MOST`].
 const RETRY_FIRST: u64 = 5 * SECOND;
@@ -198,6 +230,17 @@ pub trait Address: Copy + PartialEq {
     fn ipv4(&self) -> Option<([u8; 4], u16)> {
         None
     }
+
+    /// The address of a device within radio reach, by its radio's own
+    /// address (or [`crate::near::EVERYONE`]). See [`crate::near`].
+    fn from_radio(_mac: [u8; 6]) -> Option<Self> {
+        None
+    }
+
+    /// This address as a radio's, if it is one.
+    fn radio(&self) -> Option<[u8; 6]> {
+        None
+    }
 }
 
 impl Address for core::net::SocketAddr {
@@ -209,6 +252,28 @@ impl Address for core::net::SocketAddr {
         match self {
             core::net::SocketAddr::V4(v4) => Some((v4.ip().octets(), v4.port())),
             core::net::SocketAddr::V6(_) => None,
+        }
+    }
+
+    // As IPv6 makes a link-local address of one, at port 0, where nothing
+    // else is.
+    fn from_radio([a, b, c, d, e, f]: [u8; 6]) -> Option<Self> {
+        let ip = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, a, b, c, 0xff, 0xfe, d, e, f];
+        NEARBY.then(|| core::net::SocketAddr::from((ip, 0)))
+    }
+
+    fn radio(&self) -> Option<[u8; 6]> {
+        let core::net::SocketAddr::V6(v6) = self else {
+            return None;
+        };
+        if !NEARBY {
+            return None;
+        }
+        match (v6.ip().octets(), v6.port()) {
+            ([0xfe, 0x80, 0, 0, 0, 0, 0, 0, a, b, c, 0xff, 0xfe, d, e, f], 0) => {
+                Some([a, b, c, d, e, f])
+            }
+            _ => None,
         }
     }
 }
@@ -326,6 +391,13 @@ fn nudge_id(sender: &Fingerprint, receiver: &Fingerprint) -> [u8; 8] {
     hash[..LINK_ID_LEN].try_into().expect("eight bytes")
 }
 
+/// A nudge: "I have no keys for you. Dial me."
+fn nudge(sender: &Fingerprint, receiver: &Fingerprint) -> Vec<u8> {
+    let mut packet = alloc::vec![SEALED];
+    packet.extend_from_slice(&nudge_id(sender, receiver));
+    packet
+}
+
 /// Whether `me` is the one of the two that dials.
 fn dials(me: &Fingerprint, them: &Fingerprint) -> bool {
     me.0 < them.0
@@ -345,6 +417,16 @@ struct Keys {
     heard: bool,
 }
 
+/// A device that others go by when they choose a channel, and the channel it is
+/// on. The least goes first: one on a network, which cannot leave its channel,
+/// and then the one with the lowest identity.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Anchor {
+    off_network: bool,
+    who: [u8; 8],
+    channel: u8,
+}
+
 /// What a device knows about a peer while it runs.
 struct Link<A> {
     peer: Fingerprint,
@@ -355,6 +437,29 @@ struct Link<A> {
     /// Where it was last heard from.
     at: Option<A>,
     heard: Option<Instant>,
+    /// By radio: where it is, going by what it has sealed, or by a nudge until
+    /// it has.
+    near: Option<A>,
+    /// While it is reached by radio, or the network is gone: where it was on
+    /// the network; and when it was last heard from there.
+    home: Option<A>,
+    heard_home: Option<Instant>,
+    /// When it was last heard from by radio.
+    heard_near: Option<Instant>,
+    /// When to call for it by radio next, if it is quiet by then, and how often
+    /// that has been done in a row.
+    next_call: Instant,
+    calls: u32,
+    /// When to try it over the network again next.
+    next_probe: Instant,
+    /// It asked by radio to be dialled there.
+    dial_near: bool,
+    /// The channel it was last heard on by radio, and whether it is on a network
+    /// (and so cannot leave that channel).
+    channel: u8,
+    networked: bool,
+    /// What it said it goes by itself, and when.
+    goes_by: Option<(Anchor, Instant)>,
     next_hello: Instant,
     /// When to dial or nudge next, at the earliest.
     retry_at: Instant,
@@ -388,6 +493,17 @@ impl<A> Link<A> {
             keys: [None, None],
             at: None,
             heard: None,
+            near: None,
+            home: None,
+            heard_home: None,
+            heard_near: None,
+            next_call: now.add_us(CALL_FIRST),
+            calls: 0,
+            next_probe: now,
+            dial_near: false,
+            channel: 0,
+            networked: false,
+            goes_by: None,
             next_hello: now,
             retry_at: now,
             failures: 0,
@@ -454,8 +570,36 @@ impl<A> Link<A> {
     }
 
     fn up(&self, now: Instant) -> bool {
+        self.heard_within(UP_FOR, now)
+    }
+
+    fn heard_within(&self, micros: u64, now: Instant) -> bool {
         self.heard
-            .is_some_and(|heard| now.as_micros() < heard.as_micros() + UP_FOR)
+            .is_some_and(|heard| now.as_micros() < heard.as_micros() + micros)
+    }
+
+    fn near_within(&self, micros: u64, now: Instant) -> bool {
+        self.heard_near
+            .is_some_and(|heard| now.as_micros() < heard.as_micros() + micros)
+    }
+
+    /// Something of its own came by radio, from there.
+    fn heard_by_radio(&mut self, from: A, channel: u8, now: Instant) {
+        self.near = Some(from);
+        self.heard_near = Some(now);
+        self.channel = channel;
+    }
+
+    /// Whether it should have been heard from by now.
+    fn quiet(&self, now: Instant) -> bool
+    where
+        A: Address,
+    {
+        match self.at {
+            None => true,
+            Some(at) if at.radio().is_some() => !self.near_within(NEAR_QUIET_AFTER, now),
+            Some(_) => !self.heard_within(QUIET_AFTER, now),
+        }
     }
 }
 
@@ -516,6 +660,15 @@ pub(crate) struct Cluster<A> {
     finding_files: Vec<(u32, u32)>,
     /// A roster that is arriving: its number, and the pieces so far.
     roster: Option<(u64, Vec<Option<Vec<u8>>>)>,
+    /// This device is on its network.
+    online: bool,
+    /// It may reach its cell by radio ([`crate::near`]).
+    radio: bool,
+    /// The channel its radio is on.
+    pub(crate) channel: u8,
+    /// It was not on a network when it began to keep in touch with its fleet,
+    /// so the fleet was not told where it is.
+    placeless: bool,
 }
 
 impl membership::Node for Peer {
@@ -583,7 +736,139 @@ impl<A: Address> Cluster<A> {
             #[cfg(feature = "files")]
             finding_files: Vec::new(),
             roster: None,
+            online: false,
+            radio: false,
+            channel: 0,
+            placeless: false,
         }
+    }
+
+    /// Says which ways this device has to its peers now: its network, and the
+    /// radio.
+    pub(crate) fn ways(&mut self, now: Instant, online: bool, radio: bool) {
+        let radio = radio && NEARBY;
+        if (online, radio) == (self.online, self.radio) {
+            return;
+        }
+        let back = online && !self.online;
+        (self.online, self.radio) = (online, radio);
+        for link in &mut self.links {
+            let by_radio = link.at.is_some_and(|at| at.radio().is_some());
+            if !by_radio && !online {
+                link.home = link.at.take().or(link.home);
+                link.at = link.near;
+            }
+            if !radio {
+                link.near = None;
+                if by_radio {
+                    link.at = None;
+                }
+            }
+            if online && link.at.is_none() {
+                link.at = link.home;
+            }
+            link.next_hello = now;
+            link.next_call = now;
+            link.calls = 0;
+            link.next_probe = now;
+        }
+        if back && core::mem::take(&mut self.placeless) {
+            // Now there is something to tell the fleet: begin again.
+            self.forget_fleet();
+        }
+    }
+
+    /// Calls for every quiet peer now, whenever that was next to be done: the
+    /// radio has just gone to another channel.
+    pub(crate) fn call_now(&mut self, now: Instant) {
+        for link in &mut self.links {
+            link.next_call = now;
+        }
+    }
+
+    /// What there is to go by for the choice of a channel, for a device on no
+    /// network.
+    pub(crate) fn met(
+        &self,
+        now: Instant,
+        me: &Fingerprint,
+        peers: &[Peer],
+        fleet: &crate::fleet::Fleet,
+    ) -> crate::near::Met {
+        let first = self.anchor(now, fleet, true);
+        let missing = peers.iter().any(|peer| {
+            fleet.in_cell(&peer.identity)
+                && self
+                    .links
+                    .iter()
+                    .find(|link| link.peer == peer.identity)
+                    .is_none_or(|link| link.quiet(now))
+        });
+        crate::near::Met {
+            anchor: first.map(|anchor| anchor.channel),
+            me: first.is_some_and(|anchor| anchor.off_network && me.0[..8] < anchor.who[..]),
+            missing,
+            busy: false,
+        }
+    }
+
+    /// Of the cell's devices heard by radio lately, the one to go by; `told`: or
+    /// that one of them goes by.
+    fn anchor(&self, now: Instant, fleet: &crate::fleet::Fleet, told: bool) -> Option<Anchor> {
+        let links = self.links.iter().filter(|link| {
+            fleet.in_cell(&link.peer)
+                && link.at.is_some_and(|at| at.radio().is_some())
+                && link.near_within(MET_WITHIN, now)
+        });
+        links
+            .flat_map(|link| {
+                let itself = Anchor {
+                    off_network: !link.networked,
+                    who: link.peer.0[..8].try_into().expect("eight bytes"),
+                    channel: link.channel,
+                };
+                let its = link
+                    .goes_by
+                    .filter(|(_, at)| told && now.as_micros() < at.as_micros() + TOLD_WITHIN);
+                [Some(itself), its.map(|(anchor, _)| anchor)]
+            })
+            .flatten()
+            .min()
+    }
+
+    /// The peers that are reached by radio at the moment.
+    pub(crate) fn near(&self, now: Instant) -> Vec<Fingerprint> {
+        self.links
+            .iter()
+            .filter(|_| NEARBY)
+            .filter(|link| link.up(now) && link.at.is_some_and(|at| at.radio().is_some()))
+            .map(|link| link.peer)
+            .collect()
+    }
+
+    /// Whether a device of the cell may open a connection by radio: one is
+    /// missing, or has just asked for one. Otherwise nobody has reason to, and
+    /// connections are few.
+    pub(crate) fn expects_near(&self, now: Instant, fleet: &crate::fleet::Fleet) -> bool {
+        NEARBY
+            && self.radio
+            && self.links.iter().any(|link| {
+                fleet.in_cell(&link.peer)
+                    && (link.quiet(now)
+                        || link.at.is_some_and(|at| at.radio().is_some())
+                        || link.nudged.is_some_and(|at| {
+                            now.as_micros() < at.as_micros() + NUDGE_HEEDED_EVERY
+                        }))
+            })
+    }
+
+    fn forget_fleet(&mut self) {
+        self.membership = None;
+        self.dht = None;
+        self.finding.clear();
+        self.nearest.clear();
+        self.fleet_peers.clear();
+        self.waiting.clear();
     }
 
     /// Looks the devices nearest `key` up in the fleet's DHT; they come
@@ -699,6 +984,7 @@ impl<A: Address> Cluster<A> {
         if dialled && self.dialing.is_some_and(|(dialing, _)| dialing == peer) {
             self.dialing = None;
         }
+        let channel = self.channel;
         let link = self.link(&peer, now);
         link.keys[usize::from(!dialled)] = Some(Keys {
             sealer: session.datagrams_out,
@@ -708,6 +994,9 @@ impl<A: Address> Cluster<A> {
             since: now,
             heard: false,
         });
+        if at.radio().is_some() {
+            link.heard_by_radio(at, channel, now);
+        }
         link.at = Some(at);
         link.card = card;
         // New keys: the other side may have started afresh, and drops
@@ -796,7 +1085,27 @@ impl<A: Address> Cluster<A> {
         // Authentic. Whatever it says, the peer is up and is where it was
         // heard from.
         link.heard = Some(now);
-        if link.at != Some(from) {
+        link.calls = 0;
+        let by_radio = from.radio().is_some();
+        if by_radio {
+            link.heard_by_radio(from, self.channel, now);
+        } else {
+            link.heard_home = Some(now);
+        }
+        // Something sent by radio while the two were finding each other over
+        // the network again does not take them off it.
+        let stays = by_radio
+            && link.at.is_some_and(|at| at.radio().is_none())
+            && link
+                .heard_home
+                .is_some_and(|at| now.as_micros() < at.as_micros() + NETWORK_WINS_FOR);
+        if link.at != Some(from) && !stays {
+            if by_radio && let Some(at) = link.at.filter(|at| at.radio().is_none()) {
+                link.home = Some(at);
+            }
+            if by_radio {
+                link.next_probe = now.add_us(PROBE_EVERY);
+            }
             link.at = Some(from);
             received.moved = from.ipv4().map(|(ip, port)| (link.peer, ip, port));
         }
@@ -825,6 +1134,18 @@ impl<A: Address> Cluster<A> {
                     }
                 }
                 let hello = proto::Hello::decode(rest).unwrap_or_default();
+                let link = &mut self.links[index];
+                link.networked = hello.on_network;
+                link.goes_by = (|| {
+                    let anchor = Anchor {
+                        off_network: !hello.anchor_on_network,
+                        who: hello.anchor.try_into().ok()?,
+                        channel: hello.channel.try_into().ok()?,
+                    };
+                    // What it says is this device is no news.
+                    let news = anchor.channel != 0 && anchor.who != me.0[..8];
+                    news.then_some((anchor, now))
+                })();
                 if hello.answer {
                     self.links[index].next_hello = now;
                 }
@@ -1258,7 +1579,10 @@ impl<A: Address> Cluster<A> {
         Some(Peer {
             identity: link.peer,
             transport,
-            address: link.at.and_then(|at| at.ipv4()),
+            address: [link.at, link.home]
+                .into_iter()
+                .flatten()
+                .find_map(|at| at.ipv4()),
         })
     }
 
@@ -1373,13 +1697,10 @@ impl<A: Address> Cluster<A> {
     /// timers of membership and broadcast.
     fn tend_fleet(&mut self, now: Instant, shared: &Shared) {
         let ms = millis(now);
-        match (&shared.fleet, &self.membership, shared.reachable) {
-            (Some(fleet), None, Some(address)) => {
-                let me = Peer {
-                    identity: shared.fingerprint,
-                    transport: TransportPublic(fleet.card.transport),
-                    address: Some(address),
-                };
+        match (&shared.fleet, &self.membership, shared.connected()) {
+            (Some(fleet), None, true) => {
+                let me = me_again(shared, fleet);
+                self.placeless = me.address.is_none();
                 let mut seed = [0u8; 8];
                 (shared.entropy)(&mut seed);
                 let mut membership = Membership::new(me, MEMBERSHIP, u64::from_le_bytes(seed));
@@ -1397,7 +1718,7 @@ impl<A: Address> Cluster<A> {
                     ..dht::Config::DEFAULT
                 };
                 let mut table = Dht::new(
-                    me_again(shared, fleet, address),
+                    me_again(shared, fleet),
                     config,
                     u64::from_le_bytes(seed) ^ 1,
                 );
@@ -1412,14 +1733,7 @@ impl<A: Address> Cluster<A> {
                 self.registered = 0;
                 self.next_look_up = ms;
             }
-            (None, Some(_), _) => {
-                self.membership = None;
-                self.dht = None;
-                self.finding.clear();
-                self.nearest.clear();
-                self.fleet_peers.clear();
-                self.waiting.clear();
-            }
+            (None, Some(_), _) => self.forget_fleet(),
             _ => {}
         }
         // Alone in the fleet's membership: join again, every thirty
@@ -1466,9 +1780,7 @@ impl<A: Address> Cluster<A> {
                 broadcast.tick(ms);
             }
         }
-        if let (Some(table), Some(fleet), Some(address)) =
-            (&mut self.dht, &shared.fleet, shared.reachable)
-        {
+        if let (Some(table), Some(fleet)) = (&mut self.dht, &shared.fleet) {
             if table.next_due() <= ms {
                 table.tick(ms);
             }
@@ -1494,11 +1806,12 @@ impl<A: Address> Cluster<A> {
                 }
             }
             let key = cell_key(fleet);
-            if ms >= self.next_register {
+            // Where it is: nowhere, while it is not on a network.
+            if ms >= self.next_register && shared.reachable.is_some() {
                 let wait = REGISTER_AGAIN.get(self.registered);
                 self.next_register = ms + wait.unwrap_or(&REGISTER_EVERY);
                 self.registered += 1;
-                let data = me_again(shared, fleet, address).tell().to_bytes();
+                let data = me_again(shared, fleet).tell().to_bytes();
                 table.put(
                     ms,
                     key,
@@ -1529,6 +1842,62 @@ impl<A: Address> Cluster<A> {
         self.pump(now);
     }
 
+    /// Calls by radio for the devices of the cell that have gone quiet, and
+    /// tries those that are reached by radio over the network again.
+    ///
+    /// A call goes to everyone in reach: a hello sealed for the one it is for,
+    /// if the two have keys, and a nudge if they have none or the hellos go
+    /// unanswered. Whoever it is for answers, and each then knows where the
+    /// other is. Nobody else learns more from it than from any other packet
+    /// (`docs/protocols/nearby.md`).
+    fn call_quiet(
+        &mut self,
+        now: Instant,
+        me: &Fingerprint,
+        peers: &[Peer],
+        fleet: &crate::fleet::Fleet,
+        hello: &dyn Fn(&Fingerprint, bool) -> Vec<u8>,
+    ) {
+        let Some(everyone) = A::from_radio(crate::near::EVERYONE) else {
+            return;
+        };
+        let ours = |id: &Fingerprint| fleet.in_cell(id) && peers.iter().any(|p| p.identity == *id);
+        for link in self.links.iter_mut().filter(|link| !ours(&link.peer)) {
+            // Only the cell's devices look for each other this way.
+            link.next_call = now.add_us(CALL_AT_MOST);
+            link.next_probe = link.next_call;
+        }
+        for peer in peers.iter().filter(|peer| fleet.in_cell(&peer.identity)) {
+            let online = self.online;
+            let link = self.link(&peer.identity, now);
+            let by_radio = link.at.is_some_and(|at| at.radio().is_some());
+            if by_radio
+                && online
+                && link.next_probe.as_micros() <= now.as_micros()
+                && let Some(home) = link.home
+            {
+                link.next_probe = now.add_us(PROBE_EVERY);
+                self.send_at(&peer.identity, &hello(&peer.identity, true), Some(home));
+                continue;
+            }
+            if link.next_call.as_micros() > now.as_micros() || !link.quiet(now) {
+                continue;
+            }
+            let wait = (CALL_FIRST << link.calls.min(8)).min(CALL_AT_MOST);
+            // Off its network it has nothing better to do.
+            link.next_call = now.add_us(if online { wait } else { CALL_FIRST });
+            link.calls = link.calls.saturating_add(1);
+            let (calls, keys) = (link.calls, link.keys.iter().any(Option::is_some));
+            if keys {
+                self.link(&peer.identity, now).said_hello = true;
+                self.send_at(&peer.identity, &hello(&peer.identity, true), Some(everyone));
+            }
+            if !keys || calls > 2 {
+                self.outbox.push_back((everyone, nudge(me, &peer.identity)));
+            }
+        }
+    }
+
     /// The devices of the fleet this device keeps links with.
     pub(crate) fn fleet_links(&self) -> usize {
         self.membership.as_ref().map_or(0, |m| m.active().len())
@@ -1536,20 +1905,38 @@ impl<A: Address> Cluster<A> {
 
     /// A peer with no keys asks to be dialled.
     fn nudged(&mut self, now: Instant, me: &Fingerprint, peers: &[Peer], from: A, id: &[u8; 8]) {
-        let Some(peer) = peers
-            .iter()
-            .find(|peer| dials(me, &peer.identity) && nudge_id(&peer.identity, me) == *id)
-        else {
+        let by_radio = from.radio().is_some();
+        if by_radio && !self.radio {
             return;
+        }
+        let Some(peer) = peers.iter().find(|peer| {
+            (by_radio || dials(me, &peer.identity)) && nudge_id(&peer.identity, me) == *id
+        }) else {
+            return;
+        };
+        let every = if by_radio {
+            NEAR_HEEDED_EVERY
+        } else {
+            NUDGE_HEEDED_EVERY
         };
         let link = self.link(&peer.identity, now);
         if link
             .nudged
-            .is_some_and(|last| now.as_micros() < last.as_micros() + NUDGE_HEEDED_EVERY)
+            .is_some_and(|last| now.as_micros() < last.as_micros() + every)
         {
             return;
         }
         link.nudged = Some(now);
+        if by_radio {
+            link.near = Some(from);
+            if !dials(me, &peer.identity) {
+                // The other is the one that dials, and does not know where: it
+                // hears that by being nudged from there.
+                self.outbox.push_back((from, nudge(me, &peer.identity)));
+                return;
+            }
+            link.dial_near = true;
+        }
         link.wanted = true;
         link.retry_at = now;
         // A nudge proves nothing, so it does not move a peer whose address
@@ -1669,6 +2056,11 @@ impl<A: Address> Cluster<A> {
 
     /// Seals a message to a peer, if there are keys for it.
     pub(crate) fn send(&mut self, peer: &Fingerprint, message: &[u8]) {
+        self.send_at(peer, message, None);
+    }
+
+    /// The same, to somewhere other than where the peer was last heard from.
+    fn send_at(&mut self, peer: &Fingerprint, message: &[u8], to: Option<A>) {
         let Some(link) = self.links.iter_mut().find(|link| link.peer == *peer) else {
             return;
         };
@@ -1685,7 +2077,7 @@ impl<A: Address> Cluster<A> {
             self.waiting.push_back((peer.0, message.to_vec()));
             return;
         }
-        let Some(at) = link.at else { return };
+        let Some(at) = to.or(link.at) else { return };
         let Some(keys) = link.newest() else { return };
         let mut packet = alloc::vec![0u8; 1 + LINK_ID_LEN + message.len() + DATAGRAM_OVERHEAD];
         packet[0] = SEALED;
@@ -1709,8 +2101,29 @@ impl<A: Address> Cluster<A> {
         let hellos = self
             .links
             .iter()
-            .filter(|link| link.keys.iter().any(Option::is_some))
+            .filter(|link| link.at.is_some() && link.keys.iter().any(Option::is_some))
             .map(|link| link.next_hello.as_micros());
+        let radio = NEARBY && self.radio;
+        let calls = self.links.iter().filter(|_| radio).map(|link| {
+            // Once it would be quiet; and, by radio, when to try the network.
+            let after = match link.at {
+                None => 0,
+                Some(at) if at.radio().is_some() => NEAR_QUIET_AFTER,
+                Some(_) => QUIET_AFTER,
+            };
+            let heard = match link.at {
+                Some(at) if at.radio().is_some() => link.heard_near,
+                _ => link.heard,
+            };
+            let quiet = heard.map_or(0, |heard| heard.as_micros() + after);
+            let call = link.next_call.as_micros().max(quiet);
+            match link.at {
+                Some(at) if at.radio().is_some() && self.online && link.home.is_some() => {
+                    call.min(link.next_probe.as_micros())
+                }
+                _ => call,
+            }
+        });
         let retries = peers.iter().chain(&self.fleet_peers).map(|peer| {
             self.links
                 .iter()
@@ -1733,6 +2146,7 @@ impl<A: Address> Cluster<A> {
             .min()
             .map(|due| due * 1000);
         hellos
+            .chain(calls)
             .chain(retries)
             .chain(give_up)
             .chain(membership)
@@ -1809,7 +2223,8 @@ impl<A: Address> Cluster<A> {
             .links
             .iter()
             .filter(|link| {
-                link.keys.iter().any(Option::is_some)
+                link.at.is_some()
+                    && link.keys.iter().any(Option::is_some)
                     && link.next_hello.as_micros() <= now.as_micros()
             })
             .map(|link| link.peer)
@@ -1820,20 +2235,42 @@ impl<A: Address> Cluster<A> {
                 in_touch: !stores[scope].out_of_touch(wall),
             })
         };
-        for peer in due {
+        // Only what this device has heard itself, or word of one that is long
+        // gone would go round for ever.
+        let anchor = fleet
+            .filter(|_| NEARBY && !self.online)
+            .and_then(|fleet| self.anchor(now, fleet, false));
+        let hello = |peer: &Fingerprint, answer: bool| {
             // The cell's only to devices of the cell.
-            let cell = fleet.is_some_and(|fleet| fleet.in_cell(&peer));
+            let cell = fleet.is_some_and(|fleet| fleet.in_cell(peer));
             let hello = proto::Hello {
                 fleet: root(FLEET),
                 cell: root(CELL).filter(|_| cell),
                 jobs: root(CLAIMS).filter(|_| cell),
-                answer: core::mem::take(&mut self.link(&peer, now).answer_me),
+                answer,
+                on_network: shared.reachable.is_some(),
+                channel: anchor.map_or(0, |anchor| anchor.channel.into()),
+                anchor: anchor.as_ref().map_or(&[], |anchor| &anchor.who),
+                anchor_on_network: anchor.is_some_and(|anchor| !anchor.off_network),
             };
             let mut message = alloc::vec![MESSAGE_HELLO, PROTOCOL_LOWEST, PROTOCOL_HIGHEST];
             hello.encode(&mut message);
-            self.send(&peer, &message);
+            message
+        };
+        if let Some(fleet) = fleet.filter(|_| NEARBY && self.radio) {
+            self.call_quiet(now, me, peers, fleet, &hello);
+        }
+        for peer in due {
+            let answer = core::mem::take(&mut self.link(&peer, now).answer_me);
+            self.send(&peer, &hello(&peer, answer));
             let link = self.link(&peer, now);
-            link.next_hello = Instant::from_micros(now.as_micros() + HELLO_EVERY);
+            let by_radio = link.at.is_some_and(|at| at.radio().is_some());
+            let every = if by_radio {
+                NEAR_HELLO_EVERY
+            } else {
+                HELLO_EVERY
+            };
+            link.next_hello = now.add_us(every);
             link.said_hello = true;
             self.flush(&peer);
             if let Some(fleet) = fleet {
@@ -1848,16 +2285,24 @@ impl<A: Address> Cluster<A> {
         }
 
         let mut dial = None;
+        let (online, radio) = (self.online, NEARBY && self.radio);
         let everyone: Vec<Peer> = peers.iter().chain(&self.fleet_peers).cloned().collect();
         for peer in &everyone {
             let link = self.link(&peer.identity, now);
             if link.retry_at.as_micros() > now.as_micros() || !(link.wanted || link.stale(now)) {
                 continue;
             }
-            let Some(to) = link
-                .at
-                .or_else(|| peer.address.and_then(|(ip, port)| A::from_ipv4(ip, port)))
-            else {
+            let address = peer.address.filter(|_| online);
+            let address = address.and_then(|(ip, port)| A::from_ipv4(ip, port));
+            let asked = link.near.filter(|_| link.dial_near);
+            // By radio, only one that has just been heard: it may have gone to
+            // another channel, and a dial takes the radio and a connection for
+            // seconds. Whoever is there answers a call.
+            let there = |at: &A| at.radio().is_none() || !link.quiet(now);
+            let Some(to) = asked.or(link.at.filter(there)).or(address) else {
+                if radio || !online {
+                    link.retry_at = now.add_us(RETRY_FIRST);
+                }
                 continue;
             };
             // Only the lower fingerprint dials a device both know, and the
@@ -1867,10 +2312,8 @@ impl<A: Address> Cluster<A> {
             let known = peers.iter().any(|p| p.identity == peer.identity);
             if !dials(me, &peer.identity) && known && !(fleet.is_some() && link.failures >= 2) {
                 // Ask to be dialled, less and less often until it works.
-                let mut packet = alloc::vec![SEALED];
-                packet.extend_from_slice(&nudge_id(me, &peer.identity));
                 link.back_off(now);
-                self.outbox.push_back((to, packet));
+                self.outbox.push_back((to, nudge(me, &peer.identity)));
                 continue;
             }
             if dial.is_none() && self.dialing.is_none() && free {
@@ -1878,11 +2321,14 @@ impl<A: Address> Cluster<A> {
             }
         }
         let (peer, to) = dial?;
+        self.link(&peer.identity, now).dial_near = false;
         let config = self.config(&peer);
-        self.dialing = Some((
-            peer.identity,
-            Instant::from_micros(now.as_micros() + DIAL_FOR),
-        ));
+        let within = if to.radio().is_some() {
+            NEAR_DIAL_FOR
+        } else {
+            DIAL_FOR
+        };
+        self.dialing = Some((peer.identity, now.add_us(within)));
         Some(Dial {
             peer: peer.identity,
             to,
@@ -2572,15 +3018,11 @@ fn acceptable(change: &Change, scope: usize, from: &Fingerprint, wall: u64) -> b
 }
 
 /// How this device describes itself to its fleet.
-pub(crate) fn me_again(
-    shared: &Shared,
-    fleet: &crate::fleet::Fleet,
-    address: ([u8; 4], u16),
-) -> Peer {
+pub(crate) fn me_again(shared: &Shared, fleet: &crate::fleet::Fleet) -> Peer {
     Peer {
         identity: shared.fingerprint,
         transport: TransportPublic(fleet.card.transport),
-        address: Some(address),
+        address: shared.reachable,
     }
 }
 

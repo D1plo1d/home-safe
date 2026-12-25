@@ -83,6 +83,44 @@ impl Radio {
         self.controller.is_connected()
     }
 
+    /// The radio, for sending to other devices with no network between.
+    #[cfg(feature = "esp-now")]
+    pub fn esp_now(&self) -> esp_radio::esp_now::EspNow {
+        self.controller.esp_now()
+    }
+
+    /// The channel the radio is on.
+    #[cfg(feature = "esp-now")]
+    pub fn channel(&self) -> Option<u8> {
+        self.controller.channel().ok().map(|(channel, _)| channel)
+    }
+
+    /// Goes to another channel. Not while on a network, or joining one.
+    #[cfg(feature = "esp-now")]
+    pub fn tune(&mut self, channel: u8) {
+        if self.channel() != Some(channel) {
+            let _ = self
+                .controller
+                .set_channel(channel, esp_radio::wifi::SecondaryChannel::None);
+        }
+    }
+
+    /// Whether a network is there, on the channel the radio is on: a tenth of
+    /// a second, where joining one that is not there takes the radio through
+    /// all channels for seconds.
+    #[cfg(feature = "esp-now")]
+    pub async fn hears(&mut self, network: &Network) -> bool {
+        let (Some(channel), Ok(ssid)) = (self.channel(), network.ssid.as_bytes().try_into()) else {
+            return false;
+        };
+        let config = esp_radio::wifi::scan::ScanConfig::default()
+            .with_ssid(ssid)
+            .with_channel(channel)
+            .with_max(1);
+        let scan = self.controller.scan_async(&config);
+        matches!(with_timeout(Duration::from_secs(2), scan).await, Ok(Ok(found)) if !found.is_empty())
+    }
+
     /// Joins a network and waits for an address. On failure, says why in
     /// the terms the device reports to the browser.
     pub async fn join(

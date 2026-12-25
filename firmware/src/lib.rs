@@ -23,6 +23,8 @@ mod bluetooth;
 pub mod board;
 #[cfg(feature = "sd-card")]
 mod card;
+#[cfg(feature = "esp-now")]
+mod near;
 mod network;
 mod own_wifi;
 mod resolve;
@@ -188,6 +190,66 @@ fn tend_setup(device: &mut Device<core::net::SocketAddr>) {
             let _ = bluetooth::NOTIFY.try_send(value);
         }
     }
+}
+
+/// Waits for something that did not come over a network: from a phone on the
+/// device's own Wi-Fi, or by radio from another device.
+async fn direct() {
+    #[cfg(feature = "esp-now")]
+    let near = near::IN.ready_to_receive();
+    #[cfg(not(feature = "esp-now"))]
+    let near = core::future::pending::<()>();
+    select(own_wifi::IN.ready_to_receive(), near).await;
+}
+
+/// Whether to look for the network on every channel now, which takes the radio
+/// away from the devices near for seconds. Most often it comes back where it was,
+/// so that is where it is listened for while there are some, three times out of
+/// four. `listened` is how often in a row it was only that.
+#[cfg(feature = "esp-now")]
+async fn worth_a_search(
+    device: &Device<core::net::SocketAddr>,
+    radio: &mut network::Radio,
+    network: &hs_device::Network,
+    listened: &mut u8,
+) -> bool {
+    if device.near(now()) == 0 || *listened >= 3 || radio.hears(network).await {
+        *listened = 0;
+        return true;
+    }
+    *listened += 1;
+    false
+}
+#[cfg(not(feature = "esp-now"))]
+async fn worth_a_search(
+    _: &Device<core::net::SocketAddr>,
+    _: &mut network::Radio,
+    _: &hs_device::Network,
+    _: &mut u8,
+) -> bool {
+    true
+}
+
+/// Hands the device core what has arrived by radio from other devices.
+#[cfg(feature = "esp-now")]
+fn tend_near(device: &mut Device<core::net::SocketAddr>) {
+    use hs_device::Address;
+    while let Ok((mac, mut packet)) = near::IN.try_receive() {
+        if let Some(from) = core::net::SocketAddr::from_radio(mac) {
+            device.handle_udp(now(), from, &mut packet);
+        }
+    }
+}
+
+/// Sends a packet by radio, or over the device's own Wi-Fi, if that is how it
+/// goes.
+fn send_nearby(packet: &[u8], to: core::net::SocketAddr) -> bool {
+    #[cfg(feature = "esp-now")]
+    if let Some(mac) = hs_device::Address::radio(&to) {
+        let _ = near::OUT.try_send((mac, packet.to_vec()));
+        return true;
+    }
+    send_setup(packet, to)
 }
 
 /// Sends a packet over the device's own Wi-Fi if that is where it goes.
@@ -462,6 +524,11 @@ where
         u64::from_le_bytes(seed),
     );
     spawner.spawn(run_network(runner).expect("room for the network task"));
+    #[cfg(feature = "esp-now")]
+    {
+        spawner.spawn(near::run(radio.esp_now()).expect("room for the radio's task"));
+        device.set_radio(true);
+    }
     // The ways to be set up over the air, for when the device offers them.
     spawner.spawn(own_wifi::run(Interface::access_point()).expect("room for the setup task"));
     #[cfg(feature = "bluetooth")]
@@ -511,6 +578,8 @@ where
     let mut wanted = device.state().network.clone();
     let mut address: Option<[u8; 4]> = None;
     let mut next_join = Clock::now();
+    // How often in a row it was only listened for (`worth_a_search`).
+    let mut listened = 0;
     let mut next_time_check = Clock::now();
     let mut last_saved_time = Clock::now();
     let mut pressed_at: Option<Clock> = None;
@@ -538,7 +607,7 @@ where
             socket.recv_from(&mut packet),
             names.recv_from(&mut question),
             tcp,
-            Timer::after(TICK),
+            select(Timer::after(TICK), direct()),
         )
         .await;
         match event {
@@ -641,13 +710,33 @@ where
             bluetooth::OFFER.signal(offering);
         }
         tend_setup(&mut device);
+        #[cfg(feature = "esp-now")]
+        tend_near(&mut device);
+
+        // Off its network, whoever's fault that is.
+        if address.is_some() && !radio.is_connected() {
+            address = None;
+            device.network_lost(now());
+        }
+        // A network may move to another channel, and take the device along.
+        #[cfg(feature = "esp-now")]
+        if address.is_some() {
+            if let Some(channel) = radio.channel() {
+                device.on_channel(channel);
+            }
+        } else if let Some(channel) = device.tune(now()) {
+            radio.tune(channel);
+        }
 
         // What the device core asks for.
         while let Some(action) = device.poll_action() {
             match action {
                 Action::JoinNetwork(network) => {
                     wanted = Some(network);
-                    address = None;
+                    // It leaves the one it is on, if any.
+                    if address.take().is_some() {
+                        device.network_lost(now());
+                    }
                     next_join = Clock::now();
                 }
                 Action::Persist => storage.save(device.state(), device.unix_time(now())),
@@ -733,10 +822,13 @@ where
 
         // Join, or rejoin, the network.
         if let Some(network) = &wanted
-            && (address.is_none() || !radio.is_connected())
+            && address.is_none()
             && Clock::now() >= next_join
+            && (worth_a_search(&device, &mut radio, network, &mut listened).await || {
+                next_join = Clock::now() + Duration::from_secs(15);
+                false
+            })
         {
-            address = None;
             // Joining takes seconds, and little else happens meanwhile. The
             // light is kept going from here (the flicker that says so), and
             // so is whichever phone is waiting to hear how it went.
@@ -747,6 +839,8 @@ where
                         let ms = Clock::now().as_millis();
                         show(&mut light, Light::at(Showing::Joining, ms));
                         tend_setup(&mut device);
+                        #[cfg(feature = "esp-now")]
+                        tend_near(&mut device);
                         if device
                             .poll_timeout()
                             .is_some_and(|deadline| deadline.as_micros() <= now().as_micros())
@@ -755,7 +849,7 @@ where
                         }
                         // To anywhere else there is no way yet.
                         while let Some((n, to)) = device.poll_udp(now(), &mut packet) {
-                            send_setup(&packet[..n], to);
+                            send_nearby(&packet[..n], to);
                         }
                         Timer::after(TICK).await;
                     }
@@ -805,13 +899,18 @@ where
 
         // Send what the device core has to send.
         while let Some((n, to)) = device.poll_udp(now(), &mut packet) {
-            if send_setup(&packet[..n], to) {
+            if send_nearby(&packet[..n], to) {
                 continue;
             }
             // The network stack here speaks IPv4 only.
             let core::net::SocketAddr::V4(to) = to else {
                 continue;
             };
+            // With no network there is no way there, and there may be more to
+            // send by radio.
+            if address.is_none() {
+                continue;
+            }
             if socket
                 .send_to(&packet[..n], IpEndpoint::from(to))
                 .await

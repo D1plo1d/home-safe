@@ -190,6 +190,9 @@ A hello is sent every thirty seconds, and at once as the first word under
 new keys (the dialler first; the other answers when it hears it). A peer
 heard from in the last ninety seconds is up.
 
+Without a network, all of this goes on by radio: see
+[Without the network](nearby.md), which also has the other fields of a hello.
+
 ### Versions
 
 A hello says which versions of these messages the sender speaks, from

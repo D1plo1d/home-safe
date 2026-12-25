@@ -192,6 +192,11 @@ pub enum RequestAsk<'a> {
     TailscaleOn(TailscaleOn<'a>),
     /// The owner only.
     TailscaleOff,
+    /// Whether the device reaches the others of its cell by radio when there is no
+    /// network between them: Answer.nearby.
+    Nearby,
+    /// Whether it is to. The owner only.
+    SetNearby(bool),
 }
 
 impl RequestAsk<'_> {
@@ -237,6 +242,8 @@ impl RequestAsk<'_> {
     pub const TAILSCALE: u32 = 80;
     pub const TAILSCALE_ON: u32 = 81;
     pub const TAILSCALE_OFF: u32 = 82;
+    pub const NEARBY: u32 = 88;
+    pub const SET_NEARBY: u32 = 89;
 }
 
 /// One request, on a stream of its own.
@@ -248,7 +255,7 @@ pub struct Request<'a> {
 
 impl<'a> Message<'a> for Request<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true)];
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -295,6 +302,8 @@ impl<'a> Message<'a> for Request<'a> {
                 80 => Some(RequestAsk::Tailscale),
                 81 => Some(RequestAsk::TailscaleOn(TailscaleOn::decode(found[0].bytes)?)),
                 82 => Some(RequestAsk::TailscaleOff),
+                88 => Some(RequestAsk::Nearby),
+                89 => Some(RequestAsk::SetNearby(found[0].number != 0)),
                 _ => None,
             },
         })
@@ -345,6 +354,8 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::Tailscale) => put_length(out, 80, 0),
             Some(RequestAsk::TailscaleOn(v)) => { let at = begin(out, 81); v.encode(out); end(out, at); }
             Some(RequestAsk::TailscaleOff) => put_length(out, 82, 0),
+            Some(RequestAsk::Nearby) => put_length(out, 88, 0),
+            Some(RequestAsk::SetNearby(v)) => { put_u64(out, 89, u64::from(v)); }
         }
     }
 }
@@ -381,6 +392,7 @@ pub enum AnswerResult<'a> {
     Wanted(Wanted),
     Updates(Updates),
     Tailscale(Tailscale<'a>),
+    Nearby(Nearby),
 }
 
 impl AnswerResult<'_> {
@@ -405,6 +417,7 @@ impl AnswerResult<'_> {
     pub const WANTED: u32 = 72;
     pub const UPDATES: u32 = 75;
     pub const TAILSCALE: u32 = 80;
+    pub const NEARBY: u32 = 88;
 }
 
 /// The answer to a request. An empty one says that it was done.
@@ -419,7 +432,7 @@ pub struct Answer<'a> {
 
 impl<'a> Message<'a> for Answer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true)];
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -446,6 +459,7 @@ impl<'a> Message<'a> for Answer<'a> {
                 72 => Some(AnswerResult::Wanted(Wanted::decode(found[1].bytes)?)),
                 75 => Some(AnswerResult::Updates(Updates::decode(found[1].bytes)?)),
                 80 => Some(AnswerResult::Tailscale(Tailscale::decode(found[1].bytes)?)),
+                88 => Some(AnswerResult::Nearby(Nearby::decode(found[1].bytes)?)),
                 _ => None,
             },
         })
@@ -476,6 +490,7 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Wanted(v)) => { let at = begin(out, 72); v.encode(out); end(out, at); }
             Some(AnswerResult::Updates(v)) => { let at = begin(out, 75); v.encode(out); end(out, at); }
             Some(AnswerResult::Tailscale(v)) => { let at = begin(out, 80); v.encode(out); end(out, at); }
+            Some(AnswerResult::Nearby(v)) => { let at = begin(out, 88); v.encode(out); end(out, at); }
         }
     }
 }
@@ -668,18 +683,21 @@ pub struct Peer<'a> {
     /// Where it was last. No bytes: not known.
     pub ipv4: &'a [u8],
     pub port: u32,
+    /// It is up, and reached by radio, not over the network.
+    pub by_radio: bool,
 }
 
 impl<'a> Message<'a> for Peer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), bytes(3, false), number(4, false)];
-        let mut found = [Slot::default(); 4];
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), bytes(3, false), number(4, false), number(5, false)];
+        let mut found = [Slot::default(); 5];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
             identity: found[0].bytes,
             up: found[1].number != 0,
             ipv4: found[2].bytes,
             port: found[3].number as u32,
+            by_radio: found[4].number != 0,
         })
     }
 
@@ -688,6 +706,7 @@ impl<'a> Message<'a> for Peer<'a> {
         some_u64(out, 2, u64::from(self.up));
         some_bytes(out, 3, self.ipv4);
         some_u64(out, 4, u64::from(self.port));
+        some_u64(out, 5, u64::from(self.by_radio));
     }
 }
 
@@ -1268,6 +1287,31 @@ impl<'a> Message<'a> for TailscaleOn<'a> {
         some_u64(out, 2, u64::from(self.port));
         some_bytes(out, 3, self.control_key);
         some_bytes(out, 4, self.auth_key.as_bytes());
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Nearby {
+    /// Its radio and its firmware can.
+    pub can: bool,
+    /// It does.
+    pub on: bool,
+}
+
+impl<'a> Message<'a> for Nearby {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            can: found[0].number != 0,
+            on: found[1].number != 0,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, u64::from(self.can));
+        some_u64(out, 2, u64::from(self.on));
     }
 }
 
