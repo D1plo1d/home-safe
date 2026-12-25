@@ -53,8 +53,10 @@ pub const HEAP_BYTES: usize = 256 * 1024;
 pub const HEAP_BYTES: usize = 71 * 1024;
 
 /// More heap, in the memory the bootloader and the ROM have finished with.
-#[cfg(not(feature = "esp32"))]
+#[cfg(not(any(feature = "esp32", feature = "esp32p4")))]
 pub const RECLAIMED_HEAP_BYTES: usize = 64 * 1024;
+#[cfg(feature = "esp32p4")]
+pub const RECLAIMED_HEAP_BYTES: usize = 60 * 1024;
 #[cfg(feature = "esp32")]
 pub const RECLAIMED_HEAP_BYTES: usize = 96 * 1024;
 
