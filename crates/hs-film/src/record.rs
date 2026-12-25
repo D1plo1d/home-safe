@@ -4,7 +4,8 @@
 //! head = kind[1] ‖ how many bytes the frame has[4] ‖ milliseconds since the first frame[4]
 //! ```
 //!
-//! Numbers are big-endian. Nothing says how long the file is or where a frame is, so that
+//! Numbers are big-endian. A frame of no bytes, or anything else that is no frame, ends the
+//! film: what follows is there to fill the file up. Nothing says how long the file is or where a frame is, so that
 //! one that was cut short, by a power cut say, is a film that ends a little earlier. The
 //! browser makes an MP4 of it (`web/film.js`), which is what other programs can show.
 
@@ -32,7 +33,7 @@ pub fn frames(file: &[u8]) -> impl Iterator<Item = (Kind, u32, &[u8])> {
         let kind = Kind::from_byte(head[0])?;
         let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
         let ms = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
-        let (frame, after) = after.split_at_checked(len)?;
+        let (frame, after) = after.split_at_checked(len).filter(|_| len > 0)?;
         rest = after;
         Some((kind, ms, frame))
     })
@@ -48,7 +49,7 @@ mod tests {
         let mut file = MAGIC.to_vec();
         let films = [
             (Kind::Key, 0, &b"abc"[..]),
-            (Kind::Follows, 33, b""),
+            (Kind::Follows, 33, b"z"),
             (Kind::Jpeg, 70, b"xy"),
         ];
         for (kind, ms, bytes) in films {
@@ -60,6 +61,11 @@ mod tests {
             let got: Vec<_> = frames(&file[..cut]).collect();
             assert!(got.len() < 3 && got[..] == films[..got.len()]);
         }
+        // Filled up with zeros.
+        let whole = file.len();
+        file.extend([0; 40]);
+        assert_eq!(frames(&file).count(), 3);
+        file.truncate(whole);
         file[8] = 9;
         assert_eq!(frames(&file).count(), 0);
         assert_eq!(frames(b"something else entirely").count(), 0);

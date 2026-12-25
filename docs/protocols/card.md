@@ -138,7 +138,14 @@ hand goes for these too, except that they stay when the device joins another
 fleet, and that a file put back after it was removed is taken for one that
 is there: a machine has to remove what it does not know. A file is there once
 all of it is. One that the power went out on is not, and its room is used
-again.
+again, unless the machine asks what was cut short (`Files::cut`) and takes it
+(`rescue`): then it is as long as the blocks that the card's directory knew of.
+That is for recordings, of which most is better than nothing. A machine that
+makes one has the directory brought up to date every few seconds (`save`), can
+read what is written while it goes on (`peek`), and can end a file before it is
+as long as it was to be (`finish`), which fills up the last block with zeros. The
+head still says the first length, so after a restart such a file is one that was
+cut short.
 
 The FAT library does not give back the room of a file it deletes, but does
 for one it empties, so a file no longer wanted is emptied and its place used

@@ -87,7 +87,8 @@ Consequences that shape the design:
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `bench/stack` | Real devices on stacks the size of a small chip's | Built, run in CI |
-| `firmware/` | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the hardware under the device core | Built and linked for all three chips; never run |
+| `firmware/` | Firmware for the ESP32-C5, ESP32-S31, ESP32-P4 and classic ESP32: the hardware under the device core | Built and linked for all four chips; never run |
+| `products/camera`, `vendor/esp32p4-camera` | A camera's firmware, on the ESP32-P4 with a sensor or the ESP32-S31 with a webcam; the P4's camera port and encoder ([guide](camera.md)) | Built and linked for both; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
 | `crates/hs-proto`, `proto/`, `tools/proto-gen` | What browsers and devices, and devices among themselves, say to each other, as Protocol Buffers: the descriptions, what is made from it for Rust and JavaScript, and a codec of a few kilobytes, for products' own messages too | Built ([app](protocols/app.md), [cluster](protocols/cluster.md)) |
@@ -95,6 +96,7 @@ Consequences that shape the design:
 | `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 | `crates/hs-film`, `web/film` | A camera's film: the last moments of it for those who watch, recordings, and in the browser drawing them and making MP4s | Built, tested in Chrome with a pretend camera |
+| `crates/hs-camera`, `web/camera-app` | A camera as a product: it records to a card without end, the oldest making way for the newest ([guide](camera.md)) | Built, tested in Chrome with a simulated camera and card |
 | `crates/hs-uvc` | USB webcams that make H.264 or JPEGs, for the ESP32-S31 ([guide](usb-camera.md)) | Built, tested with pretend cameras, never with a real one |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
@@ -507,6 +509,13 @@ Not built: keeping the record in the user's own Google Drive or iCloud, so
 that a backup file does not have to be saved by hand and does not go stale
 when a device is added. Both need an app registration with the provider.
 
+**In the iPhone app** (`ios/`, the owner, 2026-12-25) the page runs inside an app that
+draws the list itself, as a landing page of clusters and devices. The vault is the same,
+with a lock of another kind: random bytes in the phone's keychain, given out for Face ID or
+the passcode, in place of a passkey. A passkey would tie the app to the website's domain,
+which is not chosen yet. What the app gives the page, and to nothing else in it, is in
+`ios/page/host.js`.
+
 ### 9. WebTransport is the browser transport — Decided
 
 Browser-to-device traffic runs over WebTransport and nothing else. WebRTC
@@ -600,6 +609,7 @@ on the classic ESP32, with less (the owner, 2026-12-21).
 |---|---|---|---|---|---|---|
 | ESP32-C5 | 1 | RV32IMAC | 240 MHz | 384 kB | up to 16 MB | Wi-Fi 6, 2.4 and 5 GHz |
 | ESP32-S31 | 2 | RV32IMAFC | 320 MHz | 512 kB | up to 32 MB | Wi-Fi 6, 2.4 GHz; gigabit Ethernet |
+| ESP32-P4 (v3.0 and later) | 2 | RV32IMAFC | 400 MHz | 768 kB | 16 or 32 MB | none: a cable |
 | ESP32 (WROOM-32D) | 2 | Xtensa LX6 | 240 MHz | 520 kB, about 290 kB of it for data | none on this module | Wi-Fi 4, 2.4 GHz |
 
 Sources: [ESP32-C5](https://www.espressif.com/en/products/socs/esp32-c5),
@@ -607,6 +617,9 @@ Sources: [ESP32-C5](https://www.espressif.com/en/products/socs/esp32-c5),
 [module datasheet](https://documentation.espressif.com/esp32-s31-wroom-1_wroom-1u_datasheet_en.pdf).
 The S31 was announced in March 2026 and its datasheets are still marked
 preliminary.
+
+The ESP32-P4 is there for cameras (the owner, 2026-12-25): it is the one that has a camera port
+and encodes H.264 ([guide](camera.md)).
 
 What follows from this:
 

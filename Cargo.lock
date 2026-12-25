@@ -1446,6 +1446,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-camera"
+version = "0.0.0"
+dependencies = [
+ "hs-device",
+ "hs-film",
+ "hs-proto",
+]
+
+[[package]]
 name = "hs-card"
 version = "0.0.0"
 dependencies = [

@@ -158,6 +158,24 @@ impl Reel {
         core::mem::take(&mut self.wanted)
     }
 
+    /// The frame that comes after this one, for whoever wants all of them and is not in a
+    /// hurry: to record them. If it is gone already, the next that needs none.
+    pub fn follow(&mut self, last: Option<u32>) -> Option<Frame> {
+        let (last, first) = (last.unwrap_or(0), self.frames.front()?.number);
+        if last >= self.last {
+            return None;
+        }
+        let next = (last + 1).checked_sub(first);
+        if last > 0
+            && let Some(at) = next
+        {
+            return self.frames.get(at as usize).cloned();
+        }
+        let whole = self.whole_after(last).cloned();
+        self.wanted |= whole.is_none();
+        whole
+    }
+
     /// The frame to show somebody who was shown the one with this number last, or none yet.
     pub fn after(&mut self, last: Option<u32>) -> Option<Frame> {
         let whole = |frames: &VecDeque<Frame>| {
@@ -322,6 +340,31 @@ mod tests {
         assert_eq!(reel.after(Some(3)).map(|f| f.number), Some(42));
         // Somebody who is close misses nothing.
         assert_eq!(reel.after(Some(39)).map(|f| f.number), Some(40));
+    }
+
+    #[test]
+    fn who_records_gets_every_frame_there_is() {
+        let mut reel = kinds("K----K----");
+        let numbers = |reel: &mut Reel, mut last| {
+            let mut all = Vec::new();
+            while let Some(frame) = reel.follow(last) {
+                last = Some(frame.number);
+                all.push(frame.number);
+            }
+            all
+        };
+        assert_eq!(numbers(&mut reel, None), (1..=10).collect::<Vec<_>>());
+        assert_eq!(numbers(&mut reel, Some(8)), [9, 10]);
+        // What comes next is gone: on at a key frame.
+        reel.room = 700;
+        reel.push(Kind::Follows, 9, vec![0; 100]);
+        assert_eq!(numbers(&mut reel, Some(2)), (6..=11).collect::<Vec<_>>());
+        reel.room = 300;
+        reel.push(Kind::Follows, 9, vec![0; 100]);
+        assert_eq!(numbers(&mut reel, Some(2)), []);
+        assert!(reel.wants_key());
+        reel.push(Kind::Key, 10, vec![0; 100]);
+        assert_eq!(numbers(&mut reel, Some(2)), [13]);
     }
 
     #[test]

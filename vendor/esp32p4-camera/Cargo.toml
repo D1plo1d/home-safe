@@ -1,0 +1,28 @@
+[package]
+name = "esp32p4-camera"
+description = "The ESP32-P4's camera port, picture processor and H.264 encoder, and the OV5647 sensor: what esp-hal does not have yet."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+# Derived from Espressif's drivers, which are under it (README.md).
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "esp32p4_camera"
+
+# Standalone: most of it only builds for the chip.
+[workspace]
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+esp-hal = { version = "1.3.0", features = ["unstable", "esp32p4"] }
+# The same registers as esp-hal's, of which it does not hand out all.
+esp32p4 = "0.5.0"
+esp-alloc = { version = "0.12.0", features = ["esp32p4"] }
+critical-section = "1"
+embassy-sync = "0.9"
+embassy-time = "0.5.2"
+embassy-futures = "0.1"
+
+[lints.rust]
+missing_docs = "warn"

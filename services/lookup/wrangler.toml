@@ -21,8 +21,9 @@ main = "src/index.js"
 compatibility_date = "2026-11-01"
 
 [vars]
-# The pages allowed to sign in and claim records: the app's origins.
-ALLOWED_ORIGINS = "https://d1plo1d.github.io"
+# The pages allowed to sign in and claim records: the app's origins. The second
+# is the page inside the iPhone app (ios/).
+ALLOWED_ORIGINS = "https://d1plo1d.github.io,home-secure-app://app"
 
 # Reads of records, per client address and minute: enough for a home's
 # phones, too few to go looking for records that others have.

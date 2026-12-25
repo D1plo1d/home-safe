@@ -160,6 +160,10 @@ pub trait Machine {
     /// How the device stands with being set up. Told at first, and when it changes.
     fn setup(&mut self, _setup: &Setup<'_>) {}
 
+    /// The time of day, in milliseconds since 1970, which a device learns from the network.
+    /// Told as soon as it is known, and every minute from then on.
+    fn clock(&mut self, _unix_ms: u64) {}
+
     /// How many bytes a second its pictures may take now, or `None` if it has none to
     /// show. They take the time of the processor that does everything else, and the
     /// memory's: a machine with something better to do says less, down to nothing.
@@ -352,6 +356,39 @@ pub trait Files {
     /// for only at the file's end, and none if there is no such file, whole, or
     /// it has been changed.
     fn read(&mut self, id: u32, at: u32, out: &mut [u8]) -> Result<usize, FileProblem>;
+
+    /// Like [`Files::read`], but also of one that is being written, as far as it is.
+    fn peek(&mut self, id: u32, at: u32, out: &mut [u8]) -> Result<usize, FileProblem> {
+        self.read(id, at, out)
+    }
+
+    /// Sees to it that what has been written of a file so far is found again if the power
+    /// goes ([`Files::cut`]), but for the last four kilobytes. It takes some milliseconds:
+    /// for every few seconds.
+    fn save(&mut self, _id: u32) -> Result<(), FileProblem> {
+        Ok(())
+    }
+
+    /// Ends a file that is being written before it is as long as it was to be, with zeros
+    /// up to a multiple of 4080 bytes. It is one like any other then, and as long as what
+    /// there is of it, but after a restart counts as cut short. `false` if it is not being
+    /// written.
+    fn finish(&mut self, _id: u32) -> Result<bool, FileProblem> {
+        Ok(false)
+    }
+
+    /// The files that were being written when the power went, and how much there is of
+    /// each. Their room is used for others unless they are taken with [`Files::rescue`],
+    /// after each start.
+    fn cut(&self) -> Vec<(u32, u32)> {
+        Vec::new()
+    }
+
+    /// From now on a file that was cut short is one like any other. `false` if there is
+    /// none with this number.
+    fn rescue(&mut self, _id: u32) -> bool {
+        false
+    }
 
     /// Forgets a file, whole or not, and gives its room back.
     fn remove(&mut self, id: u32) -> Result<(), FileProblem>;

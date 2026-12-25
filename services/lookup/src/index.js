@@ -428,8 +428,18 @@ async function appleSecret(env) {
   return `${body}.${base64url(signature)}`;
 }
 
+// The iPhone app signs in in a window of the system's, which gives the app that
+// opened it, and no other, the address it ends on if that has the app's scheme.
+const APP_ORIGIN = "home-secure-app://app";
+
 // The page the pop-up ends on: it hands the session to the app and closes.
 function handOver(origin, message) {
+  if (origin === APP_ORIGIN) {
+    return empty(302, {
+      Location: `home-secure-app://signed-in?${new URLSearchParams(message)}`, "Cache-Control": "no-store",
+      "Set-Cookie": "hs_auth=; Path=/auth; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+    });
+  }
   const script = `opener && opener.postMessage(${JSON.stringify({ homeSecure: "session", ...message })}, ${JSON.stringify(origin)}); close();`;
   return new Response(`<!doctype html><meta charset="utf-8"><title>Signed in</title><p>${message.session ? "Signed in. You can close this window." : "Not signed in."}</p><script>${script}</script>`, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Set-Cookie": "hs_auth=; Path=/auth; Max-Age=0; Secure; HttpOnly; SameSite=Lax" },

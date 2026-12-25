@@ -92,7 +92,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film -p hs-uvc
+              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film -p hs-uvc -p hs-camera
           done
 
   stack:
@@ -264,6 +264,50 @@ jobs:
             ./check-size.py target/riscv32imac-unknown-none-elf/release/hs-firmware partitions/8mb.csv 60
           done
 
+  camera-firmware:
+    name: Camera firmware (ESP32-P4 and ESP32-S31)
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --component clippy --target riscv32imafc-unknown-none-elf
+          rustup default stable
+      # What of the ESP32-P4's camera driver needs no chip. One test has ffmpeg decode what it
+      # makes.
+      - name: The camera port and the encoder
+        working-directory: vendor/esp32p4-camera
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          cargo test --locked
+          cargo clippy --release --locked --target riscv32imafc-unknown-none-elf -- -D warnings
+      - name: Build a camera on the ESP32-P4
+        run: products/camera/build.sh p4
+      - name: The image fits an app slot, and the stack is large enough
+        run: firmware/check-size.py products/camera/target/riscv32imafc-unknown-none-elf/release/hs-camera-firmware firmware/partitions/8mb.csv 60
+      - name: Build a camera on the ESP32-S31, with a webcam
+        run: products/camera/build.sh s31
+      - name: That image fits too
+        run: firmware/check-size.py products/camera/target/riscv32imafc-unknown-none-elf/release/hs-camera-firmware firmware/partitions/8mb.csv 60
+      - name: Build a switch on the ESP32-P4
+        run: |
+          firmware/build.sh p4
+          firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
+
   firmware-esp32:
     name: Firmware build (classic ESP32)
     runs-on: ubuntu-latest
@@ -303,7 +347,7 @@ jobs:
   browser:
     name: End to end in Chrome against the simulated device
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       # This repository uses Git's SHA-256 object format, which
       # actions/checkout@v4 cannot fetch, so check out with plain git.
@@ -400,6 +444,12 @@ jobs:
         run: |
           timeout 170 node web/bootstrap/tests/watch.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # A camera of Home Secure's own (docs/camera.md): live, back in time, a
+      # video saved, off.
+      - name: A camera that records
+        run: |
+          timeout 280 node web/bootstrap/tests/camera.mjs web/bootstrap/dist tools/device-sim/target/release/camera-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # The other ways to set a device up: over Bluetooth, and over the
       # device's own Wi-Fi, and which of them is taken when.
       - name: Set a device up over Bluetooth and over its own Wi-Fi
@@ -444,6 +494,13 @@ jobs:
       - name: Let another phone or computer in
         run: |
           node web/bootstrap/tests/join.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # The page inside the iPhone app (ios/), with a stand-in for the app: its
+      # landing page, and the app's own bridge.
+      - name: Run the page as inside the iPhone app
+        run: |
+          node web/bootstrap/tests/places.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          node web/bootstrap/tests/host.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # What the device shows of what it hears, through the path a real
       # microphone takes (the microphone itself is a pretend one).

@@ -87,6 +87,7 @@
 
 mod air;
 pub mod camera;
+pub mod card;
 mod meter;
 mod qr;
 mod sound;
@@ -217,8 +218,9 @@ fn options() -> Options {
                         "wifi" => Onboarding::WIFI,
                         "bluetooth" => Onboarding::BLUETOOTH,
                         "neighbour" => Onboarding::NEIGHBOUR,
+                        "cable" => Onboarding::CABLE,
                         _ => usage(
-                            "--onboarding takes sound, wifi, bluetooth and neighbour, with commas",
+                            "--onboarding takes sound, wifi, bluetooth, neighbour and cable, with commas",
                         ),
                     })
                     .reduce(Onboarding::and);
@@ -273,7 +275,7 @@ fn usage(problem: &str) -> ! {
     say!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
     say!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
     say!("                  [--no-speaker] [--no-hint]");
-    say!("                  [--pretend-sound] [--onboarding sound,wifi,bluetooth,neighbour]");
+    say!("                  [--pretend-sound] [--onboarding sound,wifi,bluetooth,neighbour,cable]");
     say!("                  [--setup-address <loopback IPv4>] [--air <port>]");
     std::process::exit(2)
 }
@@ -1001,12 +1003,15 @@ pub fn run(product: Product) -> ! {
     sim.save();
     // A device that was set up before knows the time, as one with a
     // network would from a time server.
-    if sim.device.state().network.is_some() {
-        // And it is back on that network.
+    let is_set_up = sim.device.state().network.is_some();
+    // On a cable it is on the network whether it is set up or not.
+    if is_set_up || ways.includes(Onboarding::CABLE) {
         sim.online = true;
         let now = sim.now();
-        sim.device
-            .network_joined(now, sim.address.octets(), sim.udp_port);
+        if is_set_up {
+            sim.device
+                .network_joined(now, sim.address.octets(), sim.udp_port);
+        }
         let unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock is after 1970")

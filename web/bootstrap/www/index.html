@@ -306,6 +306,9 @@
      it is longer than a line. */
   .whole { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
   iframe { flex: 1; border: 0; width: 100%; }
+  /* In the iPhone app, which has a bar of its own at the top. */
+  .in-app header { height: auto; margin-bottom: 1rem; }
+  .in-app header span, .in-app #settings { display: none; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
@@ -323,6 +326,6 @@
   <div id="panel"></div>
   <p id="status" role="status"></p>
 </main>
-<iframe id="app" title="Device" sandbox="allow-scripts" hidden></iframe>
+<iframe id="app" title="Device" sandbox="allow-scripts" allow="fullscreen" hidden></iframe>
 <script type="module" src="boot.js"></script>
 </html>
