@@ -302,3 +302,14 @@ fn the_size_of_a_change_is_known_before_it_is_made() {
         assert_eq!(store.stored_len(), predicted);
     }
 }
+
+/// After a power cut a device's clock can be hours behind what it was.
+#[test]
+fn a_clock_that_went_back_does_not_put_a_copy_out_of_touch() {
+    let mut a = Store::new(A);
+    a.synced(START + DAY);
+    assert!(!a.out_of_touch(START));
+    assert!(!a.tidy(START, false));
+    assert!(!a.out_of_touch(START + 29 * DAY));
+    assert!(a.out_of_touch(START + 32 * DAY));
+}

@@ -285,8 +285,11 @@ impl Store {
     /// Whether this copy has been out of touch for so long that it may
     /// hold what the others deleted and forgot: it matched another copy
     /// once, but not for longer than [`FORGET_AFTER_MILLIS`].
+    /// A clock that is behind, as after a power cut, says nothing.
     pub fn out_of_touch(&self, now_millis: u64) -> bool {
-        now_millis != 0 && self.synced != 0 && now_millis - self.synced > FORGET_AFTER_MILLIS
+        now_millis != 0
+            && self.synced != 0
+            && now_millis.saturating_sub(self.synced) > FORGET_AFTER_MILLIS
     }
 
     /// Before taking in a copy that stayed in touch: forgets everything
