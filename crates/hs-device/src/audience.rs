@@ -28,14 +28,11 @@ use hs_crypto::aead::{TAG_LEN, open, seal};
 use hs_crypto::identity::Fingerprint;
 use hs_crypto::kdf::{Prk, SymmetricKey, hmac_sha256, sha256};
 use hs_proof::Key;
+use hs_proto::Message as _;
+use hs_proto::cluster::{self as proto, KeysSay as Say, PeerMessageSay};
 
 use crate::fleet::Fleet;
 use crate::machine::Member;
-
-/// Message kind: keys to what members of a group wrote (`11 ‖ kind[1] ‖ …`).
-pub(crate) const MESSAGE_KEYS: u8 = 17;
-const ASK: u8 = 0;
-const GIVE: u8 = 1;
 
 /// Numbers in the row of keys, less one: how often the key can change.
 const LAST: u16 = 4095;
@@ -118,6 +115,7 @@ struct Grant {
 const GRANT: usize = 32 + 18 + 2 + 32 + 32;
 
 impl Grant {
+    /// As it is in flash.
     fn encode(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.writer);
         out.extend_from_slice(&self.under.cell.to_be_bytes());
@@ -128,6 +126,35 @@ impl Grant {
         out.extend_from_slice(&self.key);
     }
 
+    /// How devices tell each other.
+    fn tell(&self) -> proto::Grant<'_> {
+        proto::Grant {
+            writer: &self.writer,
+            cell: self.under.cell.into(),
+            roster: self.under.roster,
+            revocations: self.under.revocations,
+            number: self.epoch.into(),
+            names_key: &self.names,
+            key: &self.key,
+        }
+    }
+
+    fn told(grant: &proto::Grant<'_>) -> Option<Self> {
+        let epoch = u16::try_from(grant.number).ok()?;
+        (epoch <= LAST).then_some(Self {
+            writer: grant.writer.try_into().ok()?,
+            under: Under {
+                cell: grant.cell.try_into().ok()?,
+                roster: grant.roster,
+                revocations: grant.revocations,
+            },
+            epoch,
+            names: grant.names_key.try_into().ok()?,
+            key: grant.key.try_into().ok()?,
+        })
+    }
+
+    /// As it is in flash.
     fn read(bytes: &[u8]) -> Option<Self> {
         let bytes: &[u8; GRANT] = bytes.try_into().ok()?;
         let epoch = u16::from_be_bytes(bytes[50..52].try_into().ok()?);
@@ -153,6 +180,11 @@ impl Grant {
                 .checked_sub(earlier.epoch)
                 .is_some_and(|steps| before(self.key, steps) == earlier.key)
     }
+}
+
+/// What there is to say about keys, as a message.
+fn message(say: Say<'_>) -> Vec<u8> {
+    hs_proto::within(PeerMessageSay::KEYS, &proto::Keys { say: Some(say) })
 }
 
 /// A key of another device's, as it is kept.
@@ -564,9 +596,7 @@ impl Keys {
                 self.failed.push((asking.writer, now + GIVE_UP_FOR));
                 return false;
             };
-            let mut message = alloc::vec![MESSAGE_KEYS, ASK];
-            message.extend_from_slice(&asking.writer);
-            self.outbox.push((*peer, message));
+            self.outbox.push((*peer, message(Say::Ask(&asking.writer))));
             asking.tried.push(*member);
             true
         });
@@ -601,19 +631,17 @@ impl Keys {
     }
 
     fn give(&mut self, to: Fingerprint, grant: &Grant) {
-        let mut message = alloc::vec![MESSAGE_KEYS, GIVE];
-        grant.encode(&mut message);
-        self.outbox.push((to, message));
+        self.outbox.push((to, message(Say::Give(grant.tell()))));
     }
 
-    /// A message of kind [`MESSAGE_KEYS`], without the kind. `saved` as for
+    /// What a member of the group says about keys. `saved` as for
     /// [`Keys::tick`].
     pub(crate) fn receive(&mut self, from: Fingerprint, message: &[u8], saved: bool) {
         let Some(under) = self.knows().filter(|_| self.in_group(&short(&from.0))) else {
             return;
         };
-        match message {
-            [ASK, writer @ ..] => {
+        match proto::Keys::decode(message).and_then(|keys| keys.say) {
+            Some(Say::Ask(writer)) => {
                 let Ok(writer) = Member::try_from(writer) else {
                     return;
                 };
@@ -632,15 +660,15 @@ impl Keys {
                     self.give(from, &grant);
                 }
             }
-            [GIVE, grant @ ..] => {
-                if let Some(grant) = Grant::read(grant)
+            Some(Say::Give(grant)) => {
+                if let Some(grant) = Grant::told(&grant)
                     && under.covers(&grant.under)
                     && self.in_group(&short(&grant.writer))
                 {
                     self.given(from, grant);
                 }
             }
-            _ => {}
+            None => {}
         }
     }
 
@@ -809,6 +837,14 @@ mod tests {
     use super::*;
     use crate::fleet::CellRoster;
 
+    /// What the message is about keys.
+    fn inner(message: &[u8]) -> &[u8] {
+        match proto::PeerMessage::decode(message).and_then(|message| message.say) {
+            Some(PeerMessageSay::Keys(keys)) => keys,
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn entropy(out: &mut [u8]) {
         out.fill(7);
     }
@@ -860,7 +896,7 @@ mod tests {
             .find_map(|keys| Some((Fingerprint(keys.me), keys.poll()?)))
         {
             if let Some(there) = all.iter_mut().find(|keys| keys.me == to.0) {
-                there.receive(from, &message[1..], true);
+                there.receive(from, inner(&message), true);
             }
         }
     }
@@ -1044,6 +1080,10 @@ mod tests {
         assert!(a.can_seal(Audience::Device));
         a.settle(Some(&fleet(3, &[1, 2], &[])));
         a.tick(0, &[who(2)], true);
-        assert!(a.poll().is_none_or(|(_, message)| message[1] == ASK));
+        let asks = |message: &[u8]| {
+            let keys = proto::Keys::decode(inner(message)).unwrap();
+            matches!(keys.say, Some(Say::Ask(_)))
+        };
+        assert!(a.poll().is_none_or(|(_, message)| asks(&message)));
     }
 }

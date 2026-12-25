@@ -1,17 +1,17 @@
 //! Ten thousand devices (two thousand in a debug build) on a simulated
 //! network, finding and keeping keys
 //! with the DHT, and passing messages on band by band; every byte counted
-//! as the device would send it (as in `fleet.rs`: 34 bytes a packet, 103 a
-//! description of a device).
+//! as the device would send it (`sizes`).
+
+mod sizes;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use hs_cluster::dht::{self, Dht, Entry, Event, Key, Message};
 use hs_cluster::membership::Node;
+use sizes::{DEVICE, PACKET};
 
-const PACKET: u64 = 34;
-const DESCRIPTION: u64 = 103;
 const SECOND: u64 = 1000;
 const MINUTE: u64 = 60 * SECOND;
 /// Ten thousand in an optimised build (about a minute); two thousand in a
@@ -39,24 +39,11 @@ enum Wire {
 }
 
 fn size(wire: &Wire) -> u64 {
-    PACKET
-        + match wire {
-            Wire::Dht(message) => match message {
-                Message::Ping { .. } | Message::Pong { .. } => 4,
-                Message::Find { .. } => 4 + 32 + 1,
-                Message::Found { nodes, entries, .. } => {
-                    4 + 1
-                        + DESCRIPTION * nodes.len() as u64
-                        + entries
-                            .iter()
-                            .map(|e| 8 + 8 + 4 + 2 + e.data.len() as u64)
-                            .sum::<u64>()
-                }
-                Message::Store { entry, .. } => 32 + 8 + 8 + 4 + 2 + entry.data.len() as u64,
-            },
-            // A 60-byte change and the height.
-            Wire::Spread(..) => 2 + 60,
-        }
+    match wire {
+        Wire::Dht(message) => sizes::dht(message),
+        // A 60-byte change and the height.
+        Wire::Spread(..) => PACKET + 2 + 60,
+    }
 }
 
 enum What {
@@ -300,7 +287,7 @@ fn ten_thousand_devices_find_and_keep_keys() {
     eprintln!(
         "contacts per device: {:.1} on average, {most} at most ({} bytes of descriptions at most)",
         mean(contacts.iter().map(|&c| c as f64)),
-        most as u64 * DESCRIPTION
+        most as u64 * DEVICE
     );
     assert!(most <= 60, "{most} contacts");
 

@@ -5,13 +5,17 @@ mod common;
 
 use common::{Dice, random};
 use hs_proto::app::{Answer, Request, RequestAsk};
+use hs_proto::cluster::{
+    File, Hello, Kept, Keys, LedgerMessage, Packet, PeerMessage, RecordsMessage, ShardMessage,
+    Update,
+};
 use hs_proto::{Fields, Message};
 use prost_reflect::MessageDescriptor;
 use prost_reflect::prost::Message as _;
 
 fn message(name: &str) -> MessageDescriptor {
-    let file = hs_proto_gen::read("app.proto");
-    let mut all = file.messages();
+    let files = ["app.proto", "cluster.proto"].map(hs_proto_gen::read);
+    let mut all = files.iter().flat_map(|file| file.messages());
     all.find(|message| message.name() == name).expect("there")
 }
 
@@ -48,6 +52,22 @@ macro_rules! same {
 fn rust_agrees_with_another_library() {
     same!(Request, 20_000);
     same!(Answer, 20_000);
+}
+
+/// What devices say to each other, and what is in the messages in them that are only
+/// read by whoever they are for.
+#[test]
+fn so_it_does_for_what_devices_say() {
+    same!(PeerMessage, 20_000);
+    same!(Hello, 1_000);
+    same!(Update, 2_000);
+    same!(Kept, 2_000);
+    same!(ShardMessage, 10_000);
+    same!(File, 5_000);
+    same!(Keys, 2_000);
+    same!(Packet, 2_000);
+    same!(RecordsMessage, 2_000);
+    same!(LedgerMessage, 10_000);
 }
 
 #[test]

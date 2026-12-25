@@ -51,6 +51,8 @@ use alloc::vec::Vec;
 use hs_proof::checkpoint::{CHECKPOINT_LEN, Checkpoint, SignerPublic};
 use hs_proof::shard::by_key;
 use hs_proof::{Change, Key, Known, MAX_DEPTH, Prefix, Proof, Shard, Update};
+use hs_proto::cluster::{self as proto, ShardMessageSay as Say};
+use hs_proto::{Message as _, begin, end};
 use sha2::{Digest, Sha256};
 
 use crate::dht;
@@ -179,12 +181,20 @@ impl Config {
     };
 }
 
+/// `Head.update`, and `PushChanges.change`.
+const HEAD_UPDATE: u32 = 3;
+const ITEM_CHANGE: u32 = 6;
+
+/// A checkpoint, if that is what it is.
+fn signed(checkpoint: &[u8]) -> Option<Vec<u8>> {
+    let whole = checkpoint.len() == CHECKPOINT_LEN && Checkpoint::read(checkpoint).is_some();
+    whole.then(|| checkpoint.to_vec())
+}
+
 /// A branch's head: its newest checkpoint, how deep it is cut, and the
 /// updates leading up to it.
 ///
-/// ```text
-/// head = checkpoint[2541] ‖ depth[1] ‖ count[2] ‖ (version[8] ‖ length[4] ‖ update) × count
-/// ```
+/// Between devices and on a shelf it is a [`proto::Head`].
 #[derive(Clone, Debug)]
 pub struct Head {
     /// The signed checkpoint.
@@ -200,39 +210,32 @@ impl Head {
         Checkpoint::read(&self.checkpoint)
     }
 
+    /// Writes it, one update after the other.
     fn encode(&self, out: &mut Vec<u8>) {
-        out.extend_from_slice(&self.checkpoint);
-        out.push(self.depth);
-        out.extend_from_slice(&(self.updates.len() as u16).to_be_bytes());
+        let head = proto::Head {
+            checkpoint: &self.checkpoint,
+            depth: self.depth.into(),
+            ..proto::Head::default()
+        };
+        head.encode(out);
         for (version, update) in &self.updates {
-            out.extend_from_slice(&version.to_be_bytes());
-            let bytes = update.encode();
-            out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
-            out.extend_from_slice(&bytes);
+            let at = begin(out, HEAD_UPDATE);
+            let update = proto::HeadUpdate {
+                version: *version,
+                update: &update.encode(),
+            };
+            update.encode(out);
+            end(out, at);
         }
     }
 
-    fn decode(bytes: &[u8]) -> Option<(Head, &[u8])> {
-        let (checkpoint, rest) = bytes.split_at_checked(CHECKPOINT_LEN)?;
-        Checkpoint::read(checkpoint)?;
-        let (&depth, rest) = rest.split_first()?;
-        let (count, mut rest) = rest.split_first_chunk::<2>()?;
-        let mut updates = Vec::new();
-        for _ in 0..u16::from_be_bytes(*count) {
-            let (version, after) = rest.split_first_chunk::<8>()?;
-            let (len, after) = after.split_first_chunk::<4>()?;
-            let (update, after) = after.split_at_checked(u32::from_be_bytes(*len) as usize)?;
-            updates.push((u64::from_be_bytes(*version), Update::decode(update)?));
-            rest = after;
-        }
-        Some((
-            Head {
-                checkpoint: checkpoint.to_vec(),
-                depth,
-                updates,
-            },
-            rest,
-        ))
+    fn told(head: &proto::Head<'_>) -> Option<Head> {
+        let updates = |one: proto::HeadUpdate<'_>| Some((one.version, Update::decode(one.update)?));
+        Some(Head {
+            checkpoint: signed(head.checkpoint)?,
+            depth: head.depth.try_into().ok()?,
+            updates: head.update.each(updates)?,
+        })
     }
 
     /// Only the updates after `version`.
@@ -476,73 +479,93 @@ pub struct Item {
     pub proof: Proof,
 }
 
-const PUSH_HEAD: u8 = 1;
-const PUSH_SHARD: u8 = 2;
-const GET_HEAD: u8 = 3;
-const HEAD_IS: u8 = 4;
-const READ: u8 = 5;
-const READ_IS: u8 = 6;
-const FRESH: u8 = 7;
-const PUSH_CHANGES: u8 = 8;
-const WITNESS: u8 = 9;
-const GET_SIGNER: u8 = 10;
-const SIGNER_IS: u8 = 11;
+impl BranchRef {
+    fn tell(&self) -> proto::Branch<'_> {
+        proto::Branch {
+            writer: &self.writer,
+            branch: &self.branch,
+        }
+    }
+
+    fn told(branch: Option<proto::Branch<'_>>) -> Option<Self> {
+        let branch = branch?;
+        Some(Self {
+            writer: branch.writer.try_into().ok()?,
+            branch: branch.branch.try_into().ok()?,
+        })
+    }
+}
+
+fn tell_shard<'a>(branch: &'a BranchRef, prefix: &'a Prefix) -> proto::ShardName<'a> {
+    let count = prefix.len();
+    proto::ShardName {
+        branch: Some(branch.tell()),
+        prefix: &prefix.bits()[..count.div_ceil(8)],
+        bits: count as u32,
+    }
+}
+
+fn told_shard(shard: Option<proto::ShardName<'_>>) -> Option<(BranchRef, Prefix)> {
+    let shard = shard?;
+    let count = usize::try_from(shard.bits).ok()?;
+    if count > MAX_DEPTH || shard.prefix.len() != count.div_ceil(8) {
+        return None;
+    }
+    let mut bits = [0; 32];
+    bits[..shard.prefix.len()].copy_from_slice(shard.prefix);
+    let prefix = Prefix::of(&bits, count);
+    // Nothing after the bits that count.
+    if prefix.bits() != &bits {
+        return None;
+    }
+    Some((BranchRef::told(shard.branch)?, prefix))
+}
 
 impl Message {
-    /// The message as bytes:
-    ///
-    /// ```text
-    /// push head  = 01 ‖ head
-    /// push shard = 02 ‖ checkpoint ‖ shard
-    /// get head   = 03 ‖ id[4] ‖ writer[32] ‖ branch[32] ‖ since[8] ‖ have[8]
-    /// head is    = 04 ‖ id[4] ‖ (00 none | 01 ‖ head | 02 yours is the newest)
-    /// read       = 05 ‖ id[4] ‖ writer ‖ branch ‖ key[32] ‖ depth[1] ‖ known[1] ‖ version[8]
-    /// read is    = 06 ‖ id[4] ‖ (00 | 01 ‖ checkpoint ‖ item | 02 ‖ item)
-    /// item       = (00 | 01 ‖ length[2] ‖ value) ‖ proof
-    /// fresh      = 07 ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32]
-    /// changes    = 08 ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ base[8] ‖ version[8]
-    ///              ‖ root[32] ‖ node × bits ‖ count[2] ‖ change × count
-    /// change     = key[32] ‖ (00 | 01 ‖ length[2] ‖ value)
-    /// witness    = 09 ‖ id[4] ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ since[8]
-    /// get signer = 0a ‖ writer
-    /// signer is  = 0b ‖ writer ‖ record, or no more if it is not held
-    /// ```
+    /// The message as bytes, a [`proto::ShardMessage`].
     pub fn encode(&self) -> Vec<u8> {
+        let (bytes, proof);
         let mut out = Vec::new();
-        match self {
+        let say = match self {
             Message::PushHead(head) => {
-                out.push(PUSH_HEAD);
+                let at = begin(&mut out, Say::PUSH_HEAD);
                 head.encode(&mut out);
+                end(&mut out, at);
+                return out;
             }
             Message::PushShard { checkpoint, shard } => {
-                out.push(PUSH_SHARD);
-                out.extend_from_slice(checkpoint);
-                out.extend_from_slice(&shard.encode());
+                bytes = shard.encode();
+                Say::PushShard(proto::PushShard {
+                    checkpoint,
+                    shard: &bytes,
+                })
             }
             Message::GetHead {
                 id,
                 branch,
                 since,
                 have,
-            } => {
-                out.push(GET_HEAD);
-                out.extend_from_slice(&id.to_be_bytes());
-                out.extend_from_slice(&branch.writer);
-                out.extend_from_slice(&branch.branch);
-                out.extend_from_slice(&since.to_be_bytes());
-                out.extend_from_slice(&have.to_be_bytes());
-            }
+            } => Say::GetHead(proto::GetHead {
+                id: *id,
+                branch: Some(branch.tell()),
+                since: *since,
+                have: *have,
+            }),
             Message::HeadIs { id, head, same } => {
-                out.push(HEAD_IS);
-                out.extend_from_slice(&id.to_be_bytes());
-                match (head, same) {
-                    (Some(head), _) => {
-                        out.push(1);
-                        head.encode(&mut out);
-                    }
-                    (None, true) => out.push(2),
-                    (None, false) => out.push(0),
+                let at = begin(&mut out, Say::HEAD_IS);
+                let is = proto::HeadIs {
+                    id: *id,
+                    head: None,
+                    same: *same && head.is_none(),
+                };
+                is.encode(&mut out);
+                if let Some(head) = head {
+                    let at = begin(&mut out, HEAD_IN_IT);
+                    head.encode(&mut out);
+                    end(&mut out, at);
                 }
+                end(&mut out, at);
+                return out;
             }
             Message::Read {
                 id,
@@ -551,71 +574,41 @@ impl Message {
                 depth,
                 known,
                 version,
-            } => {
-                out.push(READ);
-                out.extend_from_slice(&id.to_be_bytes());
-                out.extend_from_slice(&branch.writer);
-                out.extend_from_slice(&branch.branch);
-                out.extend_from_slice(key);
-                out.push(*depth);
-                out.push(*known);
-                out.extend_from_slice(&version.to_be_bytes());
-            }
+            } => Say::Read(proto::ReadShard {
+                id: *id,
+                branch: Some(branch.tell()),
+                key,
+                depth: (*depth).into(),
+                known: (*known).into(),
+                version: *version,
+            }),
             Message::ReadIs { id, item } => {
-                out.push(READ_IS);
-                out.extend_from_slice(&id.to_be_bytes());
-                match item {
-                    None => out.push(0),
-                    Some(item) => {
-                        match &item.checkpoint {
-                            Some(checkpoint) => {
-                                out.push(1);
-                                out.extend_from_slice(checkpoint);
-                            }
-                            None => out.push(2),
-                        }
-                        match &item.value {
-                            None => out.push(0),
-                            Some(value) => {
-                                out.push(1);
-                                out.extend_from_slice(&(value.len() as u16).to_be_bytes());
-                                out.extend_from_slice(value);
-                            }
-                        }
-                        out.extend_from_slice(&item.proof.encode());
-                    }
-                }
+                proof = item.as_ref().map(|item| item.proof.encode());
+                Say::ReadIs(proto::ReadIs {
+                    id: *id,
+                    item: item.as_ref().map(|item| proto::ProvedItem {
+                        checkpoint: item.checkpoint.as_deref(),
+                        value: item.value.as_deref(),
+                        proof: proof.as_deref().unwrap_or_default(),
+                    }),
+                })
             }
-            Message::GetSigner { writer } => {
-                out.push(GET_SIGNER);
-                out.extend_from_slice(writer);
-            }
-            Message::SignerIs { writer, record } => {
-                out.push(SIGNER_IS);
-                out.extend_from_slice(writer);
-                out.extend_from_slice(record.as_deref().unwrap_or_default());
-            }
-            Message::Fresh { branch, prefix } => {
-                out.push(FRESH);
-                out.extend_from_slice(&branch.writer);
-                out.extend_from_slice(&branch.branch);
-                out.push(prefix.len() as u8);
-                out.extend_from_slice(prefix.bits());
-            }
+            Message::GetSigner { writer } => Say::GetSigner(writer),
+            Message::SignerIs { writer, record } => Say::SignerIs(proto::SignerIs {
+                writer,
+                record: record.as_deref().unwrap_or_default(),
+            }),
+            Message::Fresh { branch, prefix } => Say::Fresh(tell_shard(branch, prefix)),
             Message::Witness {
                 id,
                 branch,
                 prefix,
                 since,
-            } => {
-                out.push(WITNESS);
-                out.extend_from_slice(&id.to_be_bytes());
-                out.extend_from_slice(&branch.writer);
-                out.extend_from_slice(&branch.branch);
-                out.push(prefix.len() as u8);
-                out.extend_from_slice(prefix.bits());
-                out.extend_from_slice(&since.to_be_bytes());
-            }
+            } => Say::Witness(proto::Witness {
+                id: *id,
+                shard: Some(tell_shard(branch, prefix)),
+                since: *since,
+            }),
             Message::PushChanges {
                 branch,
                 prefix,
@@ -625,202 +618,119 @@ impl Message {
                 witness,
                 changes,
             } => {
-                out.push(PUSH_CHANGES);
-                out.extend_from_slice(&branch.writer);
-                out.extend_from_slice(&branch.branch);
-                out.push(prefix.len() as u8);
-                out.extend_from_slice(prefix.bits());
-                out.extend_from_slice(&base.to_be_bytes());
-                out.extend_from_slice(&version.to_be_bytes());
-                out.extend_from_slice(root);
-                Shard::encode_witness(witness, &mut out);
-                out.extend_from_slice(&(changes.len() as u16).to_be_bytes());
+                let mut nodes = Vec::new();
+                Shard::encode_witness(witness, &mut nodes);
+                let at = begin(&mut out, Say::PUSH_CHANGES);
+                let push = proto::PushChanges {
+                    shard: Some(tell_shard(branch, prefix)),
+                    base: *base,
+                    version: *version,
+                    root,
+                    witness: &nodes,
+                    ..proto::PushChanges::default()
+                };
+                push.encode(&mut out);
                 for (key, value) in changes {
-                    out.extend_from_slice(key);
-                    match value {
-                        None => out.push(0),
-                        Some(value) => {
-                            out.push(1);
-                            out.extend_from_slice(&(value.len() as u16).to_be_bytes());
-                            out.extend_from_slice(value);
-                        }
-                    }
+                    let at = begin(&mut out, ITEM_CHANGE);
+                    let value = value.as_deref();
+                    proto::ItemChange { key, value }.encode(&mut out);
+                    end(&mut out, at);
                 }
+                end(&mut out, at);
+                return out;
             }
-        }
+        };
+        proto::ShardMessage { say: Some(say) }.encode(&mut out);
         out
     }
 
     /// A message from [`Message::encode`].
     pub fn decode(bytes: &[u8]) -> Option<Message> {
-        let (&kind, rest) = bytes.split_first()?;
-        let branch = |rest: &[u8]| -> Option<BranchRef> {
-            Some(BranchRef {
-                writer: rest.get(..32)?.try_into().ok()?,
-                branch: rest.get(32..64)?.try_into().ok()?,
-            })
-        };
-        let id = |rest: &[u8]| -> Option<u32> {
-            Some(u32::from_be_bytes(rest.get(..4)?.try_into().ok()?))
-        };
-        match kind {
-            PUSH_HEAD => {
-                let (head, rest) = Head::decode(rest)?;
-                rest.is_empty().then_some(Message::PushHead(head))
-            }
-            PUSH_SHARD => {
-                let (checkpoint, rest) = rest.split_at_checked(CHECKPOINT_LEN)?;
-                Checkpoint::read(checkpoint)?;
-                Some(Message::PushShard {
-                    checkpoint: checkpoint.to_vec(),
-                    shard: Shard::decode(rest)?,
-                })
-            }
-            GET_HEAD => (rest.len() == 4 + 64 + 16).then(|| Message::GetHead {
-                id: id(rest).expect("long enough"),
-                branch: branch(&rest[4..]).expect("long enough"),
-                since: u64::from_be_bytes(rest[68..76].try_into().expect("eight bytes")),
-                have: u64::from_be_bytes(rest[76..84].try_into().expect("eight bytes")),
-            }),
-            HEAD_IS => {
-                let id = id(rest)?;
-                match rest.get(4)? {
-                    0 | 2 => (rest.len() == 5).then_some(Message::HeadIs {
-                        id,
-                        head: None,
-                        same: rest[4] == 2,
+        Some(match proto::ShardMessage::decode(bytes)?.say? {
+            Say::PushHead(head) => Message::PushHead(Head::told(&head)?),
+            Say::PushShard(push) => Message::PushShard {
+                checkpoint: signed(push.checkpoint)?,
+                shard: Shard::decode(push.shard)?,
+            },
+            Say::GetHead(get) => Message::GetHead {
+                id: get.id,
+                branch: BranchRef::told(get.branch)?,
+                since: get.since,
+                have: get.have,
+            },
+            Say::HeadIs(is) => Message::HeadIs {
+                id: is.id,
+                head: match &is.head {
+                    None => None,
+                    Some(head) => Some(Head::told(head)?),
+                },
+                same: is.same && is.head.is_none(),
+            },
+            Say::Read(read) => Message::Read {
+                id: read.id,
+                branch: BranchRef::told(read.branch)?,
+                key: read.key.try_into().ok()?,
+                depth: read.depth.try_into().ok()?,
+                known: read.known.try_into().ok()?,
+                version: read.version,
+            },
+            Say::ReadIs(is) => Message::ReadIs {
+                id: is.id,
+                item: match is.item {
+                    None => None,
+                    Some(item) => Some(Item {
+                        checkpoint: match item.checkpoint {
+                            None => None,
+                            Some(checkpoint) => Some(signed(checkpoint)?),
+                        },
+                        value: item.value.map(<[u8]>::to_vec),
+                        proof: Proof::decode(item.proof)?,
                     }),
-                    1 => {
-                        let (head, after) = Head::decode(&rest[5..])?;
-                        after.is_empty().then_some(Message::HeadIs {
-                            id,
-                            head: Some(head),
-                            same: false,
-                        })
-                    }
-                    _ => None,
-                }
+                },
+            },
+            Say::GetSigner(writer) => Message::GetSigner {
+                writer: writer.try_into().ok()?,
+            },
+            Say::SignerIs(is) => Message::SignerIs {
+                writer: is.writer.try_into().ok()?,
+                record: (!is.record.is_empty()).then(|| is.record.to_vec()),
+            },
+            Say::Fresh(shard) => {
+                let (branch, prefix) = told_shard(Some(shard))?;
+                Message::Fresh { branch, prefix }
             }
-            READ => (rest.len() == 4 + 64 + 32 + 2 + 8).then(|| Message::Read {
-                id: id(rest).expect("long enough"),
-                branch: branch(&rest[4..]).expect("long enough"),
-                key: rest[68..100].try_into().expect("32 bytes"),
-                depth: rest[100],
-                known: rest[101],
-                version: u64::from_be_bytes(rest[102..110].try_into().expect("eight bytes")),
-            }),
-            READ_IS => {
-                let id = id(rest)?;
-                match rest.get(4)? {
-                    0 => (rest.len() == 5).then_some(Message::ReadIs { id, item: None }),
-                    kind @ (1 | 2) => {
-                        let (checkpoint, after) = if *kind == 1 {
-                            let (checkpoint, after) = rest[5..].split_at_checked(CHECKPOINT_LEN)?;
-                            Checkpoint::read(checkpoint)?;
-                            (Some(checkpoint.to_vec()), after)
-                        } else {
-                            (None, &rest[5..])
-                        };
-                        let (&has, after) = after.split_first()?;
-                        let (value, after) = match has {
-                            0 => (None, after),
-                            1 => {
-                                let (len, after) = after.split_first_chunk::<2>()?;
-                                let (value, after) =
-                                    after.split_at_checked(u16::from_be_bytes(*len) as usize)?;
-                                (Some(value.to_vec()), after)
-                            }
-                            _ => return None,
-                        };
-                        Some(Message::ReadIs {
-                            id,
-                            item: Some(Item {
-                                checkpoint,
-                                value,
-                                proof: Proof::decode(after)?,
-                            }),
-                        })
-                    }
-                    _ => None,
-                }
-            }
-            GET_SIGNER => Some(Message::GetSigner {
-                writer: rest.try_into().ok()?,
-            }),
-            SIGNER_IS => {
-                let (writer, record) = rest.split_first_chunk::<32>()?;
-                Some(Message::SignerIs {
-                    writer: *writer,
-                    record: (!record.is_empty()).then(|| record.to_vec()),
-                })
-            }
-            FRESH => {
-                if rest.len() != 64 + 1 + 32 || rest[64] as usize > MAX_DEPTH {
-                    return None;
-                }
-                let bits: Key = rest[65..97].try_into().ok()?;
-                let prefix = Prefix::of(&bits, rest[64] as usize);
-                (prefix.bits() == &bits).then(|| Message::Fresh {
-                    branch: branch(rest).expect("long enough"),
+            Say::Witness(witness) => {
+                let (branch, prefix) = told_shard(witness.shard)?;
+                Message::Witness {
+                    id: witness.id,
+                    branch,
                     prefix,
-                })
+                    since: witness.since,
+                }
             }
-            WITNESS => {
-                if rest.len() != 4 + 64 + 1 + 32 + 8 || rest[68] as usize > MAX_DEPTH {
-                    return None;
-                }
-                let bits: Key = rest[69..101].try_into().ok()?;
-                let prefix = Prefix::of(&bits, rest[68] as usize);
-                (prefix.bits() == &bits).then(|| Message::Witness {
-                    id: id(rest).expect("long enough"),
-                    branch: branch(&rest[4..]).expect("long enough"),
+            Say::PushChanges(push) => {
+                let (branch, prefix) = told_shard(push.shard)?;
+                let (witness, rest) = Shard::decode_witness(push.witness, prefix.len())?;
+                let changes = push.change.each(|change| {
+                    let value = change.value.map(<[u8]>::to_vec);
+                    Some((change.key.try_into().ok()?, value))
+                });
+                Message::PushChanges {
+                    branch,
                     prefix,
-                    since: u64::from_be_bytes(rest[101..109].try_into().expect("eight bytes")),
-                })
-            }
-            PUSH_CHANGES => {
-                let (head, rest) = rest.split_at_checked(64 + 1 + 32 + 8 + 8 + 32)?;
-                if head[64] as usize > MAX_DEPTH {
-                    return None;
-                }
-                let bits: Key = head[65..97].try_into().ok()?;
-                let prefix = Prefix::of(&bits, head[64] as usize);
-                if prefix.bits() != &bits {
-                    return None;
-                }
-                let (witness, rest) = Shard::decode_witness(rest, prefix.len())?;
-                let (count, mut rest) = rest.split_first_chunk::<2>()?;
-                let mut changes = Vec::new();
-                for _ in 0..u16::from_be_bytes(*count) {
-                    let (key, after) = rest.split_first_chunk::<32>()?;
-                    let (&has, after) = after.split_first()?;
-                    let (value, after) = match has {
-                        0 => (None, after),
-                        1 => {
-                            let (len, after) = after.split_first_chunk::<2>()?;
-                            let (value, after) =
-                                after.split_at_checked(u16::from_be_bytes(*len) as usize)?;
-                            (Some(value.to_vec()), after)
-                        }
-                        _ => return None,
-                    };
-                    changes.push((*key, value));
-                    rest = after;
-                }
-                rest.is_empty().then(|| Message::PushChanges {
-                    branch: branch(head).expect("long enough"),
-                    prefix,
-                    base: u64::from_be_bytes(head[97..105].try_into().expect("eight bytes")),
-                    version: u64::from_be_bytes(head[105..113].try_into().expect("eight bytes")),
-                    root: head[113..145].try_into().expect("32 bytes"),
+                    base: push.base,
+                    version: push.version,
+                    root: push.root.try_into().ok()?,
                     witness,
-                    changes,
-                })
+                    changes: changes.filter(|_| rest.is_empty())?,
+                }
             }
-            _ => None,
-        }
+        })
     }
 }
+
+/// `HeadIs.head`.
+const HEAD_IN_IT: u32 = 2;
 
 /// A branch this device writes.
 struct Owned {
@@ -2239,8 +2149,9 @@ impl Shards {
             Name::Head(branch) => {
                 let head = self.heads.get_mut(branch).expect("held");
                 if head.body.is_none() {
-                    head.body = Head::decode(&contents)
-                        .map(|(head, _)| Box::new(head))
+                    head.body = proto::Head::decode(&contents)
+                        .and_then(|head| Head::told(&head))
+                        .map(Box::new)
                         .filter(|head| head.says().is_some_and(|c| c.version == version));
                 }
                 head.body.is_some()

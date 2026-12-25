@@ -538,8 +538,8 @@ fn main() {
             version: 2,
             size: image.len() as u32,
             blocks: blocks_hash(image.len() as u32, &block_hashes(&image)),
-            lowest: 3,
-            highest: 3,
+            lowest: 4,
+            highest: 4,
             time: UNIX * 1000,
         }),
     ));

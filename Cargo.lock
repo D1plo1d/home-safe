@@ -1467,6 +1467,7 @@ name = "hs-cluster"
 version = "0.0.0"
 dependencies = [
  "hs-proof",
+ "hs-proto",
  "sha2 0.11.3",
 ]
 

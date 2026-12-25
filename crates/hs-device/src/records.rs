@@ -6,10 +6,10 @@
 //! with its own data, and gives the machine what comes of it. It works only in a cell
 //! of two devices or more; one that is by itself has nobody to agree with.
 //!
+//! A message is a [`hs_proto::cluster::RecordsMessage`] in packets of
+//! [`hs_cluster::pipe`]. A statement goes before the hello that rests on it. In flash:
+//!
 //! ```text
-//! message   = 12 ‖ packet of hs_cluster::pipe
-//! in a pipe = 00 ‖ statement             before the hello that rests on it
-//!           | 01 ‖ what the ledger says
 //! record 06 = fleet[8] ‖ cell[2] ‖ what the ledger saves
 //! record 07 = statement
 //! statement = hs_card::CarryOn, signed
@@ -23,18 +23,16 @@ use hs_cluster::election::Election;
 use hs_cluster::ledger::{Era, Ledger, Proposal};
 use hs_cluster::pipe::{Event, Pipe};
 use hs_crypto::identity::Fingerprint;
+use hs_proto::Message as _;
+use hs_proto::cluster::{PeerMessageSay, RecordsMessage, RecordsMessageSay as Say};
 
 use crate::fleet::Fleet;
 use crate::machine::{Machine, Member, Standing};
 use crate::replica;
 
-/// Message kind.
-pub(crate) const MESSAGE_RECORDS: u8 = 18;
 /// Kinds of records in the journal.
 pub(crate) const LEDGER: u8 = 6;
 pub(crate) const STATEMENT: u8 = 7;
-const STATED: u8 = 0;
-const SAID: u8 = 1;
 /// How much there may be, unless the platform says otherwise.
 const ROOM: usize = 8 * 1024;
 /// How often the ledger is asked whether there is something to say again.
@@ -254,7 +252,8 @@ impl Records {
         for peer in up.iter().filter(|peer| there(peer)) {
             if *peer != self.me && !self.pipes.iter().any(|(who, _)| who == peer) {
                 let dials = self.me.0 < peer.0;
-                let most = crate::cluster::MAX_MESSAGE_LEN - 1;
+                // With what says that it is a packet.
+                let most = crate::cluster::MAX_MESSAGE_LEN - 5;
                 let pipe = Pipe::new(dials, most, number(entropy));
                 self.pipes.push((*peer, pipe));
             }
@@ -303,7 +302,7 @@ impl Records {
 
     // ---- What devices say ----
 
-    /// A packet from a device, without the kind byte.
+    /// A packet from a device.
     pub(crate) fn receive(
         &mut self,
         peer: Fingerprint,
@@ -323,9 +322,9 @@ impl Records {
         for event in events {
             match event {
                 Event::Linked => self.ledger.linked(from),
-                Event::Message(message) => match message.split_first() {
-                    Some((&STATED, statement)) => self.offer(statement, fleet),
-                    Some((&SAID, said)) => {
+                Event::Message(message) => match said(&message) {
+                    Some(Say::Statement(statement)) => self.offer(statement, fleet),
+                    Some(Say::Ledger(said)) => {
                         if let Some(era) = Ledger::era_in(said)
                             && era > self.ledger.era()
                             && self.offered.as_ref().is_none_or(|(known, _)| *known != era)
@@ -336,7 +335,7 @@ impl Records {
                         self.ledger.receive(from, said);
                         self.note_era();
                     }
-                    _ => {}
+                    None => {}
                 },
             }
         }
@@ -439,13 +438,14 @@ impl Records {
             if Ledger::era_in(&message).is_some()
                 && let Some((_, statement)) = &self.statement
             {
-                pipe.push(with_kind(STATED, statement));
+                let field = Say::STATEMENT;
+                pipe.push(bytes_in(field, statement));
             }
-            pipe.push(with_kind(SAID, &message));
+            pipe.push(bytes_in(Say::LEDGER, &message));
         }
         for (peer, pipe) in &mut self.pipes {
             while let Some(packet) = pipe.poll(now) {
-                send(peer, &with_kind(MESSAGE_RECORDS, &packet));
+                send(peer, &bytes_in(PeerMessageSay::RECORDS, &packet));
             }
         }
     }
@@ -547,9 +547,14 @@ fn number(entropy: fn(&mut [u8])) -> u32 {
     u32::from_be_bytes(number)
 }
 
-fn with_kind(kind: u8, bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(1 + bytes.len());
-    out.push(kind);
-    out.extend_from_slice(bytes);
+fn said(message: &[u8]) -> Option<Say<'_>> {
+    RecordsMessage::decode(message)?.say
+}
+
+/// A message with nothing in it but a field with these bytes, which may be a message
+/// themselves.
+fn bytes_in(field: u32, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + bytes.len());
+    hs_proto::put_bytes(&mut out, field, bytes);
     out
 }

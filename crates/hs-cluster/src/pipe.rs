@@ -5,12 +5,7 @@
 //! names, say. Each end has a number, a new one whenever it begins anew, and every
 //! packet says from which and to which it is. So when one of them has restarted, the
 //! other notices, and both begin anew: [`Event::Linked`]. What was under way before
-//! may have arrived or not.
-//!
-//! ```text
-//! packet = from[4] ‖ to[4] ‖ next expected[4] ‖ number[4] ‖ flags[1] ‖ bytes
-//! flags  = 1: carries bytes, 2: they are the last of a message
-//! ```
+//! may have arrived or not. The packets are [`Packet`]s.
 //!
 //! The one that dials sends `to = 0` until it is answered. The other one does too, to say
 //! that it does not know who that is, and from its start until it is dialled: the one
@@ -23,8 +18,11 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-/// Bytes before those of the message.
-pub const HEAD: usize = 17;
+use hs_proto::Message as _;
+use hs_proto::cluster::Packet;
+
+/// Bytes in a packet besides those of the message, at most.
+pub const HEAD: usize = 28;
 /// Packets under way at most.
 const WINDOW: usize = 4;
 /// The longest message.
@@ -32,8 +30,6 @@ pub const MAX_MESSAGE: usize = 60_000;
 /// How long to wait before sending again, in milliseconds, at first and at most.
 const AGAIN: u64 = 300;
 const AGAIN_MOST: u64 = 3_000;
-const DATA: u8 = 1;
-const LAST: u8 = 2;
 
 /// What came of a packet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,9 +50,9 @@ pub struct Pipe {
     /// Messages to send, and how much of the first is under way.
     queue: VecDeque<Vec<u8>>,
     taken: usize,
-    /// Packets under way, the first of them number `base`, `sent` of them sent since
+    /// Packets under way, whether each is the last of a message, and its bytes. The first of them number `base`, `sent` of them sent since
     /// something was last missing.
-    flight: VecDeque<(u8, Vec<u8>)>,
+    flight: VecDeque<(bool, Vec<u8>)>,
     base: u32,
     sent: usize,
     wait: u64,
@@ -110,11 +106,10 @@ impl Pipe {
 
     /// Takes a packet. `number`: a random one, in case it is to begin anew.
     pub fn receive(&mut self, packet: &[u8], number: u32, mut each: impl FnMut(Event)) {
-        let Some((head, bytes)) = packet.split_first_chunk::<HEAD>() else {
+        let Some(packet) = Packet::decode(packet) else {
             return;
         };
-        let word = |at: usize| u32::from_be_bytes(head[at..at + 4].try_into().expect("four"));
-        let (from, to) = (word(0), word(4));
+        let (from, to) = (packet.from, packet.to);
         let known = self.theirs == Some(from);
         if self.dials {
             match self.theirs {
@@ -146,25 +141,24 @@ impl Pipe {
             return;
         }
         // The other end has everything before this one.
-        let done = word(8).wrapping_sub(self.base) as usize;
+        let done = packet.expected.wrapping_sub(self.base) as usize;
         if done > 0 && done <= self.flight.len() {
             self.flight.drain(..done);
-            self.base = word(8);
+            self.base = packet.expected;
             self.sent = self.sent.saturating_sub(done);
             self.wait = AGAIN;
             self.again_at = 0;
         }
-        let flags = head[16];
-        if flags & DATA == 0 {
+        let Some(bytes) = packet.content else {
             return;
-        }
+        };
         self.owes = true;
-        if word(12) != self.expected {
+        if packet.number != self.expected {
             return;
         }
         self.expected = self.expected.wrapping_add(1);
         self.partial.extend_from_slice(bytes);
-        if flags & LAST != 0 {
+        if packet.last {
             each(Event::Message(core::mem::take(&mut self.partial)));
         } else if self.partial.len() > MAX_MESSAGE {
             // Nobody says that much.
@@ -172,20 +166,27 @@ impl Pipe {
         }
     }
 
-    fn packet(&self, to: u32, number: u32, flags: u8, bytes: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEAD + bytes.len());
-        for word in [self.mine, to, self.expected, number] {
-            out.extend_from_slice(&word.to_be_bytes());
-        }
-        out.push(flags);
-        out.extend_from_slice(bytes);
-        out
+    fn packet(&self, to: u32, number: u32, last: bool, content: Option<&[u8]>) -> Vec<u8> {
+        let packet = Packet {
+            from: self.mine,
+            to,
+            expected: self.expected,
+            number,
+            last,
+            content,
+        };
+        packet.to_bytes()
+    }
+
+    /// Only that it is there, and what it has.
+    fn word(&self, to: u32) -> Vec<u8> {
+        self.packet(to, 0, false, None)
     }
 
     /// The next packet to send, if it is time for one.
     pub fn poll(&mut self, now_millis: u64) -> Option<Vec<u8>> {
         if core::mem::take(&mut self.lost) {
-            return Some(self.packet(0, 0, 0, &[]));
+            return Some(self.word(0));
         }
         let Some(theirs) = self.theirs else {
             if now_millis < self.again_at {
@@ -193,17 +194,17 @@ impl Pipe {
             }
             self.again_at = now_millis + self.wait;
             self.wait = (self.wait * 2).min(AGAIN_MOST);
-            return Some(self.packet(0, 0, 0, &[]));
+            return Some(self.word(0));
         };
         while self.flight.len() < WINDOW
             && let Some(message) = self.queue.front()
         {
             let end = message.len().min(self.taken + self.part);
-            let last = if end == message.len() { LAST } else { 0 };
+            let last = end == message.len();
             let part = message[self.taken..end].to_vec();
-            self.flight.push_back((DATA | last, part));
+            self.flight.push_back((last, part));
             self.taken = end;
-            if last != 0 {
+            if last {
                 self.queue.pop_front();
                 self.taken = 0;
             }
@@ -215,9 +216,9 @@ impl Pipe {
             }
             self.again_at = now_millis + self.wait;
         }
-        if let Some((flags, bytes)) = self.flight.get(self.sent) {
+        if let Some((last, bytes)) = self.flight.get(self.sent) {
             let number = self.base.wrapping_add(self.sent as u32);
-            let packet = self.packet(theirs, number, *flags, bytes);
+            let packet = self.packet(theirs, number, *last, Some(bytes));
             if self.sent == 0 {
                 self.again_at = now_millis + self.wait;
             }
@@ -225,7 +226,7 @@ impl Pipe {
             self.owes = false;
             return Some(packet);
         }
-        core::mem::take(&mut self.owes).then(|| self.packet(theirs, 0, 0, &[]))
+        core::mem::take(&mut self.owes).then(|| self.word(theirs))
     }
 
     /// When to call [`Pipe::poll`] next, if nothing arrives.

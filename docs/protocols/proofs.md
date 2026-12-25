@@ -103,8 +103,7 @@ can read nothing written from then on. **It can still read what was written
 before**, if it gets hold of a copy: it could have kept that anyway, and nothing
 is encrypted again. After the last key a writer writes nothing more for a group.
 
-**Members get keys from each other**, over their links ([kind
-`11`](cluster.md#keys)): from the writer, or from any member that has them, so
+**Members get keys from each other**, over their links ([`keys`](cluster.md#keys)): from the writer, or from any member that has them, so
 that what a device wrote can be read with that device off, by members that were not
 there before. They collect them before they are needed and keep them in flash. A
 key says which roster and which revocations it was given out under. A member that
@@ -235,25 +234,18 @@ I/O of its own.
   and trims the proof to what the reader has not yet checked. Lookups are
   reused for five minutes.
 
-```text
-push head  = 01 ‖ head
-push shard = 02 ‖ checkpoint ‖ shard
-get head   = 03 ‖ id[4] ‖ writer[32] ‖ branch[32] ‖ since[8] ‖ have[8]
-head is    = 04 ‖ id[4] ‖ (00 none | 01 ‖ head | 02 yours is the newest)
-read       = 05 ‖ id[4] ‖ writer ‖ branch ‖ key[32] ‖ depth[1] ‖ known[1] ‖ version[8]
-read is    = 06 ‖ id[4] ‖ (00 not held | 01 ‖ checkpoint ‖ item | 02 ‖ item)
-item       = (00 | 01 ‖ length[2] ‖ value) ‖ proof
-fresh      = 07 ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32]
-changes    = 08 ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ base[8] ‖ version[8] ‖ root[32]
-             ‖ node × bits ‖ count[2] ‖ change × count
-change     = key[32] ‖ (00 | 01 ‖ length[2] ‖ value)
-witness    = 09 ‖ id[4] ‖ writer ‖ branch ‖ bits[1] ‖ prefix[32] ‖ since[8]
-get signer = 0a ‖ writer
-signer is  = 0b ‖ writer ‖ signer record, or no more if it is not held
-head       = checkpoint ‖ depth[1] ‖ count[2] ‖ (version[8] ‖ length[4] ‖ update) × count
-```
+Each is a `ShardMessage` ([`proto/cluster.proto`](../../proto/cluster.proto)), with
+the checkpoints, shards, witnesses, updates and proofs in it as laid out above:
 
-Between devices these travel as cluster messages of kind `0d`
+| | |
+|---|---|
+| `push_head`, `push_shard`, `push_changes` | from the writer: keep this |
+| `get_head`, `head_is` | the newest head after a version; none, that head, or: yours is the newest |
+| `read`, `read_is` | an item and its proof, or: not held here |
+| `witness`, `fresh` | to the writer: the changes to a shard after a version, or all of it, please |
+| `get_signer`, `signer_is` | a writer's signer record |
+
+Between devices these travel as `kept`
 ([cluster](cluster.md#data-kept-for-others)), the ones larger than a packet
 in pieces. A device keeps what it holds in memory, or on an SD card if it
 has one ([card](card.md)).
@@ -264,11 +256,11 @@ everything sent, both ways, packet overhead included):
 
 | | Bytes | Time |
 |---|---|---|
-| A reader's first read from the branch | 3.5 kB, of which 2.4 kB is the checkpoint; and 17 kB of DHT lookups | 180 ms |
-| Later reads, jobs from anywhere in the day | 0.7 kB; and 8 kB of lookups | |
+| A reader's first read from the branch | 3.6 kB, of which 2.4 kB is the checkpoint; and 17 kB of DHT lookups | 180 ms |
+| Later reads, jobs from anywhere in the day | 0.8 kB; and 8.5 kB of lookups | |
 | Later reads, jobs of one shard | 0.4–0.6 kB, lookups included | |
-| An unchanged job after the printer changed others | 1.2 kB | |
-| Publishing the day | 18.6 MB in all: three copies of 2.2 MB cut into 512 signed shards, and the printer's signer record to each of 1,400 holders | |
+| An unchanged job after the printer changed others | 1.3 kB | |
+| Publishing the day | 19.0 MB in all: three copies of 2.2 MB cut into 512 signed shards, and the printer's signer record to each of 1,400 holders | |
 | A reader, the printer off | | 560 ms |
 
 With the printer off and a fifth of the fleet gone, an hour of

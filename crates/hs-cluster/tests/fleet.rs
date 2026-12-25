@@ -1,21 +1,19 @@
 //! Ten thousand devices on a simulated network: membership and broadcast
 //! together, with every byte counted as it would go over the air.
 //!
-//! Sizes are those of the device protocol: a sealed packet costs 34 bytes
-//! besides its content (kind, link id, tag and UDP framing as the device
-//! sends it), a description of a device 103 bytes (identity fingerprint,
-//! transport key, address). Each new link costs a handshake, about ten
-//! kilobytes both ways together, and each link carries a 50-byte hello
-//! each way every thirty seconds.
+//! Sizes are those of the device protocol (`sizes`). Each new link costs a
+//! handshake, about ten kilobytes both ways together, and each link carries a
+//! hello of at most 50 bytes each way every thirty seconds.
+
+mod sizes;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, VecDeque};
 
 use hs_cluster::broadcast::{self, Broadcast};
 use hs_cluster::membership::{self, Event, Membership, Message, Node};
+use sizes::PACKET;
 
-const PACKET: u64 = 34;
-const DESCRIPTION: u64 = 103;
 const HANDSHAKE: u64 = 10_000;
 const HELLO: u64 = 50 + PACKET;
 const SECOND: u64 = 1000;
@@ -37,25 +35,10 @@ enum Wire {
 }
 
 fn size(wire: &Wire) -> u64 {
-    PACKET
-        + match wire {
-            Wire::Membership(message) => match message {
-                Message::Join | Message::Joined | Message::Disconnect => 0,
-                Message::Neighbor { .. } | Message::NeighborReply { .. } => 1,
-                Message::ForwardJoin { .. } => DESCRIPTION + 1,
-                Message::Shuffle { nodes, .. } => {
-                    4 + DESCRIPTION + 1 + DESCRIPTION * nodes.len() as u64
-                }
-                Message::ShuffleReply { nodes, .. } => 4 + DESCRIPTION * nodes.len() as u64,
-            },
-            Wire::Broadcast(message) => match message {
-                broadcast::Message::Gossip { payload, .. } => 1 + payload.len() as u64,
-                broadcast::Message::IHave(ids) | broadcast::Message::Graft(ids) => {
-                    8 * ids.len() as u64
-                }
-                broadcast::Message::Prune => 0,
-            },
-        }
+    match wire {
+        Wire::Membership(message) => sizes::membership(message),
+        Wire::Broadcast(message) => sizes::broadcast(message),
+    }
 }
 
 enum What {

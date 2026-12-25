@@ -1,10 +1,10 @@
 //! Made from proto/app.proto by `cargo run -p hs-proto-gen`: change that, not this.
 
-#![allow(missing_docs, clippy::all, unused_imports, unused_mut)]
+#![allow(missing_docs, clippy::all, unused_imports, unused_variables, unused_mut)]
 
 use alloc::vec::Vec;
 
-use crate::{Fields, Message, Repeated, Value, begin, end, put_bytes, put_length, put_u64, some_bytes, some_u64};
+use crate::{Slot, Message, Repeated, all, begin, bytes, end, find, fixed, number, put_bytes, put_fixed32, put_fixed64, put_length, put_u64, some_bytes, some_u64};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StandingState(pub u32);
@@ -194,6 +194,51 @@ pub enum RequestAsk<'a> {
     TailscaleOff,
 }
 
+impl RequestAsk<'_> {
+    pub const INFO: u32 = 16;
+    pub const APP: u32 = 17;
+    pub const SWITCH: u32 = 18;
+    pub const ADDRESSES: u32 = 19;
+    pub const LOOKUP: u32 = 20;
+    pub const SET_LOOKUP: u32 = 21;
+    pub const ROOTS: u32 = 22;
+    pub const SET_ROOTS: u32 = 23;
+    pub const PROGRAMS: u32 = 24;
+    pub const INSTALL: u32 = 25;
+    pub const FOLLOW: u32 = 26;
+    pub const CALL: u32 = 27;
+    pub const PEERS: u32 = 32;
+    pub const LEADER: u32 = 33;
+    pub const JOIN_FLEET: u32 = 34;
+    pub const LEAVE_FLEET: u32 = 35;
+    pub const REVOKE: u32 = 36;
+    pub const ROSTER: u32 = 37;
+    pub const SIGNER: u32 = 38;
+    pub const STANDING: u32 = 39;
+    pub const CARRY_ON: u32 = 40;
+    pub const GOES_FIRST: u32 = 41;
+    pub const GET: u32 = 48;
+    pub const SET: u32 = 49;
+    pub const DELETE: u32 = 50;
+    pub const LIST: u32 = 51;
+    pub const POST: u32 = 52;
+    pub const CLAIM: u32 = 53;
+    pub const RENEW: u32 = 54;
+    pub const DONE: u32 = 55;
+    pub const RELEASE: u32 = 56;
+    pub const WRITE: u32 = 64;
+    pub const READ: u32 = 65;
+    pub const BRANCHES: u32 = 66;
+    pub const ITEMS: u32 = 67;
+    pub const UPDATE_RECORD: u32 = 72;
+    pub const UPDATE_PIECE: u32 = 73;
+    pub const UPDATE_POLICY: u32 = 74;
+    pub const UPDATES: u32 = 75;
+    pub const TAILSCALE: u32 = 80;
+    pub const TAILSCALE_ON: u32 = 81;
+    pub const TAILSCALE_OFF: u32 = 82;
+}
+
 /// One request, on a stream of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Request<'a> {
@@ -202,57 +247,57 @@ pub struct Request<'a> {
 }
 
 impl<'a> Message<'a> for Request<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (16, Value::Bytes(_)) => m.ask = Some(RequestAsk::Info),
-                (17, Value::Bytes(_)) => m.ask = Some(RequestAsk::App),
-                (18, Value::Number(v)) => m.ask = Some(RequestAsk::Switch(How(v as u32))),
-                (19, Value::Bytes(_)) => m.ask = Some(RequestAsk::Addresses),
-                (20, Value::Bytes(_)) => m.ask = Some(RequestAsk::Lookup),
-                (21, Value::Bytes(v)) => m.ask = Some(RequestAsk::SetLookup(Lookup::decode(v)?)),
-                (22, Value::Bytes(_)) => m.ask = Some(RequestAsk::Roots),
-                (23, Value::Bytes(v)) => m.ask = Some(RequestAsk::SetRoots(v)),
-                (24, Value::Bytes(_)) => m.ask = Some(RequestAsk::Programs),
-                (25, Value::Bytes(v)) => m.ask = Some(RequestAsk::Install(Install::decode(v)?)),
-                (26, Value::Number(v)) => m.ask = Some(RequestAsk::Follow(Channel(v as u32))),
-                (27, Value::Bytes(v)) => m.ask = Some(RequestAsk::Call(v)),
-                (32, Value::Bytes(_)) => m.ask = Some(RequestAsk::Peers),
-                (33, Value::Bytes(_)) => m.ask = Some(RequestAsk::Leader),
-                (34, Value::Bytes(v)) => m.ask = Some(RequestAsk::JoinFleet(JoinFleet::decode(v)?)),
-                (35, Value::Bytes(_)) => m.ask = Some(RequestAsk::LeaveFleet),
-                (36, Value::Bytes(v)) => m.ask = Some(RequestAsk::Revoke(v)),
-                (37, Value::Bytes(v)) => m.ask = Some(RequestAsk::Roster(v)),
-                (38, Value::Bytes(_)) => m.ask = Some(RequestAsk::Signer),
-                (39, Value::Bytes(_)) => m.ask = Some(RequestAsk::Standing),
-                (40, Value::Bytes(v)) => m.ask = Some(RequestAsk::CarryOn(v)),
-                (41, Value::Bytes(v)) => m.ask = Some(RequestAsk::GoesFirst(v)),
-                (48, Value::Bytes(v)) => m.ask = Some(RequestAsk::Get(v)),
-                (49, Value::Bytes(v)) => m.ask = Some(RequestAsk::Set(Item::decode(v)?)),
-                (50, Value::Bytes(v)) => m.ask = Some(RequestAsk::Delete(v)),
-                (51, Value::Bytes(v)) => m.ask = Some(RequestAsk::List(v)),
-                (52, Value::Bytes(v)) => m.ask = Some(RequestAsk::Post(Post::decode(v)?)),
-                (53, Value::Bytes(v)) => m.ask = Some(RequestAsk::Claim(v)),
-                (54, Value::Bytes(v)) => m.ask = Some(RequestAsk::Renew(v)),
-                (55, Value::Bytes(v)) => m.ask = Some(RequestAsk::Done(v)),
-                (56, Value::Bytes(v)) => m.ask = Some(RequestAsk::Release(v)),
-                (64, Value::Bytes(v)) => m.ask = Some(RequestAsk::Write(Write::decode(v)?)),
-                (65, Value::Bytes(v)) => m.ask = Some(RequestAsk::Read(Read::decode(v)?)),
-                (66, Value::Bytes(_)) => m.ask = Some(RequestAsk::Branches),
-                (67, Value::Bytes(v)) => m.ask = Some(RequestAsk::Items(ItemsAfter::decode(v)?)),
-                (72, Value::Bytes(v)) => m.ask = Some(RequestAsk::UpdateRecord(v)),
-                (73, Value::Bytes(v)) => m.ask = Some(RequestAsk::UpdatePiece(UpdatePiece::decode(v)?)),
-                (74, Value::Bytes(v)) => m.ask = Some(RequestAsk::UpdatePolicy(v)),
-                (75, Value::Bytes(_)) => m.ask = Some(RequestAsk::Updates),
-                (80, Value::Bytes(_)) => m.ask = Some(RequestAsk::Tailscale),
-                (81, Value::Bytes(v)) => m.ask = Some(RequestAsk::TailscaleOn(TailscaleOn::decode(v)?)),
-                (82, Value::Bytes(_)) => m.ask = Some(RequestAsk::TailscaleOff),
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true)];
+        let mut found = [Slot::default(); 1];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            ask: match which {
+                16 => Some(RequestAsk::Info),
+                17 => Some(RequestAsk::App),
+                18 => Some(RequestAsk::Switch(How(found[0].number as u32))),
+                19 => Some(RequestAsk::Addresses),
+                20 => Some(RequestAsk::Lookup),
+                21 => Some(RequestAsk::SetLookup(Lookup::decode(found[0].bytes)?)),
+                22 => Some(RequestAsk::Roots),
+                23 => Some(RequestAsk::SetRoots(found[0].bytes)),
+                24 => Some(RequestAsk::Programs),
+                25 => Some(RequestAsk::Install(Install::decode(found[0].bytes)?)),
+                26 => Some(RequestAsk::Follow(Channel(found[0].number as u32))),
+                27 => Some(RequestAsk::Call(found[0].bytes)),
+                32 => Some(RequestAsk::Peers),
+                33 => Some(RequestAsk::Leader),
+                34 => Some(RequestAsk::JoinFleet(JoinFleet::decode(found[0].bytes)?)),
+                35 => Some(RequestAsk::LeaveFleet),
+                36 => Some(RequestAsk::Revoke(found[0].bytes)),
+                37 => Some(RequestAsk::Roster(found[0].bytes)),
+                38 => Some(RequestAsk::Signer),
+                39 => Some(RequestAsk::Standing),
+                40 => Some(RequestAsk::CarryOn(found[0].bytes)),
+                41 => Some(RequestAsk::GoesFirst(found[0].bytes)),
+                48 => Some(RequestAsk::Get(found[0].bytes)),
+                49 => Some(RequestAsk::Set(Item::decode(found[0].bytes)?)),
+                50 => Some(RequestAsk::Delete(found[0].bytes)),
+                51 => Some(RequestAsk::List(found[0].bytes)),
+                52 => Some(RequestAsk::Post(Post::decode(found[0].bytes)?)),
+                53 => Some(RequestAsk::Claim(found[0].bytes)),
+                54 => Some(RequestAsk::Renew(found[0].bytes)),
+                55 => Some(RequestAsk::Done(found[0].bytes)),
+                56 => Some(RequestAsk::Release(found[0].bytes)),
+                64 => Some(RequestAsk::Write(Write::decode(found[0].bytes)?)),
+                65 => Some(RequestAsk::Read(Read::decode(found[0].bytes)?)),
+                66 => Some(RequestAsk::Branches),
+                67 => Some(RequestAsk::Items(ItemsAfter::decode(found[0].bytes)?)),
+                72 => Some(RequestAsk::UpdateRecord(found[0].bytes)),
+                73 => Some(RequestAsk::UpdatePiece(UpdatePiece::decode(found[0].bytes)?)),
+                74 => Some(RequestAsk::UpdatePolicy(found[0].bytes)),
+                75 => Some(RequestAsk::Updates),
+                80 => Some(RequestAsk::Tailscale),
+                81 => Some(RequestAsk::TailscaleOn(TailscaleOn::decode(found[0].bytes)?)),
+                82 => Some(RequestAsk::TailscaleOff),
+                _ => None,
+            },
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -338,6 +383,30 @@ pub enum AnswerResult<'a> {
     Tailscale(Tailscale<'a>),
 }
 
+impl AnswerResult<'_> {
+    pub const INFO: u32 = 16;
+    pub const APP: u32 = 17;
+    pub const OUTPUT: u32 = 18;
+    pub const ADDRESSES: u32 = 19;
+    pub const LOOKUP: u32 = 20;
+    pub const ROOTS_VERSION: u32 = 22;
+    pub const PROGRAMS: u32 = 24;
+    pub const CALLED: u32 = 27;
+    pub const PEERS: u32 = 32;
+    pub const LEADER: u32 = 33;
+    pub const SIGNER: u32 = 38;
+    pub const STANDING: u32 = 39;
+    pub const VALUE: u32 = 48;
+    pub const ITEMS: u32 = 51;
+    pub const JOB: u32 = 52;
+    pub const LEASE_UNTIL: u32 = 53;
+    pub const READ: u32 = 65;
+    pub const BRANCHES: u32 = 66;
+    pub const WANTED: u32 = 72;
+    pub const UPDATES: u32 = 75;
+    pub const TAILSCALE: u32 = 80;
+}
+
 /// The answer to a request. An empty one says that it was done.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Answer<'a> {
@@ -349,37 +418,37 @@ pub struct Answer<'a> {
 }
 
 impl<'a> Message<'a> for Answer<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.status = Status(v as u32),
-                (16, Value::Bytes(v)) => m.result = Some(AnswerResult::Info(Info::decode(v)?)),
-                (17, Value::Bytes(v)) => m.result = Some(AnswerResult::App(v)),
-                (18, Value::Number(v)) => m.result = Some(AnswerResult::Output(v != 0)),
-                (19, Value::Bytes(v)) => m.result = Some(AnswerResult::Addresses(Addresses::decode(v)?)),
-                (20, Value::Bytes(v)) => m.result = Some(AnswerResult::Lookup(Lookup::decode(v)?)),
-                (22, Value::Number(v)) => m.result = Some(AnswerResult::RootsVersion(v as u32)),
-                (24, Value::Bytes(v)) => m.result = Some(AnswerResult::Programs(Programs::decode(v)?)),
-                (27, Value::Bytes(v)) => m.result = Some(AnswerResult::Called(v)),
-                (32, Value::Bytes(v)) => m.result = Some(AnswerResult::Peers(Peers::decode(v)?)),
-                (33, Value::Bytes(v)) => m.result = Some(AnswerResult::Leader(Leader::decode(v)?)),
-                (38, Value::Bytes(v)) => m.result = Some(AnswerResult::Signer(v)),
-                (39, Value::Bytes(v)) => m.result = Some(AnswerResult::Standing(Standing::decode(v)?)),
-                (48, Value::Bytes(v)) => m.result = Some(AnswerResult::Value(v)),
-                (51, Value::Bytes(v)) => m.result = Some(AnswerResult::Items(Items::decode(v)?)),
-                (52, Value::Bytes(v)) => m.result = Some(AnswerResult::Job(Job::decode(v)?)),
-                (53, Value::Number(v)) => m.result = Some(AnswerResult::LeaseUntil(v)),
-                (65, Value::Bytes(v)) => m.result = Some(AnswerResult::Read(ReadItem::decode(v)?)),
-                (66, Value::Bytes(v)) => m.result = Some(AnswerResult::Branches(Branches::decode(v)?)),
-                (72, Value::Bytes(v)) => m.result = Some(AnswerResult::Wanted(Wanted::decode(v)?)),
-                (75, Value::Bytes(v)) => m.result = Some(AnswerResult::Updates(Updates::decode(v)?)),
-                (80, Value::Bytes(v)) => m.result = Some(AnswerResult::Tailscale(Tailscale::decode(v)?)),
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            status: Status(found[0].number as u32),
+            result: match which {
+                16 => Some(AnswerResult::Info(Info::decode(found[1].bytes)?)),
+                17 => Some(AnswerResult::App(found[1].bytes)),
+                18 => Some(AnswerResult::Output(found[1].number != 0)),
+                19 => Some(AnswerResult::Addresses(Addresses::decode(found[1].bytes)?)),
+                20 => Some(AnswerResult::Lookup(Lookup::decode(found[1].bytes)?)),
+                22 => Some(AnswerResult::RootsVersion(found[1].number as u32)),
+                24 => Some(AnswerResult::Programs(Programs::decode(found[1].bytes)?)),
+                27 => Some(AnswerResult::Called(found[1].bytes)),
+                32 => Some(AnswerResult::Peers(Peers::decode(found[1].bytes)?)),
+                33 => Some(AnswerResult::Leader(Leader::decode(found[1].bytes)?)),
+                38 => Some(AnswerResult::Signer(found[1].bytes)),
+                39 => Some(AnswerResult::Standing(Standing::decode(found[1].bytes)?)),
+                48 => Some(AnswerResult::Value(found[1].bytes)),
+                51 => Some(AnswerResult::Items(Items::decode(found[1].bytes)?)),
+                52 => Some(AnswerResult::Job(Job::decode(found[1].bytes)?)),
+                53 => Some(AnswerResult::LeaseUntil(found[1].number)),
+                65 => Some(AnswerResult::Read(ReadItem::decode(found[1].bytes)?)),
+                66 => Some(AnswerResult::Branches(Branches::decode(found[1].bytes)?)),
+                72 => Some(AnswerResult::Wanted(Wanted::decode(found[1].bytes)?)),
+                75 => Some(AnswerResult::Updates(Updates::decode(found[1].bytes)?)),
+                80 => Some(AnswerResult::Tailscale(Tailscale::decode(found[1].bytes)?)),
+                _ => None,
+            },
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -421,19 +490,16 @@ pub struct Info<'a> {
 }
 
 impl<'a> Message<'a> for Info<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.output = v != 0,
-                (2, Value::Number(v)) => m.app_length = v as u32,
-                (3, Value::Bytes(v)) => m.app_hash = v,
-                (4, Value::Bytes(v)) => m.name = crate::text(v)?,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), bytes(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            output: found[0].number != 0,
+            app_length: found[1].number as u32,
+            app_hash: found[2].bytes,
+            name: crate::text(found[3].bytes)?,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -455,6 +521,12 @@ pub enum AddressHost<'a> {
     Ipv6(&'a [u8]),
 }
 
+impl AddressHost<'_> {
+    pub const NAME: u32 = 2;
+    pub const IPV4: u32 = 3;
+    pub const IPV6: u32 = 4;
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Address<'a> {
     pub port: u32,
@@ -463,19 +535,19 @@ pub struct Address<'a> {
 }
 
 impl<'a> Message<'a> for Address<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.port = v as u32,
-                (2, Value::Bytes(v)) => m.host = Some(AddressHost::Name(crate::text(v)?)),
-                (3, Value::Bytes(v)) => m.host = Some(AddressHost::Ipv4(v)),
-                (4, Value::Bytes(v)) => m.host = Some(AddressHost::Ipv6(v)),
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, true), bytes(3, true), bytes(4, true)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            port: found[0].number as u32,
+            host: match which {
+                2 => Some(AddressHost::Name(crate::text(found[1].bytes)?)),
+                3 => Some(AddressHost::Ipv4(found[1].bytes)),
+                4 => Some(AddressHost::Ipv6(found[1].bytes)),
+                _ => None,
+            },
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -496,19 +568,14 @@ pub struct Addresses<'a> {
 }
 
 impl<'a> Message<'a> for Addresses<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self {
-            address: Repeated::In(bytes, 1),
-            ..Self::default()
-        };
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => { Address::decode(v)?; }
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[];
+        let mut found = [Slot::default(); 0];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 1, |v| Address::decode(v).is_some())?;
+        Some(Self {
+            address: Repeated::In(message, 1),
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -524,17 +591,14 @@ pub struct Lookup<'a> {
 }
 
 impl<'a> Message<'a> for Lookup<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.token = v,
-                (2, Value::Bytes(v)) => m.server = crate::text(v)?,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            token: found[0].bytes,
+            server: crate::text(found[1].bytes)?,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -553,19 +617,16 @@ pub struct Programs<'a> {
 }
 
 impl<'a> Message<'a> for Programs<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.following = Channel(v as u32),
-                (2, Value::Number(v)) => m.running = v != 0,
-                (3, Value::Bytes(v)) => m.stable = v,
-                (4, Value::Bytes(v)) => m.beta = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), bytes(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            following: Channel(found[0].number as u32),
+            running: found[1].number != 0,
+            stable: found[2].bytes,
+            beta: found[3].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -583,17 +644,14 @@ pub struct Install<'a> {
 }
 
 impl<'a> Message<'a> for Install<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.channel = Channel(v as u32),
-                (2, Value::Bytes(v)) => m.module = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            channel: Channel(found[0].number as u32),
+            module: found[1].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -613,19 +671,16 @@ pub struct Peer<'a> {
 }
 
 impl<'a> Message<'a> for Peer<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.identity = v,
-                (2, Value::Number(v)) => m.up = v != 0,
-                (3, Value::Bytes(v)) => m.ipv4 = v,
-                (4, Value::Number(v)) => m.port = v as u32,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), bytes(3, false), number(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            identity: found[0].bytes,
+            up: found[1].number != 0,
+            ipv4: found[2].bytes,
+            port: found[3].number as u32,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -642,19 +697,14 @@ pub struct Peers<'a> {
 }
 
 impl<'a> Message<'a> for Peers<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self {
-            peer: Repeated::In(bytes, 1),
-            ..Self::default()
-        };
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => { Peer::decode(v)?; }
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[];
+        let mut found = [Slot::default(); 0];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 1, |v| Peer::decode(v).is_some())?;
+        Some(Self {
+            peer: Repeated::In(message, 1),
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -672,18 +722,15 @@ pub struct Leader<'a> {
 }
 
 impl<'a> Message<'a> for Leader<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.term = v,
-                (2, Value::Bytes(v)) => m.identity = v,
-                (3, Value::Number(v)) => m.here = v != 0,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false), number(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            term: found[0].number,
+            identity: found[1].bytes,
+            here: found[2].number != 0,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -702,18 +749,15 @@ pub struct JoinFleet<'a> {
 }
 
 impl<'a> Message<'a> for JoinFleet<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.fleet_key = v,
-                (2, Value::Bytes(v)) => m.card = v,
-                (3, Value::Bytes(v)) => m.start = Some(Start::decode(v)?),
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), bytes(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            fleet_key: found[0].bytes,
+            card: found[1].bytes,
+            start: if found[2].there { Some(Start::decode(found[2].bytes)?) } else { None },
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -731,18 +775,15 @@ pub struct Start<'a> {
 }
 
 impl<'a> Message<'a> for Start<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.identity = v,
-                (2, Value::Bytes(v)) => m.transport_key = v,
-                (3, Value::Bytes(v)) => m.addresses = Some(Addresses::decode(v)?),
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), bytes(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            identity: found[0].bytes,
+            transport_key: found[1].bytes,
+            addresses: if found[2].there { Some(Addresses::decode(found[2].bytes)?) } else { None },
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -762,22 +803,17 @@ pub struct Standing<'a> {
 }
 
 impl<'a> Message<'a> for Standing<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self {
-            member: Repeated::In(bytes, 4),
-            ..Self::default()
-        };
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.state = StandingState(v as u32),
-                (2, Value::Number(v)) => m.count = v as u32,
-                (3, Value::Bytes(v)) => m.name = v,
-                (4, Value::Bytes(v)) => { Member::decode(v)?; }
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), bytes(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 4, |v| Member::decode(v).is_some())?;
+        Some(Self {
+            state: StandingState(found[0].number as u32),
+            count: found[1].number as u32,
+            name: found[2].bytes,
+            member: Repeated::In(message, 4),
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -801,20 +837,17 @@ pub struct Member<'a> {
 }
 
 impl<'a> Message<'a> for Member<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.device = v,
-                (2, Value::Number(v)) => m.linked = v != 0,
-                (3, Value::Number(v)) => m.votes = v != 0,
-                (4, Value::Number(v)) => m.here = v != 0,
-                (5, Value::Number(v)) => m.goes_first = v != 0,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), number(3, false), number(4, false), number(5, false)];
+        let mut found = [Slot::default(); 5];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            device: found[0].bytes,
+            linked: found[1].number != 0,
+            votes: found[2].number != 0,
+            here: found[3].number != 0,
+            goes_first: found[4].number != 0,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -833,17 +866,14 @@ pub struct Item<'a> {
 }
 
 impl<'a> Message<'a> for Item<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.key = v,
-                (2, Value::Bytes(v)) => m.value = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            key: found[0].bytes,
+            value: found[1].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -858,19 +888,14 @@ pub struct Items<'a> {
 }
 
 impl<'a> Message<'a> for Items<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self {
-            item: Repeated::In(bytes, 1),
-            ..Self::default()
-        };
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => { Item::decode(v)?; }
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[];
+        let mut found = [Slot::default(); 0];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 1, |v| Item::decode(v).is_some())?;
+        Some(Self {
+            item: Repeated::In(message, 1),
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -885,17 +910,14 @@ pub struct Post<'a> {
 }
 
 impl<'a> Message<'a> for Post<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.id = v,
-                (2, Value::Bytes(v)) => m.data = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            id: found[0].bytes,
+            data: found[1].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -914,19 +936,16 @@ pub struct Job<'a> {
 }
 
 impl<'a> Message<'a> for Job<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.state = JobState(v as u32),
-                (2, Value::Bytes(v)) => m.holder = v,
-                (3, Value::Number(v)) => m.lease_until = v,
-                (4, Value::Bytes(v)) => m.data = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false), number(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            state: JobState(found[0].number as u32),
+            holder: found[1].bytes,
+            lease_until: found[2].number,
+            data: found[3].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -946,21 +965,16 @@ pub struct Write<'a> {
 }
 
 impl<'a> Message<'a> for Write<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self {
-            change: Repeated::In(bytes, 3),
-            ..Self::default()
-        };
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.audience = Audience(v as u32),
-                (2, Value::Bytes(v)) => m.branch = v,
-                (3, Value::Bytes(v)) => { Change::decode(v)?; }
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 3, |v| Change::decode(v).is_some())?;
+        Some(Self {
+            audience: Audience(found[0].number as u32),
+            branch: found[1].bytes,
+            change: Repeated::In(message, 3),
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -978,17 +992,14 @@ pub struct Change<'a> {
 }
 
 impl<'a> Message<'a> for Change<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.name = v,
-                (2, Value::Bytes(v)) => m.value = Some(v),
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            name: found[0].bytes,
+            value: found[1].some(),
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1007,19 +1018,16 @@ pub struct Read<'a> {
 }
 
 impl<'a> Message<'a> for Read<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.writer = v,
-                (2, Value::Number(v)) => m.audience = Audience(v as u32),
-                (3, Value::Bytes(v)) => m.branch = v,
-                (4, Value::Bytes(v)) => m.name = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), bytes(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            writer: found[0].bytes,
+            audience: Audience(found[1].number as u32),
+            branch: found[2].bytes,
+            name: found[3].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1042,19 +1050,16 @@ pub struct ReadItem<'a> {
 }
 
 impl<'a> Message<'a> for ReadItem<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.newest = v != 0,
-                (2, Value::Number(v)) => m.version = v,
-                (3, Value::Number(v)) => m.time = v,
-                (4, Value::Bytes(v)) => m.value = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), number(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            newest: found[0].number != 0,
+            version: found[1].number,
+            time: found[2].number,
+            value: found[3].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1074,19 +1079,16 @@ pub struct Branch<'a> {
 }
 
 impl<'a> Message<'a> for Branch<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.audience = Audience(v as u32),
-                (2, Value::Bytes(v)) => m.name = v,
-                (3, Value::Number(v)) => m.version = v,
-                (4, Value::Number(v)) => m.items = v as u32,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false), number(3, false), number(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            audience: Audience(found[0].number as u32),
+            name: found[1].bytes,
+            version: found[2].number,
+            items: found[3].number as u32,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1103,19 +1105,14 @@ pub struct Branches<'a> {
 }
 
 impl<'a> Message<'a> for Branches<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self {
-            branch: Repeated::In(bytes, 1),
-            ..Self::default()
-        };
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => { Branch::decode(v)?; }
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[];
+        let mut found = [Slot::default(); 0];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 1, |v| Branch::decode(v).is_some())?;
+        Some(Self {
+            branch: Repeated::In(message, 1),
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1132,18 +1129,15 @@ pub struct ItemsAfter<'a> {
 }
 
 impl<'a> Message<'a> for ItemsAfter<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.audience = Audience(v as u32),
-                (2, Value::Bytes(v)) => m.branch = v,
-                (3, Value::Bytes(v)) => m.after = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false), bytes(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            audience: Audience(found[0].number as u32),
+            branch: found[1].bytes,
+            after: found[2].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1161,17 +1155,14 @@ pub struct Wanted {
 }
 
 impl<'a> Message<'a> for Wanted {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.what = v as u32,
-                (2, Value::Number(v)) => m.index = v as u32,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            what: found[0].number as u32,
+            index: found[1].number as u32,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1188,18 +1179,15 @@ pub struct UpdatePiece<'a> {
 }
 
 impl<'a> Message<'a> for UpdatePiece<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.what = v as u32,
-                (2, Value::Number(v)) => m.index = v as u32,
-                (3, Value::Bytes(v)) => m.content = v,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), bytes(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            what: found[0].number as u32,
+            index: found[1].number as u32,
+            content: found[2].bytes,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1223,24 +1211,21 @@ pub struct Updates {
 }
 
 impl<'a> Message<'a> for Updates {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.running = v as u32,
-                (2, Value::Number(v)) => m.staged = v as u32,
-                (3, Value::Number(v)) => m.blocks_written = v as u32,
-                (4, Value::Number(v)) => m.blocks = v as u32,
-                (5, Value::Number(v)) => m.state = UpdatesState(v as u32),
-                (6, Value::Number(v)) => m.policy_serial = v,
-                (7, Value::Number(v)) => m.stable = v != 0,
-                (8, Value::Number(v)) => m.beta = v != 0,
-                (9, Value::Number(v)) => m.hold_at = v as u32,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), number(3, false), number(4, false), number(5, false), number(6, false), number(7, false), number(8, false), number(9, false)];
+        let mut found = [Slot::default(); 9];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            running: found[0].number as u32,
+            staged: found[1].number as u32,
+            blocks_written: found[2].number as u32,
+            blocks: found[3].number as u32,
+            state: UpdatesState(found[4].number as u32),
+            policy_serial: found[5].number,
+            stable: found[6].number != 0,
+            beta: found[7].number != 0,
+            hold_at: found[8].number as u32,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1266,19 +1251,16 @@ pub struct TailscaleOn<'a> {
 }
 
 impl<'a> Message<'a> for TailscaleOn<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Bytes(v)) => m.host = crate::text(v)?,
-                (2, Value::Number(v)) => m.port = v as u32,
-                (3, Value::Bytes(v)) => m.control_key = v,
-                (4, Value::Bytes(v)) => m.auth_key = crate::text(v)?,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), bytes(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            host: crate::text(found[0].bytes)?,
+            port: found[1].number as u32,
+            control_key: found[2].bytes,
+            auth_key: crate::text(found[3].bytes)?,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -1301,20 +1283,17 @@ pub struct Tailscale<'a> {
 }
 
 impl<'a> Message<'a> for Tailscale<'a> {
-    fn decode(bytes: &'a [u8]) -> Option<Self> {
-        let mut m = Self::default();
-        let mut fields = Fields::new(bytes);
-        for field in &mut fields {
-            match field {
-                (1, Value::Number(v)) => m.state = TailscaleState(v as u32),
-                (2, Value::Bytes(v)) => m.sign_in_url = crate::text(v)?,
-                (3, Value::Bytes(v)) => m.ipv4 = v,
-                (4, Value::Bytes(v)) => m.name = crate::text(v)?,
-                (5, Value::Number(v)) => m.relay_region = v as u32,
-                _ => {}
-            }
-        }
-        fields.whole().then_some(m)
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false), bytes(3, false), bytes(4, false), number(5, false)];
+        let mut found = [Slot::default(); 5];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            state: TailscaleState(found[0].number as u32),
+            sign_in_url: crate::text(found[1].bytes)?,
+            ipv4: found[2].bytes,
+            name: crate::text(found[3].bytes)?,
+            relay_region: found[4].number as u32,
+        })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {

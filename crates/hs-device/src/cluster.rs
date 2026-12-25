@@ -78,9 +78,12 @@ use hs_cluster::dht::{self, Dht};
 use hs_cluster::election::Message as Vote;
 use hs_cluster::membership::{self, Membership};
 use hs_cluster::store::{Change, GROUP_BUCKETS, GROUPS, Stamp, Store};
-use hs_cluster::wire;
+use hs_cluster::{Replica, wire};
 use hs_crypto::identity::{Fingerprint, IdentityPublic, PUBLIC_LEN};
 use hs_crypto::kdf::sha256;
+use hs_proto::cluster as proto;
+use hs_proto::cluster::{PeerMessage, PeerMessageSay as Say};
+use hs_proto::{Message as _, Repeated};
 use hs_session::{
     CLIENT_FINISH_LEN, CLIENT_HELLO_LEN, ClientHandshake, DATAGRAM_OVERHEAD, DEVICE_REPLY_LEN,
     DatagramOpener, DatagramSealer, DeviceHandshake, Session, client_start, device_accept,
@@ -103,9 +106,9 @@ const LINK_ID_LEN: usize = 8;
 pub(crate) const MAX_MESSAGE_LEN: usize = 1200 - 1 - LINK_ID_LEN - DATAGRAM_OVERHEAD;
 
 /// The oldest version of these messages this device speaks.
-pub const PROTOCOL_LOWEST: u8 = 3;
+pub const PROTOCOL_LOWEST: u8 = 4;
 /// The newest.
-pub const PROTOCOL_HIGHEST: u8 = 3;
+pub const PROTOCOL_HIGHEST: u8 = 4;
 
 /// How many scopes of shared data there are: the fleet's, the cell's,
 /// and the cell's jobs.
@@ -129,47 +132,19 @@ pub(crate) fn scope_of(key: &[u8]) -> usize {
     }
 }
 
-/// Message: "I am here": `01 ‖ lowest[1] ‖ highest[1] ‖ in touch[1] ‖
-/// fleet root[8]`, and `‖ cell root[8]` to a device of the same cell.
-/// `in touch` has a bit per scope. Its first three bytes are the same in
-/// every version, so that devices far apart in version still learn they
-/// cannot talk.
+/// "I am here": `01 ‖ lowest[1] ‖ highest[1]` and then a [`proto::Hello`]. Those
+/// three bytes are the same in every version, so that devices far apart in version
+/// still learn they cannot talk. Everything else devices say is a [`PeerMessage`],
+/// and none of those begins with this byte.
 const MESSAGE_HELLO: u8 = 1;
-/// In a hello's `in touch` byte: "say hello back at once".
-const ANSWER_ME: u8 = 0x80;
-/// Message: the sender's group digests: `02 ‖ scope[1] ‖ digest[8] × 16`.
-const MESSAGE_GROUPS: u8 = 2;
-/// Message: the sender's bucket digests in one group:
-/// `03 ‖ scope[1] ‖ group[1] ‖ digest[8] × 16`.
-const MESSAGE_BUCKETS: u8 = 3;
-/// Message: entries of one bucket:
-/// `04 ‖ scope[1] ‖ bucket[1] ‖ flags[1] ‖ changes`.
-/// Flag 1: the last of them; flag 2: answer with what is missing.
-const MESSAGE_ENTRIES: u8 = 4;
-const LAST: u8 = 1;
-const ANSWER: u8 = 2;
-/// Message: membership of a fleet: `07 ‖ kind[1] ‖ …` (see
-/// [`encode_membership`]).
-const MESSAGE_MEMBERSHIP: u8 = 7;
-/// Message: passing news on: `08 ‖ scope[1] ‖ kind[1] ‖ …` (see
-/// [`encode_broadcast`]).
-const MESSAGE_BROADCAST: u8 = 8;
-/// Message: "I hold this change to a job": `09 ‖ time[8] ‖ key`, to the
-/// cell's leader that made it.
-const MESSAGE_ACK: u8 = 9;
-/// Message: where devices of the sender's cell are, as far as it knows:
-/// `0b ‖ device × n`, to a device of the same cell when they link.
-const MESSAGE_MEMBERS: u8 = 11;
-/// Message: something for the other device's machine, which must be of the same
-/// cell: `0e ‖ message`.
-const MESSAGE_MACHINE: u8 = 14;
-/// Message: the cell's roster, to pass on: `0f ‖ 01 ‖ serial[8] ‖ piece[1] ‖
-/// pieces[1] ‖ bytes`, answered `0f ‖ 02 ‖ serial[8]`: the newest I have.
-const MESSAGE_ROSTER: u8 = 15;
 /// Bytes of a roster in one packet.
 const ROSTER_PIECE: usize = 1024;
-/// Message: the DHT: `0a ‖ kind[1] ‖ …` (see [`encode_dht`]).
-const MESSAGE_DHT: u8 = 10;
+/// Bytes that a [`proto::Device`] takes in a message, at most.
+const DEVICE: usize = 113;
+/// And what is around the key and the value of a [`proto::Change`].
+const AROUND_CHANGE: usize = 30;
+/// And around the data of a [`proto::Entry`].
+const AROUND_ENTRY: usize = 60;
 /// A device writes where it is under its cell's key this often, and the
 /// entry lasts twice as long.
 const REGISTER_EVERY: u64 = 1_200_000;
@@ -183,8 +158,6 @@ const LOOK_UP_EVERY: u64 = 3_600_000;
 const LOOK_UP_SOON: u64 = 15_000;
 /// Messages kept for devices not linked with yet, at most.
 const MAX_WAITING: usize = 16;
-/// Message: the election: `06 ‖ kind[1] ‖ term[8] ‖ granted[1]`.
-const MESSAGE_ELECTION: u8 = 6;
 /// A device starts comparing with a peer at most this often.
 const ASK_EVERY: u64 = SECOND;
 /// Buckets being answered at once, per peer, at most.
@@ -284,6 +257,30 @@ impl Peer {
             identity: Fingerprint(identity.try_into().ok()?),
             transport: TransportPublic(transport.try_into().ok()?),
             address,
+        })
+    }
+}
+
+impl Peer {
+    /// How devices describe it to each other.
+    pub(crate) fn tell(&self) -> proto::Device<'_> {
+        proto::Device {
+            identity: &self.identity.0,
+            transport_key: &self.transport.0,
+            ipv4: self.address.as_ref().map_or(&[], |(ip, _)| ip),
+            port: self.address.map_or(0, |(_, port)| port.into()),
+        }
+    }
+
+    /// What another device has said of it.
+    pub(crate) fn told(device: &proto::Device<'_>) -> Option<Self> {
+        Some(Self {
+            identity: Fingerprint(device.identity.try_into().ok()?),
+            transport: TransportPublic(device.transport_key.try_into().ok()?),
+            address: match device.ipv4 {
+                [] => None,
+                ip => Some((ip.try_into().ok()?, device.port.try_into().ok()?)),
+            },
         })
     }
 }
@@ -827,110 +824,103 @@ impl<A: Address> Cluster<A> {
                         self.found.extend(self.descriptor(index, peers));
                     }
                 }
-                if let [in_touch, ..] = rest
-                    && in_touch & ANSWER_ME != 0
-                {
+                let hello = proto::Hello::decode(rest).unwrap_or_default();
+                if hello.answer {
                     self.links[index].next_hello = now;
                 }
-                if let [in_touch, roots @ ..] = rest {
-                    let (chunks, tail) = roots.as_chunks::<8>();
-                    if tail.is_empty() {
-                        for (scope, root) in chunks.iter().enumerate().take(SCOPES) {
-                            if scope != FLEET && !cell {
-                                break;
-                            }
-                            self.hello(
-                                now,
-                                index,
-                                scope,
-                                &mut stores[scope],
-                                wall,
-                                in_touch & (1 << scope) != 0,
-                                u64::from_be_bytes(*root),
-                            );
-                        }
-                    }
+                // Those of the cell are only for its devices.
+                let theirs = [hello.fleet, hello.cell, hello.jobs];
+                let theirs = theirs.iter().enumerate();
+                for (scope, root) in theirs.take(if cell { SCOPES } else { 1 }) {
+                    let (Some(root), store) = (root, &mut stores[scope]) else {
+                        continue;
+                    };
+                    self.hello(now, index, scope, store, wall, root.in_touch, root.digest);
                 }
             }
             _ if self.links[index].speaks.is_none() => {}
-            [MESSAGE_MACHINE, rest @ ..] if cell => {
-                received.machine = Some((peer, rest.to_vec()));
-            }
-            [MESSAGE_ROSTER, rest @ ..] => {
-                if let Some(fleet) = fleet {
-                    received.roster = self.roster_piece(index, fleet.roster_serial(), rest);
+            // What later versions say besides is skipped.
+            _ => match PeerMessage::decode(message).and_then(|message| message.say) {
+                None => {}
+                Some(Say::Machine(message)) => {
+                    if cell {
+                        received.machine = Some((peer, message.to_vec()));
+                    }
                 }
-            }
-            [MESSAGE_GROUPS, scope, ..]
-            | [MESSAGE_BUCKETS, scope, ..]
-            | [MESSAGE_ENTRIES, scope, ..]
-                if usize::from(*scope) >= SCOPES || (usize::from(*scope) != FLEET && !cell) => {}
-            [MESSAGE_GROUPS, scope, digests @ ..] => {
-                let scope = usize::from(*scope);
-                let store = &stores[scope];
-                if let Some(theirs) = read_digests::<GROUPS>(digests) {
-                    for (group, theirs) in theirs.iter().enumerate() {
-                        if store.group(group) != *theirs {
-                            let mut message =
-                                alloc::vec![MESSAGE_BUCKETS, scope as u8, group as u8];
-                            write_digests(&store.group_buckets(group), &mut message);
-                            self.send(&peer, &message);
+                Some(Say::Roster(part)) => {
+                    if let Some(fleet) = fleet {
+                        received.roster = self.roster_piece(index, fleet.roster_serial(), &part);
+                    }
+                }
+                Some(Say::Groups(groups)) => {
+                    if let Some(scope) = shared_with(groups.scope, cell)
+                        && let Some(theirs) = read_digests::<GROUPS>(groups.digests)
+                    {
+                        let store = &stores[scope];
+                        for (group, theirs) in theirs.iter().enumerate() {
+                            if store.group(group) != *theirs {
+                                let buckets = Say::Buckets(proto::Buckets {
+                                    scope: groups.scope,
+                                    group: group as u32,
+                                    digests: &digests(&store.group_buckets(group)),
+                                });
+                                self.send(&peer, &peer_message(buckets));
+                            }
                         }
                     }
                 }
-            }
-            [MESSAGE_BUCKETS, scope, group, digests @ ..] => {
-                let scope = usize::from(*scope);
-                let group = usize::from(*group);
-                if group < GROUPS
-                    && let Some(theirs) = read_digests::<GROUP_BUCKETS>(digests)
-                {
-                    let mine = stores[scope].group_buckets(group);
-                    for i in 0..GROUP_BUCKETS {
-                        if mine[i] != theirs[i] {
-                            let bucket = (group * GROUP_BUCKETS + i) as u8;
-                            let changes: Vec<Change> =
-                                stores[scope].bucket_changes(bucket).collect();
-                            self.send_entries(&peer, scope, bucket, ANSWER, &changes);
+                Some(Say::Buckets(buckets)) => {
+                    let group = buckets.group as usize;
+                    if group < GROUPS
+                        && let Some(scope) = shared_with(buckets.scope, cell)
+                        && let Some(theirs) = read_digests::<GROUP_BUCKETS>(buckets.digests)
+                    {
+                        let mine = stores[scope].group_buckets(group);
+                        for i in 0..GROUP_BUCKETS {
+                            if mine[i] != theirs[i] {
+                                let bucket = (group * GROUP_BUCKETS + i) as u8;
+                                let changes: Vec<Change> =
+                                    stores[scope].bucket_changes(bucket).collect();
+                                self.send_entries(&peer, scope, bucket, true, &changes);
+                            }
                         }
                     }
                 }
-            }
-            [MESSAGE_ENTRIES, scope, bucket, flags, changes @ ..] => {
-                let scope = usize::from(*scope);
-                if let Some(changes) = wire::read_changes(changes) {
-                    let changes = changes
-                        .into_iter()
-                        .filter(|change| acceptable(change, scope, &peer, wall))
-                        .collect();
-                    self.entries(
-                        index,
-                        scope,
-                        &mut stores[scope],
-                        *bucket,
-                        *flags,
-                        changes,
-                        &mut received,
-                    );
+                Some(Say::Entries(entries)) => {
+                    let changes = entries.change.each(read_change);
+                    if let Some(scope) = shared_with(entries.scope, cell)
+                        && let Ok(bucket) = entries.bucket.try_into()
+                        && let Some(mut changes) = changes
+                    {
+                        changes.retain(|change| acceptable(change, scope, &peer, wall));
+                        self.entries(
+                            index,
+                            scope,
+                            &mut stores[scope],
+                            bucket,
+                            (entries.last, entries.answer),
+                            changes,
+                            &mut received,
+                        );
+                    }
                 }
-            }
-            [MESSAGE_MEMBERSHIP, rest @ ..] => {
-                let from = self.descriptor(index, peers);
-                if let (Some(membership), Some(message), Some(from)) =
-                    (&mut self.membership, decode_membership(rest), from)
-                {
-                    membership.receive(millis(now), from, message);
+                Some(Say::Membership(message)) => {
+                    let from = self.descriptor(index, peers);
+                    if let (Some(membership), Some(message), Some(from)) =
+                        (&mut self.membership, read_membership(&message), from)
+                    {
+                        membership.receive(millis(now), from, message);
+                    }
                 }
-            }
-            [MESSAGE_BROADCAST, scope, rest @ ..]
-                if usize::from(*scope) < SCOPES && (usize::from(*scope) == FLEET || cell) =>
-            {
-                let scope = usize::from(*scope);
-                if let Some(message) = decode_broadcast(rest) {
-                    self.broadcast[scope].receive(millis(now), peer.0, message);
-                    while let Some(payload) = self.broadcast[scope].poll_delivered() {
-                        for change in wire::read_changes(&payload).unwrap_or_default() {
-                            if scope_of(&change.key) == scope
+                Some(Say::Broadcast(message)) => {
+                    if let Some(scope) = shared_with(message.scope, cell)
+                        && let Some(message) = read_broadcast(&message)
+                    {
+                        self.broadcast[scope].receive(millis(now), peer.0, message);
+                        while let Some(payload) = self.broadcast[scope].poll_delivered() {
+                            if let Some(change) =
+                                proto::Change::decode(&payload).and_then(read_change)
+                                && scope_of(&change.key) == scope
                                 && acceptable(&change, scope, &peer, wall)
                                 && stores[scope].merge(change.clone())
                             {
@@ -939,51 +929,54 @@ impl<A: Address> Cluster<A> {
                         }
                     }
                 }
-            }
-            [MESSAGE_DHT, rest @ ..] => {
-                let from = self.descriptor(index, peers);
-                if let (Some(table), Some(message), Some(from)) =
-                    (&mut self.dht, decode_dht(rest), from)
-                {
-                    table.receive(millis(now), from, message);
+                Some(Say::Dht(message)) => {
+                    let from = self.descriptor(index, peers);
+                    if let (Some(table), Some(message), Some(from)) =
+                        (&mut self.dht, read_dht(&message), from)
+                    {
+                        table.receive(millis(now), from, message);
+                    }
                 }
-            }
-            [MESSAGE_MEMBERS, rest @ ..] if cell => {
-                let (devices, tail) = rest.as_chunks::<{ Peer::LEN }>();
-                if tail.is_empty() {
-                    self.found.extend(devices.iter().filter_map(Peer::read));
+                Some(Say::Members(devices)) => {
+                    if cell {
+                        for device in devices.device.iter() {
+                            self.found.extend(Peer::told(&device));
+                        }
+                    }
                 }
-            }
-            [MESSAGE_ACK, rest @ ..] if cell => {
-                if let Some((time, key)) = rest.split_first_chunk::<8>() {
-                    received
-                        .acks
-                        .push((peer, key.to_vec(), u64::from_be_bytes(*time)));
+                Some(Say::Held(held)) => {
+                    if cell {
+                        received.acks.push((peer, held.key.to_vec(), held.time));
+                    }
                 }
-            }
-            [MESSAGE_ELECTION, vote @ ..] => {
-                received.election = decode_vote(vote).map(|vote| (peer, vote));
-            }
-            [crate::update::MESSAGE_UPDATE, rest @ ..] => {
-                received.update = Some((peer, rest.to_vec()));
-            }
-            #[cfg(feature = "files")]
-            [crate::files::MESSAGE_FILES, rest @ ..] => {
-                received.files = Some((peer, rest.to_vec()));
-            }
-            [crate::holding::MESSAGE_SHARDS, rest @ ..] => {
-                received.shards = Some((peer, rest.to_vec()));
-            }
-            #[cfg(feature = "branches")]
-            [crate::audience::MESSAGE_KEYS, rest @ ..] if cell => {
-                received.keys = Some((peer, rest.to_vec()));
-            }
-            #[cfg(feature = "records")]
-            [crate::records::MESSAGE_RECORDS, rest @ ..] if cell => {
-                received.records = Some((peer, rest.to_vec()));
-            }
-            // Kinds from later versions are ignored.
-            _ => {}
+                Some(Say::Vote(vote)) => {
+                    received.election = read_vote(vote).map(|vote| (peer, vote));
+                }
+                Some(Say::Update(message)) => {
+                    received.update = Some((peer, message.to_vec()));
+                }
+                #[cfg(feature = "files")]
+                Some(Say::File(message)) => {
+                    received.files = Some((peer, message.to_vec()));
+                }
+                Some(Say::Kept(message)) => {
+                    received.shards = Some((peer, message.to_vec()));
+                }
+                #[cfg(feature = "branches")]
+                Some(Say::Keys(message)) => {
+                    if cell {
+                        received.keys = Some((peer, message.to_vec()));
+                    }
+                }
+                #[cfg(feature = "records")]
+                Some(Say::Records(message)) => {
+                    if cell {
+                        received.records = Some((peer, message.to_vec()));
+                    }
+                }
+                #[allow(unreachable_patterns)]
+                Some(_) => {}
+            },
         }
         // Tell the leader that made them that this device holds the
         // changes to jobs that arrived.
@@ -1003,10 +996,9 @@ impl<A: Address> Cluster<A> {
             else {
                 continue;
             };
-            let mut ack = alloc::vec![MESSAGE_ACK];
-            ack.extend_from_slice(&change.stamp.time.to_be_bytes());
-            ack.extend_from_slice(&change.key);
-            self.send(&maker, &ack);
+            let (time, key) = (change.stamp.time, &change.key[..]);
+            let held = peer_message(Say::Held(proto::Held { time, key }));
+            self.send(&maker, &held);
         }
         self.pump(now);
         received
@@ -1056,9 +1048,11 @@ impl<A: Address> Cluster<A> {
         }
         link.asked[scope] = Some(now);
         let peer = link.peer;
-        let mut message = alloc::vec![MESSAGE_GROUPS, scope as u8];
-        write_digests(&store.groups(), &mut message);
-        self.send(&peer, &message);
+        let groups = Say::Groups(proto::Groups {
+            scope: scope as u32,
+            digests: &digests(&store.groups()),
+        });
+        self.send(&peer, &peer_message(groups));
         // The peer starts too when it hears this device's root, so that
         // both ends learn what the other has.
         self.links[index].next_hello = now;
@@ -1073,12 +1067,12 @@ impl<A: Address> Cluster<A> {
         scope: usize,
         store: &mut Store,
         bucket: u8,
-        flags: u8,
+        (last, answer): (bool, bool),
         changes: Vec<Change>,
         received: &mut Received,
     ) {
         let link = &mut self.links[index];
-        if flags & ANSWER != 0 {
+        if answer {
             let at = match link
                 .answering
                 .iter()
@@ -1107,7 +1101,7 @@ impl<A: Address> Cluster<A> {
                 received.news.push(change);
             }
         }
-        if flags & (ANSWER | LAST) != ANSWER | LAST {
+        if !(last && answer) {
             return;
         }
         let link = &mut self.links[index];
@@ -1129,7 +1123,7 @@ impl<A: Address> Cluster<A> {
             })
             .collect();
         if !missing.is_empty() {
-            self.send_entries(&peer, scope, bucket, 0, &missing);
+            self.send_entries(&peer, scope, bucket, false, &missing);
         }
     }
 
@@ -1140,15 +1134,37 @@ impl<A: Address> Cluster<A> {
         peer: &Fingerprint,
         scope: usize,
         bucket: u8,
-        flags: u8,
+        answer: bool,
         changes: &[Change],
     ) {
-        let mut messages = split(&[MESSAGE_ENTRIES, scope as u8, bucket, flags], changes);
-        if let Some(last) = messages.last_mut() {
-            last[3] |= LAST;
-        }
-        for message in messages {
-            self.send(peer, &message);
+        // As many in each as fit. One too large for any packet cannot be made
+        // (keys and values are limited well below it).
+        let size = |change: &Change| {
+            AROUND_CHANGE + change.key.len() + change.value.as_ref().map_or(0, Vec::len)
+        };
+        let mut rest = changes;
+        loop {
+            let mut room = MAX_MESSAGE_LEN - 20;
+            let fits = rest.iter().take_while(|change| {
+                let size = size(change);
+                let fits = size <= room;
+                room = room.saturating_sub(size);
+                fits
+            });
+            let (these, after) = rest.split_at(fits.count().max(1).min(rest.len()));
+            let these: Vec<_> = these.iter().map(tell_change).collect();
+            let entries = Say::Entries(proto::Entries {
+                scope: scope as u32,
+                bucket: bucket.into(),
+                last: after.is_empty(),
+                answer,
+                change: Repeated::Of(&these),
+            });
+            self.send(peer, &peer_message(entries));
+            if after.is_empty() {
+                return;
+            }
+            rest = after;
         }
     }
 
@@ -1166,8 +1182,7 @@ impl<A: Address> Cluster<A> {
             }
         }
         for change in changes {
-            let mut payload = Vec::new();
-            wire::write_change(change, &mut payload);
+            let payload = tell_change(change).to_bytes();
             self.broadcast[scope_of(&change.key)].broadcast(millis(now), payload);
         }
         self.pump(now);
@@ -1201,12 +1216,11 @@ impl<A: Address> Cluster<A> {
             .filter(|p| p.identity != *to && fleet.is_some_and(|f| f.in_cell(&p.identity)))
             .cloned()
             .collect();
-        for chunk in known.chunks((MAX_MESSAGE_LEN - 1) / Peer::LEN) {
-            let mut message = alloc::vec![MESSAGE_MEMBERS];
-            for p in chunk {
-                p.write(&mut message);
-            }
-            self.send(to, &message);
+        for chunk in known.chunks((MAX_MESSAGE_LEN - 4) / DEVICE) {
+            let devices: Vec<_> = chunk.iter().map(Peer::tell).collect();
+            let device = Repeated::Of(&devices);
+            let members = Say::Members(proto::Devices { device });
+            self.send(to, &peer_message(members));
         }
     }
 
@@ -1298,7 +1312,7 @@ impl<A: Address> Cluster<A> {
                 }
             }
             for (to, message) in out {
-                self.send_to(now, &to, encode_membership(&message));
+                self.send_to(now, &to, tell_membership(&message));
             }
         }
         if let Some(table) = &mut self.dht {
@@ -1336,10 +1350,10 @@ impl<A: Address> Cluster<A> {
                 }
             }
             for (to, message) in out {
-                self.send_to(now, &to, encode_dht(&message));
+                self.send_to(now, &to, tell_dht(&message));
             }
             for entry in entries {
-                if let Some(peer) = entry.data.as_slice().try_into().ok().and_then(Peer::read)
+                if let Some(peer) = proto::Device::decode(&entry.data).and_then(|d| Peer::told(&d))
                     && peer.identity.0 == entry.writer
                 {
                     self.found.push(peer);
@@ -1348,7 +1362,7 @@ impl<A: Address> Cluster<A> {
         }
         for scope in 0..SCOPES {
             while let Some((to, message)) = self.broadcast[scope].poll() {
-                let message = encode_broadcast(scope, &message);
+                let message = tell_broadcast(scope, &message);
                 self.send(&Fingerprint(to), &message);
             }
         }
@@ -1484,9 +1498,7 @@ impl<A: Address> Cluster<A> {
                 let wait = REGISTER_AGAIN.get(self.registered);
                 self.next_register = ms + wait.unwrap_or(&REGISTER_EVERY);
                 self.registered += 1;
-                let me = me_again(shared, fleet, address);
-                let mut data = Vec::with_capacity(Peer::LEN);
-                me.write(&mut data);
+                let data = me_again(shared, fleet, address).tell().to_bytes();
                 table.put(
                     ms,
                     key,
@@ -1550,19 +1562,19 @@ impl<A: Address> Cluster<A> {
     /// Takes a piece of a roster another device passes on, or its word that it
     /// has one. Returns the roster once it is whole; whether it is any good is
     /// for the caller to see.
-    fn roster_piece(&mut self, index: usize, mine: u64, message: &[u8]) -> Option<Vec<u8>> {
-        let (&kind, rest) = message.split_first()?;
-        let (serial, rest) = rest.split_first_chunk::<8>()?;
-        let serial = u64::from_be_bytes(*serial);
-        if kind == 2 {
+    fn roster_piece(
+        &mut self,
+        index: usize,
+        mine: u64,
+        part: &proto::RosterPart<'_>,
+    ) -> Option<Vec<u8>> {
+        let (serial, bytes) = (part.serial, part.content);
+        if part.pieces == 0 {
             self.links[index].roster = serial;
             return None;
         }
-        let [piece, count, bytes @ ..] = rest else {
-            return None;
-        };
-        let (piece, count) = (usize::from(*piece), usize::from(*count));
-        if kind != 1 || piece >= count || count > 8 || bytes.len() > ROSTER_PIECE {
+        let (piece, count) = (part.piece as usize, part.pieces as usize);
+        if piece >= count || count > 8 || bytes.len() > ROSTER_PIECE {
             return None;
         }
         if serial <= mine {
@@ -1587,10 +1599,12 @@ impl<A: Address> Cluster<A> {
 
     /// Tells a peer which roster this device has.
     fn have_roster(&mut self, index: usize, serial: u64) {
-        let mut message = alloc::vec![MESSAGE_ROSTER, 2];
-        message.extend_from_slice(&serial.to_be_bytes());
         let peer = self.links[index].peer;
-        self.send(&peer, &message);
+        let have = Say::Roster(proto::RosterPart {
+            serial,
+            ..Default::default()
+        });
+        self.send(&peer, &peer_message(have));
     }
 
     /// Tells every device of the cell that this device has taken a new roster,
@@ -1625,11 +1639,13 @@ impl<A: Address> Cluster<A> {
         };
         let count = bytes.len().div_ceil(ROSTER_PIECE);
         for (piece, bytes) in bytes.chunks(ROSTER_PIECE).enumerate() {
-            let mut message = alloc::vec![MESSAGE_ROSTER, 1];
-            message.extend_from_slice(&serial.to_be_bytes());
-            message.extend_from_slice(&[piece as u8, count as u8]);
-            message.extend_from_slice(bytes);
-            self.send(peer, &message);
+            let part = Say::Roster(proto::RosterPart {
+                serial,
+                piece: piece as u32,
+                pieces: count as u32,
+                content: bytes,
+            });
+            self.send(peer, &peer_message(part));
         }
     }
 
@@ -1643,9 +1659,7 @@ impl<A: Address> Cluster<A> {
         else {
             return;
         };
-        let mut whole = alloc::vec![MESSAGE_MACHINE];
-        whole.extend_from_slice(message);
-        self.send(&peer, &whole);
+        self.send(&peer, &peer_message(Say::Machine(message)));
     }
 
     /// Whether there is anything to send.
@@ -1800,23 +1814,24 @@ impl<A: Address> Cluster<A> {
             })
             .map(|link| link.peer)
             .collect();
-        let in_touch = (0..SCOPES)
-            .filter(|&scope| !stores[scope].out_of_touch(wall))
-            .fold(0u8, |bits, scope| bits | 1 << scope);
-        let mut hello = alloc::vec![MESSAGE_HELLO, PROTOCOL_LOWEST, PROTOCOL_HIGHEST, in_touch];
-        hello.extend_from_slice(&stores[FLEET].root().to_be_bytes());
+        let root = |scope: usize| {
+            Some(proto::Root {
+                digest: stores[scope].root(),
+                in_touch: !stores[scope].out_of_touch(wall),
+            })
+        };
         for peer in due {
-            // The cell's root only to devices of the cell.
-            let mut hello = hello.clone();
-            let link = self.link(&peer, now);
-            if core::mem::take(&mut link.answer_me) {
-                hello[3] |= ANSWER_ME;
-            }
-            if fleet.is_some_and(|fleet| fleet.in_cell(&peer)) {
-                hello.extend_from_slice(&stores[CELL].root().to_be_bytes());
-                hello.extend_from_slice(&stores[CLAIMS].root().to_be_bytes());
-            }
-            self.send(&peer, &hello);
+            // The cell's only to devices of the cell.
+            let cell = fleet.is_some_and(|fleet| fleet.in_cell(&peer));
+            let hello = proto::Hello {
+                fleet: root(FLEET),
+                cell: root(CELL).filter(|_| cell),
+                jobs: root(CLAIMS).filter(|_| cell),
+                answer: core::mem::take(&mut self.link(&peer, now).answer_me),
+            };
+            let mut message = alloc::vec![MESSAGE_HELLO, PROTOCOL_LOWEST, PROTOCOL_HIGHEST];
+            hello.encode(&mut message);
+            self.send(&peer, &message);
             let link = self.link(&peer, now);
             link.next_hello = Instant::from_micros(now.as_micros() + HELLO_EVERY);
             link.said_hello = true;
@@ -1919,41 +1934,39 @@ pub(crate) struct Received {
     pub(crate) roster: Option<Vec<u8>>,
 }
 
-/// An election message as bytes, after its kind byte.
-pub(crate) fn encode_vote(vote: Vote) -> [u8; 11] {
-    let (kind, term, granted) = match vote {
-        Vote::PreVote { term } => (1, term, false),
-        Vote::PreVoteReply { term, granted } => (2, term, granted),
-        Vote::RequestVote { term } => (3, term, false),
-        Vote::Vote { term, granted } => (4, term, granted),
-        Vote::Heartbeat { term } => (5, term, false),
-        Vote::HeartbeatSeen { term } => (6, term, false),
-    };
-    let mut out = [0u8; 11];
-    out[0] = MESSAGE_ELECTION;
-    out[1] = kind;
-    out[2..10].copy_from_slice(&term.to_be_bytes());
-    out[10] = u8::from(granted);
-    out
+/// A message, as the content of a packet.
+pub(crate) fn peer_message(say: Say<'_>) -> Vec<u8> {
+    PeerMessage { say: Some(say) }.to_bytes()
 }
 
-fn decode_vote(bytes: &[u8]) -> Option<Vote> {
-    let [kind, t0, t1, t2, t3, t4, t5, t6, t7, granted] = bytes else {
-        return None;
+/// An election message.
+pub(crate) fn tell_vote(vote: Vote) -> Vec<u8> {
+    use proto::VoteKind as Kind;
+    let (kind, term, granted) = match vote {
+        Vote::PreVote { term } => (Kind::PRE_VOTE, term, false),
+        Vote::PreVoteReply { term, granted } => (Kind::PRE_VOTE_REPLY, term, granted),
+        Vote::RequestVote { term } => (Kind::REQUEST_VOTE, term, false),
+        Vote::Vote { term, granted } => (Kind::VOTE, term, granted),
+        Vote::Heartbeat { term } => (Kind::HEARTBEAT, term, false),
+        Vote::HeartbeatSeen { term } => (Kind::HEARTBEAT_SEEN, term, false),
     };
-    let term = u64::from_be_bytes([*t0, *t1, *t2, *t3, *t4, *t5, *t6, *t7]);
-    let granted = match granted {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    Some(match kind {
-        1 => Vote::PreVote { term },
-        2 => Vote::PreVoteReply { term, granted },
-        3 => Vote::RequestVote { term },
-        4 => Vote::Vote { term, granted },
-        5 => Vote::Heartbeat { term },
-        6 => Vote::HeartbeatSeen { term },
+    peer_message(Say::Vote(proto::Vote {
+        kind,
+        term,
+        granted,
+    }))
+}
+
+fn read_vote(vote: proto::Vote) -> Option<Vote> {
+    use proto::VoteKind as Kind;
+    let (term, granted) = (vote.term, vote.granted);
+    Some(match vote.kind {
+        Kind::PRE_VOTE => Vote::PreVote { term },
+        Kind::PRE_VOTE_REPLY => Vote::PreVoteReply { term, granted },
+        Kind::REQUEST_VOTE => Vote::RequestVote { term },
+        Kind::VOTE => Vote::Vote { term, granted },
+        Kind::HEARTBEAT => Vote::Heartbeat { term },
+        Kind::HEARTBEAT_SEEN => Vote::HeartbeatSeen { term },
         _ => return None,
     })
 }
@@ -2354,11 +2367,19 @@ impl Handshake {
     }
 }
 
+/// The scope with this number, if the shared data in it is for the sender: a device
+/// of this one's cell, or not.
+fn shared_with(scope: u32, cell: bool) -> Option<usize> {
+    let scope = scope as usize;
+    (scope == FLEET || cell && scope < SCOPES).then_some(scope)
+}
+
 /// Digests as bytes.
-fn write_digests(digests: &[u64], out: &mut Vec<u8>) {
-    for digest in digests {
-        out.extend_from_slice(&digest.to_be_bytes());
-    }
+fn digests(digests: &[u64]) -> Vec<u8> {
+    digests
+        .iter()
+        .flat_map(|digest| digest.to_be_bytes())
+        .collect()
 }
 
 /// Exactly `N` digests.
@@ -2371,166 +2392,148 @@ fn read_digests<const N: usize>(bytes: &[u8]) -> Option<[u64; N]> {
     }))
 }
 
-/// Changes as messages that each fit a packet, each starting with `head`.
-/// A change too large for any packet cannot be made (keys and values are
-/// limited well below it).
-fn split(head: &[u8], changes: &[Change]) -> Vec<Vec<u8>> {
-    let mut messages: Vec<Vec<u8>> = Vec::new();
-    for change in changes {
-        let len = wire::change_len(change.key.len(), change.value.as_ref().map(Vec::len));
-        if messages
-            .last()
-            .is_none_or(|message| message.len() + len > MAX_MESSAGE_LEN)
-        {
-            messages.push(head.to_vec());
-        }
-        wire::write_change(change, messages.last_mut().expect("one message at least"));
+fn tell_change(change: &Change) -> proto::Change<'_> {
+    proto::Change {
+        time: change.stamp.time,
+        replica: &change.stamp.replica.0,
+        key: &change.key,
+        value: change.value.as_deref(),
     }
-    if messages.is_empty() {
-        messages.push(head.to_vec());
-    }
-    messages
 }
 
-/// A membership message as bytes, kind byte first:
-///
-/// ```text
-/// 07 01                                         join
-/// 07 02 ‖ ttl[1] ‖ device                       word of a new device
-/// 07 03                                         joined
-/// 07 04                                         disconnect
-/// 07 05 ‖ high[1]                               will you link?
-/// 07 06 ‖ accepted[1]                           the answer
-/// 07 07 ‖ id[4] ‖ ttl[1] ‖ origin ‖ count[1] ‖ device × count   swap
-/// 07 08 ‖ id[4] ‖ count[1] ‖ device × count     the other half
-/// device = identity[32] ‖ transport key[64] ‖ 00 ‖ 0[6], or 01 ‖ IPv4[4] ‖ port[2]
-/// ```
-fn encode_membership(message: &membership::Message<Peer>) -> Vec<u8> {
+/// A change, unless it has a key or a value longer than there can be.
+fn read_change(change: proto::Change<'_>) -> Option<Change> {
+    let fits = change.key.len() <= wire::MAX_KEY_LEN
+        && change
+            .value
+            .is_none_or(|value| value.len() <= wire::MAX_VALUE_LEN);
+    Some(Change {
+        stamp: Stamp {
+            time: change.time,
+            replica: Replica(change.replica.try_into().ok().filter(|_| fits)?),
+        },
+        key: change.key.to_vec(),
+        value: change.value.map(<[u8]>::to_vec),
+    })
+}
+
+fn tell_all(nodes: &[Peer]) -> Vec<proto::Device<'_>> {
+    nodes.iter().map(Peer::tell).collect()
+}
+
+/// All of them, or none if one is not right.
+fn read_all<'a>(nodes: Repeated<'a, proto::Device<'a>>) -> Option<Vec<Peer>> {
+    nodes.each(|device| Peer::told(&device))
+}
+
+/// A message of the fleet's membership.
+fn tell_membership(message: &membership::Message<Peer>) -> Vec<u8> {
     use membership::Message as M;
-    let mut out = alloc::vec![MESSAGE_MEMBERSHIP];
-    match message {
-        M::Join => out.push(1),
-        M::ForwardJoin { node, ttl } => {
-            out.extend_from_slice(&[2, *ttl]);
-            node.write(&mut out);
-        }
-        M::Joined => out.push(3),
-        M::Disconnect => out.push(4),
-        M::Neighbor { high } => out.extend_from_slice(&[5, u8::from(*high)]),
-        M::NeighborReply { accepted } => out.extend_from_slice(&[6, u8::from(*accepted)]),
+    use proto::MembershipWhat as What;
+    let devices;
+    let what = match message {
+        M::Join => What::Join,
+        M::ForwardJoin { node, ttl } => What::ForwardJoin(proto::ForwardJoin {
+            device: Some(node.tell()),
+            ttl: (*ttl).into(),
+        }),
+        M::Joined => What::Joined,
+        M::Disconnect => What::Disconnect,
+        M::Neighbor { high } => What::Neighbor(*high),
+        M::NeighborReply { accepted } => What::NeighborReply(*accepted),
         M::Shuffle {
             id,
             origin,
             nodes,
             ttl,
         } => {
-            out.push(7);
-            out.extend_from_slice(&id.to_be_bytes());
-            out.push(*ttl);
-            origin.write(&mut out);
-            out.push(nodes.len() as u8);
-            for node in nodes {
-                node.write(&mut out);
-            }
+            devices = tell_all(nodes);
+            What::Shuffle(proto::Shuffle {
+                id: *id,
+                origin: Some(origin.tell()),
+                device: Repeated::Of(&devices),
+                ttl: (*ttl).into(),
+            })
         }
         M::ShuffleReply { id, nodes } => {
-            out.push(8);
-            out.extend_from_slice(&id.to_be_bytes());
-            out.push(nodes.len() as u8);
-            for node in nodes {
-                node.write(&mut out);
-            }
+            devices = tell_all(nodes);
+            What::ShuffleReply(proto::ShuffleReply {
+                id: *id,
+                device: Repeated::Of(&devices),
+            })
         }
-    }
-    out
+    };
+    peer_message(Say::Membership(proto::Membership { what: Some(what) }))
 }
 
-fn read_devices(count: usize, bytes: &[u8]) -> Option<Vec<Peer>> {
-    if bytes.len() != count * Peer::LEN {
-        return None;
-    }
-    let (chunks, rest) = bytes.as_chunks::<{ Peer::LEN }>();
-    if !rest.is_empty() {
-        return None;
-    }
-    chunks.iter().map(Peer::read).collect()
-}
-
-fn decode_membership(bytes: &[u8]) -> Option<membership::Message<Peer>> {
+fn read_membership(message: &proto::Membership<'_>) -> Option<membership::Message<Peer>> {
     use membership::Message as M;
-    let one = |rest: &[u8]| Peer::read(rest.try_into().ok()?);
-    Some(match bytes {
-        [1] => M::Join,
-        [2, ttl, rest @ ..] => M::ForwardJoin {
-            node: one(rest)?,
-            ttl: *ttl,
+    use proto::MembershipWhat as What;
+    Some(match message.what? {
+        What::Join => M::Join,
+        What::ForwardJoin(join) => M::ForwardJoin {
+            node: Peer::told(&join.device?)?,
+            ttl: join.ttl.try_into().ok()?,
         },
-        [3] => M::Joined,
-        [4] => M::Disconnect,
-        [5, high] => M::Neighbor { high: *high == 1 },
-        [6, accepted] => M::NeighborReply {
-            accepted: *accepted == 1,
+        What::Joined => M::Joined,
+        What::Disconnect => M::Disconnect,
+        What::Neighbor(high) => M::Neighbor { high },
+        What::NeighborReply(accepted) => M::NeighborReply { accepted },
+        What::Shuffle(shuffle) => M::Shuffle {
+            id: shuffle.id,
+            origin: Peer::told(&shuffle.origin?)?,
+            nodes: read_all(shuffle.device)?,
+            ttl: shuffle.ttl.try_into().ok()?,
         },
-        [7, i0, i1, i2, i3, ttl, rest @ ..] => {
-            let (origin, rest) = rest.split_at_checked(Peer::LEN)?;
-            let (&count, rest) = rest.split_first()?;
-            M::Shuffle {
-                id: u32::from_be_bytes([*i0, *i1, *i2, *i3]),
-                origin: one(origin)?,
-                nodes: read_devices(usize::from(count), rest)?,
-                ttl: *ttl,
-            }
-        }
-        [8, i0, i1, i2, i3, count, rest @ ..] => M::ShuffleReply {
-            id: u32::from_be_bytes([*i0, *i1, *i2, *i3]),
-            nodes: read_devices(usize::from(*count), rest)?,
+        What::ShuffleReply(reply) => M::ShuffleReply {
+            id: reply.id,
+            nodes: read_all(reply.device)?,
         },
-        _ => return None,
     })
 }
 
-/// A broadcast message as bytes, after `08 ‖ scope[1]`:
-///
-/// ```text
-/// 01 ‖ hops[1] ‖ payload     a whole message (one change)
-/// 02 ‖ id[8] × n             ids of messages the sender has
-/// 03 ‖ id[8] × n             send me these
-/// 04                         prune
-/// ```
-fn encode_broadcast(scope: usize, message: &broadcast::Message) -> Vec<u8> {
+/// A broadcast message.
+fn tell_broadcast(scope: usize, message: &broadcast::Message) -> Vec<u8> {
     use broadcast::Message as M;
-    let mut out = alloc::vec![MESSAGE_BROADCAST, scope as u8];
-    match message {
-        M::Gossip { hops, payload } => {
-            out.extend_from_slice(&[1, *hops]);
-            out.extend_from_slice(payload);
+    use proto::BroadcastWhat as What;
+    let some = |ids: &[broadcast::Id]| ids[..ids.len().min((MAX_MESSAGE_LEN - 16) / 8)].concat();
+    let ids;
+    let what = match message {
+        M::Gossip { hops, payload } => What::Gossip(proto::Gossip {
+            hops: (*hops).into(),
+            change: payload,
+        }),
+        M::IHave(have) => {
+            ids = some(have);
+            What::Have(&ids)
         }
-        M::IHave(ids) | M::Graft(ids) => {
-            out.push(if matches!(message, M::IHave(_)) { 2 } else { 3 });
-            for id in ids.iter().take((MAX_MESSAGE_LEN - 3) / 8) {
-                out.extend_from_slice(id);
-            }
+        M::Graft(want) => {
+            ids = some(want);
+            What::Want(&ids)
         }
-        M::Prune => out.push(4),
-    }
-    out
+        M::Prune => What::Prune,
+    };
+    peer_message(Say::Broadcast(proto::Broadcast {
+        scope: scope as u32,
+        what: Some(what),
+    }))
 }
 
-fn decode_broadcast(bytes: &[u8]) -> Option<broadcast::Message> {
+fn read_broadcast(message: &proto::Broadcast<'_>) -> Option<broadcast::Message> {
     use broadcast::Message as M;
-    let ids = |rest: &[u8]| -> Option<Vec<broadcast::Id>> {
-        let (chunks, tail) = rest.as_chunks::<8>();
+    use proto::BroadcastWhat as What;
+    let ids = |ids: &[u8]| -> Option<Vec<broadcast::Id>> {
+        let (chunks, tail) = ids.as_chunks::<8>();
         tail.is_empty().then(|| chunks.to_vec())
     };
-    Some(match bytes {
-        [1, hops, payload @ ..] => M::Gossip {
-            hops: *hops,
-            payload: payload.to_vec(),
+    Some(match message.what? {
+        What::Gossip(gossip) => M::Gossip {
+            hops: gossip.hops.try_into().ok()?,
+            payload: gossip.change.to_vec(),
         },
-        [2, rest @ ..] => M::IHave(ids(rest)?),
-        [3, rest @ ..] => M::Graft(ids(rest)?),
-        [4] => M::Prune,
-        _ => return None,
+        What::Have(have) => M::IHave(ids(have)?),
+        What::Want(want) => M::Graft(ids(want)?),
+        What::Prune => M::Prune,
     })
 }
 
@@ -2589,119 +2592,77 @@ fn cell_key(fleet: &crate::fleet::Fleet) -> dht::Key {
     dht::key_of(&name)
 }
 
-/// A DHT message as bytes, after `0a`:
-///
-/// ```text
-/// 01 ‖ id[4]                                  are you there?
-/// 02 ‖ id[4]                                  yes
-/// 03 ‖ id[4] ‖ target[32] ‖ value[1]          who is nearest this? (and what is under it?)
-/// 04 ‖ id[4] ‖ count[1] ‖ device × count ‖ entry × n   the answer
-/// 05 ‖ key[32] ‖ entry                        keep this
-/// entry = writer[32] ‖ stamp[8] ‖ ttl[4] ‖ length[2] ‖ data
-/// ```
-///
-/// An answer carries as many entries as fit a packet.
-fn encode_dht(message: &dht::Message<Peer>) -> Vec<u8> {
+/// A DHT message. An answer carries as many entries as fit a packet.
+fn tell_dht(message: &dht::Message<Peer>) -> Vec<u8> {
     use dht::Message as M;
-    let mut out = alloc::vec![MESSAGE_DHT];
-    let entry = |entry: &dht::Entry, out: &mut Vec<u8>| {
-        out.extend_from_slice(&entry.writer);
-        out.extend_from_slice(&entry.stamp.to_be_bytes());
-        out.extend_from_slice(&entry.ttl.to_be_bytes());
-        out.extend_from_slice(&(entry.data.len() as u16).to_be_bytes());
-        out.extend_from_slice(&entry.data);
-    };
-    match message {
-        M::Ping { id } => {
-            out.push(1);
-            out.extend_from_slice(&id.to_be_bytes());
-        }
-        M::Pong { id } => {
-            out.push(2);
-            out.extend_from_slice(&id.to_be_bytes());
-        }
-        M::Find { id, target, value } => {
-            out.push(3);
-            out.extend_from_slice(&id.to_be_bytes());
-            out.extend_from_slice(target);
-            out.push(u8::from(*value));
-        }
-        M::Found { id, nodes, entries } => {
-            out.push(4);
-            out.extend_from_slice(&id.to_be_bytes());
-            out.push(nodes.len() as u8);
-            for node in nodes {
-                node.write(&mut out);
-            }
-            for e in entries {
-                if out.len() + 46 + e.data.len() > MAX_MESSAGE_LEN {
-                    break;
-                }
-                entry(e, &mut out);
-            }
-        }
-        M::Store { key, entry: e } => {
-            out.push(5);
-            out.extend_from_slice(key);
-            entry(e, &mut out);
+    use proto::DhtWhat as What;
+    fn tell(entry: &dht::Entry) -> proto::Entry<'_> {
+        proto::Entry {
+            writer: &entry.writer,
+            stamp: entry.stamp,
+            ttl: entry.ttl,
+            data: &entry.data,
         }
     }
-    out
+    let (devices, told);
+    let what = match message {
+        M::Ping { id } => What::Ping(*id),
+        M::Pong { id } => What::Pong(*id),
+        M::Find { id, target, value } => What::Find(proto::Find {
+            id: *id,
+            target,
+            value: *value,
+        }),
+        M::Found { id, nodes, entries } => {
+            let mut room = (MAX_MESSAGE_LEN - 16).saturating_sub(nodes.len() * DEVICE);
+            let fit = entries.iter().map_while(|entry| {
+                room = room.checked_sub(AROUND_ENTRY + entry.data.len())?;
+                Some(tell(entry))
+            });
+            told = fit.collect::<Vec<_>>();
+            devices = tell_all(nodes);
+            What::Found(proto::Found {
+                id: *id,
+                device: Repeated::Of(&devices),
+                entry: Repeated::Of(&told),
+            })
+        }
+        M::Store { key, entry } => What::Store(proto::Store {
+            key,
+            entry: Some(tell(entry)),
+        }),
+    };
+    peer_message(Say::Dht(proto::Dht { what: Some(what) }))
 }
 
-fn decode_dht(bytes: &[u8]) -> Option<dht::Message<Peer>> {
+fn read_dht(message: &proto::Dht<'_>) -> Option<dht::Message<Peer>> {
     use dht::Message as M;
-    let entry = |bytes: &[u8]| -> Option<(dht::Entry, usize)> {
-        let (head, rest) = bytes.split_at_checked(46)?;
-        let len = usize::from(u16::from_be_bytes([head[44], head[45]]));
-        Some((
-            dht::Entry {
-                writer: head[..32].try_into().ok()?,
-                stamp: u64::from_be_bytes(head[32..40].try_into().ok()?),
-                ttl: u32::from_be_bytes(head[40..44].try_into().ok()?),
-                data: rest.get(..len)?.to_vec(),
-            },
-            46 + len,
-        ))
+    use proto::DhtWhat as What;
+    let read = |entry: proto::Entry<'_>| {
+        Some(dht::Entry {
+            writer: entry.writer.try_into().ok()?,
+            stamp: entry.stamp,
+            ttl: entry.ttl,
+            data: entry.data.to_vec(),
+        })
     };
-    let id = |b: &[u8]| -> Option<u32> { Some(u32::from_be_bytes(b.get(..4)?.try_into().ok()?)) };
-    Some(match bytes {
-        [1, rest @ ..] if rest.len() == 4 => M::Ping { id: id(rest)? },
-        [2, rest @ ..] if rest.len() == 4 => M::Pong { id: id(rest)? },
-        [3, rest @ ..] if rest.len() == 37 => M::Find {
-            id: id(rest)?,
-            target: rest[4..36].try_into().ok()?,
-            value: rest[36] == 1,
+    Some(match message.what? {
+        What::Ping(id) => M::Ping { id },
+        What::Pong(id) => M::Pong { id },
+        What::Find(find) => M::Find {
+            id: find.id,
+            target: find.target.try_into().ok()?,
+            value: find.value,
         },
-        [4, rest @ ..] => {
-            let (&count, mut rest) = rest.get(4..)?.split_first()?;
-            let mut nodes = Vec::new();
-            for _ in 0..count {
-                let (node, tail) = rest.split_at_checked(Peer::LEN)?;
-                nodes.push(Peer::read(node.try_into().ok()?)?);
-                rest = tail;
-            }
-            let mut entries = Vec::new();
-            while !rest.is_empty() {
-                let (e, taken) = entry(rest)?;
-                entries.push(e);
-                rest = &rest[taken..];
-            }
-            M::Found {
-                id: id(&bytes[1..])?,
-                nodes,
-                entries,
-            }
-        }
-        [5, rest @ ..] => {
-            let (key, rest) = rest.split_at_checked(32)?;
-            let (e, taken) = entry(rest)?;
-            (taken == rest.len()).then_some(M::Store {
-                key: key.try_into().ok()?,
-                entry: e,
-            })?
-        }
-        _ => return None,
+        What::Found(found) => M::Found {
+            id: found.id,
+            nodes: read_all(found.device)?,
+            entries: found.entry.each(read)?,
+        },
+        What::Store(store) => M::Store {
+            key: store.key.try_into().ok()?,
+            entry: read(store.entry?)?,
+        },
     })
 }
 

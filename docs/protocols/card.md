@@ -95,7 +95,7 @@ name            = kind[1] ‖ writer[32] ‖ branch[32] ‖ bits[1] ‖ prefix[3
 kind            : 00 a head, 01 a shard, 02 a writer's signer record (what
                   does not apply is zero)
 note            = version[8] ‖ signed[1]
-head contents   = head, as in proofs.md
+head contents   = a Head, as in proto/cluster.proto
 shard contents  = (00 | 01 ‖ checkpoint) ‖ shard
 signer contents = signer record, as in proofs.md
 ```

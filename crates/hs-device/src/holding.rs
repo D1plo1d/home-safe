@@ -11,15 +11,7 @@
 //! are asked again elsewhere if nothing comes back. A copy to keep, and an
 //! answer too large for a packet, is offered, and the device it is for asks
 //! for its pieces a few at a time, at its own pace, and again for what got
-//! lost:
-//!
-//! ```text
-//! 0d ‖ 00 ‖ message                        one that fits
-//! 0d ‖ 01 ‖ id[4] ‖ length[4]              "I have one of this many bytes for you"
-//! 0d ‖ 02 ‖ id[4] ‖ index[2]               "its piece"
-//! 0d ‖ 03 ‖ id[4] ‖ index[2] ‖ bytes       the piece
-//! 0d ‖ 04 ‖ id[4]                          "that is all", or "I do not want it"
-//! ```
+//! lost ([`proto::Kept`]).
 //!
 //! Nothing here has any I/O: what the platform must do with the card comes
 //! out as [`crate::Action`]s.
@@ -36,6 +28,8 @@ use hs_crypto::kdf::{Prk, SymmetricKey, sha256};
 #[cfg(feature = "branches")]
 use hs_proof::checkpoint::Signer;
 use hs_proof::checkpoint::SignerPublic;
+use hs_proto::Message as _;
+use hs_proto::cluster::{self as proto, KeptSay as Say, PeerMessageSay};
 
 use crate::Action;
 #[cfg(feature = "branches")]
@@ -45,17 +39,10 @@ use crate::fleet::Fleet;
 #[cfg(feature = "branches")]
 use crate::own::{NotWritten, Own, Write, read_item};
 
-/// The cluster message kind of what this carries.
-pub(crate) const MESSAGE_SHARDS: u8 = 13;
-
-const WHOLE: u8 = 0;
-const OFFER: u8 = 1;
-const ASK: u8 = 2;
-const PIECE: u8 = 3;
-const DONE: u8 = 4;
-
 /// Bytes in a piece.
-const PIECE_LEN: usize = MAX_MESSAGE_LEN - 1 - 1 - 4 - 2;
+const PIECE_LEN: usize = MAX_MESSAGE_LEN - AROUND_PIECE;
+/// What is around them in a packet, at most.
+const AROUND_PIECE: usize = 24;
 /// Pieces asked for at once, of all messages arriving: a chip's network
 /// stack has room for about as many packets.
 const WINDOW: usize = 4;
@@ -104,6 +91,16 @@ const READ_KEPT: u64 = 5_000;
 /// A read nobody asks about any more is dropped after this long.
 #[cfg(feature = "branches")]
 const READ_WANTED: u64 = 60_000;
+
+/// What there is to say about data kept for others, as a message.
+fn message(say: Say<'_>) -> Vec<u8> {
+    hs_proto::within(PeerMessageSay::KEPT, &proto::Kept { say: Some(say) })
+}
+
+fn offer(id: u32, bytes: &[u8]) -> Vec<u8> {
+    let length = bytes.len() as u32;
+    message(Say::Offer(proto::Offer { id, length }))
+}
 
 /// How much memory a device has for its fleet's data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -447,9 +444,7 @@ impl Holding {
             let sending = &mut self.sending[at];
             if now >= sending.offer_at {
                 sending.offer_at = now + AGAIN_AFTER;
-                let mut offer = alloc::vec![MESSAGE_SHARDS, OFFER];
-                offer.extend_from_slice(&sending.id.to_be_bytes());
-                offer.extend_from_slice(&(sending.bytes.len() as u32).to_be_bytes());
+                let offer = offer(sending.id, &sending.bytes);
                 let to = sending.to;
                 self.send(to, offer);
             }
@@ -513,9 +508,8 @@ impl Holding {
         for receiving in &mut self.receiving {
             let (from, id, before) = (receiving.from, receiving.id, receiving.asked.len());
             for index in receiving.ask(now, WINDOW.saturating_sub(asked)) {
-                let mut ask = alloc::vec![MESSAGE_SHARDS, ASK];
-                ask.extend_from_slice(&id.to_be_bytes());
-                ask.extend_from_slice(&index.to_be_bytes());
+                let index = index.into();
+                let ask = message(Say::Ask(proto::Ask { id, index }));
                 self.outbox.push_back(Out::Reply(from, ask));
             }
             asked += receiving.asked.len() - before;
@@ -523,9 +517,8 @@ impl Holding {
     }
 
     fn done(&mut self, to: Fingerprint, id: u32) {
-        let mut done = alloc::vec![MESSAGE_SHARDS, DONE];
-        done.extend_from_slice(&id.to_be_bytes());
-        self.outbox.push_back(Out::Reply(to, done));
+        self.outbox
+            .push_back(Out::Reply(to, message(Say::Done(id))));
     }
 
     fn send(&mut self, to: [u8; 32], message: Vec<u8>) {
@@ -603,16 +596,12 @@ impl Holding {
                 message,
                 Message::PushHead(_) | Message::PushShard { .. } | Message::PushChanges { .. }
             );
-            if !copy && 2 + bytes.len() <= MAX_MESSAGE_LEN {
-                let mut whole = alloc::vec![MESSAGE_SHARDS, WHOLE];
-                whole.extend_from_slice(&bytes);
-                self.send(to, whole);
+            if !copy && bytes.len() <= PIECE_LEN {
+                self.send(to, self::message(Say::Whole(&bytes)));
                 continue;
             }
             self.next_id = self.next_id.wrapping_add(1);
-            let mut offer = alloc::vec![MESSAGE_SHARDS, OFFER];
-            offer.extend_from_slice(&self.next_id.to_be_bytes());
-            offer.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            let offer = offer(self.next_id, &bytes);
             self.sending.push(Sending {
                 to,
                 id: self.next_id,
@@ -641,26 +630,15 @@ impl Holding {
         }
     }
 
-    /// A message of kind [`MESSAGE_SHARDS`], without the kind.
+    /// What another device says about data kept for others.
     pub(crate) fn receive(&mut self, now: u64, from: Fingerprint, message: &[u8]) {
-        let Some((&kind, rest)) = message.split_first() else {
+        let Some(say) = proto::Kept::decode(message).and_then(|kept| kept.say) else {
             return;
         };
-        if kind == WHOLE {
-            self.take(now, from, rest);
-            return;
-        }
-        let Some((id, rest)) = rest.split_first_chunk::<4>() else {
-            return;
-        };
-        let id = u32::from_be_bytes(*id);
-        match (kind, rest) {
-            (OFFER, [a, b, c, d]) => {
-                let len = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
-                self.offered(now, from, id, len);
-            }
-            (ASK, [a, b]) => {
-                let index = u16::from_be_bytes([*a, *b]);
+        match say {
+            Say::Whole(whole) => self.take(now, from, whole),
+            Say::Offer(offer) => self.offered(now, from, offer.id, offer.length as usize),
+            Say::Ask(proto::Ask { id, index }) => {
                 let Some(sending) = self
                     .sending
                     .iter_mut()
@@ -673,20 +651,18 @@ impl Holding {
                 // its "that is all" may be what was.
                 sending.offer_at = now + 3 * AGAIN_AFTER;
                 sending.answered = true;
-                let start = usize::from(index) * PIECE_LEN;
+                let start = (index as usize).saturating_mul(PIECE_LEN);
                 if start >= sending.bytes.len() {
                     return;
                 }
                 let end = sending.bytes.len().min(start + PIECE_LEN);
-                let mut piece = Vec::with_capacity(MAX_MESSAGE_LEN);
-                piece.extend_from_slice(&[MESSAGE_SHARDS, PIECE]);
-                piece.extend_from_slice(&id.to_be_bytes());
-                piece.extend_from_slice(&index.to_be_bytes());
-                piece.extend_from_slice(&sending.bytes[start..end]);
+                let content = &sending.bytes[start..end];
+                let piece = Say::Piece(proto::Piece { id, index, content });
+                let piece = self::message(piece);
                 self.outbox.push_back(Out::Reply(from, piece));
             }
-            (PIECE, [a, b, bytes @ ..]) => {
-                let index = usize::from(u16::from_be_bytes([*a, *b]));
+            Say::Piece(piece) => {
+                let (id, index, bytes) = (piece.id, piece.index as usize, piece.content);
                 let Some(at) = self
                     .receiving
                     .iter()
@@ -695,11 +671,11 @@ impl Holding {
                     return;
                 };
                 let receiving = &mut self.receiving[at];
+                if receiving.have.get(index) != Some(&false) {
+                    return;
+                }
                 let start = index * PIECE_LEN;
-                if index >= receiving.have.len()
-                    || receiving.have[index]
-                    || bytes.len() != (receiving.bytes.len() - start).min(PIECE_LEN)
-                {
+                if bytes.len() != (receiving.bytes.len() - start).min(PIECE_LEN) {
                     return;
                 }
                 receiving.bytes[start..start + bytes.len()].copy_from_slice(bytes);
@@ -717,8 +693,7 @@ impl Holding {
                 }
                 self.ask(now);
             }
-            (DONE, []) => self.sending.retain(|s| !(s.to == from.0 && s.id == id)),
-            _ => {}
+            Say::Done(id) => self.sending.retain(|s| !(s.to == from.0 && s.id == id)),
         }
     }
 
@@ -860,7 +835,7 @@ impl Holding {
         self.carry_keys();
     }
 
-    /// A message of kind [`crate::audience::MESSAGE_KEYS`], without the kind.
+    /// What a member of the cell says about keys.
     pub(crate) fn receive_keys(
         &mut self,
         from: Fingerprint,
