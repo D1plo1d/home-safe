@@ -1768,7 +1768,7 @@ function saveBackupFile() {
 function backup(code, after, step = 0) {
   say("");
   show(`<h1>Save your backup code</h1>
-    <p>It is the only way back in if you lose your passkey. It will not be shown again.</p>
+    <p>It is the only way back in if you lose ${HOST ? "this phone" : "your passkey"}. It will not be shown again.</p>
     <output id="backupCode" class="code"></output>
     <div class="pair"><button id="copy">Copy code</button><button id="download">Save backup file</button></div>
     <p class="note">The backup file holds your devices and identity, still encrypted. With the file and the code

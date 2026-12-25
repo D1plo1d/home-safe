@@ -26,8 +26,9 @@ final class HomeSecureUITests: XCTestCase {
     private func see(_ element: XCUIElement, _ what: String, seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
         if element.waitForExistence(timeout: seconds) { return }
         keep("missing")
-        let all = app.descendants(matching: .any).allElementsBoundByIndex.prefix(150).filter { !$0.label.isEmpty || !$0.identifier.isEmpty }
-        let there = all.map { "\($0.elementType.rawValue):\($0.identifier)|\($0.label.prefix(90))" }.joined(separator: "; ")
+        let there = app.debugDescription.split(separator: "\n")
+            .filter { $0.contains("label:") || $0.contains("identifier:") || $0.contains("WebView") }
+            .map { $0.trimmingCharacters(in: .whitespaces).replacing(/0x[0-9a-f]+, /, with: "") }.joined(separator: " / ").prefix(7000)
         XCTFail("never saw \(what). There is: \(there)", file: file, line: line)
     }
 
