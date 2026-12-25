@@ -25,13 +25,15 @@ channels: bit 0 stable, bit 1 beta; hold at 0: no limit
 ```
 
 Signed with the context `home-safe/update-policy/v1`. The newest serial
-wins. The app gives it to any device (request `update_policy`, the owner only), and
-devices pass it on (below).
+wins. It is for the whole fleet, and `hold at` for the versions of every
+product in it, so number products that share a fleet alike. The app gives it
+to any device (request `update_policy`, the owner only), and devices pass it
+on (below).
 
 ## Releases
 
 ```text
-record      = 01 ‖ chip[1] ‖ channel[1] ‖ version[4] ‖ size[4] ‖ blocks[32]
+record      = 02 ‖ chip[1] ‖ product[16] ‖ channel[1] ‖ version[4] ‖ size[4] ‖ blocks[32]
               ‖ lowest[2] ‖ highest[2] ‖ time[8] ‖ signature[2420]
 chunk hash  = SHA-256("home-safe/release/chunk/v1" ‖ index[4] ‖ chunk)
 block hash  = SHA-256("home-safe/release/block/v1" ‖ block[4] ‖ chunk hash × up to 32)
@@ -40,6 +42,7 @@ id          = SHA-256(the record before its signature)
 ```
 
 - **Fields:** `chip` is 1 for the C5, 2 for the S31, 3 for the classic ESP32, 0x7f for the simulator. `channel` is 0 for stable, 1 for beta.
+- **Product:** what the firmware makes of the device, as 1 to 16 lowercase letters, digits and hyphens with zeros after them: `home-secure` for the firmware here, and another for each product built on it. The same key signs them all, and a chip says nothing of what is soldered to it. A device refuses every release that is not of the product it was built as, so changing that needs a USB cable.
 - **Chunks and blocks:** the image is cut into 1 kB chunks, 32 chunks to a 32 kB block.
 - **Protocol versions:** `lowest` and `highest` are the cluster protocol versions the release speaks. A device refuses a release that could not talk to devices still running its own firmware.
 - **Signature:** context `home-safe/release/v1`.
@@ -52,7 +55,7 @@ public | sign | check` (see `src/bin/release.rs`).
 
 Every device that holds a release whole (the image it runs, or one it has
 fetched) says so in the fleet's DHT, under
-`dht::key_of("release/" ‖ chip)`, as `device ‖ version[4] ‖ channel[1] ‖
+`dht::key_of("release/" ‖ chip ‖ product)`, as `device ‖ version[4] ‖ channel[1] ‖
 id[32]`. A device that holds the fleet's policy says so under
 `dht::key_of("update-policy/" ‖ fleet)`, as `device ‖ serial[8] ‖
 digest[32]`. Entries last two hours and are written again hourly.
@@ -95,16 +98,26 @@ A device alone installs at once. In a cell, each member writes its turn
 under its own key `cell/dev/<replica>/update` (only it may write there):
 
 ```text
-turn  = state[1] ‖ version[4] ‖ time[8]
+turn  = state[1] ‖ version[4] ‖ time[8] ‖ kind[4]
 state = 01 ready | 02 restarting | 03 confirmed
+kind  = the first bytes of SHA-256(the key it finds its releases under)
 ```
+
+`kind` is there because a cell may mix products and chips: the versions of
+two kinds have nothing to do with one another.
 
 A member that has a release whole says it is ready, waits ten seconds for
 the others to hear, and restarts when:
 
 - no other member is restarting (and has been for less than ten minutes);
 - it is the lowest of the ready members by replica name;
-- if it leads the cell, every other member already runs the new version, or it has waited half an hour.
+- if it leads the cell, every other member of its kind already runs the new version, and none of another kind is waiting to restart; or it has waited half an hour.
+
+What a device does can be in the way: a product's machine says while a
+restart would do harm (`Machine::busy`), and until then its device waits,
+without holding up the others. A member that said it was ready and then got
+busy says so (`confirmed`, with the version it runs), and one that has been
+ready for more than half an hour is not waited for any more: it may be off.
 
 It says it is restarting, waits two seconds, and asks the platform to boot
 the idle slot.

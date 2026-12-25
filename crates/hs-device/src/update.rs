@@ -34,7 +34,8 @@ use hs_crypto::identity::Fingerprint;
 use hs_proto::Message as _;
 use hs_proto::cluster::{self as proto, PeerMessageSay, UpdateSay as Say};
 use hs_release::{
-    BLOCK_CHUNKS, CHUNK, Channel, Chip, RECORD_LEN, Release, ReleasePublic, block_hash, chunk_hash,
+    BLOCK_CHUNKS, CHUNK, Channel, Chip, Product, RECORD_LEN, Release, ReleasePublic, block_hash,
+    chunk_hash,
 };
 use sha2::{Digest, Sha256};
 
@@ -45,6 +46,8 @@ use crate::cluster::Peer;
 pub struct Firmware {
     /// The chip it runs on.
     pub chip: Chip,
+    /// What it makes of the device: releases of any other product are refused.
+    pub product: Product,
     /// Its version, as its release will say.
     pub version: u32,
     /// The project's public release key.
@@ -198,7 +201,8 @@ pub(crate) enum Out {
 /// Why a release was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// Not signed by the release key, or not this chip, or malformed.
+    /// Not signed by the release key, or not for this chip and product, or
+    /// malformed.
     BadRecord,
     /// The fleet's policy does not take it.
     NotAllowed,
@@ -280,7 +284,7 @@ pub(crate) struct Context {
 }
 
 /// A member's turn, as written under `cell/dev/<replica>/update`:
-/// `state[1] ‖ version[4] ‖ time[8]`.
+/// `state[1] ‖ version[4] ‖ time[8] ‖ kind[4]`.
 const READY: u8 = 1;
 const RESTARTING: u8 = 2;
 const CONFIRMED: u8 = 3;
@@ -290,28 +294,50 @@ pub(crate) fn turn_key(replica: &[u8; 8]) -> Vec<u8> {
     [crate::cluster::DEVICE_KEYS, replica, b"/update"].concat()
 }
 
-fn turn(state: u8, version: u32, time: u64) -> Vec<u8> {
-    let mut out = alloc::vec![state];
-    out.extend_from_slice(&version.to_be_bytes());
-    out.extend_from_slice(&time.to_be_bytes());
+/// Which releases a member takes, in four bytes: those of a cell can be
+/// different products on different chips, and then their versions have
+/// nothing to do with one another.
+fn kind(firmware: &Firmware) -> [u8; 4] {
+    let key = release_key(firmware.chip, firmware.product);
+    let mut out = [0; 4];
+    out.copy_from_slice(&digest(&key)[..4]);
     out
 }
 
-fn read_turn(value: &[u8]) -> Option<(u8, u32, u64)> {
-    let [state, v0, v1, v2, v3, t @ ..] = value else {
-        return None;
-    };
-    let time: [u8; 8] = t.try_into().ok()?;
-    Some((
-        *state,
-        u32::from_be_bytes([*v0, *v1, *v2, *v3]),
-        u64::from_be_bytes(time),
-    ))
+struct Turn {
+    state: u8,
+    version: u32,
+    /// When it was written, in Unix milliseconds.
+    time: u64,
+    kind: [u8; 4],
 }
 
-/// The DHT key under which devices say they hold releases for `chip`.
-fn release_key(chip: Chip) -> dht::Key {
-    dht::key_of(&[b"release/".as_slice(), &[chip as u8]].concat())
+impl Turn {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = alloc::vec![self.state];
+        out.extend_from_slice(&self.version.to_be_bytes());
+        out.extend_from_slice(&self.time.to_be_bytes());
+        out.extend_from_slice(&self.kind);
+        out
+    }
+
+    fn read(value: &[u8]) -> Option<Turn> {
+        let (state, rest) = value.split_first()?;
+        let (version, rest) = rest.split_first_chunk()?;
+        let (time, rest) = rest.split_first_chunk()?;
+        Some(Turn {
+            state: *state,
+            version: u32::from_be_bytes(*version),
+            time: u64::from_be_bytes(*time),
+            kind: rest.try_into().ok()?,
+        })
+    }
+}
+
+/// The DHT key under which devices say they hold releases of `product` for
+/// `chip`.
+fn release_key(chip: Chip, product: Product) -> dht::Key {
+    dht::key_of(&[b"release/".as_slice(), &[chip as u8], product.as_bytes()].concat())
 }
 
 /// The DHT key under which devices of a fleet say they hold its policy.
@@ -620,6 +646,7 @@ impl Updates {
         let key = ReleasePublic::from_bytes(firmware.release_key).ok_or(Refused::Off)?;
         let release = Release::verify(record, &key).ok_or(Refused::BadRecord)?;
         if release.chip != firmware.chip
+            || release.product != firmware.product
             || release.lowest > u16::from(crate::cluster::PROTOCOL_HIGHEST)
             || self.refused.contains(&release.id())
         {
@@ -700,10 +727,10 @@ impl Updates {
             return false;
         };
         let (taken, complete) = self.take_piece_into(&mut staged, what, index, bytes);
-        let chip = staged.release.chip;
+        let release = staged.release;
         self.staged = Some(staged);
         if complete {
-            self.announce(chip);
+            self.announce(release.chip, release.product);
         }
         taken
     }
@@ -1014,7 +1041,7 @@ impl Updates {
 
     /// Says in the DHT which release this device holds whole (the newest of
     /// the running and the staged one), and its fleet's policy.
-    fn announce(&mut self, chip: Chip) {
+    fn announce(&mut self, chip: Chip, product: Product) {
         let Some(me) = self.me.clone() else {
             return;
         };
@@ -1035,7 +1062,8 @@ impl Updates {
                 beta: held.release.channel == Channel::Beta,
             };
             let data = data.to_bytes();
-            self.out.push_back(Out::Put(release_key(chip), data));
+            self.out
+                .push_back(Out::Put(release_key(chip, product), data));
         }
         if let (Some((policy, bytes)), Some(fleet)) = (&self.policy, self.fleet) {
             let data = proto::Holder {
@@ -1161,6 +1189,16 @@ impl Updates {
         let now = ctx.now;
         self.last_tick = now;
         let mut write = None;
+        let kind = kind(&firmware);
+        let turn = |state, version, time| {
+            Turn {
+                state,
+                version,
+                time,
+                kind,
+            }
+            .encode()
+        };
 
         // A new image on trial: confirm it, or go back.
         if let (Some(Boot::OnTrial), Some(installing), Some(booted)) =
@@ -1176,7 +1214,7 @@ impl Updates {
                 self.fetch = Fetch::default();
                 self.persist();
                 self.actions.push_back(crate::Action::ConfirmImage);
-                self.announce(firmware.chip);
+                self.announce(firmware.chip, firmware.product);
                 write = Some(turn(CONFIRMED, version, ctx.wall));
             } else if now >= booted + CONFIRM_WITHIN {
                 self.give_up_trial();
@@ -1189,7 +1227,8 @@ impl Updates {
         if ctx.me.is_some() && ctx.fleet.is_some() {
             let newest = self.newest();
             let newer = ctx.turns.iter().any(|(replica, value)| {
-                *replica != ctx.replica && read_turn(value).is_some_and(|(_, v, _)| v > newest)
+                *replica != ctx.replica
+                    && Turn::read(value).is_some_and(|t| t.kind == kind && t.version > newest)
             });
             if newer
                 && self.candidate.is_none()
@@ -1202,11 +1241,11 @@ impl Updates {
             if now >= due {
                 self.next_look = Some(now + LOOK_EVERY);
                 self.looked = now;
-                self.announce(firmware.chip);
+                self.announce(firmware.chip, firmware.product);
                 let tag = self.tag();
                 self.looking.push((tag, false));
-                self.out
-                    .push_back(Out::Get(release_key(firmware.chip), tag));
+                let key = release_key(firmware.chip, firmware.product);
+                self.out.push_back(Out::Get(key, tag));
                 if let Some(fleet) = ctx.fleet {
                     let tag = self.tag();
                     self.looking.push((tag, true));
@@ -1225,8 +1264,12 @@ impl Updates {
                 .as_ref()
                 .is_some_and(|staged| staged.complete() && self.allowed(&staged.release));
         if !ready {
-            self.ready_since = None;
             self.install_at = None;
+            if self.ready_since.take().is_some() && self.installing.is_none() {
+                // It has got something better to do than restart, for who knows
+                // how long: the others need not wait for it.
+                write = Some(turn(CONFIRMED, self.version(), ctx.wall));
+            }
             return write;
         }
         let version = self.staged.as_ref().map_or(0, |s| s.release.version);
@@ -1256,25 +1299,29 @@ impl Updates {
             ctx.turns
                 .iter()
                 .filter(|(replica, _)| *replica != ctx.replica && ctx.members.contains(replica))
-                .filter_map(|(replica, value)| Some((*replica, read_turn(value)?)))
+                .filter_map(|(replica, value)| Some((*replica, Turn::read(value)?)))
         };
-        let busy = others().any(|(_, (state, _, time))| {
-            state == RESTARTING && ctx.wall.saturating_sub(time) < TURN_FOR
+        let busy = others().any(|(_, turn)| {
+            turn.state == RESTARTING && ctx.wall.saturating_sub(turn.time) < TURN_FOR
         });
         if busy {
             return write;
         }
         // The lowest ready member goes first; the leader goes last.
         let waiting: Vec<[u8; 8]> = others()
-            .filter(|(_, (state, _, _))| *state == READY)
+            .filter(|(_, turn)| {
+                // One that was switched off while it waited is not waited for.
+                turn.state == READY && ctx.wall.saturating_sub(turn.time) < LEADER_WAITS
+            })
             .map(|(replica, _)| replica)
             .collect();
         let first = waiting.iter().all(|other| *other > ctx.replica);
         if !ctx.leading && !first {
             return write;
         }
-        // The leader waits until every other member runs this version, or
-        // half an hour has gone by (a member that never gets it does not
+        // The leader waits until every other member runs this version (or, if
+        // it is another product, is not waiting to restart itself), or half an
+        // hour has gone by (a member that never gets it does not
         // hold the cell back for ever).
         if ctx.leading {
             let behind = ctx
@@ -1284,8 +1331,10 @@ impl Updates {
                 .any(|member| {
                     !ctx.turns.iter().any(|(replica, value)| {
                         replica == member
-                            && read_turn(value)
-                                .is_some_and(|(state, v, _)| state == CONFIRMED && v >= version)
+                            && Turn::read(value).is_some_and(|turn| {
+                                turn.state == CONFIRMED
+                                    && (turn.kind != kind || turn.version >= version)
+                            })
                     })
                 });
             if behind && now < since + LEADER_WAITS {

@@ -84,7 +84,7 @@ pub use files::FileNaming;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_proto as proto;
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
-pub use hs_release::{Channel, Chip};
+pub use hs_release::{Channel, Chip, Product};
 pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::{
