@@ -1,8 +1,8 @@
 //! AES-GCM done by a platform's hardware, for which the same in software
 //! stands in here. A file of its own: it is for the whole process.
 mod common;
-use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes::cipher::BlockCipherEncrypt;
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use common::*;
 use embedded_quic::*;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};

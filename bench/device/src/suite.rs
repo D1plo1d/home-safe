@@ -516,7 +516,10 @@ fn quic_layer(p: &mut impl Platform, rng: &mut Stream, called: &str) {
             break;
         }
     }
-    p.report(&format!("{called}_server_datagrams_32k"), pictures_cost * TOTAL as u64 / arrived as u64);
+    p.report(
+        &format!("{called}_server_datagrams_32k"),
+        pictures_cost * TOTAL as u64 / arrived as u64,
+    );
 }
 
 /// Takes what datagrams have come. Returns whether there were any.
