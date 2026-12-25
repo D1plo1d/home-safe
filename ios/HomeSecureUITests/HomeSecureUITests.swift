@@ -64,12 +64,12 @@ final class HomeSecureUITests: XCTestCase {
 
         let back = app.buttons["back"]
         see(back, "the device's screen", seconds: 90)
-        let light = page.buttons.matching(NSPredicate(format: "label == 'On' OR label == 'Off'")).firstMatch
+        let light = page.switches.matching(NSPredicate(format: "label == 'On' OR label == 'Off'")).firstMatch
         see(light, "the switch of the device's own screen")
         keep("4 device")
         let before = light.label
         light.tap()
-        XCTAssertTrue(page.buttons[before == "On" ? "Off" : "On"].waitForExistence(timeout: 10), "the device answers")
+        XCTAssertTrue(page.switches[before == "On" ? "Off" : "On"].waitForExistence(timeout: 10), "the device answers")
 
         // The list, and in again.
         back.tap()
