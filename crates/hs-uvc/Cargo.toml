@@ -1,0 +1,16 @@
+[package]
+name = "hs-uvc"
+description = "USB webcams (USB Video Class) that make H.264 or JPEGs, for chips that host them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+embassy-usb-driver = "0.3"
+hs-film.workspace = true
+
+[lints]
+workspace = true

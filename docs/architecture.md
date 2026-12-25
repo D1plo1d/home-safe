@@ -95,6 +95,7 @@ Consequences that shape the design:
 | `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 | `crates/hs-film`, `web/film` | A camera's film: the last moments of it for those who watch, recordings, and in the browser drawing them and making MP4s | Built, tested in Chrome with a pretend camera |
+| `crates/hs-uvc` | USB webcams that make H.264 or JPEGs, for the ESP32-S31 ([guide](usb-camera.md)) | Built, tested with pretend cameras, never with a real one |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every

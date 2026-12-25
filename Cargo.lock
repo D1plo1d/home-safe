@@ -908,6 +908,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-usb-driver"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "709b49b63e9d407dec4a3fb227d212f0469d885ecf0496fb7a2dc1dbbdd678c7"
+
+[[package]]
 name = "embedded-hal"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1720,6 +1726,14 @@ dependencies = [
  "ts_keys",
  "ts_noise",
  "x25519-dalek",
+]
+
+[[package]]
+name = "hs-uvc"
+version = "0.0.0"
+dependencies = [
+ "embassy-usb-driver",
+ "hs-film",
 ]
 
 [[package]]
