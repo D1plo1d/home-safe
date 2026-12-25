@@ -449,6 +449,9 @@ fn a_busy_machine_is_not_restarted() {
     rig.hand_over(0, &new, &record(&new, Channel::Stable));
     rig.run(60);
     assert_eq!(rig.platforms[0].restarts.len(), 0);
+    // It looks again soon by itself, whatever else goes on.
+    let again = rig.devices[0].poll_timeout().expect("a time to look again");
+    assert!(again.as_micros() <= rig.now.as_micros() + SECOND);
     printing.set(false);
     rig.run(1);
     assert_eq!(rig.platforms[0].restarts.len(), 1);

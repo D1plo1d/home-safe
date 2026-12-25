@@ -1024,7 +1024,8 @@ impl Updates {
             || self
                 .staged
                 .as_ref()
-                .is_some_and(|s| !s.complete() && !self.fetch.sources.is_empty())
+                // One that is whole waits for a moment to restart.
+                .is_some_and(|s| s.complete() || !self.fetch.sources.is_empty())
             || self.candidate.is_some();
         let soon = self.booted_at.unwrap_or(0) + 500;
         match (busy, self.next_look) {
