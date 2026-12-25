@@ -457,6 +457,11 @@ encrypted record in the browser's storage: the vault.
   vault stays small. Edits made on several browsers, offline, therefore
   come out the same in whatever order they meet. In memory the page works
   on the plain list and turns its edits into changes when it saves.
+- **The Wi-Fi for new devices** (the owner, 2026-12-25): the name and password of the
+  network that the last device joined, so that the next one need not ask. Kept only
+  once a device has joined with them. The form shows the name and offers to give
+  another; Settings can forget it. Between browsers, whichever was set or forgotten
+  last stands. A backup file saved before it was forgotten still has it, encrypted.
 - **Shared through the person's account, offline first** (the owner's
   choice, 2026-12-16). A signed-in browser keeps working from its own copy
   and, in the background (after every save, when it comes back online or

@@ -176,6 +176,7 @@ async function newVault() {
   await page.waitForSelector("#network");
 }
 const fill = async (password = "correct horse battery", network = "Attic Network") => {
+  if (await page.isVisible("#useAnother")) await page.click("#useAnother");
   await page.fill("#network", network);
   await page.fill("#password", password);
   await page.fill("#name", "greenhouse-1");
@@ -368,20 +369,31 @@ try {
       await page.goto("about:blank");
       await page.goto(`${origin}/?room=${encodeURIComponent(next.room)}#${next.pairing}`);
       await page.click("#unlock");
-      await page.waitForSelector("#network");
+      await page.waitForSelector("#name");
     };
     const second = await device("bluetooth,neighbour", "--air", AIR);
     await scan(second);
     check(await route() === "neighbour", `the second goes through the first (${await route()})`);
     check(!(await page.isVisible("#another")), "with no other way offered");
-    await shot("neighbour-form");
-    await fill("wrong-password");
+    // The first has joined the Wi-Fi: there is only a name to give.
+    check((await page.textContent("#wifiKnownName")) === "Attic Network" && !(await page.isVisible("#network")), "the Wi-Fi of last time, in a line");
+    await pause(500);
+    await shot("wifi-known");
+    await page.click("#useAnother");
+    check(await page.isVisible("#network") && (await page.inputValue("#network")) === "" && (await page.inputValue("#password")) === "" && (await focused()) === "network", "another can be given, from nothing");
+    await pause(200);
+    await shot("wifi-another");
+    await page.click("#useKnown");
+    check(!(await page.isVisible("#network")) && await page.isVisible("#wifiKnown"), "and that taken back");
+    step("the second device: the Wi-Fi is filled in, and another can be given");
+    await fill("wrong-password", "Barn Network");
     await page.fill("#name", "shed");
     await page.click("#send");
     await page.waitForSelector("#air", { state: "visible" });
     await shot("neighbour-sending");
     check((await error()).includes("password was refused"), `the device's own answer (${await page.textContent("#status")})`);
     check(await focused() === "password", "the password is ready to retype");
+    check((await page.evaluate(() => window.homeSecure.homeWifi())).network === "Attic Network", "what did not work is not kept");
     step("a second device: through the first, by radio; a wrong password comes back in words");
 
     await page.fill("#password", "correct horse battery");
@@ -391,18 +403,18 @@ try {
     check(state.owned && state.hostname === "shed", "the second is set up");
     check(await page.evaluate(() => window.radio.asked.length) === 0, "nobody was asked about Bluetooth");
     check(await page.evaluate(() => window.homeSecure.devices()) === 2, "both are in the list");
+    check((await page.evaluate(() => window.homeSecure.homeWifi())).network === "Barn Network", "the Wi-Fi that worked last is the one kept");
     step("and with the right one it is set up, with nothing to choose, hear or join");
 
     // Out of reach of the others: this phone does it.
     const far = await device("bluetooth,neighbour");
     await scan(far);
-    await fill();
     await page.fill("#name", "barn");
     const from = Date.now();
     await page.click("#send");
     await page.waitForFunction(() => document.querySelector("#status").textContent.includes("so this phone will"), null, { timeout: 25000 });
     check(await route() === "bluetooth", "Bluetooth is next");
-    check(await page.inputValue("#password") === "correct horse battery", "the form is as it was");
+    check((await page.textContent("#wifiKnownName")) === "Barn Network" && (await page.inputValue("#name")) === "barn", "the form is as it was");
     await shot("neighbour-out-of-reach");
     step(`out of reach of them: after ${Math.round((Date.now() - from) / 1000)} s this phone offers to do it itself, over Bluetooth`);
 
@@ -448,6 +460,21 @@ try {
     check(name === `${own.name} backup` && /^([0-9a-z]{4}-){3}[0-9a-z]{4}$/.test(password), `its name and password are kept (${name})`);
     await pause(500);
     await shot("backup-on");
+    // The Wi-Fi for new devices can be forgotten, and that undone.
+    await page.click("#done");
+    const kept = () => page.evaluate(() => window.homeSecure.homeWifi()?.password ?? null);
+    await pause(500);
+    await shot("wifi-settings");
+    await page.click("#forget");
+    await page.waitForFunction(() => document.querySelector("#forget").textContent === "Undo");
+    check(await kept() === null, "forgotten");
+    await page.click("#forget");
+    await page.waitForFunction(() => document.querySelector("#forget").textContent === "Forget");
+    check(await kept() === "correct horse battery", "and back");
+    await page.click("#forget");
+    await page.waitForFunction(() => document.querySelector("#forget").textContent === "Undo");
+    await again();
+    check(await kept() === null, "forgotten for good");
     step("Settings: backup Wi-Fi switched on for a device, its name and password kept");
 
     // Gone, but not for long enough.

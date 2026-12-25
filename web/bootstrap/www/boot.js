@@ -312,7 +312,10 @@ const vault = {
     if (!this.data.lookup && theirs.lookup) this.data.lookup = theirs.lookup;
     // Two browsers that each made a fleet key: the older one stays.
     if (theirs.fleet && !(this.data.fleet?.made <= theirs.fleet.made)) this.data.fleet = theirs.fleet;
-    if (JSON.stringify(changes) === before && !added.length) return false;
+    // The Wi-Fi for new devices: whichever was set, or forgotten, last.
+    const wifi = (theirs.wifi?.at || 0) > (this.data.wifi?.at || 0);
+    if (wifi) this.data.wifi = theirs.wifi;
+    if (JSON.stringify(changes) === before && !added.length && !wifi) return false;
     this.data.changes = changes;
     const list = this.data.devices;
     const next = view(changes).map((device) => {
@@ -359,6 +362,15 @@ const vault = {
     this.saving = (this.saving || Promise.resolve()).catch(() => {}).then(store);
     this.saving.then(() => sync.soon()).catch(() => {});
     return this.saving;
+  },
+
+  // The Wi-Fi network that the last device set up has joined, for the next one:
+  // { network, password }, or null.
+  get wifi() { return this.data.wifi?.network ? this.data.wifi : null; },
+  // Remembers one, or forgets it (null). Not saved yet.
+  setWifi(wifi) {
+    const at = Math.max(Date.now(), (this.data.wifi?.at || 0) + 1);
+    this.data.wifi = wifi ? { network: wifi.network, password: wifi.password, at } : { at };
   },
 
   identity() { return base64.decode(this.data.identity); },
@@ -737,7 +749,8 @@ const sync = {
       const ours = vault.data.changes;
       const theirChanges = merge(theirs.changes || [], []);
       const theirLocks = new Set((record.locks || []).map((l) => l.credential));
-      put = JSON.stringify(theirChanges) !== JSON.stringify(ours) || vault.locks().some((l) => !theirLocks.has(l.credential));
+      put = JSON.stringify(theirChanges) !== JSON.stringify(ours) || vault.locks().some((l) => !theirLocks.has(l.credential))
+        || (vault.data.wifi?.at || 0) > (theirs.wifi?.at || 0);
     }
     if (put) {
       await vault.saving;
@@ -1716,6 +1729,22 @@ function add(pairing, step = 0, details = {}, focus = "") {
   // What is looking for the device now, so that it can be stopped.
   let control = {};
   let unheard = false;
+  // The Wi-Fi: the one of last time, in a line, or the fields to give another.
+  const known = vault.wifi;
+  const isKnown = ({ network, password }) => known?.network === network && known.password === password;
+  let another = !known || Boolean(focus && focus !== "name") || Boolean(details.network && !isKnown(details));
+  const askWifi = (other) => {
+    another = other;
+    $("wifiKnown").hidden = other;
+    $("wifiFields").hidden = !other;
+    $("useKnown").hidden = !other || !known;
+  };
+  // At a field to put right.
+  const putRight = (field) => {
+    if (field !== "name") askWifi(true);
+    $(field).focus();
+    $(field).select();
+  };
   const form = () => {
     $("air").hidden = $("unheard").hidden = true;
     $("asking").hidden = $("send").hidden = false;
@@ -1726,6 +1755,8 @@ function add(pairing, step = 0, details = {}, focus = "") {
   const finish = (device, transport) => open(device, transport, async (connection) => {
     air("done");
     vault.data.devices.push(device);
+    // It has joined, so they are right: the next device need not ask.
+    if (details.network) vault.setWifi(details);
     await vault.save();
     // Long enough to see that it worked.
     await new Promise((resolve) => setTimeout(resolve, 900));
@@ -1858,8 +1889,12 @@ function add(pairing, step = 0, details = {}, focus = "") {
       <h1>Connect your device</h1>
       <p>${HOW[route]}</p>
       <p class="expect">${light("waiting")}<span>When it is ready${route === "sound" ? " to listen" : ""}, its light gives a short blue blink every two seconds.</span></p>
-      <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
-      <label for="password">Wi-Fi password</label>${secret("password", "off")}
+      <div id="wifiKnown" hidden><p class="label">Wi-Fi network</p>
+        <div class="row"><span><b id="wifiKnownName"></b></span><button id="useAnother" class="link" type="button">Use another</button></div></div>
+      <div id="wifiFields">
+        <label for="network">Wi-Fi network</label><input id="network" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <label for="password">Wi-Fi password</label>${secret("password", "off")}
+        <button id="useKnown" class="link" type="button" hidden></button></div>
       <label for="name">Name for the device</label>
       <input id="name" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="greenhouse-1">
       <div id="finding"></div>
@@ -1877,10 +1912,16 @@ function add(pairing, step = 0, details = {}, focus = "") {
       explainLight("waiting", name, again, step);
     },
     another: () => again.otherWay(),
+    useAnother: () => {
+      askWifi(true);
+      if (isKnown({ network: $("network").value, password: $("password").value })) $("network").value = $("password").value = "";
+      $("network").focus();
+    },
+    useKnown: () => askWifi(false),
     send: async () => {
       say("");
       name = $("name").value.trim().toLowerCase();
-      details = { network: $("network").value, password: $("password").value, name };
+      details = { ...(another ? { network: $("network").value, password: $("password").value } : { network: known.network, password: known.password }), name };
       checkDetails(details);
       try {
         if (route === "neighbour") return await byNeighbours();
@@ -1906,17 +1947,22 @@ function add(pairing, step = 0, details = {}, focus = "") {
         // a better way.
         if (!error.field) setup.troubled = true;
         form();
-        if (error.field) { $(error.field).focus(); $(error.field).select(); }
+        if (error.field) putRight(error.field);
         throw error;
       }
     },
   }, step);
   $("another").hidden = !(setup.troubled && setup.other);
-  $("network").value = details.network || "";
-  $("password").value = details.password || "";
+  $("network").value = details.network || known?.network || "";
+  $("password").value = details.password || (details.network ? "" : known?.password) || "";
   $("name").value = name;
+  if (known) {
+    whole($("wifiKnownName"), known.network);
+    $("useKnown").textContent = `Use ${known.network}`;
+  }
+  askWifi(another);
   offerSignIn($("finding"));
-  if (focus) { $(focus).focus(); $(focus).select(); }
+  if (focus) putRight(focus);
 
   return {
     air,
@@ -1924,7 +1970,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     fail(error) {
       if (!error.field) setup.troubled = true;
       form();
-      if (error.field) { $(error.field).focus(); $(error.field).select(); }
+      if (error.field) putRight(error.field);
       say(String(error.message || error), true);
     },
     // `where` is the device's address when its light has just said it.
@@ -2604,7 +2650,14 @@ function settings() {
   const backed = list.filter((device) => device.wifi).length;
   const down = list.length ? `<h2>When your Wi-Fi is down</h2>
     <button id="down" class="row" type="button"><span><b>Backup Wi-Fi</b><small>${backed ? `On for ${count(backed)}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
-  show(`<h1>Settings</h1>${tailscale}${down}
+  const known = vault.wifi;
+  const wifi = known ? `<h2>Wi-Fi for new devices</h2>
+    <div class="row"><span><b id="wifiName"></b><small id="wifiNote"></small></span><button id="forget" class="link" type="button">Forget</button></div>` : "";
+  const forgotten = (gone) => {
+    $("wifiNote").textContent = gone ? "Forgotten. The next device will ask." : "Filled in when you set up the next one.";
+    $("forget").textContent = gone ? "Undo" : "Forget";
+  };
+  show(`<h1>Settings</h1>${tailscale}${down}${wifi}
     <h2>Your account</h2>
     <div id="finding"><p class="note">No account server here: this list stays in this browser.</p></div>
     <h2>Backup</h2>
@@ -2615,7 +2668,14 @@ function settings() {
     done: () => devices(),
     ...(tailscale ? { away: () => awayFromHome() } : {}),
     ...(down ? { down: () => backupWifi() } : {}),
+    ...(wifi ? { forget: async () => {
+      const gone = Boolean(vault.wifi);
+      vault.setWifi(gone ? null : known);
+      await vault.save();
+      forgotten(gone);
+    } } : {}),
   });
+  if (wifi) { whole($("wifiName"), known.network); forgotten(false); }
   offerSignIn($("finding"));
 }
 
@@ -2663,6 +2723,7 @@ window.homeSecure = {
   changes: () => vault.data?.changes,
   route: () => setup.route,
   wifi: (i = 0) => vault.data?.devices[i]?.wifi,
+  homeWifi: () => vault.wifi,
   sync: () => sync.run().then(() => sync.state),
   signIn: (provider) => signIn(provider),
 };

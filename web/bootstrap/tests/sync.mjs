@@ -104,11 +104,14 @@ async function phone() {
 }
 async function setUp(page, device, name) {
   await page.goto(link(device));
-  await page.waitForSelector("#unlock, #network");
+  await page.waitForSelector("#unlock, #name");
   if (await page.isVisible("#unlock")) await page.click("#unlock");
-  await page.fill("#network", "Attic Network");
-  await page.fill("#password", "correct horse battery");
   await page.fill("#name", name);
+  // Asked once: after that the page has them.
+  if (await page.isVisible("#network")) {
+    await page.fill("#network", "Attic Network");
+    await page.fill("#password", "correct horse battery");
+  }
   await page.click("#send");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 60000 });
 }
@@ -197,6 +200,20 @@ try {
   await home(a.page);
   check(await names(a.page) === "garage", `and the first phone has the same list (${await names(a.page)})`);
   step("changes made on two phones, one offline, end up on both");
+
+  // The Wi-Fi for new devices goes along, and so does forgetting it.
+  const wifi = (page) => page.evaluate(() => window.homeSecure.homeWifi()?.network ?? null);
+  check(await wifi(b.page) === "Attic Network", "the second phone knows the Wi-Fi the first gave");
+  await a.page.click("#settings");
+  await a.page.click("#forget");
+  await a.page.waitForFunction(() => document.querySelector("#forget").textContent === "Undo");
+  check(await a.page.evaluate(() => window.homeSecure.sync()) === "shared", "shared");
+  check(await b.page.evaluate(() => window.homeSecure.sync()) === "shared", "fetched");
+  check(await wifi(b.page) === null, "forgotten on both");
+  await home(b.page);
+  check(await wifi(b.page) === null, "and after a reload");
+  await home(a.page);
+  step("the Wi-Fi for new devices is shared, and forgotten on both when it is on one");
 
   // 4. A phone set up on its own (another vault, another identity) that
   // signs in to the same account leaves the account's copy alone.
