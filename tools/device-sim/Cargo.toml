@@ -5,12 +5,16 @@ version = "0.0.0"
 edition = "2024"
 license = "MIT"
 publish = false
+default-run = "device-sim"
 
 # Standalone: a development tool with host-only dependencies.
 [workspace]
 
 [dependencies]
 hs-device = { path = "../../crates/hs-device", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures"] }
+hs-camera = { path = "../../crates/hs-camera" }
+hs-shelf = { path = "../../crates/hs-shelf", features = ["card"] }
+fatfs = "0.3.6"
 hs-programs = { path = "../../crates/hs-programs" }
 hs-sim = { path = "../../crates/hs-sim" }
 getrandom = "0.4"

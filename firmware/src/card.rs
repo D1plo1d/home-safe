@@ -203,4 +203,24 @@ impl Files for OnCard {
     fn remove(&mut self, id: u32) -> Result<(), FileProblem> {
         self.0.remove(id).map_err(problem)
     }
+
+    fn peek(&mut self, id: u32, at: u32, out: &mut [u8]) -> Result<usize, FileProblem> {
+        self.0.peek(id, at, out).map_err(problem)
+    }
+
+    fn save(&mut self, id: u32) -> Result<(), FileProblem> {
+        self.0.save(id).map(|_| ()).map_err(problem)
+    }
+
+    fn finish(&mut self, id: u32) -> Result<bool, FileProblem> {
+        self.0.finish(id).map_err(problem)
+    }
+
+    fn cut(&self) -> Vec<(u32, u32)> {
+        self.0.cut().collect()
+    }
+
+    fn rescue(&mut self, id: u32) -> bool {
+        self.0.rescue(id)
+    }
 }

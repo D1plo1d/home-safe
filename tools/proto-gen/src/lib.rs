@@ -727,6 +727,7 @@ fn has(message: &MessageDescriptor, of: &EnumDescriptor) -> bool {
 pub fn made() -> Vec<(PathBuf, String)> {
     let by = "cargo run -p hs-proto-gen";
     let (app, cluster) = (read("app.proto"), read("cluster.proto"));
+    let camera = read("camera.proto");
     // One with everything in it that there can be, for the tests.
     let every = Schema::read(&root().join("tools/proto-gen/tests"), "every.proto");
     let to = |path: &str| root().join(path);
@@ -734,6 +735,14 @@ pub fn made() -> Vec<(PathBuf, String)> {
     vec![
         (to("crates/hs-proto/src/app.rs"), borrowed(&app)),
         (to("crates/hs-proto/src/cluster.rs"), borrowed(&cluster)),
+        (
+            to("crates/hs-camera/src/messages.rs"),
+            rust(&camera, Shape::Owned, by),
+        ),
+        (
+            to("web/camera-app/messages.js"),
+            javascript(&camera, &["Request", "Answer"], by),
+        ),
         (
             to("web/bootstrap/www/messages.js"),
             javascript(&app, &[], by),

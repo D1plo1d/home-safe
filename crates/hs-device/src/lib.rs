@@ -106,6 +106,8 @@ pub use machine::{
     Version,
 };
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
+#[cfg(feature = "pictures")]
+pub use pictures::MAX_PICTURE;
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 pub use update::{Boot, Firmware, ImageSlot, Refused};
@@ -333,6 +335,8 @@ pub(crate) struct Shared {
     /// being set up: whether there was a link, and what the light said.
     app_address: String,
     told_setup: Option<(bool, Showing)>,
+    /// When the machine is to be told the time of day next.
+    tell_clock: u64,
     /// The browser whose request is being answered wants to watch, under this key, or no
     /// longer.
     #[cfg(feature = "pictures")]
@@ -561,6 +565,7 @@ impl<A: Address> Device<A> {
                 machine: None,
                 app_address: DEFAULT_APP_ADDRESS.into(),
                 told_setup: None,
+                tell_clock: 0,
                 #[cfg(feature = "pictures")]
                 watch: None,
                 #[cfg(feature = "pictures")]
@@ -777,6 +782,7 @@ impl<A: Address> Device<A> {
         self.clock = Some((now, unix_seconds));
         self.shared.wall_millis = self.wall_millis(now);
         self.shared.now_ms = now.as_micros() / 1000;
+        self.shared.tell_clock = 0;
     }
 
     /// The time of day, if the device knows it.
@@ -2185,6 +2191,18 @@ impl<A: Address> Device<A> {
         }
     }
 
+    fn tell_machine_of_clock(&mut self, now: Instant) {
+        let ms = now.as_micros() / 1000;
+        let unix_ms = self.wall_millis(now);
+        if unix_ms > 0
+            && ms >= self.shared.tell_clock
+            && let Some(machine) = &mut self.shared.machine
+        {
+            machine.clock(unix_ms);
+            self.shared.tell_clock = ms + 60_000;
+        }
+    }
+
     /// Tells every authenticated connection what the machine has to say.
     fn announce_machine(&mut self) {
         // A bound, in case it never runs out.
@@ -2218,6 +2236,7 @@ impl<A: Address> Device<A> {
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
         self.tell_machine_of_setup(now);
+        self.tell_machine_of_clock(now);
         self.announce_machine();
         self.carry_machine(now);
         #[cfg(feature = "files")]

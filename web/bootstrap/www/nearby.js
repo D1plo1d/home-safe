@@ -8,7 +8,7 @@
 // these ways, and before it is needed: a phone on the device's own Wi-Fi has
 // no internet to fetch it from.
 
-export const SOUND = 1, WIFI = 2, BLUETOOTH = 4, NEIGHBOUR = 8;
+export const SOUND = 1, WIFI = 2, BLUETOOTH = 4, NEIGHBOUR = 8, CABLE = 16;
 
 const SERVICE = "7d5c0001-6b1e-4f0a-9a53-486f6d655365";
 const REQUEST = "7d5c0002-6b1e-4f0a-9a53-486f6d655365";
@@ -23,10 +23,11 @@ const ANSWER_MS = 45000;
 // whenever both have it: nothing to join, nothing to hear, and the device
 // says what went wrong. Its own Wi-Fi last: the person has to leave the page
 // to join it, and their phone loses the internet meanwhile. (Through another
-// device comes before all of them, for somebody who has one: boot.js sees to it.)
+// device comes before all of them, for somebody who has one: boot.js sees to it.) One that
+// is on the network already, by a cable, only has to be found there.
 export async function routes(ways) {
   const bluetooth = ways & BLUETOOTH && (await navigator.bluetooth?.getAvailability?.().catch(() => false));
-  return [bluetooth && BLUETOOTH, ways & SOUND && SOUND, ways & WIFI && WIFI].filter(Boolean);
+  return [ways & CABLE && CABLE, bluetooth && BLUETOOTH, ways & SOUND && SOUND, ways & WIFI && WIFI].filter(Boolean);
 }
 
 const within = (ms, promise, why) => {

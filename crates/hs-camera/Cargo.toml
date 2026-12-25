@@ -1,0 +1,17 @@
+[package]
+name = "hs-camera"
+description = "What a Home Secure camera does: shows its film live, records it to a card, and finds the place in it again."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-device = { workspace = true, features = ["pictures"] }
+hs-film.workspace = true
+hs-proto.workspace = true
+
+[lints]
+workspace = true

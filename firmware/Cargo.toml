@@ -1,6 +1,6 @@
 [package]
 name = "hs-firmware"
-description = "Home Secure firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the device core, and the hardware under it."
+description = "Home Secure firmware for the ESP32-C5, ESP32-S31, ESP32-P4 and classic ESP32: the device core, and the hardware under it."
 version = "0.0.0"
 edition = "2024"
 license = "MIT"
@@ -27,6 +27,7 @@ esp-now = ["hs-device/nearby", "esp-radio/esp-now"]
 esp32c5 = [
     "esp-hal/esp32c5",
     "esp-radio/esp32c5",
+    "esp-rtos/esp-radio",
     "esp-rtos/esp32c5",
     "esp-alloc/esp32c5",
     "esp-bootloader-esp-idf/esp32c5",
@@ -35,6 +36,7 @@ esp32c5 = [
 esp32s31 = [
     "esp-hal/esp32s31",
     "esp-radio/esp32s31",
+    "esp-rtos/esp-radio",
     "esp-rtos/esp32s31",
     "esp-alloc/esp32s31",
     "esp-bootloader-esp-idf/esp32s31",
@@ -45,10 +47,20 @@ esp32s31 = [
 esp32 = [
     "esp-hal/esp32",
     "esp-radio/esp32",
+    "esp-rtos/esp-radio",
     "esp-rtos/esp32",
     "esp-alloc/esp32",
     "esp-bootloader-esp-idf/esp32",
     "hs-device/compact",
+]
+
+# The ESP32-P4, silicon v3.0 or later (the ones called ESP32-P4NRW16X or NRW32X). It has
+# no radio: it is on the network by a cable (src/cable.rs), so without `bluetooth`.
+esp32p4 = [
+    "esp-hal/esp32p4",
+    "esp-rtos/esp32p4",
+    "esp-alloc/esp32p4",
+    "esp-bootloader-esp-idf/esp32p4",
 ]
 
 # The product hands over external RAM (`Parts::psram`): most of the heap goes
@@ -91,6 +103,10 @@ pictures = ["hs-device/pictures"]
 # JPEGs. It wants external RAM.
 usb-camera = ["pictures", "dep:hs-uvc", "dep:hs-film", "dep:embassy-usb-driver", "dep:embassy-usb-synopsys-otg"]
 
+# A sensor on the ESP32-P4's camera port, and its H.264 encoder (src/sensor.rs). It wants
+# external RAM.
+sensor-camera = ["pictures", "dep:hs-film", "dep:esp32p4-camera"]
+
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with
@@ -105,8 +121,8 @@ hs-device = { path = "../crates/hs-device", features = ["certificates"] }
 embedded-quic = { path = "../vendor/embedded-quic", default-features = false, features = ["alloc"] }
 
 esp-hal = { version = "1.3.0", features = ["unstable"] }
-esp-radio = { version = "1.0.0-rc.0", features = ["wifi", "unstable"] }
-esp-rtos = { version = "0.5.0", features = ["esp-radio", "esp-alloc", "embassy"] }
+esp-radio = { version = "1.0.0-rc.0", features = ["wifi", "unstable"], optional = true }
+esp-rtos = { version = "0.5.0", features = ["esp-alloc", "embassy"] }
 esp-alloc = "0.12.0"
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }
 embassy-executor = "0.10.0"
@@ -119,6 +135,7 @@ static_cell = "2"
 hs-softap = { path = "../crates/hs-softap" }
 hs-uvc = { path = "../crates/hs-uvc", optional = true }
 hs-film = { path = "../crates/hs-film", optional = true }
+esp32p4-camera = { path = "../vendor/esp32p4-camera", optional = true }
 embassy-usb-driver = { version = "0.3", optional = true }
 embassy-usb-synopsys-otg = { version = "0.5", features = ["host"], optional = true }
 hs-shelf = { path = "../crates/hs-shelf", features = ["card"], optional = true }

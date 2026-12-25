@@ -1,0 +1,74 @@
+[package]
+name = "hs-camera-firmware"
+description = "Firmware for a camera of Home Secure's own, on an ESP32-P4 or, with a webcam on USB, an ESP32-S31."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: it only builds for the chip.
+[workspace]
+
+[features]
+# A sensor on the chip's camera port, and its own H.264 encoder. On the network by a cable.
+p4 = [
+    "hs-firmware/esp32p4",
+    "hs-firmware/sensor-camera",
+    "esp-hal/esp32p4",
+    "esp-rtos/esp32p4",
+    "esp-bootloader-esp-idf/esp32p4",
+    "esp-println/esp32p4",
+]
+# A webcam on USB that makes H.264 (or JPEGs) itself. On Wi-Fi.
+s31 = [
+    "hs-firmware/esp32s31",
+    "hs-firmware/usb-camera",
+    "dep:hs-uvc",
+    "esp-hal/esp32s31",
+    "esp-rtos/esp32s31",
+    "esp-rtos/esp-radio",
+    "esp-bootloader-esp-idf/esp32s31",
+    "esp-println/esp32s31",
+]
+
+[dependencies]
+hs-camera = { path = "../../crates/hs-camera" }
+hs-device = { path = "../../crates/hs-device" }
+hs-film = { path = "../../crates/hs-film" }
+hs-uvc = { path = "../../crates/hs-uvc", optional = true }
+hs-firmware = { path = "../../firmware", default-features = false, features = ["data", "psram", "sd-card", "files"] }
+
+esp-hal = { version = "1.3.0", features = ["unstable"] }
+esp-rtos = { version = "0.5.0", features = ["embassy", "esp-alloc"] }
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }
+embassy-executor = "0.10.0"
+embassy-sync = "0.9"
+embassy-time = "0.5.2"
+# To show the set-up code on the board's serial port.
+esp-println = { version = "0.19.0", default-features = false, features = ["auto", "critical-section"] }
+qrcodegen-no-heap = "1.8"
+
+# With a way to read a USB camera: `vendor/README.md`.
+[patch.crates-io]
+embassy-usb-synopsys-otg = { path = "../../vendor/embassy-usb-synopsys-otg" }
+
+# As in `firmware`.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = 2
+panic = "abort"
+
+[profile.release.package.embedded-quic]
+opt-level = 3
+[profile.release.package.hs-proto]
+opt-level = "z"
+[profile.release.package.ml-kem]
+opt-level = 3
+[profile.release.package.chacha20]
+opt-level = 3
+[profile.release.package.poly1305]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3

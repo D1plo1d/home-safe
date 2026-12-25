@@ -67,9 +67,11 @@ const setOf = (bytes) => { const set = parts(bytes).find((part) => (part[0] & 31
 
 /** Draws pictures on a canvas as they come. `broke` is told when it needs to begin anew. */
 export class Screen {
-  constructor(canvas, broke = () => {}) { Object.assign(this, { canvas, broke, decoder: null, codec: "", waiting: [], begun: false }); }
+  constructor(canvas, broke = () => {}) { Object.assign(this, { canvas, broke, decoder: null, codec: "", quiet: false, waiting: [], begun: false }); }
 
   draw(picture) {
+    // Only decoded, as others need it.
+    if (this.quiet) return picture.close();
     const { canvas } = this, wide = picture.displayWidth ?? picture.width, high = picture.displayHeight ?? picture.height;
     if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
     canvas.getContext("2d").drawImage(picture, 0, 0);
@@ -146,7 +148,7 @@ export function frames(file) {
   const view = new DataView(file.buffer, file.byteOffset, file.length), all = [];
   for (let at = 8; at + 9 <= file.length;) {
     const kind = file[at], length = view.getUint32(at + 1), ms = view.getUint32(at + 5);
-    if (kind > FOLLOWS || at + 9 + length > file.length) break;
+    if (kind > FOLLOWS || !length || at + 9 + length > file.length) break;
     all.push({ kind, ms, bytes: file.subarray(at + 9, at + 9 + length) });
     at += 9 + length;
   }

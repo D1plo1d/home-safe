@@ -594,9 +594,9 @@ const setup = {
     // Sound alone, as it was before there were others: nothing to fetch.
     if (told[0] === 1) { this.routes = ["sound"]; return; }
     this.nearby = await import("./nearby.js");
-    const { SOUND, WIFI, BLUETOOTH, NEIGHBOUR } = this.nearby;
+    const { SOUND, WIFI, BLUETOOTH, NEIGHBOUR, CABLE } = this.nearby;
     this.hasNeighbours = Boolean(told[0] & NEIGHBOUR);
-    const called = { [SOUND]: "sound", [WIFI]: "wifi", [BLUETOOTH]: "bluetooth" };
+    const called = { [SOUND]: "sound", [WIFI]: "wifi", [BLUETOOTH]: "bluetooth", [CABLE]: "cable" };
     this.routes = (await this.nearby.routes(told[0])).map((route) => called[route]);
   },
   // It hears of its owner's network through another device near it. Known only
@@ -610,7 +610,9 @@ const setup = {
   get other() { return this.routes.length > 1 ? this.routes[(this.at + 1) % this.routes.length] : null; },
   change() { this.at = (this.at + 1) % this.routes.length; this.troubled = false; },
 };
-const ANOTHER_WAY = { neighbour: "Try through another device again", sound: "Use sound instead", wifi: "Use the device's own Wi-Fi instead", bluetooth: "Use Bluetooth instead" };
+const ANOTHER_WAY = { neighbour: "Try through another device again", sound: "Use sound instead", wifi: "Use the device's own Wi-Fi instead", bluetooth: "Use Bluetooth instead", cable: "Look for it on the network instead" };
+// What stands for a Wi-Fi network in the details of a device that is on a cable.
+const ON_A_CABLE = "cable";
 
 // Two codes of one device: its keys are the same, whatever ways to set it up
 // the code goes on to list.
@@ -1837,6 +1839,12 @@ const OVER_ITS_WIFI = {
   joining: ["Joining your Wi-Fi", "joining", "Its light flickers yellow while it joins, then turns green. Stay on this page."],
   listening: ["Almost there", "online", "The device's own Wi-Fi is closing, and this phone goes back to yours by itself."],
 };
+const OVER_A_CABLE = {
+  ...OVER_BLUETOOTH,
+  sending: ["Looking for your device", "waiting", "It is on your network by its cable."],
+  joining: ["Setting it up", "joining", "Its light turns green when it is ready."],
+  listening: ["Almost there", "online", "Connecting to it."],
+};
 const THROUGH_ANOTHER = {
   ...OVER_BLUETOOTH,
   sending: ["Sending your Wi-Fi details", "waiting", "Your other devices are passing them on. This takes a few seconds."],
@@ -1855,6 +1863,7 @@ const HOW = {
   sound: "Turn the volume up and hold this phone close to it. Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.",
   bluetooth: "Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.",
   wifi: "Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.",
+  cable: "Connect it to your router with its network cable. This phone has to be on the same network, over Wi-Fi.",
 };
 
 // Connects to a few devices at once that may be near a new one: one of each group,
@@ -1897,11 +1906,11 @@ function onReturn(button) {
 // The device is on the network it was given, and this phone cannot reach it.
 function elsewhere(name, network, again, step) {
   say("");
-  show(`<h1><b></b> is on your Wi-Fi</h1>
+  show(`<h1><b></b> is on your ${network === ON_A_CABLE ? "network" : "Wi-Fi"}</h1>
     <p>This phone cannot reach it yet. Check that the phone is on <span class="name"></span> too, and allow this page to connect to devices on your network if the browser asked. If the phone uses a VPN, switch it off for a moment.</p>${stage("still")}
     <div class="actions"><button id="act">Look again</button></div>`, { act: again }, step);
   whole(document.querySelector("#panel b"), name);
-  whole(document.querySelector("#panel .name"), network);
+  whole(document.querySelector("#panel .name"), network === ON_A_CABLE ? "the same one" : network);
 }
 
 // Setting a device up. `details` fills the form in again after an attempt
@@ -1917,7 +1926,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     $("air").hidden = false;
     $("stage").dataset.phase = phase === "joining" ? "listening" : phase;
     if (phase === "sending") $("stage").style.setProperty("--seconds", `${Math.max(seconds, 0.4)}s`);
-    const words = { neighbour: THROUGH_ANOTHER, bluetooth: OVER_BLUETOOTH, wifi: OVER_ITS_WIFI }[route]?.[phase] || IN_THE_AIR[phase];
+    const words = { neighbour: THROUGH_ANOTHER, bluetooth: OVER_BLUETOOTH, wifi: OVER_ITS_WIFI, cable: OVER_A_CABLE }[route]?.[phase] || IN_THE_AIR[phase];
     const [title, showing, text] = words;
     $("airTitle").textContent = title;
     $("airLight").dataset.light = showing;
@@ -1935,8 +1944,8 @@ function add(pairing, step = 0, details = {}, focus = "") {
   let another = !known || Boolean(focus && focus !== "name") || Boolean(details.network && !isKnown(details));
   const askWifi = (other) => {
     another = other;
-    $("wifiKnown").hidden = other;
-    $("wifiFields").hidden = !other;
+    $("wifiKnown").hidden = other || route === "cable";
+    $("wifiFields").hidden = !other || route === "cable";
     $("useKnown").hidden = !other || !known;
   };
   // At a field to put right.
@@ -1956,7 +1965,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     air("done");
     vault.data.devices.push(device);
     // It has joined, so they are right: the next device need not ask.
-    if (details.network) vault.setWifi(details);
+    if (details.network && details.network !== ON_A_CABLE) vault.setWifi(details);
     await vault.save();
     // Long enough to see that it worked.
     await new Promise((resolve) => setTimeout(resolve, 900));
@@ -2026,6 +2035,27 @@ function add(pairing, step = 0, details = {}, focus = "") {
     air("sending", 2);
     details.lookup ||= await newLookup();
     const answer = await setup.nearby.overBluetooth(chosen, sealedRequest(0, pairing, details), () => air("joining"));
+    await joined(outcome(answer));
+  };
+  // On the network already, by its cable, at the name it has until it gets one.
+  const byCable = async () => {
+    air("sending", 4);
+    details.lookup ||= await newLookup();
+    const { ipv4, port } = whereabouts();
+    const transport = dial({ pairing }, { host: ipv4 ?? `${setup.name.toLowerCase().replaceAll(" ", "-")}.local`, port });
+    try {
+      await transport.ready;
+    } catch {
+      throw new Error("This phone could not find the device. Check that its cable is plugged in at both ends, that its light blinks blue, and that this phone is on the same network. Then try again.");
+    }
+    let answer;
+    try {
+      answer = await setup.nearby.overItsWifi(transport, sealedRequest(0, pairing, details), () => air("joining"));
+    } catch (error) {
+      // It has the details: it is there at its new name, or it says what is wrong.
+      if (error.lost) return again.look();
+      throw error;
+    } finally { try { transport.close(); } catch {} }
     await joined(outcome(answer));
   };
   // Over the device's own Wi-Fi: first the person has to join it, which a
@@ -2101,7 +2131,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     </div>
     <div id="air" hidden><h1 id="airTitle"></h1>
       <p class="expect"><span id="airLight" class="light" aria-hidden="true"></span><span id="airText"></span></p>${stage("sending")}</div>
-    <div class="actions"><button id="send">${{ neighbour: "Connect", sound: "Send by sound", bluetooth: "Connect", wifi: "Continue" }[route]}</button>
+    <div class="actions"><button id="send">${{ neighbour: "Connect", sound: "Send by sound", bluetooth: "Connect", wifi: "Continue", cable: "Connect" }[route]}</button>
       <button id="another" class="quiet" hidden>${ANOTHER_WAY[setup.other] || ""}</button>
       <button id="unheard" data-meanwhile hidden>${light("waiting")}<span>Still blinking blue?<small>Then it did not hear the music. Tap to try again.</small></span></button></div>`, {
     // The music is over and the light has not moved on: the device did not
@@ -2121,11 +2151,12 @@ function add(pairing, step = 0, details = {}, focus = "") {
     send: async () => {
       say("");
       name = $("name").value.trim().toLowerCase();
-      details = { ...(another ? { network: $("network").value, password: $("password").value } : { network: known.network, password: known.password }), name };
+      details = { ...(route === "cable" ? { network: ON_A_CABLE, password: "" } : another ? { network: $("network").value, password: $("password").value } : { network: known.network, password: known.password }), name };
       checkDetails(details);
       try {
         if (route === "neighbour") return await byNeighbours();
         if (route === "bluetooth") return await byBluetooth();
+        if (route === "cable") return await byCable();
         if (route === "wifi") {
           // Fetched now, while there is internet to fetch it over.
           details.lookup ||= await newLookup();
@@ -2153,6 +2184,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     },
   }, step);
   $("another").hidden = !(setup.troubled && setup.other);
+  if (details.network === ON_A_CABLE) details = { ...details, network: "" };
   $("network").value = details.network || known?.network || "";
   $("password").value = details.password || (details.network ? "" : known?.password) || "";
   $("name").value = name;

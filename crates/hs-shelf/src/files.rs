@@ -71,6 +71,8 @@ enum State {
     Free,
     /// Being written.
     Part,
+    /// The power went out while it was. As long as what there is of it.
+    Cut,
     Whole,
 }
 
@@ -165,6 +167,12 @@ impl<B: BlockDevice> Files<B> {
                 len,
                 state: State::Whole,
             },
+            // Every block that the card's directory knows of was written before that.
+            Some((id, len, _)) if entry.size >= (SECTOR + BLOCK) as u32 => Slot {
+                id,
+                len: ((entry.size - SECTOR as u32) / BLOCK as u32 * DATA as u32).min(len),
+                state: State::Cut,
+            },
             _ => free,
         }))
     }
@@ -199,6 +207,25 @@ impl<B: BlockDevice> Files<B> {
             .map(|slot| (slot.id, slot.len))
     }
 
+    /// Those that the power went out on while they were written, and how much there is of
+    /// each. Their room is used for others unless they are taken with [`Files::rescue`].
+    pub fn cut(&self) -> impl Iterator<Item = (u32, u32)> {
+        self.slots
+            .iter()
+            .filter(|slot| slot.state == State::Cut)
+            .map(|slot| (slot.id, slot.len))
+    }
+
+    /// From now on, until the next start, a file that was cut short is one like any other,
+    /// as long as what there is of it. `false` if there is none.
+    pub fn rescue(&mut self, id: u32) -> bool {
+        let found = self.find(id, State::Cut);
+        if let Some(number) = found {
+            self.slots[number].state = State::Whole;
+        }
+        found.is_some()
+    }
+
     /// Whether the card has failed or was taken out. It is of no more use then.
     pub fn is_lost(&self) -> bool {
         self.lost
@@ -211,7 +238,7 @@ impl<B: BlockDevice> Files<B> {
     /// After [`Problem::Full`], here or below, the card is as good as before.
     pub fn create(&mut self, id: u32, len: u32) -> Result<bool, Problem> {
         self.remove(id)?;
-        let free = |slot: &Slot| slot.state == State::Free;
+        let free = |slot: &Slot| matches!(slot.state, State::Free | State::Cut);
         let number = self.slots.iter().position(free).unwrap_or(self.slots.len());
         // The end of the largest file FAT knows.
         if number == FILES || footprint(len) > u64::from(u32::MAX) || !self.make_way()? {
@@ -277,10 +304,7 @@ impl<B: BlockDevice> Files<B> {
     ///
     /// After [`Problem::Full`] the file is gone.
     pub fn write(&mut self, id: u32, at: u32, bytes: &[u8]) -> Result<bool, Problem> {
-        let Some(place) = self.open.iter().position(|handle| {
-            let slot = &self.slots[handle.slot];
-            slot.state == State::Part && slot.id == id
-        }) else {
+        let Some(place) = self.part(id) else {
             return Ok(false);
         };
         let number = self.open[place].slot;
@@ -326,6 +350,95 @@ impl<B: BlockDevice> Files<B> {
             }
         }
         Ok(())
+    }
+
+    /// The one that is being written, among those that are open.
+    fn part(&self, id: u32) -> Option<usize> {
+        self.open.iter().position(|handle| {
+            let slot = &self.slots[handle.slot];
+            slot.state == State::Part && slot.id == id
+        })
+    }
+
+    /// Sees to it that what has been written of a file so far is found again if the power
+    /// goes ([`Files::cut`]), but for the last four kilobytes. `false` if it is not being
+    /// written.
+    pub fn save(&mut self, id: u32) -> Result<bool, Problem> {
+        let Some(place) = self.part(id) else {
+            return Ok(false);
+        };
+        let done = self.volume.files().flush_file(self.open[place].file);
+        self.noted(done.map_err(Problem::from)).map(|()| true)
+    }
+
+    /// Ends a file that is being written before it is as long as it was to be: with zeros,
+    /// up to a multiple of 4080 bytes. It is whole then. After a restart it counts as cut
+    /// short, though, as its head says otherwise. `false` if it is not being written.
+    pub fn finish(&mut self, id: u32) -> Result<bool, Problem> {
+        let Some(place) = self.part(id) else {
+            return Ok(false);
+        };
+        let Handle {
+            slot, got, block, ..
+        } = &self.open[place];
+        let (number, got) = (*slot, *got);
+        let rest = match block.len() {
+            0 => 0,
+            some => (DATA - some).min((self.slots[number].len - got) as usize),
+        };
+        if rest > 0 && !self.write(id, got, &alloc::vec![0; rest])? {
+            return Ok(false);
+        }
+        if self.slots[number].state == State::Part {
+            self.save(id)?;
+            self.slots[number].len = got + rest as u32;
+            self.slots[number].state = State::Whole;
+        }
+        Ok(true)
+    }
+
+    /// Like [`Files::read`], but also of one that is being written, as far as it is.
+    pub fn peek(&mut self, id: u32, at: u32, out: &mut [u8]) -> Result<usize, Problem> {
+        let Some(place) = self.part(id) else {
+            return self.read(id, at, out);
+        };
+        let done = self.fill_part(place, at, out);
+        self.noted(done)
+    }
+
+    fn fill_part(&mut self, place: usize, at: u32, out: &mut [u8]) -> Result<usize, Problem> {
+        let files = self.volume.files();
+        let handle = &self.open[place];
+        let sealed = handle.got - handle.block.len() as u32;
+        let end = (SECTOR + (sealed / DATA as u32) as usize * BLOCK) as u32;
+        let mut done = 0;
+        while done < out.len() && at + (done as u32) < handle.got {
+            let from = at + done as u32;
+            let mut on_card;
+            let bytes = if from >= sealed {
+                &handle.block[(from - sealed) as usize..]
+            } else {
+                let number = from / DATA as u32;
+                on_card = alloc::vec![0; BLOCK];
+                files
+                    .file_seek_from_start(handle.file, (SECTOR + number as usize * BLOCK) as u32)?;
+                let got = files.read(handle.file, &mut on_card);
+                // Where it goes on being written.
+                files.file_seek_from_start(handle.file, end)?;
+                let (bytes, tag) = on_card.split_at_mut(DATA);
+                let tag: &[u8; TAG_LEN] = (&*tag).try_into().expect("a tag");
+                if got? != BLOCK
+                    || open(&handle.key, 1 + u64::from(number), &[], bytes, tag).is_err()
+                {
+                    return Ok(0);
+                }
+                &bytes[from as usize % DATA..]
+            };
+            let count = bytes.len().min(out.len() - done);
+            out[done..done + count].copy_from_slice(&bytes[..count]);
+            done += count;
+        }
+        Ok(done)
     }
 
     /// Reads from `at` on, and returns how many bytes: fewer than there is room
@@ -411,7 +524,7 @@ impl<B: BlockDevice> Files<B> {
 
     /// Forgets a file, whole or not, and gives its room back.
     pub fn remove(&mut self, id: u32) -> Result<(), Problem> {
-        for state in [State::Whole, State::Part] {
+        for state in [State::Whole, State::Part, State::Cut] {
             while let Some(number) = self.find(id, state) {
                 let done = self.empty(number);
                 self.noted(done)?;
