@@ -1,20 +1,11 @@
 //! Made from proto/camera.proto by `cargo run -p hs-proto-gen`: change that, not this.
 
-#![allow(
-    missing_docs,
-    clippy::all,
-    unused_imports,
-    unused_variables,
-    unused_mut
-)]
+#![allow(missing_docs, clippy::all, unused_imports, unused_variables, unused_mut)]
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hs_proto::{
-    Number, Owned, To, put_bytes, put_fixed32, put_fixed64, put_i32, put_length, put_message,
-    put_u64, some_bytes, some_u64, unsigned,
-};
+use hs_proto::{Number, Owned, To, put_bytes, put_fixed32, put_fixed64, put_i32, put_length, put_message, put_u64, some_bytes, some_u64, unsigned};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Refusal(pub u32);
@@ -89,41 +80,23 @@ impl Request {
 impl Owned for Request {
     fn field(&mut self, tag: u32) -> Option<To<'_>> {
         Some(match tag {
-            10 => {
-                self.ask = Some(RequestAsk::State);
-                return None;
-            }
+            10 => { self.ask = Some(RequestAsk::State); return None }
             18 => {
-                if !matches!(self.ask, Some(RequestAsk::Set(_))) {
-                    self.ask = Some(RequestAsk::Set(Default::default()));
-                }
-                let Some(RequestAsk::Set(v)) = &mut self.ask else {
-                    return None;
-                };
+                if !matches!(self.ask, Some(RequestAsk::Set(_))) { self.ask = Some(RequestAsk::Set(Default::default())); }
+                let Some(RequestAsk::Set(v)) = &mut self.ask else { return None };
                 To::Message(v)
             }
             26 => {
-                if !matches!(self.ask, Some(RequestAsk::Read(_))) {
-                    self.ask = Some(RequestAsk::Read(Default::default()));
-                }
-                let Some(RequestAsk::Read(v)) = &mut self.ask else {
-                    return None;
-                };
+                if !matches!(self.ask, Some(RequestAsk::Read(_))) { self.ask = Some(RequestAsk::Read(Default::default())); }
+                let Some(RequestAsk::Read(v)) = &mut self.ask else { return None };
                 To::Message(v)
             }
             34 => {
-                if !matches!(self.ask, Some(RequestAsk::Forget(_))) {
-                    self.ask = Some(RequestAsk::Forget(Default::default()));
-                }
-                let Some(RequestAsk::Forget(v)) = &mut self.ask else {
-                    return None;
-                };
+                if !matches!(self.ask, Some(RequestAsk::Forget(_))) { self.ask = Some(RequestAsk::Forget(Default::default())); }
+                let Some(RequestAsk::Forget(v)) = &mut self.ask else { return None };
                 To::Message(v)
             }
-            42 => {
-                self.ask = Some(RequestAsk::ForgetAll);
-                return None;
-            }
+            42 => { self.ask = Some(RequestAsk::ForgetAll); return None }
             _ => return None,
         })
     }
@@ -132,15 +105,9 @@ impl Owned for Request {
         match &self.ask {
             None => {}
             Some(RequestAsk::State) => put_length(out, 1, 0),
-            Some(RequestAsk::Set(v)) => {
-                put_message(out, 2, v);
-            }
-            Some(RequestAsk::Read(v)) => {
-                put_message(out, 3, v);
-            }
-            Some(RequestAsk::Forget(v)) => {
-                put_message(out, 4, v);
-            }
+            Some(RequestAsk::Set(v)) => { put_message(out, 2, v); }
+            Some(RequestAsk::Read(v)) => { put_message(out, 3, v); }
+            Some(RequestAsk::Forget(v)) => { put_message(out, 4, v); }
             Some(RequestAsk::ForgetAll) => put_length(out, 5, 0),
         }
     }
@@ -229,9 +196,7 @@ impl Owned for Read {
     fn write(&self, out: &mut Vec<u8>) {
         some_u64(out, 1, u64::from(self.film));
         some_u64(out, 2, u64::from(self.at));
-        if let Some(v) = &self.ms {
-            put_u64(out, 3, u64::from(*v));
-        }
+        if let Some(v) = &self.ms { put_u64(out, 3, u64::from(*v)); }
     }
 }
 
@@ -265,30 +230,18 @@ impl Owned for Answer {
     fn field(&mut self, tag: u32) -> Option<To<'_>> {
         Some(match tag {
             10 => {
-                if !matches!(self.answer, Some(AnswerAnswer::State(_))) {
-                    self.answer = Some(AnswerAnswer::State(Default::default()));
-                }
-                let Some(AnswerAnswer::State(v)) = &mut self.answer else {
-                    return None;
-                };
+                if !matches!(self.answer, Some(AnswerAnswer::State(_))) { self.answer = Some(AnswerAnswer::State(Default::default())); }
+                let Some(AnswerAnswer::State(v)) = &mut self.answer else { return None };
                 To::Message(v)
             }
             18 => {
-                if !matches!(self.answer, Some(AnswerAnswer::Piece(_))) {
-                    self.answer = Some(AnswerAnswer::Piece(Default::default()));
-                }
-                let Some(AnswerAnswer::Piece(v)) = &mut self.answer else {
-                    return None;
-                };
+                if !matches!(self.answer, Some(AnswerAnswer::Piece(_))) { self.answer = Some(AnswerAnswer::Piece(Default::default())); }
+                let Some(AnswerAnswer::Piece(v)) = &mut self.answer else { return None };
                 To::Message(v)
             }
             24 => {
-                if !matches!(self.answer, Some(AnswerAnswer::Refused(_))) {
-                    self.answer = Some(AnswerAnswer::Refused(Default::default()));
-                }
-                let Some(AnswerAnswer::Refused(v)) = &mut self.answer else {
-                    return None;
-                };
+                if !matches!(self.answer, Some(AnswerAnswer::Refused(_))) { self.answer = Some(AnswerAnswer::Refused(Default::default())); }
+                let Some(AnswerAnswer::Refused(v)) = &mut self.answer else { return None };
                 To::U32(&mut v.0)
             }
             _ => return None,
@@ -298,15 +251,9 @@ impl Owned for Answer {
     fn write(&self, out: &mut Vec<u8>) {
         match &self.answer {
             None => {}
-            Some(AnswerAnswer::State(v)) => {
-                put_message(out, 1, v);
-            }
-            Some(AnswerAnswer::Piece(v)) => {
-                put_message(out, 2, v);
-            }
-            Some(AnswerAnswer::Refused(v)) => {
-                put_u64(out, 3, u64::from(v.0));
-            }
+            Some(AnswerAnswer::State(v)) => { put_message(out, 1, v); }
+            Some(AnswerAnswer::Piece(v)) => { put_message(out, 2, v); }
+            Some(AnswerAnswer::Refused(v)) => { put_u64(out, 3, u64::from(v.0)); }
         }
     }
 }
@@ -349,10 +296,7 @@ impl Owned for State {
             48 => To::Bool(&mut self.film),
             58 => To::Message(self.settings.get_or_insert_with(Default::default)),
             64 => To::U32(&mut self.card.0),
-            74 => {
-                self.films.push(Default::default());
-                To::Message(self.films.last_mut()?)
-            }
+            74 => { self.films.push(Default::default()); To::Message(self.films.last_mut()?) }
             80 => To::U64(&mut self.now),
             88 => To::Bool(&mut self.owner),
             96 => To::U32(&mut self.recording),
@@ -367,13 +311,9 @@ impl Owned for State {
         some_u64(out, 4, u64::from(self.height));
         some_u64(out, 5, u64::from(self.a_second));
         some_u64(out, 6, u64::from(self.film));
-        if let Some(v) = &self.settings {
-            put_message(out, 7, v);
-        }
+        if let Some(v) = &self.settings { put_message(out, 7, v); }
         some_u64(out, 8, u64::from(self.card.0));
-        for v in &self.films {
-            put_message(out, 9, v);
-        }
+        for v in &self.films { put_message(out, 9, v); }
         some_u64(out, 10, self.now);
         some_u64(out, 11, u64::from(self.owner));
         some_u64(out, 12, u64::from(self.recording));
@@ -465,22 +405,15 @@ impl Owned for Kept {
     fn field(&mut self, tag: u32) -> Option<To<'_>> {
         Some(match tag {
             10 => To::Message(self.settings.get_or_insert_with(Default::default)),
-            18 => {
-                self.films.push(Default::default());
-                To::Message(self.films.last_mut()?)
-            }
+            18 => { self.films.push(Default::default()); To::Message(self.films.last_mut()?) }
             24 => To::U32(&mut self.room),
             _ => return None,
         })
     }
 
     fn write(&self, out: &mut Vec<u8>) {
-        if let Some(v) = &self.settings {
-            put_message(out, 1, v);
-        }
-        for v in &self.films {
-            put_message(out, 2, v);
-        }
+        if let Some(v) = &self.settings { put_message(out, 1, v); }
+        for v in &self.films { put_message(out, 2, v); }
         some_u64(out, 3, u64::from(self.room));
     }
 }
