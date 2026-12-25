@@ -18,6 +18,7 @@ use hs_device::{Files, Machine, Watched};
 use hs_film::{Frame, Reel};
 use hs_proto::Message;
 
+#[rustfmt::skip]
 pub mod messages;
 mod recorder;
 
