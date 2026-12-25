@@ -614,6 +614,7 @@ impl Sim {
             "/blink.js" => ("blink.js", "text/javascript"),
             "/groups.js" => ("groups.js", "text/javascript"),
             "/lend.js" => ("lend.js", "text/javascript"),
+            "/watch.js" => ("watch.js", "text/javascript"),
             "/proto.js" => ("proto.js", "text/javascript"),
             "/messages.js" => ("messages.js", "text/javascript"),
             "/older.js" => ("older.js", "text/javascript"),
@@ -1032,6 +1033,8 @@ pub fn run(product: Product) -> ! {
         r#"{{"udp_port":{udp_port},"control_port":{http_port},"address":"{address}","pairing":"{pairing}"}}"#
     );
 
+    let loss: Option<u64> = std::env::var("HS_LOSS").ok().and_then(|n| n.parse().ok());
+    let mut sent = 0u64;
     let mut air = if options.pretend_sound {
         let (air, microphone) = sound::Air::pretend();
         sim.microphone = Some(microphone);
@@ -1408,6 +1411,11 @@ pub fn run(product: Product) -> ! {
             }
             let from = sim.via.get(&to).copied().unwrap_or(sim.address);
             if let Some((_, socket)) = sim.sockets.iter().find(|(local, _)| *local == from) {
+                sent += 1;
+                // `HS_LOSS`: one in so many packets is lost on the way.
+                if loss.is_some_and(|loss| sent * 2_654_435_761 % (1 << 32) < (1 << 32) / loss) {
+                    continue;
+                }
                 let _ = socket.send_to(&packet[..n], to);
             }
         }

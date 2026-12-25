@@ -147,6 +147,11 @@ path = "examples/echo_alloc.rs"
 required-features = ["alloc"]
 
 [[test]]
+name = "gcm_hardware"
+path = "tests/gcm_hardware.rs"
+required-features = ["alloc", "aes-128-gcm", "ecdsa-p256"]
+
+[[test]]
 name = "common"
 path = "tests/common.rs"
 
@@ -250,6 +255,11 @@ features = [
     "hazmat",
 ]
 optional = true
+default-features = false
+
+[dependencies.once_cell]
+version = "1.21"
+features = ["race"]
 default-features = false
 
 [dependencies.p256]

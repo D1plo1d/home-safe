@@ -1205,6 +1205,8 @@ async function connect(device, onEvent, transport, module = call) {
     for (;;) {
       const { value, done } = await datagrams.read();
       if (done) return;
+      // A piece of a picture (watch.js), which is encrypted on its own.
+      if (value[0] === 0x50) { connection.onPiece?.(value); continue; }
       try { onEvent(call(OP.datagramOpen, value)); } catch { /* not ours, or a repeat */ }
     }
   })().catch(() => {});
@@ -1228,6 +1230,9 @@ async function connect(device, onEvent, transport, module = call) {
   let older = null;
   const connection = {
     closed: transport.closed,
+    // What is to be done with pieces of pictures, and room for as many as come at once.
+    onPiece: null,
+    makeRoom: () => { try { transport.datagrams.incomingHighWaterMark = 2000; } catch { /* It has what it has. */ } },
     close: () => { call(OP.reset); transport.close(); },
     sendDatagram: (content) => writeDatagram(call(OP.datagramSeal, content)),
 
@@ -1372,8 +1377,11 @@ async function open(device, transport, connected = async () => {}) {
     if (vault.data.devices.includes(device)) vault.save().catch(() => {});
   }
 
+  let watching = null;
   addEventListener("message", async (e) => {
-    if (e.source !== frame.contentWindow || e.data?.homeSecure !== 1 || !e.data.id) return;
+    if (e.source !== frame.contentWindow || e.data?.homeSecure !== 1) return;
+    if (e.data.saw) watching?.saw(e.data.saw);
+    if (!e.data.id) return;
     try {
       // The app asks for the screen on which its owner says which devices work
       // together. The page draws it, and the app learns only that it is over.
@@ -1387,6 +1395,11 @@ async function open(device, transport, connected = async () => {}) {
         const { kept, keep, picture } = e.data;
         const response = kept ? await lend.kept(kept) : keep ? await lend.keep(new Uint8Array(keep)) : await lend.picture({ ...e.data, picture: new Uint8Array(picture) });
         return toApp({ id: e.data.id, response: response ?? null });
+      }
+      // To be shown what the device's camera sees, or no longer (watch.js).
+      if ("watch" in e.data) {
+        watching ||= (await import("./watch.js")).watcher(connection, (picture, number) => frame.contentWindow?.postMessage({ homeSecure: 1, shown: picture, number }, "*", [picture]));
+        return toApp({ id: e.data.id, response: await watching.watch(!!e.data.watch) });
       }
       toApp({ id: e.data.id, response: await connection.request(new Uint8Array(e.data.request)) });
     } catch (error) {

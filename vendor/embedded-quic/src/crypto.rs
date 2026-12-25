@@ -279,6 +279,72 @@ impl PacketCipher {
     }
 }
 
+/// AES-GCM in hardware, for a platform that has it. `None` from either, for
+/// what the hardware cannot take, has the software do it.
+pub struct GcmHardware {
+    /// Encrypts in place under a key of 16 or 32 bytes. Returns the tag.
+    pub seal: fn(&[u8], &[u8; 12], &[u8], &mut [u8]) -> Option<[u8; TAG_LEN]>,
+    /// Decrypts in place. Returns whether the tag was right.
+    pub open: fn(&[u8], &[u8; 12], &[u8], &mut [u8], &[u8; TAG_LEN]) -> Option<bool>,
+    /// Encrypts one block with AES itself, for packet headers. Returns whether
+    /// it did.
+    pub block: fn(&[u8], &mut [u8; SAMPLE_LEN]) -> bool,
+}
+
+static GCM_HARDWARE: once_cell::race::OnceRef<'static, GcmHardware> =
+    once_cell::race::OnceRef::new();
+
+/// Has all connections use the platform's hardware for AES-GCM, and servers
+/// prefer AES-128-GCM from then on. Call it once, before there is a connection.
+pub fn set_gcm_hardware(hardware: &'static GcmHardware) {
+    let _ = GCM_HARDWARE.set(hardware);
+}
+
+/// The cipher suite this end would rather have than any other, if it matters.
+pub(crate) fn preferred_suite() -> Option<CipherSuite> {
+    #[cfg(feature = "aes-128-gcm")]
+    if GCM_HARDWARE.get().is_some() {
+        return Some(CipherSuite::Aes128GcmSha256);
+    }
+    None
+}
+
+/// Encrypts in place with AES-GCM, in hardware if there is any, under a key of
+/// 16 or 32 bytes. Returns the tag. The nonce must never be used again under
+/// that key.
+pub fn gcm_seal(key: &[u8], nonce: &[u8; 12], aad: &[u8], payload: &mut [u8]) -> [u8; TAG_LEN] {
+    if let Some(hardware) = GCM_HARDWARE.get()
+        && let Some(tag) = (hardware.seal)(key, nonce, aad, payload)
+    {
+        return tag;
+    }
+    match key.len() {
+        #[cfg(feature = "aes-256-gcm")]
+        32 => aead_seal::<aes_gcm::Aes256Gcm>(key, *nonce, aad, payload),
+        _ => aead_seal::<Aes128Gcm>(key, *nonce, aad, payload),
+    }
+}
+
+/// The other way round.
+fn gcm_open(
+    key: &[u8],
+    nonce: &[u8; 12],
+    aad: &[u8],
+    payload: &mut [u8],
+    tag: [u8; TAG_LEN],
+) -> Result<(), DecryptError> {
+    if let Some(hardware) = GCM_HARDWARE.get()
+        && let Some(right) = (hardware.open)(key, nonce, aad, payload, &tag)
+    {
+        return right.then_some(()).ok_or(DecryptError);
+    }
+    match key.len() {
+        #[cfg(feature = "aes-256-gcm")]
+        32 => aead_open::<aes_gcm::Aes256Gcm>(key, *nonce, aad, payload, tag),
+        _ => aead_open::<Aes128Gcm>(key, *nonce, aad, payload, tag),
+    }
+}
+
 /// AEAD-encrypt `payload` in place and return the detached tag.
 fn aead_seal<A>(key: &[u8], nonce: [u8; 12], aad: &[u8], payload: &mut [u8]) -> [u8; TAG_LEN]
 where
@@ -386,9 +452,9 @@ impl PacketKey {
     pub fn seal(&self, pn: u64, header: &[u8], payload: &mut [u8]) -> [u8; TAG_LEN] {
         let (key, nonce) = (self.key(), self.nonce(pn));
         match self.cipher {
-            PacketCipher::Aes128Gcm => aead_seal::<Aes128Gcm>(key, nonce, header, payload),
+            PacketCipher::Aes128Gcm => gcm_seal(key, &nonce, header, payload),
             #[cfg(feature = "aes-256-gcm")]
-            PacketCipher::Aes256Gcm => aead_seal::<aes_gcm::Aes256Gcm>(key, nonce, header, payload),
+            PacketCipher::Aes256Gcm => gcm_seal(key, &nonce, header, payload),
             #[cfg(feature = "chacha20-poly1305")]
             PacketCipher::ChaCha20Poly1305 => {
                 aead_seal::<chacha20poly1305::ChaCha20Poly1305>(key, nonce, header, payload)
@@ -407,11 +473,9 @@ impl PacketKey {
         let (key, nonce) = (self.key(), self.nonce(pn));
         let tag = tag.try_into().map_err(|_| DecryptError)?;
         match self.cipher {
-            PacketCipher::Aes128Gcm => aead_open::<Aes128Gcm>(key, nonce, header, payload, tag),
+            PacketCipher::Aes128Gcm => gcm_open(key, &nonce, header, payload, tag),
             #[cfg(feature = "aes-256-gcm")]
-            PacketCipher::Aes256Gcm => {
-                aead_open::<aes_gcm::Aes256Gcm>(key, nonce, header, payload, tag)
-            }
+            PacketCipher::Aes256Gcm => gcm_open(key, &nonce, header, payload, tag),
             #[cfg(feature = "chacha20-poly1305")]
             PacketCipher::ChaCha20Poly1305 => {
                 aead_open::<chacha20poly1305::ChaCha20Poly1305>(key, nonce, header, payload, tag)
@@ -450,6 +514,16 @@ impl HeaderKey {
     /// First five bytes of the encrypted sample: first-byte mask plus up to four PN bytes.
     pub fn mask(&self, sample: &[u8]) -> [u8; 5] {
         let key = &self.0[..self.1.key_len()];
+        #[cfg(feature = "chacha20-poly1305")]
+        let is_aes = self.1 != PacketCipher::ChaCha20Poly1305;
+        #[cfg(not(feature = "chacha20-poly1305"))]
+        let is_aes = true;
+        if is_aes && let Some(hardware) = GCM_HARDWARE.get() {
+            let mut block: [u8; SAMPLE_LEN] = sample[..SAMPLE_LEN].try_into().unwrap();
+            if (hardware.block)(key, &mut block) {
+                return block[..5].try_into().unwrap();
+            }
+        }
         match self.1 {
             PacketCipher::Aes128Gcm => aes_mask::<aes::Aes128>(key, sample),
             #[cfg(feature = "aes-256-gcm")]

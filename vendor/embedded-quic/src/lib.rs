@@ -35,6 +35,7 @@ mod types;
 
 pub use config::{Config, CongestionControl, Identity, PeerAuth};
 pub use connection::{CloseReason, Connection, DropCounts, DropReason, Event, Stats};
+pub use crypto::{GcmHardware, gcm_seal, set_gcm_hardware};
 #[cfg(feature = "alloc")]
 pub use endpoint::HeapStore;
 pub use endpoint::{
