@@ -73,12 +73,12 @@ use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
 use esp_radio::wifi::Interface;
+/// A product's name, as its releases say it.
+pub use hs_device::Product as ProductName;
 use hs_device::{
     AUDIO_RATE, Action, DEFAULT_PORT, Device, Firmware, Instant, Light, Machine, Onboarding,
     Showing, mdns,
 };
-/// A product's name, as its releases say it.
-pub use hs_device::Product as ProductName;
 use static_cell::StaticCell;
 
 use network::Radio;
@@ -244,7 +244,10 @@ async fn worth_a_search(
     own: Own,
     listened: &mut u8,
 ) -> bool {
-    if own == Own::None || *listened >= 3 && device.guests() == 0 {
+    // Every minute; every five while a phone is connected, which hears nothing from
+    // the device for some seconds then.
+    let often = if device.guests() == 0 { 3 } else { 19 };
+    if own == Own::None || *listened >= often {
         *listened = 0;
         return true;
     }

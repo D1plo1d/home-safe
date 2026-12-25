@@ -265,8 +265,8 @@ was done says that it was asked for; `standing` says when it is so.
 
 ## Without the network
 
-Devices of a cell go on [by radio](nearby.md) when there is no network between
-them.
+Devices of a cell can go on [by radio](nearby.md) when there is no network between
+them. That is off in every build today.
 
 | Request | Answer | |
 |---|---|---|

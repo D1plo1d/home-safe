@@ -231,6 +231,12 @@ jobs:
         run: HS_FEATURES="--no-default-features --features flash-4mb --features data --features sd-card" firmware/build.sh c5
       - name: That image fits a smaller app slot too
         run: firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/4mb.csv 60
+      # Links by radio, which are off in every build (docs/protocols/nearby.md): keep
+      # them building.
+      - name: Build for the ESP32-C5 with ESP-NOW
+        run: |
+          HS_FEATURES="--features esp-now" firmware/build.sh c5
+          firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       # Files for the fleet, and records it agrees on, need the larger slots.
       - name: Build for the ESP32-C5 with records, and files on an SD card
         run: |

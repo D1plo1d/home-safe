@@ -8,6 +8,12 @@ The radio links are implemented in
 `firmware/src/near.rs`; tested over simulated radios in
 `crates/hs-device/tests/nearby.rs`. **Never tried on a chip.**
 
+> **The radio links are off in every build** (the owner, 2026-12-25: on all chips or on
+> none). They take 38 kB of flash and a cell to belong to, and the classic ESP32 has no
+> RAM to be in one. They are the option `esp-now` of the firmware. The
+> [Wi-Fi network of its own](#a-wi-fi-network-of-its-own) needs neither and is there on
+> every chip.
+
 ## One more kind of address
 
 A device's radio has an address, its MAC, and to the device core that is one
@@ -127,14 +133,17 @@ browser's copy. When a device cannot be reached the page shows how to join its
 network. A phone that has done so once tries 10.72.83.1 by itself from then on, after
 the device's likeliest address.
 
-**Meanwhile** the device goes on looking for the owner's network, mostly on the channel
-it is on, and only there while a phone is connected. When the network is back the
-device joins it and ends its own, at once if nobody is connected, and otherwise when
-they have gone or after five minutes. Its radio links go on beside it: it cannot leave
-its channel, says so in its hellos (`on_network`), and the others come to it.
+**Meanwhile** the device goes on looking for the owner's network, once a minute, or every
+five while a phone is connected, which hears nothing from it for some seconds then. When
+the network is back the device joins it and ends its own, at once if nobody is
+connected, and otherwise when they have gone or after five minutes.
 
 One device serves the phones that join it, and hands nothing on to the others: to
-reach another device, join that one's. What the cell shares is the same on both.
+reach another device, join that one's. Without the radio links the devices of a cell
+hear nothing of one another until the network is back; what they share is put
+together then. (With them, a device that makes a network cannot leave its channel, says
+so in its hellos (`on_network`), and the others come to it; it then looks for the owner's
+network mostly on that channel, and only there while a phone is connected.)
 
 Tested in Chrome against a simulator, with the page's own server out of reach
 (`nearby.mjs`), and beside the radio links in `nearby.rs`. Never on a chip, and never
