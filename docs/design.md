@@ -33,7 +33,8 @@ What that has meant so far, as rules to keep:
 - **Take the best way, do not ask which.** A device may be set up through
   another one near it, over Bluetooth, by sound or over its own Wi-Fi. The app
   takes the best one there is and says nothing of the others until that one has
-  let the person down; then one button offers the next. (If none of the person's
+  let the person down; then one button offers the next. (Going through
+  another device waits for the radio links to be switched on; if none of the person's
   devices reaches the new one, nobody has done anything wrong: the app goes to the
   next way without being asked.)
 - **Have it ready before it is needed.** What a person will need when their Wi-Fi is

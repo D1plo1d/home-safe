@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [features]
-default = ["bluetooth", "data", "esp-now"]
+default = ["bluetooth", "data"]
 
 # Being set up over Bluetooth (src/bluetooth.rs), beside sound and the
 # device's own Wi-Fi. About 330 kB of flash, so not with `flash-4mb`: build
@@ -18,7 +18,8 @@ default = ["bluetooth", "data", "esp-now"]
 bluetooth = ["dep:trouble-host", "dep:embassy-sync-for-trouble", "esp-radio/ble", "esp-radio/coex"]
 
 # Reaching the others of its cell by radio when there is no network between them
-# (src/near.rs, docs/protocols/nearby.md).
+# (src/near.rs, docs/protocols/nearby.md). Off in every build: the classic ESP32 has
+# no RAM to be in a cell, and it is to be on all chips or on none.
 esp-now = ["hs-device/nearby", "esp-radio/esp-now"]
 
 # Exactly one chip. See README.md for the target that goes with each.

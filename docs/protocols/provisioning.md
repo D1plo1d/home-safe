@@ -32,7 +32,8 @@ The [pairing code](#pairing-code) says which ways the device has. The app
 takes the first of these that the device and the browser both have, without
 asking:
 
-1. **Through a device near it**, if the person has one that is set up. Nothing to
+1. **Through a device near it**, if the person has one that is set up and the new one's
+   code says that it can. None says so today: [the radio links are off](nearby.md). Nothing to
    choose, hear or join, the phone need not be near, and the device says what
    went wrong and where it is.
 2. **Bluetooth**, whenever the browser has Web Bluetooth (Chrome on Android
@@ -132,6 +133,8 @@ every key encrypts exactly one message. X25519 outputs of low-order points are
 rejected by both sides.
 
 ## Through a device near it
+
+**Off in every build**, with [the radio links](nearby.md) it needs.
 
 A device that is set up can call a request out by radio ([ESP-NOW](nearby.md)) for
 a new one that has no network yet, and hand its reply back. Implemented in

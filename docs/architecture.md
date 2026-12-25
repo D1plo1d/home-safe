@@ -162,7 +162,8 @@ against someone who has seen the QR code rests on an elliptic curve.
 **Four ways to carry it** (the owner, 2026-12-21 and 2026-12-25). The same sealed
 request also goes by radio through a device near it that is set up already, over
 Bluetooth, or over a Wi-Fi network the device makes itself, as the QR code says. The
-app goes through another device when the person has one, then takes Bluetooth when
+app goes through another device when the person has one and both can (none can today:
+[off with the radio links](protocols/nearby.md)), then takes Bluetooth when
 the browser has it, then sound, and the device's own Wi-Fi only when nothing else is
 common to both.
 See [provisioning](protocols/provisioning.md#which-way-is-used). Bluetooth
@@ -328,7 +329,9 @@ devices and networks:
   refuse a device of another fleet, find each other again after
   a restart or an outage, and follow a device that changes address.
 
-- **The same links by radio** ([without the network](protocols/nearby.md)). When the
+- **The same links by radio** ([without the network](protocols/nearby.md)), **built and
+  switched off** (the owner, 2026-12-25): they were to be on all chips or on none, and
+  the classic ESP32 has no RAM to be in a cell. When the
   network is gone, devices of a cell send the same packets straight from radio to
   radio over ESP-NOW. It is one more kind of address to the device core and is
   trusted no more than the network. ESP-NOW was chosen because it runs beside a
