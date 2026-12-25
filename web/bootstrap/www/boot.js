@@ -1444,14 +1444,15 @@ async function deviceApp(connection) {
 // What an app's device can work together with: others whose app says the same.
 const kindOf = (html) => /<meta name="home-secure-group" content="([\w-]{1,40})">/.exec(html)?.[1] || "";
 
-// Shows, in place of the app, which devices work together (groups.js).
-async function share(device, connection, html, frame) {
+// Shows, in place of the app, which devices work together (groups.js), or which camera
+// looks at what this one does: `camera` is that screen's question then.
+async function share(device, connection, html, frame, camera = null) {
   if (!kindOf(html)) throw new Error("This device's app does not work together with others");
   const groups = await import("./groups.js");
   frame.hidden = true;
   $("shell").hidden = false;
   try {
-    await groups.choose({
+    const page = {
       device, connection, kind: kindOf(html), $, show, say, concat, random, base64, hex, utf8, lost: connection.closed,
       vault, sign: () => loadModule("hs_fleet.wasm"),
       // Another device, for a moment, beside the one that is open.
@@ -1459,7 +1460,8 @@ async function share(device, connection, html, frame) {
         const there = await connect(other, () => {}, undefined, await loadModule());
         try { return await use(there, kindOf((await deviceApp(there)).html)); } finally { there.close(); }
       },
-    });
+    };
+    return camera ? await groups.camera(page, camera) : await groups.choose(page);
   } finally {
     say("");
     frame.hidden = false;
@@ -1489,9 +1491,33 @@ async function open(device, transport, connected = async () => {}, title = devic
 
   const over = new AbortController();
   let watching = null;
+  // What another device's camera sees, over a connection of its own (docs/protocols/pictures.md).
+  let seeing = null;
+  const shown = (picture, number, kind) => frame.contentWindow?.postMessage({ homeSecure: 1, shown: picture, number, kind }, "*", [picture]);
+  const unsee = () => { seeing?.then((there) => { there?.watcher.drop(); there?.close(); }).catch(() => {}); seeing = null; };
+  async function see(id) {
+    if (!id) { unsee(); return true; }
+    const camera = vault.data.devices.find((d) => d.helps === id && d.cell === device.cell);
+    if (!camera) throw new Error("This phone does not know that camera. Open it here once: its owner can let you in");
+    unsee();
+    const mine = seeing = (async () => {
+      const there = await connect(camera, () => {}, undefined, await loadModule());
+      const { watcher } = await import("./watch.js");
+      if (seeing !== mine) { there.close(); return null; }
+      there.closed.catch(() => {}).finally(() => { if (seeing === mine) { unsee(); toApp({ unseen: true }); } });
+      return Object.assign(there, { watcher: watcher(there, shown) });
+    })();
+    try {
+      const there = await mine;
+      return there ? await there.watcher.watch(true) : false;
+    } catch (error) {
+      if (seeing === mine) unsee();
+      throw error.unreachable ? new Error(`${camera.name} cannot be reached`) : error;
+    }
+  }
   addEventListener("message", async (e) => {
     if (e.source !== frame.contentWindow || e.data?.homeSecure !== 1) return;
-    if (e.data.saw) watching?.saw(e.data.saw);
+    if (e.data.saw) (seeing ? seeing.then((there) => there?.watcher.saw()).catch(() => {}) : watching?.saw(e.data.saw));
     if (!e.data.id) return;
     try {
       // The app asks for the screen on which its owner says which devices work
@@ -1500,6 +1526,15 @@ async function open(device, transport, connected = async () => {}, title = devic
         await share(device, connection, html, frame);
         return toApp({ id: e.data.id, response: new Uint8Array() });
       }
+      // Which camera looks at what the device does. The app learns what its device is
+      // to call it, and its name.
+      if (e.data.camera) {
+        const { of, now } = e.data.camera;
+        const id = await share(device, connection, html, frame, { of: String(of || device.name), now: String(now || "") });
+        const name = id && vault.data.devices.find((d) => d.helps === id)?.name;
+        return toApp({ id: e.data.id, response: id === null ? null : { id, name: name || "" } });
+      }
+      if ("see" in e.data) return toApp({ id: e.data.id, response: await see(e.data.see) });
       // What a frame without storage or printing cannot do by itself (lend.js).
       if (e.data.kept || e.data.keep || e.data.picture) {
         const lend = await import("./lend.js");
@@ -1509,7 +1544,7 @@ async function open(device, transport, connected = async () => {}, title = devic
       }
       // To be shown what the device's camera sees, or no longer (watch.js).
       if ("watch" in e.data) {
-        watching ||= (await import("./watch.js")).watcher(connection, (picture, number, kind) => frame.contentWindow?.postMessage({ homeSecure: 1, shown: picture, number, kind }, "*", [picture]));
+        watching ||= (await import("./watch.js")).watcher(connection, shown);
         return toApp({ id: e.data.id, response: await watching.watch(!!e.data.watch) });
       }
       toApp({ id: e.data.id, response: await connection.request(new Uint8Array(e.data.request)) });
@@ -1525,6 +1560,7 @@ async function open(device, transport, connected = async () => {}, title = devic
   const close = (message) => {
     if (over.signal.aborted) return;
     over.abort();
+    unsee();
     opened = null;
     frame.hidden = true;
     // What ran in it stops.

@@ -157,6 +157,7 @@ cargo run --release -p hs-sim --example song -- piece.wav
 | [`crates/hs-shelf`](crates/hs-shelf) | A sealed store on an SD card, for what a device keeps for others ([spec](docs/protocols/card.md)) |
 | [`crates/hs-film`](crates/hs-film) | What a camera makes, for watching live and as recordings: H.264 or JPEG ([spec](docs/protocols/pictures.md)). [`web/film`](web/film) is the app's half |
 | [`crates/hs-camera`](crates/hs-camera) | A camera of Home Secure's own: live, recorded to a card, and found again ([guide](docs/camera.md)). [`web/camera-app`](web/camera-app) is its app |
+| [`crates/hs-look`](crates/hs-look) | Single pictures from a camera to another device, at the moment that the other chooses ([spec](docs/protocols/look.md)) |
 | [`crates/hs-uvc`](crates/hs-uvc) | USB webcams that make H.264 or JPEGs, on the ESP32-S31 ([guide](docs/usb-camera.md)) |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |

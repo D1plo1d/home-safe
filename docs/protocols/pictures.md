@@ -111,9 +111,19 @@ is 20 pictures behind is given none until the next key frame. Either way one tha
 to draw misses some, and does not fall further behind. While the page is hidden nothing is
 sent.
 
+### What another device sees
+
+A camera can be [there to help](cluster.md#members-that-only-help) the app's device. The app
+says `{ homeSecure: 1, id, see }`, with what its device calls the camera (the first 8 bytes of
+its identity, in hex), and gets what that one sees in the same way; an empty `see` ends it. The
+page connects to the camera itself for that, beside the app's own device, which has no part in
+it. So whoever looks has to be let in by the camera too: `error` says so if they are not. If the
+camera is gone later, the page says `{ homeSecure: 1, unseen: true }`.
+
 An app does not have to know any of this: [`web/film/film.js`](../../web/film/film.js) is
 for a product's build to put into its app. `live(canvas, failed)` shows the camera, in
-whichever way it makes its pictures, and returns what stops it. H.264 is decoded by the
+whichever way it makes its pictures, and returns what stops it; `live(canvas, failed, camera)`
+that of another device. H.264 is decoded by the
 browser (WebCodecs), which Chrome, Edge and Safari can, and Firefox on a computer.
 
 ## Films in files

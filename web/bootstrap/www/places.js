@@ -3,7 +3,8 @@
 // app draws the list and this answers it. Fetched only inside the app.
 
 // Which group a device is in, or none (groups.js).
-const groupOf = (device) => (device.fleet && device.cell ? `${device.fleet}/${device.cell}` : null);
+// One that only helps the others has an app of its own, so it is a place of its own.
+const groupOf = (device) => (device.fleet && device.cell && !device.helps ? `${device.fleet}/${device.cell}` : null);
 
 const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
   .slice(0, 8).map((byte) => byte.toString(16).padStart(2, "0")).join("");

@@ -10,7 +10,11 @@
 // (docs/protocols/records.md), it says so here, and the owner can have this one go
 // on without them.
 //
-// In the vault a device has `fleet` (whose card it was given) and `cell`.
+// A camera can be of a printer's group too. It only helps: it has no vote there and none of
+// the work, so it is not missed when it is off (docs/protocols/cluster.md).
+//
+// In the vault a device has `fleet` (whose card it was given), `cell`, and if it only helps
+// `helps`: what the others of its group call it, the first 8 bytes of its identity in hex.
 
 import { StandingState, Status } from "./messages.js";
 
@@ -21,8 +25,8 @@ const u16 = (n) => new Uint8Array([n >> 8, n & 255]);
 const u32 = (n) => new Uint8Array([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
 const u64 = (n) => { const out = new Uint8Array(8); new DataView(out.buffer).setBigUint64(0, BigInt(n)); return out; };
 
-export async function choose(page) {
-  const { device, connection, kind, vault, concat, utf8, base64, hex, $, show, say } = page;
+async function grouping(page) {
+  const { device, connection, kind, vault, utf8, base64, hex } = page;
   const sign = await page.sign();
   if (!vault.data.fleet) {
     vault.data.fleet = { seed: base64.encode(page.random(32)), made: Date.now() };
@@ -53,19 +57,23 @@ export async function choose(page) {
     const who = sign(OP.who, code(d)), { addresses } = await ask(to, d, { addresses: {} });
     return { identity: who.slice(0, 32), transportKey: who.slice(32), addresses };
   };
+  // The highest bit of a length says that this one only helps.
   const roster = () => sign(OP.roster, seed, u16(device.cell), u64(Date.now()),
-    ...group().flatMap((d) => [u16(code(d).length), code(d)]));
+    ...group().flatMap((d) => [u16(code(d).length + (d.helps ? 0x8000 : 0)), code(d)]));
 
-  async function join(other) {
-    if (group().length >= MOST) throw new Error(`At most ${MOST} devices work together.`);
+  // `helps`: the kind of device that is to help this one, and not to be one like it.
+  async function join(other, helps = "") {
+    if (!inGroup(other) && group().length >= MOST) throw new Error(`At most ${MOST} devices work together.`);
     await page.reach(other, async (there, itsKind) => {
       other.kind = itsKind || "none";
-      if (itsKind !== kind) throw new Error(`${other.name} is another kind of device. It cannot share this one's work.`);
+      if (helps && itsKind !== helps) throw new Error(`${other.name} is no ${helps}.`);
+      if (!helps && itsKind !== kind) throw new Error(`${other.name} is another kind of device. It cannot share this one's work.`);
       const here = await whereIs(device, connection);
       if (device.fleet !== fleet || !device.cell) {
         await admit(device, connection, 1 + new DataView(page.random(4).buffer).getUint32(0) % 65535);
       }
       await admit(other, there, device.cell, here);
+      if (helps) other.helps = hex(sign(OP.who, code(other)).slice(0, 8)); else delete other.helps;
       // It tells the rest of the group.
       await admit(device, connection, device.cell, await whereIs(other, there));
       const members = roster();
@@ -75,11 +83,82 @@ export async function choose(page) {
   }
 
   async function leave(other) {
-    delete other.cell; delete other.fleet;
+    delete other.cell; delete other.fleet; delete other.helps;
     await ask(connection, device, { roster: roster() });
     // The others know now. That it knows too is better, but it may be off.
     await page.reach(other, (there) => ask(there, other, { leaveFleet: {} })).catch(() => {});
   }
+
+  return { sign, seed, code, ask, group, inGroup, join, leave };
+}
+
+// Has the owner choose the camera that looks at what the open device does: `of`, in words.
+// `now` is what the device calls the one it has. The new one's, "" for none, or `null` if
+// they went back without choosing.
+export async function camera(page, { of, now }) {
+  const { device, vault, $, show, say } = page;
+  const { group, inGroup, join, leave } = await grouping(page);
+  const mayBe = (d) => d !== device && (d.kind === "camera" || !d.kind);
+  const looks = (d) => Boolean(d.helps) && d.helps === now && inGroup(d);
+  return new Promise((done, failed) => {
+    page.lost.catch(() => {}).finally(() => failed(new Error("The connection was lost")));
+    const cameras = vault.data.devices.filter(mayBe);
+    say("");
+    show(`<h1>Which camera looks at <span id="of"></span>?</h1>
+      ${cameras.length ? `<div class="choices" id="cameras"></div>` : `<p>A Home Secure camera can film it, from wherever it stands. There is none in your list yet. Set it up first: scan the QR code on it with this phone's camera.</p>`}
+      <div class="actions"><button class="quiet" id="back">Back</button></div>`, { back: () => done(null) });
+    $("of").textContent = of;
+    const rows = [];
+    const row = (name, about, chosen, choose) => {
+      const label = document.createElement("label");
+      label.className = "choice";
+      label.innerHTML = `<input type="radio" name="camera"><span><b></b><small></small></span>`;
+      label.querySelector("b").textContent = name;
+      label.querySelector("small").textContent = about;
+      const input = label.querySelector("input");
+      input.checked = chosen;
+      rows.push(input);
+      input.addEventListener("change", async () => {
+        for (const one of rows) one.disabled = true;
+        $("back").disabled = true;
+        try {
+          const id = await choose();
+          await vault.save().catch(() => {});
+          say("");
+          return done(id);
+        } catch (error) {
+          await vault.save().catch(() => {});
+          input.checked = false;
+          say(error.unreachable ? `Could not reach ${name}. Switch it on, and try again.` : String(error.message || error), true);
+        }
+        for (const one of rows) one.disabled = false;
+        $("back").disabled = false;
+        return null;
+      });
+      $("cameras").append(label);
+    };
+    for (const one of cameras) {
+      const elsewhere = one.cell && !inGroup(one);
+      row(one.name, looks(one) ? "This one, now" : elsewhere ? "Helps other devices now. Choosing it takes it from them" : "", looks(one), async () => {
+        say(`Telling ${one.name}…`);
+        await join(one, "camera");
+        return one.helps;
+      });
+    }
+    if (cameras.some(looks)) {
+      row("None", "", false, async () => {
+        // Others of the group may have a use for it.
+        const old = cameras.find(looks);
+        if (group().filter((d) => !d.helps).length === 1) await leave(old);
+        return "";
+      });
+    }
+  });
+}
+
+export async function choose(page) {
+  const { device, connection, kind, vault, concat, utf8, base64, hex, $, show, say } = page;
+  const { sign, seed, code, ask, inGroup, join, leave } = await grouping(page);
 
   // How the group stands: whether it can agree on anything, and who is missing for
   // that. `null`: there is nothing to agree on, or older firmware.
