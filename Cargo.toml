@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "web/bootstrap", "web/fleet", "web/join", "tools/proto-gen"]
 # Standalone packages with their own targets, profiles and lockfiles.
-exclude = ["bench/device", "bench/stack", "firmware", "tools/wt-probe", "tools/device-sim", "vendor/embassy-usb-synopsys-otg", "vendor/embedded-quic", "vendor/ml-dsa"]
+exclude = ["bench/device", "bench/stack", "firmware", "products/camera", "tools/wt-probe", "tools/device-sim", "vendor/embassy-usb-synopsys-otg", "vendor/embedded-quic", "vendor/esp32p4-camera", "vendor/ml-dsa"]
 
 [workspace.package]
 version = "0.0.0"

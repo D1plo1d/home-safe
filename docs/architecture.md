@@ -87,7 +87,8 @@ Consequences that shape the design:
 | `crates/hs-sim` | Acoustic channel model, end-to-end flows, demos | Built |
 | `bench/device` | Instruction counts per operation under QEMU | Built |
 | `bench/stack` | Real devices on stacks the size of a small chip's | Built, run in CI |
-| `firmware/` | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the hardware under the device core | Built and linked for all three chips; never run |
+| `firmware/` | Firmware for the ESP32-C5, ESP32-S31, ESP32-P4 and classic ESP32: the hardware under the device core | Built and linked for all four chips; never run |
+| `products/camera`, `vendor/esp32p4-camera` | A camera's firmware, on the ESP32-P4 with a sensor or the ESP32-S31 with a webcam; the P4's camera port and encoder ([guide](camera.md)) | Built and linked for both; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
 | `crates/hs-proto`, `proto/`, `tools/proto-gen` | What browsers and devices, and devices among themselves, say to each other, as Protocol Buffers: the descriptions, what is made from it for Rust and JavaScript, and a codec of a few kilobytes, for products' own messages too | Built ([app](protocols/app.md), [cluster](protocols/cluster.md)) |
@@ -601,6 +602,7 @@ on the classic ESP32, with less (the owner, 2026-12-21).
 |---|---|---|---|---|---|---|
 | ESP32-C5 | 1 | RV32IMAC | 240 MHz | 384 kB | up to 16 MB | Wi-Fi 6, 2.4 and 5 GHz |
 | ESP32-S31 | 2 | RV32IMAFC | 320 MHz | 512 kB | up to 32 MB | Wi-Fi 6, 2.4 GHz; gigabit Ethernet |
+| ESP32-P4 (v3.0 and later) | 2 | RV32IMAFC | 400 MHz | 768 kB | 16 or 32 MB | none: a cable |
 | ESP32 (WROOM-32D) | 2 | Xtensa LX6 | 240 MHz | 520 kB, about 290 kB of it for data | none on this module | Wi-Fi 4, 2.4 GHz |
 
 Sources: [ESP32-C5](https://www.espressif.com/en/products/socs/esp32-c5),
@@ -608,6 +610,9 @@ Sources: [ESP32-C5](https://www.espressif.com/en/products/socs/esp32-c5),
 [module datasheet](https://documentation.espressif.com/esp32-s31-wroom-1_wroom-1u_datasheet_en.pdf).
 The S31 was announced in March 2026 and its datasheets are still marked
 preliminary.
+
+The ESP32-P4 is there for cameras (the owner, 2026-12-25): it is the one that has a camera port
+and encodes H.264 ([guide](camera.md)).
 
 What follows from this:
 

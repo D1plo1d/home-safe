@@ -83,6 +83,7 @@ fn main() {
             let chip = match *chip {
                 "c5" => Chip::C5,
                 "s31" => Chip::S31,
+                "p4" => Chip::P4,
                 "esp32" => Chip::Esp32,
                 "simulator" => Chip::Simulator,
                 _ => fail("chip: c5, s31, esp32 or simulator"),

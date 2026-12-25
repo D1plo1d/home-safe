@@ -8,6 +8,8 @@
 pub const CHIP: hs_device::Chip = hs_device::Chip::C5;
 #[cfg(feature = "esp32s31")]
 pub const CHIP: hs_device::Chip = hs_device::Chip::S31;
+#[cfg(feature = "esp32p4")]
+pub const CHIP: hs_device::Chip = hs_device::Chip::P4;
 #[cfg(feature = "esp32")]
 pub const CHIP: hs_device::Chip = hs_device::Chip::Esp32;
 
@@ -42,6 +44,10 @@ pub const HEAP_BYTES: usize = 238 * 1024;
 /// With external RAM for the rest, internal memory is left to the product.
 #[cfg(all(feature = "esp32s31", feature = "psram"))]
 pub const HEAP_BYTES: usize = 96 * 1024;
+/// The camera's encoder needs 160 kB of it for pictures of 1920 dots across. There is no
+/// radio that would.
+#[cfg(feature = "esp32p4")]
+pub const HEAP_BYTES: usize = 256 * 1024;
 #[cfg(feature = "esp32")]
 pub const HEAP_BYTES: usize = 71 * 1024;
 
@@ -52,17 +58,21 @@ pub const RECLAIMED_HEAP_BYTES: usize = 64 * 1024;
 pub const RECLAIMED_HEAP_BYTES: usize = 96 * 1024;
 
 /// Room for packets waiting to be handled, and to be sent.
-#[cfg(not(feature = "esp32"))]
+#[cfg(not(any(feature = "esp32", feature = "esp32p4")))]
 pub const PACKET_BYTES: usize = 6000;
+#[cfg(feature = "esp32p4")]
+pub const PACKET_BYTES: usize = 12_000;
 #[cfg(feature = "esp32")]
 pub const PACKET_BYTES: usize = 4500;
 
 /// How many browsers may be connected at once. Bounded by memory until the
 /// heap is moved to external RAM.
-#[cfg(not(feature = "esp32s31"))]
+#[cfg(not(any(feature = "esp32s31", feature = "esp32p4")))]
 pub const MAX_CONNECTIONS: usize = 1;
 #[cfg(feature = "esp32s31")]
 pub const MAX_CONNECTIONS: usize = 2;
+#[cfg(feature = "esp32p4")]
+pub const MAX_CONNECTIONS: usize = 4;
 
 /// What the device keeps for others of its fleet: how much memory it takes,
 /// and with an SD card (feature `sd-card`) how many things it keeps there.
@@ -77,7 +87,7 @@ pub const ROOM: hs_device::Room = hs_device::Room {
     largest: 12 * 1024,
     own: 12 * 1024,
 };
-#[cfg(feature = "esp32s31")]
+#[cfg(any(feature = "esp32s31", feature = "esp32p4"))]
 pub const ROOM: hs_device::Room = hs_device::Room {
     memory: 48 * 1024,
     copies: 128,
@@ -100,7 +110,7 @@ pub const ROOM: hs_device::Room = hs_device::Room {
 /// takes. The larger, the longer a start takes, which looks through it all.
 #[cfg(all(feature = "sd-card", feature = "esp32c5"))]
 pub const CARD_BYTES: u32 = 4 * 1024 * 1024;
-#[cfg(all(feature = "sd-card", feature = "esp32s31"))]
+#[cfg(all(feature = "sd-card", any(feature = "esp32s31", feature = "esp32p4")))]
 pub const CARD_BYTES: u32 = 12 * 1024 * 1024;
 
 /// How much of the card is for pieces of the fleet's files, so that they outlive the
@@ -111,7 +121,11 @@ pub const DEPOT: hs_device::DepotRoom = hs_device::DepotRoom {
     bytes: 512 * 1024 * 1024,
     files: 64,
 };
-#[cfg(all(feature = "sd-card", feature = "files", feature = "esp32s31"))]
+#[cfg(all(
+    feature = "sd-card",
+    feature = "files",
+    any(feature = "esp32s31", feature = "esp32p4")
+))]
 pub const DEPOT: hs_device::DepotRoom = hs_device::DepotRoom {
     bytes: 2048 * 1024 * 1024,
     files: 256,
@@ -126,6 +140,11 @@ pub const SPEAKER: bool = false;
 /// if it has a microphone, over a Wi-Fi network of its own, and, if they are
 /// built in, over Bluetooth and through a device near it. Leave out what the
 /// product does not have.
+///
+/// The ESP32-P4 is on a network by its cable.
+#[cfg(feature = "esp32p4")]
+pub const ONBOARDING: hs_device::Onboarding = hs_device::Onboarding::CABLE;
+#[cfg(not(feature = "esp32p4"))]
 pub const ONBOARDING: hs_device::Onboarding = {
     use hs_device::Onboarding;
     let ways = Onboarding::SOUND.and(Onboarding::WIFI);
@@ -191,10 +210,28 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
     }
 }
 
-/// The same for this chip.
-#[cfg(feature = "esp32s31")]
+/// The same, and what this chip has for a camera.
+#[cfg(any(feature = "esp32s31", feature = "esp32p4"))]
 pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
-    crate::Parts {
+    parts_and_eye(p).0
+}
+
+/// What a camera is on: the USB port, which has pins of its own.
+#[cfg(feature = "esp32s31")]
+pub type Eye = esp_hal::peripherals::USB_HS<'static>;
+/// What a camera is on: the wires that its sensor is told things by. The camera port has pins
+/// of its own.
+#[cfg(feature = "esp32p4")]
+pub struct Eye {
+    pub i2c: esp_hal::peripherals::I2C0<'static>,
+    pub data: esp_hal::gpio::AnyPin<'static>,
+    pub clock: esp_hal::gpio::AnyPin<'static>,
+}
+
+/// See [`parts`] and [`Eye`].
+#[cfg(feature = "esp32s31")]
+pub fn parts_and_eye(p: esp_hal::peripherals::Peripherals) -> (crate::Parts, Eye) {
+    let parts = crate::Parts {
         output: p.GPIO10.into(),
         button: p.GPIO9.into(),
         light: [p.GPIO11.into(), p.GPIO12.into(), p.GPIO13.into()],
@@ -225,7 +262,81 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         }),
         #[cfg(feature = "psram")]
         psram: p.PSRAM,
-    }
+    };
+    (parts, p.USB_HS)
+}
+
+/// The same for this chip, on a board that follows Espressif's own (ESP32-P4-Function-EV) in
+/// how the cable's chip and the SD card are wired, as Waveshare's ESP32-P4-ETH, -NANO and
+/// -WIFI6-POE-ETH do. The button and the light are wherever there are free pins, on the
+/// header.
+#[cfg(feature = "esp32p4")]
+pub fn parts_and_eye(p: esp_hal::peripherals::Peripherals) -> (crate::Parts, Eye) {
+    #[cfg(feature = "sd-card")]
+    card_power(p.GPIO45);
+    // Where those boards have the connector for a camera.
+    let eye = Eye {
+        i2c: p.I2C0,
+        data: p.GPIO7.into(),
+        clock: p.GPIO8.into(),
+    };
+    let parts = crate::Parts {
+        output: p.GPIO4.into(),
+        button: p.GPIO5.into(),
+        light: [p.GPIO20.into(), p.GPIO21.into(), p.GPIO22.into()],
+        sound: None,
+        // Four of the six wires that the holder has: enough for two megabytes a second.
+        #[cfg(feature = "sd-card")]
+        card: Some(crate::CardHolder {
+            spi: p.SPI2,
+            clock: p.GPIO43.into(),
+            to: p.GPIO44.into(),
+            from: p.GPIO39.into(),
+            select: p.GPIO42.into(),
+        }),
+        flash: p.FLASH,
+        timer: p.TIMG0,
+        cable: crate::network::Port {
+            ethernet: p.ETH,
+            clock: p.GPIO50,
+            receive: (p.GPIO29, p.GPIO30, p.GPIO28),
+            send: (p.GPIO34, p.GPIO35, p.GPIO49),
+            control: (p.GPIO31, p.GPIO52),
+            reset: p.GPIO51.into(),
+        },
+        rng: p.RNG,
+        adc1: p.ADC1,
+        #[cfg(feature = "psram")]
+        psram: p.PSRAM,
+    };
+    (parts, eye)
+}
+
+/// The card, and the chip's pins to it, get their power from the chip's fourth regulator;
+/// Waveshare's boards have a switch on the way, which is on while GPIO45 is low.
+#[cfg(all(feature = "esp32p4", feature = "sd-card"))]
+fn card_power(switch: esp_hal::peripherals::GPIO45<'static>) {
+    use esp_hal::gpio::{Level, Output, OutputConfig};
+    // As esp-hal does it for its own driver of such cards (`sdmmc/esp32p4.rs`): 3.3 volts,
+    // slowly at first.
+    let power = esp_hal::peripherals::PMU::regs();
+    power.ext_ldo_p1_0p2a_ana().modify(|_, w| {
+        w.ana_0p2a_en_cur_lim_1().set_bit();
+        w.ana_0p2a_en_vdet_1().set_bit()
+    });
+    power.ext_ldo_p1_0p2a().modify(|_, w| {
+        w._0p2a_force_tieh_sel_1().set_bit();
+        // SAFETY: the first of the ways to choose how many volts.
+        unsafe { w._0p2a_tieh_sel_1().bits(0) };
+        w._0p2a_tieh_1().set_bit();
+        w._0p2a_xpd_1().set_bit()
+    });
+    let switch = Output::new(switch, Level::Low, OutputConfig::default());
+    core::mem::forget(switch);
+    esp_hal::delay::Delay::new().delay_millis(2);
+    power
+        .ext_ldo_p1_0p2a_ana()
+        .modify(|_, w| w.ana_0p2a_en_cur_lim_1().clear_bit());
 }
 
 /// An ESP32-WROOM-32D or -32E, by the pin names on its usual development
@@ -254,13 +365,18 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
     }
 }
 
-#[cfg(not(any(feature = "esp32c5", feature = "esp32s31", feature = "esp32")))]
-compile_error!("choose a chip: --features esp32c5, esp32s31 or esp32");
+#[cfg(not(any(
+    feature = "esp32c5",
+    feature = "esp32s31",
+    feature = "esp32p4",
+    feature = "esp32"
+)))]
+compile_error!("choose a chip: --features esp32c5, esp32s31, esp32p4 or esp32");
 #[cfg(all(feature = "esp32", any(feature = "programs", feature = "tailscale")))]
 compile_error!("the classic ESP32 has no RAM to spare for programs or Tailscale");
 #[cfg(all(feature = "esp32", feature = "bluetooth"))]
 compile_error!(
     "Bluetooth takes 64 kB of the classic ESP32's RAM, which it does not have. Build with --no-default-features"
 );
-#[cfg(all(feature = "psram", not(feature = "esp32s31")))]
-compile_error!("external RAM is only set up for the ESP32-S31 (feature `psram`)");
+#[cfg(all(feature = "psram", not(any(feature = "esp32s31", feature = "esp32p4"))))]
+compile_error!("external RAM is only set up for the ESP32-S31 and ESP32-P4 (feature `psram`)");

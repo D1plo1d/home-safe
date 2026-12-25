@@ -92,7 +92,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film -p hs-uvc
+              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film -p hs-uvc -p hs-camera
           done
 
   stack:
@@ -263,6 +263,50 @@ jobs:
             cargo build --release $bluetooth --features "esp32c5 tailscale" --target riscv32imac-unknown-none-elf
             ./check-size.py target/riscv32imac-unknown-none-elf/release/hs-firmware partitions/8mb.csv 60
           done
+
+  camera-firmware:
+    name: Camera firmware (ESP32-P4 and ESP32-S31)
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal \
+            --component clippy --target riscv32imafc-unknown-none-elf
+          rustup default stable
+      # What of the ESP32-P4's camera driver needs no chip. One test has ffmpeg decode what it
+      # makes.
+      - name: The camera port and the encoder
+        working-directory: vendor/esp32p4-camera
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          cargo test --locked
+          cargo clippy --release --locked --target riscv32imafc-unknown-none-elf -- -D warnings
+      - name: Build a camera on the ESP32-P4
+        run: products/camera/build.sh p4
+      - name: The image fits an app slot, and the stack is large enough
+        run: firmware/check-size.py products/camera/target/riscv32imafc-unknown-none-elf/release/hs-camera-firmware firmware/partitions/8mb.csv 60
+      - name: Build a camera on the ESP32-S31, with a webcam
+        run: products/camera/build.sh s31
+      - name: That image fits too
+        run: firmware/check-size.py products/camera/target/riscv32imafc-unknown-none-elf/release/hs-camera-firmware firmware/partitions/8mb.csv 60
+      - name: Build a switch on the ESP32-P4
+        run: |
+          firmware/build.sh p4
+          firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
 
   firmware-esp32:
     name: Firmware build (classic ESP32)

@@ -8,7 +8,45 @@ only this camera has ([card](protocols/card.md#anyone-can-take-it-out)).
 Try it on a computer: `./try-it.sh filming`. The camera there looks at a house that is not
 there, and its card is a file.
 
-**Status:** built, and tested in Chrome with the simulated camera and card. No chip has run it.
+**Status:** built, and tested in Chrome with the simulated camera and card. The firmware for two
+boards builds. **No chip has run it, and no real camera has been seen by it.**
+
+## Building one
+
+| | ESP32-P4 | ESP32-S31 |
+|---|---|---|
+| Sees with | a sensor on the camera port: an OV5647, as in the Raspberry Pi's first camera and its many copies | a [webcam on USB](usb-camera.md) that makes H.264 itself, or JPEGs |
+| Makes | H.264 in the chip, 1920×1080 at 28 pictures a second (or 1280×960 at 30, which sees more of a room) | nothing: it passes on what the webcam makes |
+| Network | a cable, which can power it too; [set up over it](protocols/provisioning.md#by-cable) | Wi-Fi |
+| Records to | a microSD card, in the board's own holder | a card holder wired for SPI |
+| Firmware | `products/camera/build.sh p4` | `products/camera/build.sh s31` |
+
+For the ESP32-P4 the firmware expects [Waveshare's
+ESP32-P4-WIFI6-POE-ETH](https://www.waveshare.com/esp32-p4-wifi6-poe-eth.htm), or another board
+that is wired like Espressif's own (its ESP32-P4-NANO, say), with a chip marked **NRW16X or
+NRW32X**: earlier ones are another revision, which this does not run on. The Wi-Fi of such
+boards is a second chip, an ESP32-C6, which is left alone.
+
+Flash it with [`espflash`](https://github.com/esp-rs/espflash):
+
+```sh
+espflash flash --monitor --flash-size 8mb --partition-table firmware/partitions/8mb.csv \
+  products/camera/target/riscv32imafc-unknown-none-elf/release/hs-camera-firmware
+```
+
+While the camera has no owner, it shows its code on the serial port every ten seconds: scan it
+with a phone that is on the same network, or open the link under it. There is a red light on
+GPIO20, a green one on GPIO21 and a blue one on GPIO22 for those who connect them, and a button
+to ground on GPIO5.
+
+What a first board has to show, in this order: whether the sensor answers and its pictures come
+whole and in the right colours; whether the encoder's film plays; whether a card is found (its
+power comes through the chip); and whether the cable's chip gets an address. The camera port
+and the encoder are driven by [a translation of Espressif's
+drivers](../vendor/esp32p4-camera/README.md).
+
+Exposure and white balance are the sensor's own. Not used yet of the ESP32-P4: its second
+core, its hardware for AES, and the faster ways to read a card.
 
 ## Recording
 

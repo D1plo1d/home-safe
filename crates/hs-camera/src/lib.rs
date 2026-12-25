@@ -14,7 +14,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hs_device::{Files, Machine, Watched};
+use hs_device::{Files, Machine, Setup, Watched};
 use hs_film::{Frame, Reel};
 use hs_proto::Message;
 
@@ -82,6 +82,7 @@ pub trait Eye {
 /// A camera, as a device's machine.
 pub struct Camera<E> {
     eye: E,
+    setup: Option<fn(&Setup<'_>)>,
     settings: m::Settings,
     recorder: Recorder,
     /// The settings are not those that were kept last.
@@ -96,12 +97,19 @@ impl<E: Eye> Camera<E> {
     pub fn new(eye: E) -> Self {
         Self {
             eye,
+            setup: None,
             settings: m::Settings::default(),
             recorder: Recorder::new(),
             changed: false,
             news: false,
             told: None,
         }
+    }
+
+    /// Has this told how the device stands with being set up ([`Machine::setup`]).
+    pub fn on_setup(mut self, tell: fn(&Setup<'_>)) -> Self {
+        self.setup = Some(tell);
+        self
     }
 
     /// The eye.
@@ -230,6 +238,12 @@ impl<E: Eye> Machine for Camera<E> {
         if let Some(kept) = m::Kept::decode(kept) {
             self.settings = kept.settings.unwrap_or_default();
             self.recorder.restore(kept.films, kept.room);
+        }
+    }
+
+    fn setup(&mut self, setup: &Setup<'_>) {
+        if let Some(tell) = self.setup {
+            tell(setup);
         }
     }
 

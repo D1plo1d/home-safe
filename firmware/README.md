@@ -1,9 +1,9 @@
 # Firmware
 
-Home Secure for the ESP32-C5, the ESP32-S31 and the classic ESP32 (as on
-the ESP32-WROOM-32D module).
+Home Secure for the ESP32-C5, the ESP32-S31, the ESP32-P4 and the classic
+ESP32 (as on the ESP32-WROOM-32D module).
 
-**This has been built and never run.** It compiles and links for all three
+**This has been built and never run.** It compiles and links for all four
 chips.
 Nobody has flashed it. Everything a device does above its hardware is in
 `crates/hs-device` and is tested on a host and against a real browser; this
@@ -15,12 +15,16 @@ Expect the first hours on a board to go into this crate.
 | File | Does |
 |---|---|
 | `src/main.rs` | Start-up and the one loop that moves packets, sound, button presses and time between the hardware and the device core |
-| `src/network.rs` | Joining Wi-Fi and reporting why not; asking the time |
+| `src/network.rs` | Joining Wi-Fi and reporting why not |
+| `src/cable.rs` | The same for the ESP32-P4, which has no radio: a network cable |
+| `src/clock.rs` | Asking the time |
 | `src/own_wifi.rs` | The network the device makes to be set up over, or to be reached over while the owner's is gone (the frames are `crates/hs-softap`) |
 | `src/near.rs` | Reaching other devices with no network between, over ESP-NOW (feature `esp-now`, off in every build; [how, and why](../docs/protocols/nearby.md)) |
 | `src/bluetooth.rs` | Being set up over Bluetooth (feature `bluetooth`, on by default) |
 | `src/storage.rs` | The root secret and the device's state in flash |
 | `src/card.rs` | An SD card (feature `sd-card`) |
+| `src/usb_camera.rs` | A webcam on the S31 (feature `usb-camera`; [guide](../docs/usb-camera.md)) |
+| `src/sensor.rs` | A sensor on the P4's camera port, and its H.264 encoder (feature `sensor-camera`; [guide](../docs/camera.md)) |
 | `src/board.rs` | Memory sizes and pins |
 
 It is built on Espressif's bare-metal Rust crates (`esp-hal`, `esp-radio`,
@@ -33,6 +37,7 @@ RISC-V chips.
 rustup target add riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf
 firmware/build.sh c5     # ESP32-C5
 firmware/build.sh s31    # ESP32-S31
+firmware/build.sh p4     # ESP32-P4, silicon v3.0 or later (NRW16X, NRW32X)
 ```
 
 Espressif's crates need Rust 1.100 or newer.
@@ -147,6 +152,10 @@ Set in `src/board.rs`. The defaults:
 | SD card clock, data in (to the card), data out (from it), select | GPIO8, GPIO9, GPIO1, GPIO0 (C5); GPIO14, GPIO15, GPIO16, GPIO17 (S31) | none | an SD card holder wired for SPI, at 3.3 V. Optional, with `sd-card` |
 | Status light: red, green, blue | GPIO23, GPIO24, GPIO25 (C5); GPIO11, GPIO12, GPIO13 (S31) | GPIO25, GPIO26, GPIO27 | a common-cathode RGB LED with a resistor on each leg, or three LEDs; high is on |
 
+On the ESP32-P4: the switched output is GPIO4, the button GPIO5, the light GPIO20, GPIO21 and
+GPIO22; there is no sound. The network's chip and the card are where Espressif's board and
+those like it (Waveshare's) have them: `board.rs`.
+
 The status light is how the device answers a person: what it shows is in
 [the provisioning protocol](../docs/protocols/provisioning.md#the-light-device-to-person).
 For a few minutes after it joins a network the light also blinks the
@@ -251,12 +260,12 @@ If a board restarts when a browser connects, one of the two has run out:
 - Turn on flash encryption and secure boot. The root secret and the Wi-Fi
   password are in flash.
 - Print the QR code: it is `Device::setup_link()`. A product with a screen can show
-  it there instead (`Machine::setup`); the switch has none, and nothing shows its code
-  yet.
+  it there instead (`Machine::setup`), and the camera shows it on its serial port; the
+  switch does neither, and nothing shows its code yet.
 - More than one browser at a time on the C5 needs the heap in external RAM.
 - On-device programs (`--features programs`) are off: the interpreter adds
   about 600 kB of flash, and a running program needs at least 64 kB of
   heap, twice that while one replaces another. That needs the heap in
   external RAM first. Programs are also not yet kept across a restart.
-- IPv6, Ethernet on the S31, and updating the firmware over the air are not
+- IPv6, Ethernet on the S31, Wi-Fi beside the ESP32-P4, and updating the firmware over the air are not
   done.

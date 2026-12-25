@@ -70,6 +70,8 @@ pub enum Chip {
     S31 = 2,
     /// The classic ESP32 (as on the ESP32-WROOM-32D module).
     Esp32 = 3,
+    /// The ESP32-P4, from silicon v3.0 on.
+    P4 = 4,
     /// The simulated device (`tools/device-sim`), for tests.
     Simulator = 0x7f,
 }
@@ -81,6 +83,7 @@ impl Chip {
             1 => Some(Chip::C5),
             2 => Some(Chip::S31),
             3 => Some(Chip::Esp32),
+            4 => Some(Chip::P4),
             0x7f => Some(Chip::Simulator),
             _ => None,
         }

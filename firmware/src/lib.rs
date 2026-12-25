@@ -25,16 +25,29 @@ mod bluetooth;
 pub mod board;
 #[cfg(feature = "sd-card")]
 mod card;
+mod clock;
 #[cfg(feature = "esp-now")]
 mod near;
+#[cfg(not(feature = "esp32p4"))]
 mod network;
+#[cfg(feature = "esp32p4")]
+#[path = "cable.rs"]
+pub mod network;
 mod own_wifi;
 mod resolve;
+#[cfg(feature = "sensor-camera")]
+pub mod sensor;
 mod storage;
 #[cfg(feature = "tailscale")]
 mod tailnet;
 #[cfg(feature = "usb-camera")]
 pub mod usb_camera;
+
+#[cfg(all(feature = "sensor-camera", not(feature = "esp32p4")))]
+compile_error!("only the ESP32-P4 has a camera port and an encoder");
+
+#[cfg(all(feature = "esp32p4", feature = "bluetooth"))]
+compile_error!("the ESP32-P4 has no radio. Build with --no-default-features --features data");
 
 #[cfg(all(feature = "usb-camera", not(feature = "esp32s31")))]
 compile_error!("only the ESP32-S31 has a USB port that is quick enough for a camera");
@@ -72,14 +85,13 @@ use embassy_time::{Duration, Instant as Clock, Timer};
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
-use esp_hal::peripherals::{ADC1, FLASH, RNG, TIMG0, WIFI};
+use esp_hal::peripherals::{ADC1, FLASH, RNG, TIMG0};
 use esp_hal::rng::{Trng, TrngSource};
 #[cfg(feature = "sd-card")]
 use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_stream_buffer, dma_tx_stream_buffer};
-use esp_radio::wifi::Interface;
 /// A product's name, as its releases say it.
 pub use hs_device::Product as ProductName;
 use hs_device::{
@@ -299,7 +311,7 @@ fn send_setup(packet: &[u8], to: core::net::SocketAddr) -> bool {
 }
 
 #[embassy_executor::task]
-async fn run_network(mut runner: embassy_net::Runner<'static, esp_radio::wifi::Interface>) -> ! {
+async fn run_network(mut runner: embassy_net::Runner<'static, network::Interface>) -> ! {
     runner.run().await
 }
 
@@ -322,7 +334,11 @@ pub struct Parts {
     /// Keeps time.
     pub timer: TIMG0<'static>,
     /// The radio.
-    pub wifi: WIFI<'static>,
+    #[cfg(not(feature = "esp32p4"))]
+    pub wifi: network::Port,
+    /// What the network's cable is on.
+    #[cfg(feature = "esp32p4")]
+    pub cable: network::Port,
     /// The radio's other half.
     #[cfg(feature = "bluetooth")]
     pub bluetooth: esp_hal::peripherals::BT<'static>,
@@ -365,7 +381,7 @@ pub struct Sound {
     pub speaker: [AnyPin<'static>; 3],
 }
 
-/// An SD card holder wired for SPI.
+/// An SD card holder wired for SPI, or one of which only that is used.
 #[cfg(feature = "sd-card")]
 pub struct CardHolder {
     /// The controller, which drives nothing else.
@@ -519,7 +535,11 @@ where
     // use the same converter and, on the classic ESP32, the same sound unit.
     let mut seed = [0u8; 8];
     entropy(&mut seed);
+    #[cfg(not(feature = "esp32p4"))]
     drop(randomness);
+    // Without a radio it is the source for good.
+    #[cfg(feature = "esp32p4")]
+    let _randomness = randomness;
 
     // The microphone and the speaker, for first contact. Sound is sent as
     // 16-bit stereo frames; the device core works in mono.
@@ -559,7 +579,11 @@ where
     // Browsers, the name service, the time, DNS, and the lookup server;
     // with Tailscale, its UDP port and the control connection too.
     static RESOURCES: StaticCell<StackResources<SOCKETS>> = StaticCell::new();
-    let (mut radio, interface) = Radio::new(parts.wifi);
+    #[cfg(not(feature = "esp32p4"))]
+    let port = parts.wifi;
+    #[cfg(feature = "esp32p4")]
+    let port = parts.cable;
+    let (mut radio, interface) = Radio::new(port);
     let (stack, runner) = embassy_net::new(
         interface,
         embassy_net::Config::dhcpv4(Default::default()),
@@ -572,9 +596,13 @@ where
         spawner.spawn(near::run(radio.esp_now()).expect("room for the radio's task"));
         device.set_radio(true);
     }
-    device.set_hosting(true);
-    // The ways to be set up over the air, for when the device offers them.
-    spawner.spawn(own_wifi::run(Interface::access_point()).expect("room for the setup task"));
+    #[cfg(not(feature = "esp32p4"))]
+    {
+        device.set_hosting(true);
+        // The ways to be set up over the air, for when the device offers them.
+        let interface = network::Interface::access_point();
+        spawner.spawn(own_wifi::run(interface).expect("room for the setup task"));
+    }
     #[cfg(feature = "bluetooth")]
     {
         // A random address, as the device's own would follow it around.
@@ -605,6 +633,12 @@ where
     );
     names.bind(mdns::PORT).expect("a free port");
     let group = IpEndpoint::new(IpAddress::v4(224, 0, 0, 251), mdns::PORT);
+    // What it answers to on a cable until it has been given a name.
+    let first_name = device.local_name().map(|byte| match byte {
+        b' ' => b'-',
+        byte => byte.to_ascii_lowercase(),
+    });
+    let first_name = core::str::from_utf8(&first_name).unwrap_or_default();
 
     // Tailscale's TCP: its control channel and its relay. The node itself
     // is in the device core and shares the device's UDP port.
@@ -671,12 +705,12 @@ where
                 tailscale_news(&mut device, &mut links, conn, generation, news)
             }
             Either4::Second(Ok((n, _))) => {
-                if let (Some(ipv4), Some(network)) = (address, &device.state().network) {
-                    if let Some(reply) =
-                        mdns::answer(&question[..n], network.hostname.as_str(), ipv4)
-                    {
-                        let _ = names.send_to(&reply, group).await;
-                    }
+                let network = device.state().network.as_ref();
+                let name = network.map_or(first_name, |network| network.hostname.as_str());
+                if let Some(ipv4) = address
+                    && let Some(reply) = mdns::answer(&question[..n], name, ipv4)
+                {
+                    let _ = names.send_to(&reply, group).await;
                 }
             }
             _ => {}
@@ -777,7 +811,7 @@ where
         tend_near(&mut device);
 
         // Off its network, whoever's fault that is.
-        if address.is_some() && !radio.is_connected() {
+        if address.is_some() && !radio.is_connected(stack) {
             address = None;
             device.network_lost(now());
         }
@@ -895,6 +929,19 @@ where
             device.resolved(now(), &name, ipv4);
         }
 
+        // On a cable there is a network before anybody has set the device up.
+        if wanted.is_none()
+            && address.is_none()
+            && let Some(ipv4) = radio.address(stack)
+        {
+            address = Some(ipv4);
+            let _ = stack.join_multicast_group(IpAddress::v4(224, 0, 0, 251));
+            let _ = names
+                .send_to(&mdns::announcement(first_name, ipv4), group)
+                .await;
+            next_time_check = Clock::now();
+        }
+
         // Join, or rejoin, the network.
         if let Some(network) = &wanted
             && address.is_none()
@@ -958,7 +1005,7 @@ where
         // The time of day, from the network when there is one.
         if address.is_some() && Clock::now() >= next_time_check {
             next_time_check = Clock::now() + Duration::from_secs(3600);
-            if let Some(unix) = network::time_of_day(stack, entropy).await {
+            if let Some(unix) = clock::time_of_day(stack, entropy).await {
                 device.set_unix_time(now(), unix);
             } else {
                 next_time_check = Clock::now() + Duration::from_secs(60);

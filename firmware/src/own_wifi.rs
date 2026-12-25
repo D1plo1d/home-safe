@@ -1,20 +1,26 @@
 //! The device's own Wi-Fi network, for a phone to set it up over, or to reach it
 //! over while its owner's network is gone: carries
 //! frames between the radio and `hs-softap`, and packets between that and
-//! the device core. The access point itself is `network::Radio`'s.
+//! the device core. The access point itself is `network::Radio`'s. On a chip with no radio
+//! nothing ever comes this way.
 
 use alloc::vec::Vec;
-use core::future::poll_fn;
-use core::task::Poll;
 
-use embassy_futures::select::{Either, select};
-use embassy_net_driver::{Driver, RxToken, TxToken};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use embassy_time::{Duration, with_timeout};
-use esp_radio::wifi::Interface;
 use hs_device::nearby::SETUP_IPV4;
-use hs_softap::{Endpoint, MAX_FRAME_LEN, Received, SoftAp};
+use hs_softap::Endpoint;
+
+#[cfg(not(feature = "esp32p4"))]
+use {
+    core::future::poll_fn,
+    core::task::Poll,
+    embassy_futures::select::{Either, select},
+    embassy_net_driver::{Driver, RxToken, TxToken},
+    embassy_time::{Duration, with_timeout},
+    esp_radio::wifi::Interface,
+    hs_softap::{MAX_FRAME_LEN, Received, SoftAp},
+};
 
 /// Packets for the device: from whom, to which of its ports, and what.
 pub static IN: Channel<CriticalSectionRawMutex, (Endpoint, u16, Vec<u8>), 8> = Channel::new();
@@ -28,6 +34,7 @@ pub fn is_own(ip: [u8; 4]) -> bool {
 
 /// Puts a frame on the air. One the radio does not take in time is lost, as
 /// frames are: QUIC sends again.
+#[cfg(not(feature = "esp32p4"))]
 async fn send(interface: &mut Interface, frame: &[u8]) {
     let sending = poll_fn(|cx| match Driver::transmit(interface, cx) {
         Some(token) => {
@@ -41,6 +48,7 @@ async fn send(interface: &mut Interface, frame: &[u8]) {
 
 /// Runs for as long as the device does. While the access point is off,
 /// nothing arrives.
+#[cfg(not(feature = "esp32p4"))]
 #[embassy_executor::task]
 pub async fn run(mut interface: Interface) -> ! {
     let mut network = SoftAp::new(interface.mac_address(), SETUP_IPV4);

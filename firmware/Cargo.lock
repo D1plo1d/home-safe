@@ -1249,6 +1249,7 @@ dependencies = [
  "esp-metadata-generated",
  "esp32",
  "esp32c5",
+ "esp32p4",
  "esp32s31",
 ]
 
@@ -1439,6 +1440,19 @@ checksum = "34a20dbddb6f72d9e142ef2f301c28f52d566cde3fadcbb244ef960ba8a4bcf0"
 dependencies = [
  "critical-section",
  "vcell",
+]
+
+[[package]]
+name = "esp32p4-camera"
+version = "0.0.0"
+dependencies = [
+ "critical-section",
+ "embassy-futures",
+ "embassy-sync 0.9.0",
+ "embassy-time",
+ "esp-alloc",
+ "esp-hal",
+ "esp32p4",
 ]
 
 [[package]]
@@ -1771,6 +1785,7 @@ dependencies = [
  "esp-hal",
  "esp-radio",
  "esp-rtos",
+ "esp32p4-camera",
  "hs-device",
  "hs-film",
  "hs-shelf",

@@ -149,7 +149,8 @@ cargo run --release -p hs-sim --example song -- piece.wav
 | [`crates/hs-device`](crates/hs-device) | The whole device above its hardware, with no I/O of its own |
 | [`web/bootstrap`](web/bootstrap) | The single-page app: a Rust/WebAssembly core and a page script |
 | [`web/device-app`](web/device-app) | The app a device serves to browsers |
-| [`firmware`](firmware) | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32 (built, never run) |
+| [`firmware`](firmware) | Firmware for the ESP32-C5, ESP32-S31, ESP32-P4 and classic ESP32 (built, never run) |
+| [`products/camera`](products/camera) | The firmware of a camera: an ESP32-P4 with a sensor, or an ESP32-S31 with a webcam ([guide](docs/camera.md); built, never run) |
 | [`tools/device-sim`](tools/device-sim) | The device core on a host, for browser tests |
 | [`crates/hs-programs`](crates/hs-programs) | On-device WebAssembly programs, replaceable while running, on stable and beta channels |
 | [`crates/hs-cluster`](crates/hs-cluster) | For clusters: data that merges without conflict, leader election, and finding and keeping things across a fleet |
@@ -166,6 +167,7 @@ cargo run --release -p hs-sim --example song -- piece.wav
 | [`crates/hs-webtransport`](crates/hs-webtransport) | HTTP/3 and WebTransport codecs for the device-side server |
 | [`crates/hs-sim`](crates/hs-sim) | Acoustic channel model, end-to-end simulations, demos |
 | [`vendor/embedded-quic`](vendor) | The QUIC stack, patched to present X.509 certificates |
+| [`vendor/esp32p4-camera`](vendor/esp32p4-camera) | The ESP32-P4's camera port and H.264 encoder: Espressif's drivers in Rust (Apache-2.0) |
 
 The requests a device answers are in [docs/protocols/app.md](docs/protocols/app.md).
 Every crate under `crates/` except `hs-sim` is `no_std` and forbids

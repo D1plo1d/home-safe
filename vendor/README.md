@@ -1,5 +1,12 @@
 # Vendored code
 
+## esp32p4-camera
+
+Not a copy but a translation: Espressif's drivers for the ESP32-P4's camera port and H.264
+encoder, in Rust. It is here because it is under their licence, Apache-2.0, and because it
+needs `unsafe`, which the project's own crates forbid. [Its README](esp32p4-camera/README.md)
+says what comes from where.
+
 ## embassy-usb-synopsys-otg
 
 `embassy-usb-synopsys-otg` 0.5.0 from crates.io (https://github.com/embassy-rs/embassy,
