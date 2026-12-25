@@ -165,6 +165,11 @@ impl Provisioning {
         Ok(self.assembler.push(chunk)?.map(<[u8]>::to_vec))
     }
 
+    /// Whether the music of a request that has arrived is still playing its ending.
+    pub(crate) fn asker_is_finishing(&self) -> bool {
+        self.demodulator.sender_finishes_in() > 0
+    }
+
     /// What the ear is doing, while it is listening.
     pub(crate) fn hearing(&self) -> Hearing {
         match self.demodulator.progress() {

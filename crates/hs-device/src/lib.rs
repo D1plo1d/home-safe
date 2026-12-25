@@ -1225,6 +1225,7 @@ impl<A: Address> Device<A> {
             return;
         }
         let before = self.provisioning.heard();
+        let finishing = self.provisioning.asker_is_finishing();
         let heard = self.provisioning.hear(&self.secrets, samples);
         let micros = |samples: usize| samples as u64 * 1_000_000 / u64::from(AUDIO_RATE);
 
@@ -1245,6 +1246,10 @@ impl<A: Address> Device<A> {
         let after = self.provisioning.heard();
         if after.not_for_this_device != before.not_for_this_device {
             self.stumble(now, Showing::NotForThisDevice);
+        } else if finishing {
+            // One ending in sixty or so sounds like another beginning for a
+            // moment. The light has what came of the request to say.
+            self.music = None;
         } else if (after.false_starts, after.damaged) != (before.false_starts, before.damaged) {
             self.stumble(now, Showing::Garbled);
         }
