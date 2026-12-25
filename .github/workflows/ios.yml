@@ -46,7 +46,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun simctl list devices available | grep -E "^--|iPhone 17 \(" || true
-          IOS_RESULT="$PWD/result.xcresult" ios/test.sh 2>&1 | tee xcode.log | grep -vE "^(    (cd|export|builtin)|$)" | grep -E "error|warning: |Test |passed|failed|never saw|fields:|There is|Element|TEST|device-sim|Button|Text" | cut -c1-400 | tail -n 250
+          IOS_RESULT="$PWD/result.xcresult" ios/test.sh 2>&1 | tee xcode.log | grep -E "error:|Test Case|PICTURE|TEST|device-sim" | cut -c1-16000
       # Pictures of each screen.
       - name: Take the pictures out
         if: always()

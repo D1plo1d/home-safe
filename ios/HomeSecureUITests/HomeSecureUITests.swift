@@ -13,13 +13,22 @@ final class HomeSecureUITests: XCTestCase {
         picture.name = name
         picture.lifetime = .keepAlways
         add(picture)
+        // And small, in the log, for those who can read only that.
+        let screen = XCUIScreen.main.screenshot().image
+        let size = CGSize(width: 180, height: 180 * screen.size.height / screen.size.width)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.5) { _ in screen.draw(in: CGRect(origin: .zero, size: size)) }
+        print("PICTURE \(name.replacingOccurrences(of: " ", with: "-")) \(small.base64EncodedString())")
     }
 
     /// Everything on screen, for when something is not.
     private func see(_ element: XCUIElement, _ what: String, seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
         if element.waitForExistence(timeout: seconds) { return }
         keep("missing")
-        XCTFail("never saw \(what). There is:\n\(app.debugDescription.prefix(6000))", file: file, line: line)
+        let all = app.descendants(matching: .any).allElementsBoundByIndex.prefix(150).filter { !$0.label.isEmpty || !$0.identifier.isEmpty }
+        let there = all.map { "\($0.elementType.rawValue):\($0.identifier)|\($0.label.prefix(90))" }.joined(separator: "; ")
+        XCTFail("never saw \(what). There is: \(there)", file: file, line: line)
     }
 
     func testFromACodeToADeviceAndBack() throws {
