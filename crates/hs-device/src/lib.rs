@@ -38,6 +38,8 @@ mod files;
 mod fleet;
 mod holding;
 mod https;
+#[cfg(feature = "nearby")]
+mod introduce;
 pub mod journal;
 mod light;
 mod lookup;
@@ -86,6 +88,8 @@ pub use hs_lookup::{Host, Lookup};
 pub use hs_proto as proto;
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip, Product};
+#[cfg(feature = "nearby")]
+pub use introduce::VISIT_MS;
 pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::{
@@ -278,6 +282,9 @@ pub(crate) struct Shared {
     peers_near: Vec<Fingerprint>,
     /// The platform can send to devices by radio, with no network between.
     radio: bool,
+    /// A request it calls out for a new device near it.
+    #[cfg(feature = "nearby")]
+    calling: Option<introduce::Calling>,
     /// The leader of the cluster as far as this device knows, and the
     /// election's term.
     leader: Option<Fingerprint>,
@@ -422,6 +429,9 @@ pub struct Device<A> {
     max_connections: usize,
     /// Boxed: listening needs about 5 kB.
     provisioning: Box<Provisioning>,
+    /// The request that came by radio, from a device near it.
+    #[cfg(feature = "nearby")]
+    taken: introduce::Taken,
     listening: bool,
     /// A moment at which the time of day was known.
     clock: Option<(Instant, u64)>,
@@ -501,6 +511,8 @@ impl<A: Address> Device<A> {
                 peers_up: Vec::new(),
                 peers_near: Vec::new(),
                 radio: false,
+                #[cfg(feature = "nearby")]
+                calling: None,
                 stores: core::array::from_fn(|_| {
                     hs_cluster::store::Store::new(hs_cluster::Replica(
                         fingerprint.0[..8].try_into().expect("eight bytes"),
@@ -551,6 +563,8 @@ impl<A: Address> Device<A> {
             tuner: near::Tuner::new(fingerprint.0[16..20].try_into().expect("four bytes")),
             election: None,
             provisioning: Provisioning::new(),
+            #[cfg(feature = "nearby")]
+            taken: introduce::Taken::default(),
             clock: None,
         };
         #[cfg(feature = "tailscale")]
@@ -1543,6 +1557,13 @@ impl<A: Address> Device<A> {
             }
             return;
         }
+        #[cfg(feature = "nearby")]
+        if from.radio().is_some() && packet.first() == Some(&introduce::FIRST) {
+            if self.shared.radio {
+                self.introduction(now, packet);
+            }
+            return;
+        }
         if from.radio().is_some() && !self.shared.uses_radio() {
             return;
         }
@@ -1583,6 +1604,15 @@ impl<A: Address> Device<A> {
             {
                 self.shared.actions.push_back(Action::PersistFleet);
                 self.roster_changed(now);
+            }
+            #[cfg(feature = "nearby")]
+            {
+                if let Some((peer, hint, request)) = received.introduce {
+                    self.asked_by(peer, hint, &request);
+                }
+                if let Some((id, answer)) = received.introduced {
+                    self.told_by(id, &answer);
+                }
             }
             if let Some((peer, message)) = received.machine
                 && let Some(machine) = &mut self.shared.machine
@@ -2018,6 +2048,11 @@ impl<A: Address> Device<A> {
         self.shared.save_own();
     }
 
+    #[cfg(not(feature = "nearby"))]
+    fn introduction_due(&self) -> Option<Instant> {
+        None
+    }
+
     fn records_due(&self) -> Option<Instant> {
         #[cfg(feature = "records")]
         if let Some(ms) = self.shared.records.next_due() {
@@ -2114,6 +2149,10 @@ impl<A: Address> Device<A> {
         if let Some(sent) = self.tailnet_udp(now, out) {
             return Some(sent);
         }
+        #[cfg(feature = "nearby")]
+        if let Some(sent) = self.poll_introduction(now, out) {
+            return Some(sent);
+        }
         if let Some((to, packet)) = self.cluster.poll_send()
             && let Some(slot) = out.get_mut(..packet.len())
         {
@@ -2191,6 +2230,7 @@ impl<A: Address> Device<A> {
             .chain(self.tailnet_due())
             .chain(self.files_due())
             .chain(self.records_due())
+            .chain(self.introduction_due())
             .chain(lookup::deadline(
                 &self.shared,
                 self.slots.len() < self.max_connections,

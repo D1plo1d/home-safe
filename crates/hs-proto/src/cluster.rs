@@ -64,6 +64,9 @@ pub enum PeerMessageSay<'a> {
     Keys(&'a [u8]),
     /// What the cell agrees on. Within a cell.
     Records(&'a [u8]),
+    /// Setting up a new device that may be near the receiver. Within a cell.
+    Introduce(Introduce<'a>),
+    Introduced(Introduced<'a>),
 }
 
 impl PeerMessageSay<'_> {
@@ -83,6 +86,8 @@ impl PeerMessageSay<'_> {
     pub const FILE: u32 = 14;
     pub const KEYS: u32 = 15;
     pub const RECORDS: u32 = 16;
+    pub const INTRODUCE: u32 = 17;
+    pub const INTRODUCED: u32 = 18;
 }
 
 /// Everything but a hello, which is `01 ‖ lowest[1] ‖ highest[1]` and then a Hello.
@@ -96,7 +101,7 @@ pub struct PeerMessage<'a> {
 
 impl<'a> Message<'a> for PeerMessage<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true)];
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -117,6 +122,8 @@ impl<'a> Message<'a> for PeerMessage<'a> {
                 14 => Some(PeerMessageSay::File(found[0].bytes)),
                 15 => Some(PeerMessageSay::Keys(found[0].bytes)),
                 16 => Some(PeerMessageSay::Records(found[0].bytes)),
+                17 => Some(PeerMessageSay::Introduce(Introduce::decode(found[0].bytes)?)),
+                18 => Some(PeerMessageSay::Introduced(Introduced::decode(found[0].bytes)?)),
                 _ => None,
             },
         })
@@ -141,6 +148,8 @@ impl<'a> Message<'a> for PeerMessage<'a> {
             Some(PeerMessageSay::File(v)) => { put_bytes(out, 14, v); }
             Some(PeerMessageSay::Keys(v)) => { put_bytes(out, 15, v); }
             Some(PeerMessageSay::Records(v)) => { put_bytes(out, 16, v); }
+            Some(PeerMessageSay::Introduce(v)) => { let at = begin(out, 17); v.encode(out); end(out, at); }
+            Some(PeerMessageSay::Introduced(v)) => { let at = begin(out, 18); v.encode(out); end(out, at); }
         }
     }
 }
@@ -2439,5 +2448,57 @@ impl<'a> Message<'a> for ProposeAnswer {
     fn encode(&self, out: &mut Vec<u8>) {
         if self.id != 0 { put_fixed32(out, 1, self.id); }
         some_u64(out, 2, u64::from(self.outcome.0));
+    }
+}
+
+/// "Call this request out by radio, for a few seconds": again and again while it is wanted.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Introduce<'a> {
+    /// By which the new device sees that it is for it: four bytes.
+    pub hint: &'a [u8],
+    /// Sealed for the new device.
+    pub request: &'a [u8],
+}
+
+impl<'a> Message<'a> for Introduce<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            hint: found[0].bytes,
+            request: found[1].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.hint);
+        some_bytes(out, 2, self.request);
+    }
+}
+
+/// The new device has it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Introduced<'a> {
+    /// Which request: the first four bytes of a hash of it.
+    pub id: &'a [u8],
+    /// Its sealed answer. None: it has not answered yet.
+    pub answer: &'a [u8],
+}
+
+impl<'a> Message<'a> for Introduced<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            id: found[0].bytes,
+            answer: found[1].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.id);
+        some_bytes(out, 2, self.answer);
     }
 }

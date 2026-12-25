@@ -60,6 +60,9 @@
 //! `--setup-address` (127.0.0.1 unless given), at the ports that stand for
 //! last week, this one and the next; and Bluetooth is the two requests
 //! above. Both are there only while a real device would offer them.
+//! `neighbour` is through another simulated device: `--air <port>`, given to both,
+//! puts them in reach of each other's radio (up to eight, at that port and the
+//! next ones of this computer's loopback).
 //!
 //! # From another device
 //!
@@ -80,6 +83,7 @@
 //! `POST /microphone` is heard as it would be through a microphone, at the
 //! pace it would arrive.
 
+mod air;
 mod meter;
 mod qr;
 mod sound;
@@ -95,8 +99,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
 use hs_device::{
-    AUDIO_RATE, Action, AddressCode, DepotRoom, Device, Files, Instant, Machine, Onboarding,
-    ProvisionStatus, Showing, nearby,
+    AUDIO_RATE, Action, Address, AddressCode, DepotRoom, Device, Files, Instant, Machine,
+    Onboarding, ProvisionStatus, Showing, nearby,
 };
 use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
@@ -163,6 +167,8 @@ struct Options {
     tailnet_roots: Option<Vec<u8>>,
     /// The ways the device can be set up.
     onboarding: Option<Onboarding>,
+    /// Where the radio is that it shares with others.
+    air: Option<u16>,
     /// Where the device is on its own Wi-Fi.
     setup_address: Option<Ipv4Addr>,
 }
@@ -207,10 +213,22 @@ fn options() -> Options {
                         "sound" => Onboarding::SOUND,
                         "wifi" => Onboarding::WIFI,
                         "bluetooth" => Onboarding::BLUETOOTH,
-                        _ => usage("--onboarding takes sound, wifi and bluetooth, with commas"),
+                        "neighbour" => Onboarding::NEIGHBOUR,
+                        _ => usage(
+                            "--onboarding takes sound, wifi, bluetooth and neighbour, with commas",
+                        ),
                     })
                     .reduce(Onboarding::and);
                 options.onboarding = ways;
+            }
+            "--air" => {
+                options.air = Some(
+                    value()
+                        .parse()
+                        .ok()
+                        .filter(|port| (1024..65000).contains(port))
+                        .unwrap_or_else(|| usage("--air needs a port number")),
+                )
             }
             "--setup-address" => {
                 options.setup_address = Some(
@@ -252,8 +270,8 @@ fn usage(problem: &str) -> ! {
     say!("usage: device-sim [--site <dir>] [--state <file>] [--http-port <port>]");
     say!("                  [--lan] [--address <IPv4>] [--app <https address>] [--sound]");
     say!("                  [--no-speaker] [--no-hint]");
-    say!("                  [--pretend-sound] [--onboarding sound,wifi,bluetooth]");
-    say!("                  [--setup-address <loopback IPv4>]");
+    say!("                  [--pretend-sound] [--onboarding sound,wifi,bluetooth,neighbour]");
+    say!("                  [--setup-address <loopback IPv4>] [--air <port>]");
     std::process::exit(2)
 }
 
@@ -381,6 +399,8 @@ struct Sim {
     links: tcp::Links,
     /// Pages about the machine.
     page: Option<Page>,
+    /// The radio it shares with others.
+    radio: Option<air::Air>,
 }
 
 impl Sim {
@@ -928,7 +948,15 @@ pub fn run(product: Product) -> ! {
         outbound: Default::default(),
         links: Default::default(),
         page: product.page,
+        radio: None,
     };
+    if let Some(port) = options.air {
+        sim.radio = air::Air::new(port, &root);
+        match sim.radio {
+            Some(_) => sim.device.set_radio(true),
+            None => say!("device-sim: no place left in the air at port {port}"),
+        }
+    }
     if let Some(roots) = options.tailnet_roots {
         sim.device.set_tailnet_roots(roots);
     }
@@ -1149,6 +1177,27 @@ pub fn run(product: Product) -> ! {
                     .handle_setup_udp(now, from, *port, &mut packet[..n]);
             }
         }
+        // By radio.
+        let online = sim.online;
+        let at = sim.now();
+        if let Some(radio) = &mut sim.radio {
+            radio.on_network(online);
+            if !online {
+                if let Some(channel) = sim.device.visit(at, air::CHANNELS) {
+                    let stay = Duration::from_millis(hs_device::VISIT_MS);
+                    radio.visit(channel, StdInstant::now() + stay);
+                }
+                if let Some(channel) = sim.device.tune(at) {
+                    radio.tune(channel);
+                }
+            }
+            while let Some((mac, mut packet)) = radio.receive() {
+                idle = false;
+                if let Some(from) = SocketAddr::from_radio(mac) {
+                    sim.device.handle_udp(at, from, &mut packet);
+                }
+            }
+        }
         if let Ok(key) = pressed.try_recv() {
             match key.trim() {
                 "b" => {
@@ -1285,6 +1334,12 @@ pub fn run(product: Product) -> ! {
         }
         while let Some((n, to)) = sim.device.poll_udp(sim.now(), &mut packet) {
             idle = false;
+            if let Some(mac) = to.radio() {
+                if let Some(radio) = &sim.radio {
+                    radio.send(mac, &packet[..n]);
+                }
+                continue;
+            }
             if let Some(port) = sim.setup_via.get(&to) {
                 if let Some((_, socket)) = sim.setup_sockets.iter().find(|(p, _)| p == port) {
                     let _ = socket.send_to(&packet[..n], to);

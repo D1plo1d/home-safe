@@ -123,11 +123,17 @@ pub const DEPOT: hs_device::DepotRoom = hs_device::DepotRoom {
 pub const SPEAKER: bool = false;
 
 /// The ways this board can be set up, which its QR code carries: by sound
-/// if it has a microphone, over a Wi-Fi network of its own, and over
-/// Bluetooth if that is built in. Leave out what the product does not have.
+/// if it has a microphone, over a Wi-Fi network of its own, and, if they are
+/// built in, over Bluetooth and through a device near it. Leave out what the
+/// product does not have.
 pub const ONBOARDING: hs_device::Onboarding = {
     use hs_device::Onboarding;
     let ways = Onboarding::SOUND.and(Onboarding::WIFI);
+    let ways = if cfg!(feature = "esp-now") {
+        ways.and(Onboarding::NEIGHBOUR)
+    } else {
+        ways
+    };
     if cfg!(feature = "bluetooth") {
         ways.and(Onboarding::BLUETOOTH)
     } else {

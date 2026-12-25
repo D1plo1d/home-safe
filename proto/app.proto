@@ -114,6 +114,10 @@ message Request {
     Nothing nearby = 88;
     // Whether it is to. The owner only.
     bool set_nearby = 89;
+    // Call a request out by radio, for a new device near this one or near another of
+    // its cell: Answer.introduction. For a few seconds; asking again with the same goes on
+    // with it. NOT_YET: another request is being called out.
+    Introduce introduce = 90;
   }
 }
 
@@ -154,6 +158,7 @@ message Answer {
     Updates updates = 75;
     Tailscale tailscale = 80;
     Nearby nearby = 88;
+    Introduction introduction = 90;
   }
 }
 
@@ -436,6 +441,20 @@ message Nearby {
   bool can = 1;
   // It does.
   bool on = 2;
+}
+
+message Introduce {
+  // The identity of the new device, from its pairing code.
+  bytes device = 1;
+  // What would otherwise be played to it: sealed for it.
+  bytes request = 2;
+}
+
+message Introduction {
+  // The new device has it.
+  bool heard = 1;
+  // Its sealed answer. None: it has not answered yet.
+  bytes answer = 2;
 }
 
 message Tailscale {

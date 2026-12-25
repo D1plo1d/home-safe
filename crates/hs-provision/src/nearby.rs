@@ -22,6 +22,9 @@ impl Onboarding {
     pub const WIFI: Self = Self(2);
     /// It takes a request over Bluetooth Low Energy.
     pub const BLUETOOTH: Self = Self(4);
+    /// It hears a request that a device near it, which is set up already,
+    /// calls out by radio.
+    pub const NEIGHBOUR: Self = Self(8);
 
     /// As the pairing code carries it. Bits without a meaning yet are kept.
     pub const fn from_bits(bits: u8) -> Self {

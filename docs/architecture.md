@@ -159,10 +159,12 @@ enough on real hardware, the audio leg can move to ML-KEM too without
 changing anything else. Until then, this leg is the one place where secrecy
 against someone who has seen the QR code rests on an elliptic curve.
 
-**Three ways to carry it** (the owner, 2026-12-21). The same sealed request
-also goes over Bluetooth or over a Wi-Fi network the device makes itself, as
-the QR code says. The app takes Bluetooth when the browser has it, then
-sound, and the device's own Wi-Fi only when nothing else is common to both.
+**Four ways to carry it** (the owner, 2026-12-21 and 2026-12-25). The same sealed
+request also goes by radio through a device near it that is set up already, over
+Bluetooth, or over a Wi-Fi network the device makes itself, as the QR code says. The
+app goes through another device when the person has one, then takes Bluetooth when
+the browser has it, then sound, and the device's own Wi-Fi only when nothing else is
+common to both.
 See [provisioning](protocols/provisioning.md#which-way-is-used). Bluetooth
 costs about 330 kB of flash and 28 kB of RAM on the C5, so a board with 4 MB
 of flash goes without.

@@ -1,5 +1,6 @@
 // The ways to set a device up other than by sound, in a real Chrome: over
-// Bluetooth, and over the device's own Wi-Fi.
+// Bluetooth, over the device's own Wi-Fi, and through a device near it that is
+// set up already.
 //
 //   node web/bootstrap/tests/nearby.mjs <dist dir> <device-sim binary>
 //
@@ -8,7 +9,8 @@
 // does not know the date, as a new device does not: the port tells it.
 // Bluetooth is a stand-in for the browser's `navigator.bluetooth` that
 // carries each write and notification to the simulator over HTTP, and is as
-// strict as the real one about what a page may do.
+// strict as the real one about what a page may do. Devices hear each other's radio
+// over this computer's loopback, if they are on the same channel at that moment.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -346,6 +348,72 @@ try {
     await mixed.close();
     only.stop();
     other.stop();
+  }
+
+  // 6. Somebody who has a device: the next is set up through it.
+  {
+    const AIR = 41200 + Math.floor(Math.random() * 1000) * 10;
+    const first = await device("bluetooth,neighbour", "--air", AIR);
+    const context = await phone(first, { radios: [first] });
+    await newVault();
+    check(await route() === "bluetooth", `the first has nobody to go through (${await route()})`);
+    await fill();
+    await page.click("#send");
+    await opened();
+
+    const scan = async (next) => {
+      await page.goto("about:blank");
+      await page.goto(`${origin}/?room=${encodeURIComponent(next.room)}#${next.pairing}`);
+      await page.click("#unlock");
+      await page.waitForSelector("#network");
+    };
+    const second = await device("bluetooth,neighbour", "--air", AIR);
+    await scan(second);
+    check(await route() === "neighbour", `the second goes through the first (${await route()})`);
+    check(!(await page.isVisible("#another")), "with no other way offered");
+    await shot("neighbour-form");
+    await fill("wrong-password");
+    await page.fill("#name", "shed");
+    await page.click("#send");
+    await page.waitForSelector("#air", { state: "visible" });
+    await shot("neighbour-sending");
+    check((await error()).includes("password was refused"), `the device's own answer (${await page.textContent("#status")})`);
+    check(await focused() === "password", "the password is ready to retype");
+    step("a second device: through the first, by radio; a wrong password comes back in words");
+
+    await page.fill("#password", "correct horse battery");
+    await page.click("#send");
+    await opened();
+    const state = await second.state();
+    check(state.owned && state.hostname === "shed", "the second is set up");
+    check(await page.evaluate(() => window.radio.asked.length) === 0, "nobody was asked about Bluetooth");
+    check(await page.evaluate(() => window.homeSecure.devices()) === 2, "both are in the list");
+    step("and with the right one it is set up, with nothing to choose, hear or join");
+
+    // Out of reach of the others: this phone does it.
+    const far = await device("bluetooth,neighbour");
+    await scan(far);
+    await fill();
+    await page.fill("#name", "barn");
+    const from = Date.now();
+    await page.click("#send");
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("so this phone will"), null, { timeout: 25000 });
+    check(await route() === "bluetooth", "Bluetooth is next");
+    check(await page.inputValue("#password") === "correct horse battery", "the form is as it was");
+    await shot("neighbour-out-of-reach");
+    step(`out of reach of them: after ${Math.round((Date.now() - from) / 1000)} s this phone offers to do it itself, over Bluetooth`);
+
+    // The others are off.
+    first.stop();
+    second.stop();
+    await pause(300);
+    await scan(far);
+    await fill();
+    await page.click("#send");
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("so this phone will"), null, { timeout: 40000 });
+    step("the same when the others are off");
+    await context.close();
+    far.stop();
   }
 } catch (problem) {
   failed = true;
