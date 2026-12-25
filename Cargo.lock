@@ -1451,6 +1451,7 @@ version = "0.0.0"
 dependencies = [
  "hs-device",
  "hs-film",
+ "hs-look",
  "hs-proto",
 ]
 
@@ -1564,6 +1565,14 @@ dependencies = [
  "dlmalloc",
  "hs-crypto",
  "qrcodegen-no-heap",
+]
+
+[[package]]
+name = "hs-look"
+version = "0.0.0"
+dependencies = [
+ "hs-film",
+ "hs-proto",
 ]
 
 [[package]]

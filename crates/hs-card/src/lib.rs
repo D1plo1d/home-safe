@@ -344,9 +344,9 @@ impl Roster {
     /// The roster in `bytes`, if the fleet's key signed it.
     pub fn verify(bytes: &[u8], fleet: &FleetPublic) -> Option<Self> {
         let head = 1 + 8 + 2 + 8 + 1;
-        let more = match bytes.first()? {
-            &VERSION => 0,
-            &HELPED_VERSION => 2,
+        let more = match *bytes.first()? {
+            VERSION => 0,
+            HELPED_VERSION => 2,
             _ => return None,
         };
         if bytes.len() < head || bytes[1..9] != fleet.id().0 {

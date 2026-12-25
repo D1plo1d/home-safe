@@ -1,0 +1,16 @@
+[package]
+name = "hs-look"
+description = "Single pictures from a camera to another device of its group, at the moment that the other chooses."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-film.workspace = true
+hs-proto.workspace = true
+
+[lints]
+workspace = true
