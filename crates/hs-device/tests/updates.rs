@@ -263,6 +263,7 @@ impl Rig {
                 cell: 0,
                 serial: 1,
                 members: members.clone(),
+                helpers: Vec::new(),
             })));
             assert_eq!(rig.devices[i].request(&roster), said(Status::OK));
         }

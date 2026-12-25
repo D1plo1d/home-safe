@@ -244,6 +244,7 @@ impl Rig {
             cell: 1,
             serial,
             members: codes.iter().map(|code| code.0).collect(),
+            helpers: Vec::new(),
         });
         for (n, i) in members.iter().enumerate() {
             let card = self.key.sign_card(&hs_card::Card {

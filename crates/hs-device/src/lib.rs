@@ -2004,16 +2004,24 @@ impl<A: Address> Device<A> {
             .as_ref()
             .and_then(|fleet| fleet.roster.as_ref())
             // One that is not in its own roster any more shares with nobody.
-            .filter(|roster| roster.members.iter().any(|member| member.0 == me))
-            .map(|roster| roster.members.iter().map(|member| member.0));
-        let mut others: Vec<(Member, bool)> = members
-            .into_iter()
-            .flatten()
-            .filter(|member| *member != me)
-            .map(|member| (member, up.contains(&member)))
-            .collect();
-        others.sort_unstable();
-        let cell = Cell { me, others };
+            .filter(|roster| roster.members.iter().any(|member| member.0 == me));
+        let others = |helpers: bool| {
+            let all = members.iter().flat_map(|roster| {
+                let helps = |member| roster.helpers.contains(member) == helpers;
+                roster.members.iter().filter(move |member| helps(member))
+            });
+            let others = all.map(|member| member.0).filter(|member| *member != me);
+            let mut others: Vec<(Member, bool)> = others
+                .map(|member| (member, up.contains(&member)))
+                .collect();
+            others.sort_unstable();
+            others
+        };
+        let cell = Cell {
+            me,
+            others: others(false),
+            helpers: others(true),
+        };
         if shared.cell.as_ref() == Some(&cell) {
             return;
         }
@@ -2727,18 +2735,18 @@ impl<A: Address> Device<A> {
             return;
         }
         let millis = now.as_micros() / 1000;
-        // The cell's members by its roster; a device with no roster yet is
-        // a cell of one.
+        // The cell's members by its roster, but for those that only help; one of those
+        // leads itself, and so does a device with no roster yet.
         let me = replica(&self.shared.fingerprint);
         let mut members: Vec<hs_cluster::Replica> = self
             .shared
             .fleet
             .as_ref()
             .and_then(|fleet| fleet.roster.as_ref())
-            .map(|roster| roster.members.clone())
+            .map(|roster| roster.deciders().copied().collect())
             .unwrap_or_default();
         if !members.contains(&me) {
-            members.push(me);
+            members = Vec::from([me]);
         }
         #[cfg(feature = "records")]
         if let Some(voters) = self.shared.records.voters() {

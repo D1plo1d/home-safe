@@ -217,6 +217,7 @@ fn roster_request(
         cell,
         serial,
         members: members.to_vec(),
+        helpers: Vec::new(),
     })))
 }
 
@@ -1240,6 +1241,63 @@ fn machines_of_a_cell_talk_and_nobody_else_does() {
     network.unplugged = vec![addr(22)];
     network.run(120);
     assert_eq!(talkers[0].0.borrow().cell.others, [(names[1], false)]);
+}
+
+#[test]
+fn one_that_only_helps_decides_nothing_and_is_not_missed() {
+    // Two printers, and a camera that looks at one of them.
+    let mut network = cells(&[3], true);
+    let talkers: Vec<Talker> = (0..3).map(|_| Talker::default()).collect();
+    for (i, talker) in talkers.iter().enumerate() {
+        network.device(i).set_machine(Box::new(talker.clone()));
+    }
+    let who: Vec<Fingerprint> = (0..3)
+        .map(|i| network.devices[i].1.pairing_code().identity)
+        .collect();
+    let names: Vec<hs_device::Member> = who.iter().map(|w| w.0[..8].try_into().unwrap()).collect();
+    let roster = hs_card::Roster {
+        cell: 0,
+        serial: 2,
+        members: who.clone(),
+        helpers: vec![who[2]],
+    };
+    let roster = ask(Ask::Roster(&fleet_key().sign_roster(&roster)));
+    assert_eq!(network.device(0).request(&roster), said(Status::OK));
+    network.run(30);
+    let cell = |i: usize| talkers[i].0.borrow().cell.clone();
+    assert_eq!(cell(0).others, [(names[1], true)]);
+    assert_eq!(cell(0).helpers, [(names[2], true)]);
+    let mut both = vec![(names[0], true), (names[1], true)];
+    both.sort_unstable();
+    assert_eq!(cell(2).others, both);
+    assert_eq!(cell(2).helpers, []);
+    talkers[0].0.borrow_mut().to_say = vec![(names[2], vec![1])];
+    talkers[2].0.borrow_mut().to_say = vec![(names[1], vec![2])];
+    network.run(2);
+    assert_eq!(talkers[2].0.borrow().heard, [(names[0], vec![1])]);
+    assert_eq!(talkers[1].0.borrow().heard, [(names[2], vec![2])]);
+
+    // It leads nobody and hands out nothing, and the two agree with it off.
+    let leads = leaders(&mut network);
+    assert!(leads[0] == leads[1] && leads[0] < Some(2), "{leads:?}");
+    for _ in 0..5 {
+        let asked = ask(post(b"by itself"));
+        let answer = network.device(2).request_from(Some(&printer(1)), &asked);
+        assert_ne!(answer, said(Status::OK));
+        network.run(1);
+    }
+    network.unplugged = vec![addr(23)];
+    network.run(120);
+    assert_eq!(cell(0).helpers, [(names[2], false)]);
+    let leader = leaders(&mut network)[0].expect("a leader");
+    assert_eq!(
+        settle(&mut network, leader, printer(1), &ask(post(b"benchy"))),
+        said(Status::OK)
+    );
+
+    // All of them know it again after a restart.
+    let kept = network.device(0).fleet_bytes();
+    assert!(kept.len() <= hs_device::FLEET_BYTES);
 }
 
 #[test]

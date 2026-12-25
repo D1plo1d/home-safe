@@ -35,6 +35,10 @@ pub struct Cell {
     pub me: Member,
     /// The others, and whether each was heard from in the last minute and a half.
     pub others: Vec<(Member, bool)>,
+    /// The same of those that are only there to help with something, as their owner said
+    /// (a camera that looks at a printer): they decide nothing, and share none of the work.
+    /// For one of them `others` is whom it helps.
+    pub helpers: Vec<(Member, bool)>,
 }
 
 /// What a shared file is known by.

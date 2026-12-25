@@ -418,10 +418,10 @@ impl Keys {
         let me = short(&self.me);
         let mut group: Vec<Member> = fleet
             .and_then(|fleet| fleet.roster.as_ref())
-            .map(|roster| roster.members.iter().map(|member| member.0).collect())
+            .map(|roster| roster.deciders().map(|member| member.0).collect())
             .unwrap_or_default();
         if !group.contains(&me) {
-            // One that is not in its own roster is in no group.
+            // One that is not in its own roster is in no group, nor one that only helps.
             group.clear();
         }
         let mut newer = false;
@@ -877,6 +877,7 @@ mod tests {
                 .iter()
                 .map(|i| hs_cluster::Replica([*i; 8]))
                 .collect(),
+            helpers: Vec::new(),
         });
         fleet.revocations.serial = revoked.len() as u64;
         fleet.revocations.revoked = revoked.iter().map(|i| who(*i)).collect();

@@ -25,7 +25,10 @@
 //! A cell's members are named by a [`Roster`], also signed: the cell, a
 //! serial that only goes up, and up to [`MAX_MEMBERS`] identities. The
 //! election and the jobs of a cell count only its roster's members, so
-//! every member agrees on who they are.
+//! every member agrees on who they are. Some of them can be there only to help the
+//! others, a camera that looks at a printer, say: they have no vote, so the others go on
+//! whether one is there or not. Bit `i` of `helpers` stands for the member at `i`; a roster
+//! without any is of version 1.
 //!
 //! If too few of a cell's members are left to agree on anything, a [`CarryOn`],
 //! signed too, says that one of them decides alone from then on
@@ -38,6 +41,7 @@
 //!               ‖ signature[2420]
 //! roster      = 01 ‖ fleet[8] ‖ cell[2] ‖ serial[8] ‖ count[1] ‖ identity[32] × count
 //!               ‖ signature[2420]
+//!             = 02 ‖ the same, and helpers[2] before the signature
 //! policy      = 01 ‖ fleet[8] ‖ serial[8] ‖ channels[1] ‖ hold at[4] ‖ signature[2420]
 //! carry on    = 01 ‖ fleet[8] ‖ cell[2] ‖ count[4] ‖ after[32] ‖ identity[32]
 //!               ‖ signature[2420]
@@ -74,6 +78,8 @@ pub const MAX_REVOKED: usize = 32;
 
 const VERSION: u8 = 1;
 const CARD_VERSION: u8 = 2;
+/// Of a roster that says who only helps.
+const HELPED_VERSION: u8 = 2;
 const CARD_CONTEXT: &[u8] = b"home-safe/card/v1";
 const REVOCATIONS_CONTEXT: &[u8] = b"home-safe/revocations/v1";
 const ROSTER_CONTEXT: &[u8] = b"home-safe/roster/v1";
@@ -304,19 +310,33 @@ pub struct Roster {
     pub serial: u64,
     /// The members' identities.
     pub members: Vec<Fingerprint>,
+    /// Those of them that only help the others: they have no part in what the cell decides.
+    pub helpers: Vec<Fingerprint>,
 }
 
 impl Roster {
     #[cfg_attr(not(feature = "sign"), allow(dead_code))]
     fn body(&self, fleet: FleetId) -> Vec<u8> {
         let mut out = Vec::new();
-        out.push(VERSION);
+        let members = || self.members.iter().take(MAX_MEMBERS);
+        let helps = members()
+            .enumerate()
+            .filter(|(_, m)| self.helpers.contains(m));
+        let helpers = helps.fold(0u16, |all, (i, _)| all | 1 << i);
+        out.push(if helpers == 0 {
+            VERSION
+        } else {
+            HELPED_VERSION
+        });
         out.extend_from_slice(&fleet.0);
         out.extend_from_slice(&self.cell.to_be_bytes());
         out.extend_from_slice(&self.serial.to_be_bytes());
         out.push(self.members.len().min(MAX_MEMBERS) as u8);
-        for identity in self.members.iter().take(MAX_MEMBERS) {
+        for identity in members() {
             out.extend_from_slice(&identity.0);
+        }
+        if helpers != 0 {
+            out.extend_from_slice(&helpers.to_be_bytes());
         }
         out
     }
@@ -324,26 +344,35 @@ impl Roster {
     /// The roster in `bytes`, if the fleet's key signed it.
     pub fn verify(bytes: &[u8], fleet: &FleetPublic) -> Option<Self> {
         let head = 1 + 8 + 2 + 8 + 1;
-        if bytes.len() < head || bytes[0] != VERSION || bytes[1..9] != fleet.id().0 {
+        let more = match bytes.first()? {
+            &VERSION => 0,
+            &HELPED_VERSION => 2,
+            _ => return None,
+        };
+        if bytes.len() < head || bytes[1..9] != fleet.id().0 {
             return None;
         }
         let count = usize::from(bytes[head - 1]);
-        if count > MAX_MEMBERS || bytes.len() != head + 32 * count + SIGNATURE_LEN {
+        let end = head + 32 * count;
+        if count > MAX_MEMBERS || bytes.len() != end + more + SIGNATURE_LEN {
             return None;
         }
-        let (body, signature) = bytes.split_at(head + 32 * count);
+        let (body, signature) = bytes.split_at(end + more);
         if !fleet.verify(body, signature, ROSTER_CONTEXT) {
             return None;
         }
+        let members = body[head..end].as_chunks::<32>().0.iter();
+        let members: Vec<_> = members.map(|chunk| Fingerprint(*chunk)).collect();
+        let bits = body[end..]
+            .first_chunk::<2>()
+            .map_or(0, |two| u16::from_be_bytes(*two));
+        let helpers = members.iter().enumerate();
+        let helpers = helpers.filter(|(i, _)| bits >> i & 1 == 1);
         Some(Self {
             cell: u16::from_be_bytes([body[9], body[10]]),
             serial: u64::from_be_bytes(body[11..19].try_into().ok()?),
-            members: body[head..]
-                .as_chunks::<32>()
-                .0
-                .iter()
-                .map(|chunk| Fingerprint(*chunk))
-                .collect(),
+            helpers: helpers.map(|(_, member)| *member).collect(),
+            members,
         })
     }
 }
@@ -565,9 +594,21 @@ mod tests {
             cell: 7,
             serial: 3,
             members: alloc::vec![Fingerprint([5; 32]), Fingerprint([6; 32])],
+            helpers: Vec::new(),
         };
         let bytes = owner.sign_roster(&roster);
-        assert_eq!(Roster::verify(&bytes, &fleet), Some(roster));
+        assert_eq!(bytes[0], 1);
+        assert_eq!(Roster::verify(&bytes, &fleet), Some(roster.clone()));
+        // One that only helps is told apart, and that is signed too.
+        let helped = Roster {
+            helpers: alloc::vec![Fingerprint([6; 32])],
+            ..roster
+        };
+        let signed = owner.sign_roster(&helped);
+        assert_eq!(Roster::verify(&signed, &fleet), Some(helped));
+        let mut other = signed.clone();
+        other[20 + 2 * 32 + 1] ^= 1;
+        assert_eq!(Roster::verify(&other, &fleet), None);
         let mut changed = bytes.clone();
         changed[10] ^= 1;
         assert_eq!(Roster::verify(&changed, &fleet), None);

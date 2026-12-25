@@ -233,6 +233,7 @@ impl Rig {
                 cell: cell as u16 + 1,
                 serial: 1,
                 members,
+                helpers: Vec::new(),
             });
             for i in start..start + size {
                 let card = key.sign_card(&hs_card::Card {

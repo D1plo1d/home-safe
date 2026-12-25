@@ -100,12 +100,12 @@ fn is_enough(shared: &Shared, others: &[Fingerprint]) -> bool {
     if let Some(enough) = shared.records.is_enough(others) {
         return enough;
     }
-    let members = shared
-        .fleet
-        .as_ref()
-        .and_then(|fleet| fleet.roster.as_ref())
-        .map_or(1, |roster| roster.members.len());
-    (others.len() + 1) * 2 > members
+    let Some(roster) = shared.fleet.as_ref().and_then(|f| f.roster.as_ref()) else {
+        return true;
+    };
+    // Who only helps the others decides nothing, whatever it holds.
+    let me = crate::replica(&shared.fingerprint);
+    !roster.helpers.contains(&me) && (others.len() + 1) * 2 > roster.deciders().count()
 }
 
 fn decides(shared: &Shared, peer: &Fingerprint) -> bool {
@@ -113,7 +113,7 @@ fn decides(shared: &Shared, peer: &Fingerprint) -> bool {
     if let Some(voters) = shared.records.voters() {
         return voters.contains(&crate::replica(peer));
     }
-    shared.fleet.as_ref().is_some_and(|f| f.in_cell(peer))
+    shared.fleet.as_ref().is_some_and(|f| f.decides(peer))
 }
 
 /// What to do with a job.
