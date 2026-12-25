@@ -174,7 +174,8 @@ records.
 - **Signing in** is with Google, Apple or GitHub, in a pop-up the server
   runs (`/auth/<provider>?origin=<the app's origin>`). At the end the
   pop-up posts a session to the page that opened it, which must be one of
-  the server's `ALLOWED_ORIGINS`, and closes. The session is a token the
+  the server's `ALLOWED_ORIGINS`, and closes. (For the iPhone app it ends on an address with
+  the app's own scheme, which iOS gives only to the app that opened the window.) The session is a token the
   server signs, good for 90 days, kept in the vault. The server keeps no
   name or address: an account is a hash of the provider and the person's id
   there.
