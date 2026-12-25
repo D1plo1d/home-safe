@@ -25,6 +25,10 @@ impl Onboarding {
     /// It hears a request that a device near it, which is set up already,
     /// calls out by radio.
     pub const NEIGHBOUR: Self = Self(8);
+    /// It is on its owner's network already, by a cable, and answers there at its
+    /// [`cable_name`], as it does once it is set up. The request says [`CABLE`]
+    /// where others have a Wi-Fi network.
+    pub const CABLE: Self = Self(16);
 
     /// As the pairing code carries it. Bits without a meaning yet are kept.
     pub const fn from_bits(bits: u8) -> Self {
@@ -68,6 +72,18 @@ pub fn local_name(identity: &Fingerprint) -> [u8; LOCAL_NAME_LEN] {
         *digit = b"0123456789ABCDEF"[usize::from(nibble)];
     }
     name
+}
+
+/// What a request has for the network's name, to a device that is on one by a cable.
+pub const CABLE: &str = "cable";
+
+/// The name that a device on a cable answers to until it is set up and gets one:
+/// `home-secure-3f2a`, its [`local_name`] as names on a network are written.
+pub fn cable_name(identity: &Fingerprint) -> [u8; LOCAL_NAME_LEN] {
+    local_name(identity).map(|byte| match byte {
+        b' ' => b'-',
+        byte => byte.to_ascii_lowercase(),
+    })
 }
 
 /// Length of [`backup_name`].

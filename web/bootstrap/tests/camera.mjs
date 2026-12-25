@@ -43,7 +43,7 @@ const place = mkdtempSync(join(tmpdir(), "camera-"));
 const browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox"] });
 let failed = false, child;
 try {
-  child = spawn(simulator, ["--no-speaker"], { env: { ...process.env, HS_CAMERA: "1280x720x15", HS_CARD: join(place, "card.img"), HS_CARD_MB: "600" }, stdio: ["ignore", "pipe", "ignore"] });
+  child = spawn(simulator, ["--no-speaker", "--onboarding", "cable"], { env: { ...process.env, HS_CAMERA: "1280x720x15", HS_CARD: join(place, "card.img"), HS_CARD_MB: "600" }, stdio: ["ignore", "pipe", "ignore"] });
   const sim = await new Promise((r) => createInterface({ input: child.stdout }).once("line", (line) => r(JSON.parse(line))));
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, acceptDownloads: true });
   const page = await context.newPage(), cdp = await context.newCDPSession(page);
@@ -55,9 +55,10 @@ try {
   await page.click("#passkey");
   await page.check("#savedCode");
   await page.click("#saved");
-  await page.fill("#network", "Attic Network");
-  await page.fill("#password", "correct horse battery");
+  // It is on a cable: nobody has to give it a network.
   await page.fill("#name", "front-door");
+  check(!await page.isVisible("#network"), "it does not ask for a Wi-Fi network");
+  await shot("setup");
   await page.click("#send");
   const app = page.frameLocator("#app");
   const when = app.locator("#when span"), said = app.locator("#says");

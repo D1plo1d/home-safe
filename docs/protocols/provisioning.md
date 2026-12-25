@@ -101,7 +101,7 @@ https://<bootstrap app>/#<215 or 216 characters>
 | 65 | 32 | identity fingerprint: SHA-256("home-safe/identity/v1" ‖ ML-KEM-768 public key) |
 | 97 | 64 | transport key: the X and Y coordinates of a P-256 point, for [certificates](certificates.md) |
 
-| 161 | 1 | version 2 only: the ways the device can be set up, added together: 1 sound, 2 its own Wi-Fi, 4 Bluetooth, 8 through a device near it |
+| 161 | 1 | version 2 only: the ways the device can be set up, added together: 1 sound, 2 its own Wi-Fi, 4 Bluetooth, 8 through a device near it, 16 on a cable |
 
 A device set up by sound alone has a version 1 code, the same as before there
 were other ways; a version 2 code that says so is refused, so that a code has
@@ -259,6 +259,21 @@ Joining a network on another channel moves the device's own network there too,
 and some phones lose it. The app then has no reply: it looks for the device on
 the owner's network, and if it is not there asks what its light is doing, as
 it does after sound.
+
+## By cable
+
+A device on a network cable is on its owner's network before anybody has set it up. Until
+then it answers (mDNS) to the name that it would call its Wi-Fi network, as names are written:
+**`home-secure-3f2a.local`**, at the port that every device uses. The app connects there, with
+the certificate pinned by hash as always, and the same stream goes over it as [over the
+device's own Wi-Fi](#over-the-devices-own-wi-fi). In place of a Wi-Fi network the request says
+`cable`, and there is no password.
+
+The device takes the date from the network, as always, for a certificate of this week. Without
+a way to the internet it does not know it, and cannot be set up this way.
+
+A phone that does not find such names (Android before 12) cannot either. The device's light
+could tell it where to look, as it does [later](#the-light-tells-a-camera-the-address-device-to-browser); that is not there yet.
 
 **Tested:** the device's end of the network with a Linux DHCP client and a
 real Chrome over a virtual Ethernet, with a device that did not know the date;
