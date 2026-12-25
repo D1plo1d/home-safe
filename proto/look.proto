@@ -1,0 +1,78 @@
+// What a camera and another device of its group say to each other, so that the other gets
+// single pictures of it at the moment it chooses: a printer, for a time lapse.
+// `docs/protocols/look.md`.
+//
+// crates/hs-look/src/messages.rs is made from this file:
+//
+//     cargo run -p hs-proto-gen
+//
+// To change a message, add fields. Never give a number a new meaning, and reserve the
+// numbers of fields that go: the two may be of different age.
+syntax = "proto3";
+
+package home_secure.look;
+
+message Nothing {}
+
+// Each is a message from one device's machine to the other's, and may get lost.
+message Said {
+  oneof what {
+    // To the camera: how do you stand? Whoever wants pictures soon says so every few
+    // seconds, so that the camera is awake.
+    Stay stay = 1;
+    // To the camera: a picture that is taken from now on.
+    Look look = 2;
+    // To the camera: these pieces of it are missing.
+    Missing missing = 3;
+    // To the camera: I have it, or no longer want it.
+    Look enough = 4;
+    // From the camera.
+    Stands stands = 5;
+    // From the camera: a piece of a picture.
+    Piece piece = 6;
+  }
+}
+
+message Stay {
+  // Pictures are wanted at any moment now, not only later.
+  bool awake = 1;
+}
+
+message Look {
+  // Which one, as the one who wants it counts them. Never 0.
+  uint32 number = 1;
+}
+
+message Missing {
+  uint32 number = 1;
+  // From each of these pieces on `count` of them, one count for each.
+  repeated uint32 from = 2;
+  repeated uint32 count = 3;
+}
+
+enum Eye {
+  // It sees nothing: there is no camera, or it does not work.
+  NONE = 0;
+  BEGINS = 1;
+  WORKS = 2;
+  // Its owner has switched it off.
+  OFF = 3;
+}
+
+message Stands {
+  Eye eye = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  // Whether its pictures are H.264, or else JPEGs.
+  bool film = 4;
+}
+
+message Piece {
+  uint32 number = 1;
+  // 0: a JPEG. 1: H.264 that needs no other picture.
+  uint32 kind = 2;
+  // How many bytes the picture has. Each piece but the last has 1024.
+  uint32 length = 3;
+  uint32 index = 4;
+  bytes bytes = 5;
+}

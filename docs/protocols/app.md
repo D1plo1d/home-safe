@@ -437,6 +437,15 @@ devices work together, with `{ homeSecure: 1, id, share: true }` in place of a
 and answers once the person is done. The app learns nothing of what is in the
 person's list; its device hears who is in its cell.
 
+Such an app can also ask for a camera of Home Secure's own that looks at what its device
+does, with `{ homeSecure: 1, id, camera: { of, now } }`: `of` in words, and `now` what it
+calls the one it has, if any. The owner picks one of theirs, which becomes a member of the
+device's cell that [only helps](cluster.md#members-that-only-help). `response` is `{ id, name }`:
+the first 8 bytes of the camera's identity in hex, as the device's machine knows it, and what
+its owner calls it; `id` is empty for none, and `response` is `null` if they went back. The
+device can then have [single pictures](look.md) of it, and the app [show what it
+sees](pictures.md#what-another-device-sees).
+
 ## Datagrams
 
 | First byte | Direction | Meaning |

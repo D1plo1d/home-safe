@@ -111,6 +111,7 @@ fn world(cell: u8, reach: fn(usize, usize) -> bool) -> World {
         cell: 7,
         serial: 1,
         members: codes.iter().map(|(code, _)| code.identity).collect(),
+        helpers: Vec::new(),
     });
     for (i, unit) in units.iter_mut().take(usize::from(cell)).enumerate() {
         unit.device.set_unix_time(now, UNIX);

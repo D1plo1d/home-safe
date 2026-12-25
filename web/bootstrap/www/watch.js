@@ -150,6 +150,8 @@ export function watcher(connection, show) {
   document.addEventListener("visibilitychange", () => { if (wanted) turnTo(!document.hidden).catch(() => {}); });
   return {
     watch: (on) => { wanted = on; return turnTo(on && !document.hidden); },
+    // At once, without telling the device: the connection goes too.
+    drop: () => { wanted = false; stop(); },
     saw: () => { out = Math.max(0, out - 1); hand(); },
   };
 }

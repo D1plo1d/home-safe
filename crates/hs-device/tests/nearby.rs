@@ -124,6 +124,7 @@ impl World {
             cell: 7,
             serial: 1,
             members: codes.iter().map(|(code, _)| code.identity).collect(),
+            helpers: Vec::new(),
         });
         for (i, unit) in units.iter_mut().enumerate() {
             let card = key.sign_card(&hs_card::Card {

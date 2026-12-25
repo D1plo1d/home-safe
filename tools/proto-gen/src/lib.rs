@@ -728,6 +728,7 @@ pub fn made() -> Vec<(PathBuf, String)> {
     let by = "cargo run -p hs-proto-gen";
     let (app, cluster) = (read("app.proto"), read("cluster.proto"));
     let camera = read("camera.proto");
+    let look = read("look.proto");
     // One with everything in it that there can be, for the tests.
     let every = Schema::read(&root().join("tools/proto-gen/tests"), "every.proto");
     let to = |path: &str| root().join(path);
@@ -738,6 +739,10 @@ pub fn made() -> Vec<(PathBuf, String)> {
         (
             to("crates/hs-camera/src/messages.rs"),
             rust(&camera, Shape::Owned, by),
+        ),
+        (
+            to("crates/hs-look/src/messages.rs"),
+            rust(&look, Shape::Owned, by),
         ),
         (
             to("web/camera-app/messages.js"),

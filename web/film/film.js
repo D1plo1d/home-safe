@@ -111,11 +111,12 @@ export class Screen {
 }
 
 /**
- * The camera of the device that this app is from, on a canvas. `failed` is told in words
+ * The camera of the device that this app is from, on a canvas, or `camera`: another device
+ * that helps this one, by the first 8 bytes of its identity in hex. `failed` is told in words
  * when there is nothing to see. Returns what stops it.
  */
-export function live(canvas, failed = () => {}) {
-  const ask = (watch) => new Promise((resolve, reject) => {
+export function live(canvas, failed = () => {}, camera = "") {
+  const ask = (on) => new Promise((resolve, reject) => {
     const id = `watch ${Math.random()}`;
     const hear = (e) => {
       if (e.source !== parent || e.data?.id !== id) return;
@@ -123,13 +124,14 @@ export function live(canvas, failed = () => {}) {
       e.data.error ? reject(new Error(e.data.error)) : resolve();
     };
     addEventListener("message", hear);
-    parent.postMessage({ homeSecure: 1, id, watch }, "*");
+    parent.postMessage({ homeSecure: 1, id, ...(camera ? { see: on ? camera : "" } : { watch: on }) }, "*");
   });
   let over = false, again = 0;
   const begin = () => ask(true).catch((error) => { if (!over) failed(error.message); });
   // Not over and over, should this browser not be able to show it.
   const screen = new Screen(canvas, () => { again += 1; if (again < 5) begin(); else failed("This browser cannot show this camera's film."); });
   const hear = async (e) => {
+    if (e.source === parent && e.data?.unseen && camera && !over) return failed("The camera cannot be reached any more.");
     if (e.source !== parent || !e.data?.shown || over) return;
     const { shown, number, kind = JPEG } = e.data;
     await screen.show(shown, kind, number).catch((error) => failed(error.message));

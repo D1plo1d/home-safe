@@ -419,6 +419,7 @@ fn roster(serial: u64, members: &[Fingerprint]) -> Vec<u8> {
         cell: 0,
         serial,
         members: members.to_vec(),
+        helpers: Vec::new(),
     })))
 }
 

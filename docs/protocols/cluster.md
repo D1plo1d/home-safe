@@ -26,6 +26,16 @@ where it is under its cell's key every twenty minutes) and from each other
 (`members`: a member tells a member where the others are), and keeps where they
 are in flash, at most sixteen, about a hundred bytes each.
 
+### Members that only help
+
+Some members can be there only for the others: a camera that looks at a printer, say. The
+roster says which (`helpers`). They have no vote, so the others go on as they would without
+them, whether one is there or not; they have no part in [records](records.md) and jobs, get no
+keys to what members [write for the cell](proofs.md#who-can-read-it), and share none of the
+work. They do link with the cell's members, hold its part of the shared store, and their
+machines talk to those of the others. A machine is told of them apart
+(`hs_device::Cell::helpers`). One of them leads itself.
+
 Only the owner (the first user enrolled on a device) may give it a card, a
 roster or a list of revocations, or tell it to go on [without the
 others](records.md#going-on-without-the-others).
@@ -516,7 +526,7 @@ A product's machine (`hs_device::Machine`) can say up to 1100 bytes at a time to
 the machine of another device of its cell (`machine`). The device seals it and sees to
 who it is from; whether it arrives, and what it means, is for the machines. A
 machine is told who is in its cell and who was heard from in the last ninety
-seconds. Between cells nothing is carried.
+seconds, and which of them only help. Between cells nothing is carried.
 
 ## Data kept for others
 

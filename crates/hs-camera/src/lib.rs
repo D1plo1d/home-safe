@@ -1,5 +1,7 @@
 //! What a camera of Home Secure's own does (`docs/camera.md`): it shows its film live, and
-//! records it to a card, where the oldest makes way for the newest.
+//! records it to a card, where the oldest makes way for the newest. Other devices of its group
+//! can have single pictures of it (`docs/protocols/look.md`), as a printer does for its time
+//! lapses.
 //!
 //! [`Camera`] is the [`Machine`] of such a device. What sees is an [`Eye`]'s, which the
 //! firmware brings: a webcam on USB, a sensor and the chip's own encoder, or in the
@@ -14,7 +16,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hs_device::{Files, Machine, Setup, Watched};
+use hs_device::{Files, Machine, Member, Setup, Watched};
 use hs_film::{Frame, Reel};
 use hs_proto::Message;
 
@@ -85,6 +87,8 @@ pub struct Camera<E> {
     setup: Option<fn(&Setup<'_>)>,
     settings: m::Settings,
     recorder: Recorder,
+    /// For other devices that look through it.
+    shower: hs_look::Shower,
     /// The settings are not those that were kept last.
     changed: bool,
     /// Counts what the app should look at again.
@@ -100,6 +104,7 @@ impl<E: Eye> Camera<E> {
             setup: None,
             settings: m::Settings::default(),
             recorder: Recorder::new(),
+            shower: hs_look::Shower::default(),
             changed: false,
             news: false,
             told: None,
@@ -134,6 +139,32 @@ impl<E: Eye> Camera<E> {
             self.eye.with_reel(&mut |reel| recorder.tend(now, reel));
         } else {
             self.recorder.end();
+        }
+        self.show();
+    }
+
+    /// Takes the pictures that other devices want. Off means off for them too.
+    fn show(&mut self) {
+        if !self.settings.off && self.shower.is_needed(self.eye.now()) {
+            let shower = &mut self.shower;
+            self.eye.with_reel(&mut |reel| shower.tend(reel));
+        }
+    }
+
+    /// How it stands, for other devices.
+    fn shows(&self) -> hs_look::Stands {
+        use hs_look::Eye;
+        let (eye, sees) = match self.eye.stands() {
+            _ if self.settings.off => (Eye::OFF, None),
+            Stands::None | Stands::Fails(_) => (Eye::NONE, None),
+            Stands::Begins => (Eye::BEGINS, None),
+            Stands::Works(sees) => (Eye::WORKS, Some(sees)),
+        };
+        hs_look::Stands {
+            eye,
+            width: sees.map_or(0, |sees| sees.width.into()),
+            height: sees.map_or(0, |sees| sees.height.into()),
+            film: sees.is_some_and(|sees| sees.is_film),
         }
     }
 
@@ -239,6 +270,16 @@ impl<E: Eye> Machine for Camera<E> {
             self.settings = kept.settings.unwrap_or_default();
             self.recorder.restore(kept.films, kept.room);
         }
+    }
+
+    fn hear(&mut self, from: Member, message: &[u8]) {
+        self.shower.hear(self.eye.now(), from, message);
+        // At once: it may be of a moment that is over soon.
+        self.show();
+    }
+
+    fn say(&mut self) -> Option<(Member, Vec<u8>)> {
+        self.shower.say(self.eye.now(), self.shows())
     }
 
     fn setup(&mut self, setup: &Setup<'_>) {

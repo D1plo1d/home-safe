@@ -728,6 +728,7 @@ version = "0.0.0"
 dependencies = [
  "hs-device",
  "hs-film",
+ "hs-look",
  "hs-proto",
 ]
 
@@ -807,6 +808,14 @@ dependencies = [
 [[package]]
 name = "hs-film"
 version = "0.0.0"
+
+[[package]]
+name = "hs-look"
+version = "0.0.0"
+dependencies = [
+ "hs-film",
+ "hs-proto",
+]
 
 [[package]]
 name = "hs-lookup"

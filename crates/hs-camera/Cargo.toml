@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 hs-device = { workspace = true, features = ["pictures"] }
 hs-film.workspace = true
+hs-look.workspace = true
 hs-proto.workspace = true
 
 [lints]

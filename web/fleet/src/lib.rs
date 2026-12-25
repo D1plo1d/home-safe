@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | 1 | seed\[32\] | fleet public key\[1312\] ‖ fleet id\[8\] |
 //! | 2 | seed\[32\] ‖ signer\[32\] ‖ cell\[2\] ‖ issued\[8\] ‖ pairing code | card |
-//! | 3 | seed\[32\] ‖ cell\[2\] ‖ serial\[8\] ‖ (length\[2\] ‖ pairing code) × n | roster |
+//! | 3 | seed\[32\] ‖ cell\[2\] ‖ serial\[8\] ‖ (length\[2\] ‖ pairing code) × n | roster; the length's highest bit: this one only helps |
 //! | 5 | seed\[32\] ‖ cell\[2\] ‖ count\[4\] ‖ after\[32\] ‖ pairing code | statement |
 //! | 4 | pairing code | identity\[32\] ‖ transport key\[64\] |
 
@@ -56,11 +56,15 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
         3 => {
             let (cell, rest) = rest.split_first_chunk::<2>()?;
             let (serial, mut rest) = rest.split_first_chunk::<8>()?;
-            let mut members = Vec::new();
+            let (mut members, mut helpers) = (Vec::new(), Vec::new());
             while let Some((len, more)) = rest.split_first_chunk::<2>() {
-                let len = usize::from(u16::from_be_bytes(*len));
-                let (code, more) = more.split_at_checked(len)?;
-                members.push(pairing(code)?.identity);
+                let len = u16::from_be_bytes(*len);
+                let (code, more) = more.split_at_checked(usize::from(len & 0x7fff))?;
+                let identity = pairing(code)?.identity;
+                members.push(identity);
+                if len >> 15 == 1 {
+                    helpers.push(identity);
+                }
                 rest = more;
             }
             if !rest.is_empty() || members.len() > MAX_MEMBERS {
@@ -70,6 +74,7 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
                 cell: u16::from_be_bytes(*cell),
                 serial: u64::from_be_bytes(*serial),
                 members,
+                helpers,
             }))
         }
         5 => {

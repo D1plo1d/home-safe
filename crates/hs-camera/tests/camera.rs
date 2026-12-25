@@ -521,3 +521,61 @@ fn of_jpegs_there_are_five_a_second() {
     let (at, _) = read(&mut camera, number, Some(lasts / 2), 1000);
     assert!(at > 8);
 }
+
+#[test]
+fn another_device_looks_through_it_unless_it_is_off() {
+    let mut camera = Camera::new(Noise::new(9_000));
+    let mut looker = hs_look::Looker::new(5);
+    let printer = [7; 8];
+    // A tenth of a second in which each hears the other.
+    let talk = |camera: &mut Camera<Noise>, looker: &mut hs_look::Looker| {
+        for _ in 0..3 {
+            camera.eye().look();
+            let now = camera.eye().ms;
+            camera.event();
+            while let Some(message) = looker.say(now) {
+                camera.hear(printer, &message);
+            }
+            for _ in 0..200 {
+                if let Some((to, message)) = camera.say() {
+                    assert_eq!(to, printer);
+                    looker.hear(now, &message);
+                }
+            }
+        }
+    };
+    let set = |camera: &mut Camera<Noise>, off| {
+        let settings = m::Settings {
+            off,
+            live_only: true,
+            days: 0,
+        };
+        ask(camera, true, RequestAsk::Set(settings));
+    };
+    set(&mut camera, false);
+    talk(&mut camera, &mut looker);
+    let now = camera.eye().ms;
+    let stands = looker.stands(now).expect("it answers");
+    assert_eq!((stands.width, stands.eye), (1280, hs_look::Eye::WORKS));
+    // Nobody wants pictures yet, so the camera may rest.
+    camera.eye().asked = false;
+    talk(&mut camera, &mut looker);
+    assert!(!camera.eye().asked);
+
+    looker.look(now);
+    let made = camera.eye().made;
+    talk(&mut camera, &mut looker);
+    talk(&mut camera, &mut looker);
+    let picture = looker.take().expect("a picture");
+    assert_eq!(picture.kind, Kind::Key);
+    assert!(number_of(&picture.bytes) > made, "a new one");
+
+    set(&mut camera, true);
+    camera.eye().asked = false;
+    looker.look(camera.eye().ms);
+    looker.stay_awake(true);
+    (0..100).for_each(|_| talk(&mut camera, &mut looker));
+    assert!(!camera.eye().asked && looker.take().is_none());
+    let stands = looker.stands(camera.eye().ms).unwrap();
+    assert_eq!((stands.width, stands.eye), (0, hs_look::Eye::OFF));
+}

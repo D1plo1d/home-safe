@@ -237,17 +237,18 @@ impl Records {
             self.told = None;
         }
         let me = replica(&self.me);
-        let members = fleet.roster.as_ref().map_or(&[][..], |r| &r.members[..]);
+        // Who only helps knows nothing of what the others agree on.
+        let deciders = fleet.roster.iter().flat_map(|roster| roster.deciders());
+        let mut group: Vec<Replica> = deciders.copied().collect();
         let began = self.ledger.state().voters.len() > 1;
-        self.works = members.contains(&me) && (members.len() > 1 || began);
+        self.works = group.contains(&me) && (group.len() > 1 || began);
         if !self.works {
             self.unlink(|_| false);
             return;
         }
-        let mut group = members.to_vec();
         group.sort_unstable();
         self.ledger.set_group(&group);
-        let there = |peer: &Fingerprint| up.contains(peer) && fleet.in_cell(peer);
+        let there = |peer: &Fingerprint| up.contains(peer) && fleet.decides(peer);
         self.unlink(there);
         for peer in up.iter().filter(|peer| there(peer)) {
             if *peer != self.me && !self.pipes.iter().any(|(who, _)| who == peer) {
@@ -508,7 +509,7 @@ impl Records {
         let era = self.ledger.era();
         let me: Member = replica(&self.me).0;
         let members = fleet.and_then(|fleet| fleet.roster.as_ref());
-        let members = members.iter().flat_map(|roster| &roster.members);
+        let members = members.iter().flat_map(|roster| roster.deciders());
         let members: Vec<_> = members
             .map(|member| Told {
                 device: &member.0,

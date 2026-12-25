@@ -407,6 +407,7 @@ fn main() {
             cell: 0,
             serial: 1,
             members: vec![names[0].0, names[1].0],
+            helpers: Vec::new(),
         })));
         device.request("taking its cell's roster", request);
     }
