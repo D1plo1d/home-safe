@@ -94,6 +94,7 @@ Consequences that shape the design:
 | `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices write them, hold copies for others and read them back (`hs-device`) |
 | `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
+| `crates/hs-film`, `web/film` | A camera's film: the last moments of it for those who watch, recordings, and in the browser drawing them and making MP4s | Built, tested in Chrome with a pretend camera |
 
 Every protocol crate is `no_std`, contains no `unsafe`, and is compiled
 unchanged for the device, the browser and host tests. Both ends of every

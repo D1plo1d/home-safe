@@ -935,6 +935,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "ml-kem",
+ "once_cell",
  "p256",
  "rand_core 0.10.1",
  "sha2 0.11.3",
@@ -1497,6 +1498,7 @@ dependencies = [
 name = "hs-device"
 version = "0.0.0"
 dependencies = [
+ "aes-gcm",
  "embedded-quic",
  "hs-card",
  "hs-cert",
@@ -1504,6 +1506,7 @@ dependencies = [
  "hs-cluster",
  "hs-crypto",
  "hs-device",
+ "hs-film",
  "hs-lookup",
  "hs-modem",
  "hs-programs",
@@ -1523,6 +1526,10 @@ dependencies = [
  "ts_control",
  "wat",
 ]
+
+[[package]]
+name = "hs-film"
+version = "0.0.0"
 
 [[package]]
 name = "hs-fleet"

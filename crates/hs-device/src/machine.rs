@@ -103,6 +103,17 @@ impl core::fmt::Debug for Setup<'_> {
     }
 }
 
+/// Who watches a machine's pictures.
+#[cfg(feature = "pictures")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Watched {
+    /// How many browsers.
+    pub watchers: usize,
+    /// Bytes a second that get through to the one that gets the most, or 0 while that is
+    /// not known. For choosing how large the pictures are to be.
+    pub gets: u32,
+}
+
 /// How a cell stands with what its machines agree on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
@@ -148,6 +159,24 @@ pub trait Machine {
 
     /// How the device stands with being set up. Told at first, and when it changes.
     fn setup(&mut self, _setup: &Setup<'_>) {}
+
+    /// How many bytes a second its pictures may take now, or `None` if it has none to
+    /// show. They take the time of the processor that does everything else, and the
+    /// memory's: a machine with something better to do says less, down to nothing.
+    #[cfg(feature = "pictures")]
+    fn picture_room(&self) -> Option<u32> {
+        None
+    }
+
+    /// The picture to show somebody who was shown the one with this number last: a newer
+    /// one, or of H.264 the next. Its number says whether any was passed over, and then it
+    /// has to be one that needs none ([`hs_film::Reel::after`]). Asked only while somebody
+    /// watches, each time a browser has been sent the last one
+    /// (`docs/protocols/pictures.md`).
+    #[cfg(feature = "pictures")]
+    fn picture(&mut self, _after: Option<u32>, _watched: &Watched) -> Option<hs_film::Frame> {
+        None
+    }
 
     /// Whether it has a use for large files that outlast a restart.
     fn wants_files(&self) -> bool {

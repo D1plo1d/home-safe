@@ -28,6 +28,7 @@ embedded-quic = { path = "../../vendor/embedded-quic", default-features = false,
     "x25519mlkem768",
     "ecdsa-p256",
     "chacha20-poly1305",
+    "aes-128-gcm",
 ] }
 
 [target.'cfg(target_os = "none")'.dependencies]

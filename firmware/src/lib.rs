@@ -18,6 +18,8 @@
 
 extern crate alloc;
 
+#[cfg(feature = "esp32s31")]
+pub mod aes;
 #[cfg(feature = "bluetooth")]
 mod bluetooth;
 pub mod board;
@@ -98,6 +100,9 @@ const SOCKETS: usize = 7;
 
 /// How often to look for work when nothing has woken the loop.
 const TICK: Duration = Duration::from_millis(20);
+/// The same while somebody watches the machine's pictures, of which few go at once.
+#[cfg(feature = "pictures")]
+const WATCHED_TICK: Duration = Duration::from_millis(2);
 
 /// Where what a machine keeps goes: two copies of 16 kB.
 const KEPT: [Slot; 2] = [product_slot(0, 4), product_slot(4, 4)];
@@ -324,6 +329,9 @@ pub struct Parts {
     /// See `rng`: the classic ESP32 needs its first sound unit for it too.
     #[cfg(feature = "esp32")]
     pub i2s0: esp_hal::peripherals::I2S0<'static>,
+    /// The chip's own hardware for encryption, if nothing else has it.
+    #[cfg(feature = "esp32s31")]
+    pub aes: Option<aes::AesParts>,
     /// External RAM, for a machine that needs a lot of it.
     #[cfg(feature = "psram")]
     pub psram: esp_hal::peripherals::PSRAM<'static>,
@@ -392,6 +400,11 @@ where
     // Used once internal memory is full, and for what does not fit there.
     #[cfg(feature = "psram")]
     esp_alloc::psram_allocator!(parts.psram, esp_hal::psram);
+
+    #[cfg(feature = "esp32s31")]
+    if let Some(parts) = parts.aes {
+        aes::start(parts);
+    }
 
     let timers = TimerGroup::new(parts.timer);
     esp_rtos::start(timers.timer0);
@@ -629,11 +642,19 @@ where
         let tcp = tailnet::NEWS.receive();
         #[cfg(not(feature = "tailscale"))]
         let tcp = core::future::pending::<()>();
+        #[cfg(feature = "pictures")]
+        let tick = if device.is_watched() {
+            WATCHED_TICK
+        } else {
+            TICK
+        };
+        #[cfg(not(feature = "pictures"))]
+        let tick = TICK;
         let event = select4(
             socket.recv_from(&mut packet),
             names.recv_from(&mut question),
             tcp,
-            select(Timer::after(TICK), direct()),
+            select(Timer::after(tick), direct()),
         )
         .await;
         match event {

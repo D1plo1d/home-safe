@@ -138,11 +138,24 @@ import WebKit
                                           options: [.localOnly: true, .expirationDate: Date.now.addingTimeInterval(120)])
         case "share":
             let file = URL.temporaryDirectory.appending(path: URL(filePath: text("name")).lastPathComponent)
-            try Data(text("text").utf8).write(to: file, options: .completeFileProtection)
+            try (Data(base64Encoded: text("data")).flatMap { $0.isEmpty ? nil : $0 } ?? Data(text("text").utf8)).write(to: file, options: .completeFileProtection)
             let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
             sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file) }
             sheet.popoverPresentationController?.sourceView = view
             presenter?.present(sheet, animated: true)
+        case "print":
+            // Such as a label: on paper of exactly this size, if the printer has it.
+            guard let data = Data(base64Encoded: text("data")), let width = body["width"] as? Double, let height = body["height"] as? Double else { return nil }
+            let paper = Paper(size: CGSize(width: width / 25.4 * 72, height: height / 25.4 * 72))
+            let printer = UIPrintInteractionController.shared
+            let info = UIPrintInfo.printInfo()
+            info.jobName = "Home Secure"
+            info.outputType = .photo
+            printer.printInfo = info
+            printer.printingItem = data
+            printer.delegate = paper
+            // The controller does not hold on to it.
+            printer.present(animated: true) { _, _, _ in withExtendedLifetime(paper) {} }
         default:
             throw Locks.Failure("The app does not know that.")
         }
@@ -171,6 +184,15 @@ import WebKit
         let said = Dictionary(told.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         guard let session = said["session"], !session.isEmpty else { throw Locks.Failure("Not signed in.") }
         return ["session": session, "provider": said["provider"] ?? ""]
+    }
+}
+
+/// Asks a printer for paper of one size.
+private final class Paper: NSObject, UIPrintInteractionControllerDelegate {
+    let size: CGSize
+    init(size: CGSize) { self.size = size }
+    func printInteractionController(_ controller: UIPrintInteractionController, choosePaper papers: [UIPrintPaper]) -> UIPrintPaper {
+        .bestPaper(forPageSize: size, withPapersFrom: papers)
     }
 }
 

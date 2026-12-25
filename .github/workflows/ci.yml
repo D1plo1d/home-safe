@@ -88,7 +88,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf
+              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film
           done
 
   stack:
@@ -244,7 +244,7 @@ jobs:
           firmware/check-size.py firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       - name: Build for the ESP32-S31 with an SD card
         run: |
-          HS_FEATURES="--features sd-card --features files --features records" firmware/build.sh s31
+          HS_FEATURES="--features sd-card --features files --features records --features pictures" firmware/build.sh s31
           firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       # Tailscale is a build feature; keep it building and fitting
       # (docs/tailscale-on-device.md).
@@ -386,6 +386,11 @@ jobs:
       - name: Devices that work together
         run: |
           node web/bootstrap/tests/groups.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # A camera's pictures: pieces lost, late and forged, then in Chrome.
+      - name: Watch a device's camera
+        run: |
+          timeout 170 node web/bootstrap/tests/watch.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # The other ways to set a device up: over Bluetooth, and over the
       # device's own Wi-Fi, and which of them is taken when.

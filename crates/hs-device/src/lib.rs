@@ -48,6 +48,8 @@ mod machine;
 pub mod mdns;
 pub mod near;
 mod own;
+#[cfg(feature = "pictures")]
+mod pictures;
 mod provision;
 #[cfg(feature = "records")]
 mod records;
@@ -86,6 +88,8 @@ pub use depot::DepotRoom;
 pub use embedded_quic::Instant;
 #[cfg(feature = "files")]
 pub use files::FileNaming;
+#[cfg(feature = "pictures")]
+pub use hs_film as film;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_proto as proto;
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
@@ -94,6 +98,8 @@ pub use hs_release::{Channel, Chip, Product};
 pub use introduce::VISIT_MS;
 pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
+#[cfg(feature = "pictures")]
+pub use machine::Watched;
 pub use machine::{
     Cell, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files, MAX_MACHINE_EVENT,
     MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome, Proposal, Setup, Standing,
@@ -327,6 +333,12 @@ pub(crate) struct Shared {
     /// being set up: whether there was a link, and what the light said.
     app_address: String,
     told_setup: Option<(bool, Showing)>,
+    /// The browser whose request is being answered wants to watch, under this key, or no
+    /// longer.
+    #[cfg(feature = "pictures")]
+    pub(crate) watch: Option<Option<[u8; 32]>>,
+    #[cfg(feature = "pictures")]
+    purse: pictures::Purse,
     /// The cell as the machine was last told of it, and when to look next.
     cell: Option<Cell>,
     cell_look: u64,
@@ -549,6 +561,10 @@ impl<A: Address> Device<A> {
                 machine: None,
                 app_address: DEFAULT_APP_ADDRESS.into(),
                 told_setup: None,
+                #[cfg(feature = "pictures")]
+                watch: None,
+                #[cfg(feature = "pictures")]
+                purse: pictures::Purse::default(),
                 cell: None,
                 cell_look: 0,
                 #[cfg(feature = "files")]
@@ -2223,6 +2239,8 @@ impl<A: Address> Device<A> {
             return Some((packet.len(), to));
         }
         self.answer_streams(now);
+        #[cfg(feature = "pictures")]
+        self.show_pictures(now);
         let mut index = 0;
         while index < self.slots.len() {
             let slot = &mut self.slots[index];
@@ -2271,7 +2289,61 @@ impl<A: Address> Device<A> {
                 index += 1;
             }
         }
+        // The platform has its turn, and then pictures may go on.
+        #[cfg(feature = "pictures")]
+        {
+            self.shared.purse.in_a_row = 0;
+        }
         None
+    }
+
+    /// Queues the next pieces of the machine's pictures for the browsers that watch.
+    #[cfg(feature = "pictures")]
+    fn show_pictures(&mut self, now: Instant) {
+        for slot in &mut self.slots {
+            let said = core::mem::take(&mut slot.wt.said);
+            if let Some(watcher) = &mut slot.wt.watcher {
+                for said in &said {
+                    watcher.hear(now, said);
+                }
+                if watcher.is_gone(now) {
+                    slot.wt.watcher = None;
+                }
+            }
+        }
+        let watchers = self.slots.iter().filter_map(|s| s.wt.watcher.as_ref());
+        let watched = Watched {
+            watchers: watchers.clone().count(),
+            gets: watchers.map(pictures::Watcher::gets).max().unwrap_or(0),
+        };
+        let Shared { machine, purse, .. } = &mut self.shared;
+        let Some(machine) = machine.as_deref_mut().filter(|_| watched.watchers > 0) else {
+            return;
+        };
+        purse.fill(now, machine.picture_room().unwrap_or(0));
+        for slot in &mut self.slots {
+            // One at a time beside an answer, so that both get on.
+            let most = if slot.wt.is_answering() {
+                1
+            } else {
+                pictures::AT_ONCE
+            };
+            for _ in 0..most {
+                if !purse.has_some() {
+                    return;
+                }
+                let sent = slot.wt.send_piece(&mut slot.conn, now, machine, &watched);
+                let Some(sent) = sent else { break };
+                purse.spend(sent);
+            }
+        }
+    }
+
+    /// Whether somebody watches the machine's pictures: the platform's loop then comes round
+    /// more often than it would otherwise need to.
+    #[cfg(feature = "pictures")]
+    pub fn is_watched(&self) -> bool {
+        self.slots.iter().any(|slot| slot.wt.watcher.is_some())
     }
 
     /// When [`Device::handle_timeout`] next needs calling, if at all.

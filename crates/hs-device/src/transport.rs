@@ -153,6 +153,12 @@ pub(crate) struct Wt {
     pub(crate) ticket: Option<u32>,
     /// The stream it came on.
     asked_on: Option<u64>,
+    /// What it is sent of the machine's pictures, if it watches.
+    #[cfg(feature = "pictures")]
+    pub(crate) watcher: Option<crate::pictures::Watcher>,
+    /// What it said last of those that came.
+    #[cfg(feature = "pictures")]
+    pub(crate) said: Vec<Vec<u8>>,
 }
 
 impl Wt {
@@ -167,6 +173,10 @@ impl Wt {
             asked: None,
             ticket: None,
             asked_on: None,
+            #[cfg(feature = "pictures")]
+            watcher: None,
+            #[cfg(feature = "pictures")]
+            said: Vec::new(),
         }
     }
 
@@ -175,7 +185,11 @@ impl Wt {
         match event {
             Event::Connected => self.on_connected(conn),
             Event::StreamOpened(id) | Event::StreamReadable(id) => {
-                self.on_readable(conn, shared, id)
+                self.on_readable(conn, shared, id);
+                #[cfg(feature = "pictures")]
+                if let Some(watch) = shared.watch.take() {
+                    self.watcher = watch.map(crate::pictures::Watcher::new);
+                }
             }
             Event::StreamWritable(id) => self.flush(conn, shared, id.0),
             Event::StreamFinished(id) => {
@@ -541,8 +555,46 @@ impl Wt {
                 pong.push(app::DATAGRAM_PONG);
                 pong.extend_from_slice(rest);
                 self.send_datagram(conn, &pong);
+                continue;
+            }
+            #[cfg(feature = "pictures")]
+            if let [app::DATAGRAM_SEEN, rest @ ..] = content
+                && self.said.len() < 8
+            {
+                self.said.push(rest.to_vec());
             }
         }
+    }
+
+    /// Whether an answer to a request is on its way out, which goes before pictures.
+    #[cfg(feature = "pictures")]
+    pub(crate) fn is_answering(&self) -> bool {
+        self.streams.values().any(|stream| match stream {
+            Stream::Inner(stream) => !stream.1.pending.is_empty(),
+            _ => false,
+        })
+    }
+
+    /// Queues a piece of a picture, if there is one and room for it. Returns how long it is.
+    #[cfg(feature = "pictures")]
+    pub(crate) fn send_piece(
+        &mut self,
+        conn: &mut Conn,
+        now: embedded_quic::Instant,
+        machine: &mut dyn crate::Machine,
+        watched: &crate::Watched,
+    ) -> Option<usize> {
+        let (session_id, watcher) = (self.connect_stream?, self.watcher.as_mut()?);
+        let mut out = [0u8; wt::MAX_HEADER_LEN + crate::pictures::PIECE_ROOM];
+        let mut header = [0u8; wt::MAX_HEADER_LEN];
+        let h = wt::datagram_header(session_id, &mut header);
+        if !conn.datagram_send_ready(h + crate::pictures::PIECE_ROOM) {
+            return None;
+        }
+        out[..h].copy_from_slice(&header[..h]);
+        let n = watcher.next(now, machine, watched, &mut out[h..])?;
+        conn.datagram_send(&out[..h + n]).ok()?;
+        Some(n)
     }
 
     /// Sends a datagram inside the session, if there is one. Datagrams are

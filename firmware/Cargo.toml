@@ -84,6 +84,9 @@ records = ["data", "hs-device/records"]
 # them (docs/protocols/files.md).
 files = ["hs-device/files"]
 
+# Pictures of a product's camera, to browsers that watch (docs/protocols/pictures.md).
+pictures = ["hs-device/pictures"]
+
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with
@@ -94,6 +97,8 @@ sd-card = ["dep:hs-shelf", "dep:embedded-hal-bus"]
 # Every chip checks the lookup server's certificate chain against roots from
 # browsers (about 35 kB of flash for P-384 and the X.509 reader).
 hs-device = { path = "../crates/hs-device", features = ["certificates"] }
+# To give it the chip's hardware for encryption (src/aes.rs).
+embedded-quic = { path = "../vendor/embedded-quic", default-features = false, features = ["alloc"] }
 
 esp-hal = { version = "1.3.0", features = ["unstable"] }
 esp-radio = { version = "1.0.0-rc.0", features = ["wifi", "unstable"] }

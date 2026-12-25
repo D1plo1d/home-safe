@@ -22,7 +22,7 @@ To update: replace the directory with the new release and put those back.
 ## embedded-quic
 
 `embedded-quic` 0.5.0 from crates.io (https://github.com/microtun/embedded-quic,
-MIT OR Apache-2.0), with three changes. The two that matter: **a server can present an X.509
+MIT OR Apache-2.0), with four changes. The two that matter most: **a server can present an X.509
 certificate**, and **a client can talk to an ordinary X.509 server**.
 
 Upstream authenticates with raw public keys only (RFC 7250) and refuses a
@@ -53,6 +53,11 @@ A third, small one, in `tls/kex/mlkem.rs`: a client generating its ML-KEM key
 and using it are separate functions, and with `alloc` the key between them is
 on the heap. That takes 11 kB off the deepest stack of a handshake
 (`bench/stack`).
+
+A fourth, in `crypto.rs`: `set_gcm_hardware` has a platform's hardware do AES-GCM and
+the block of AES that hides a packet's number, and a server then prefers AES-128-GCM
+(`tls/server.rs`). `gcm_seal` does the same for whoever calls it. Without the call nothing
+is different. `tests/gcm_hardware.rs`.
 
 Clients that offer raw public keys behave exactly as before, and the crate's
 own tests pass unchanged (`RUST_MIN_STACK=33554432 cargo test`; the larger

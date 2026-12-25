@@ -56,6 +56,9 @@ function derive(m) {
   d.set("session_handshake_device", m.get("session_device_accept") + m.get("session_device_finish"));
   d.set("quic_receive_per_kb", m.get("quic_server_receive_32k") / 32);
   d.set("quic_send_per_kb", m.get("quic_server_send_32k") / 32);
+  d.set("hw_send_per_kb", m.get("quic_hw_server_send_32k") / 32);
+  d.set("hw_receive_per_kb", m.get("quic_hw_server_receive_32k") / 32);
+  d.set("hw_picture_per_kb", m.get("quic_hw_server_datagrams_32k") / 32);
   // One kilobyte arriving from the browser: QUIC, then our inner decryption.
   d.set("inbound_per_kb_both_layers", d.get("quic_receive_per_kb") + m.get("chacha20poly1305_open_1k"));
   d.set("outbound_per_kb_both_layers", d.get("quic_send_per_kb") + m.get("chacha20poly1305_seal_1k"));
@@ -84,6 +87,10 @@ const rows = [
   ["Inbound: QUIC + inner decryption", "inbound_per_kb_both_layers"],
   ["Outbound: QUIC only", "quic_send_per_kb"],
   ["Outbound: QUIC + inner encryption", "outbound_per_kb_both_layers"],
+  ["**The same, with the packets encrypted by the chip's hardware (not on these two)**"],
+  ["Inbound: QUIC only", "hw_receive_per_kb"],
+  ["Outbound: QUIC only", "hw_send_per_kb"],
+  ["Outbound: a camera's pictures, all of it", "hw_picture_per_kb"],
   ["**Primitives**"],
   ["ML-KEM-768 key generation", "mlkem768_keygen"],
   ["ML-KEM-768 encapsulate", "mlkem768_encapsulate"],

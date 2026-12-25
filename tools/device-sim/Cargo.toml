@@ -10,10 +10,13 @@ publish = false
 [workspace]
 
 [dependencies]
-hs-device = { path = "../../crates/hs-device", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby"] }
+hs-device = { path = "../../crates/hs-device", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures"] }
 hs-programs = { path = "../../crates/hs-programs" }
 hs-sim = { path = "../../crates/hs-sim" }
 getrandom = "0.4"
+# Cisco's encoder, built from its source: a camera that makes H.264.
+openh264 = "0.9"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 qrcode = { version = "0.15", default-features = false }
 # The computer's real microphone and speakers, for setting the device up
 # from a phone. Optional because on Linux it needs the ALSA headers.

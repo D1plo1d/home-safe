@@ -25,6 +25,9 @@ compact = []
 # product that has some.
 files = []
 
+# Pictures of a machine's camera, to browsers that watch (src/pictures.rs).
+pictures = ["dep:hs-film"]
+
 # Records that the devices of a cell agree on, for their machines (src/records.rs).
 # All of a cell's devices have to have it. They are kept in flash with the branches.
 records = ["branches"]
@@ -55,6 +58,7 @@ embedded-quic = { path = "../../vendor/embedded-quic", default-features = false,
 hs-cert = { workspace = true, features = ["device"] }
 hs-crypto.workspace = true
 hs-card.workspace = true
+hs-film = { workspace = true, optional = true }
 hs-release.workspace = true
 sha2.workspace = true
 hs-lookup.workspace = true
@@ -68,11 +72,12 @@ hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby"] }
+hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures"] }
 hs-testcontrol = { path = "../hs-testcontrol" }
 tailscale = "0.5"
 ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
 embedded-quic = { path = "../../vendor/embedded-quic", default-features = false, features = ["alloc", "x25519mlkem768", "x25519", "secp256r1", "ecdsa-p256", "chacha20-poly1305", "aes-128-gcm", "aes-256-gcm"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 hs-chain.workspace = true
