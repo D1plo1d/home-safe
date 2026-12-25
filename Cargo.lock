@@ -1538,6 +1538,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-join"
+version = "0.0.0"
+dependencies = [
+ "dlmalloc",
+ "hs-crypto",
+ "qrcodegen-no-heap",
+]
+
+[[package]]
 name = "hs-lookup"
 version = "0.0.0"
 dependencies = [
@@ -2928,6 +2937,12 @@ dependencies = [
  "ar_archive_writer",
  "cc",
 ]
+
+[[package]]
+name = "qrcodegen-no-heap"
+version = "1.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0e2c0bf8be8a1c4a4f48973dabf26943f05da2bfc2d3180aae62409dbba6f0c"
 
 [[package]]
 name = "quote"

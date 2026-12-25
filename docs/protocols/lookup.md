@@ -229,6 +229,9 @@ browser stores, as encrypted as a backup file (`GET`, `PUT` and `DELETE`
 merge copies themselves; the server cannot read them. See
 `docs/architecture.md`, section 8.
 
+It is also where a new browser and one that has the vault meet while the one
+lets the other in (`/joins`): [join.md](join.md).
+
 ## Not done
 
 - Roots signed by the project, so that a device takes them only from the

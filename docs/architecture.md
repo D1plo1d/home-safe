@@ -473,10 +473,12 @@ encrypted record in the browser's storage: the vault.
   (another setup, another identity): it is left alone and the page says
   so. The app's own files are kept by a service worker (`www/sw.js`,
   network first), so it opens with no internet.
-- **A second browser joins** by signing in to the same account and
-  entering the backup code: it takes the vault as it is (same key,
-  identity and backup code) and adds a passkey of its own to the vault's
-  locks, so each browser unlocks with its own passkey.
+- **A second browser joins** by being let in from one that has the vault,
+  with a QR code between the two ([join.md](protocols/join.md)), or by
+  signing in to the same account and entering the backup code. It takes
+  the vault as it is (same key, identity and backup code) and adds a
+  passkey of its own to the vault's locks, so each browser unlocks with
+  its own passkey. All the others can be locked out again.
 - **What it changes about the risks**, as put to the owner: the contents
   are as safe as before (keys from passkeys and backup codes, nothing a
   person chose, so stolen copies cannot be broken offline); the server
@@ -485,8 +487,8 @@ encrypted record in the browser's storage: the vault.
   makes harmless (changes are only ever added together) but can hold
   changes back; and if the server goes away, browsers keep their copies
   and a new phone needs a backup file.
-- Not built: taking a lost browser's passkey off the locks (that needs a
-  new vault key and the account's copy sealed again), padding the vault's
+- Not built: an identity towards devices for each browser, so that one
+  that was stolen open can be shut out of them, padding the vault's
   size, a copy in the person's own cloud drive as well.
 - The page opens on the list and connects to nothing until a device is
   picked. Devices are put in order by holding and dragging them and taken
