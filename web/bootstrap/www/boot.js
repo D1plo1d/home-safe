@@ -1618,7 +1618,7 @@ function show(html, handlers = {}, step = 0) {
 }
 
 // What the lock is called.
-const LOCK = HOST ? { how: `${HOST.lock} opens them, on this phone only.`, make: `Lock with ${HOST.lock}`, open: `Unlock with ${HOST.lock}`,
+const LOCK = HOST ? { how: `${HOST.lock[0].toUpperCase()}${HOST.lock.slice(1)} opens them, on this phone only.`, make: `Lock with ${HOST.lock}`, open: `Unlock with ${HOST.lock}`,
   last: `One last thing: lock it, so that ${HOST.lock} opens it on this phone.` }
   : { how: "A passkey locks them with your face, fingerprint or screen lock.", make: "Create a passkey", open: "Unlock with passkey",
     last: "One last thing: a passkey, so that this one opens with your face, fingerprint or screen lock." };
