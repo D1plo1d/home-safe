@@ -426,6 +426,12 @@ jobs:
         run: |
           node web/bootstrap/tests/sync.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # Another phone or computer let in with a QR code, both ways round,
+      # refused, and locked out again.
+      - name: Let another phone or computer in
+        run: |
+          node web/bootstrap/tests/join.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # What the device shows of what it hears, through the path a real
       # microphone takes (the microphone itself is a pretend one).
       - name: Check what the device says it hears

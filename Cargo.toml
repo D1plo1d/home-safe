@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "web/bootstrap", "web/fleet", "tools/proto-gen"]
+members = ["crates/*", "web/bootstrap", "web/fleet", "web/join", "tools/proto-gen"]
 # Standalone packages with their own targets, profiles and lockfiles.
 exclude = ["bench/device", "bench/stack", "firmware", "tools/wt-probe", "tools/device-sim", "vendor/embedded-quic", "vendor/ml-dsa"]
 

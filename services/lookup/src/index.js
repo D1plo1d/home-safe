@@ -20,6 +20,10 @@
 //   vault:<acct> the account's vault, as a browser sealed it (at most 64
 //               kB); metadata: when it was written
 //
+// And, for a few minutes each, meeting places (Durable Objects, class
+// Join): where a browser that is new and one that has the vault leave each
+// other what they have to say while the one lets the other in.
+//
 // Accounts are people signed in with Google, Apple or GitHub. They are
 // needed to claim a record (which is what makes fake records costly), not
 // to read one: a record is read by its id, which only holders of the
@@ -188,6 +192,106 @@ async function vault(request, env, headers) {
     return empty(204, headers);
   }
   return empty(405, headers);
+}
+
+// ---------------------------------------------------------- meeting places
+//
+// Where a person lets a new browser in from one they already use
+// (docs/protocols/join.md). One of the two makes the place, under the id in
+// the QR code it shows; what each then leaves there can be written once and
+// not changed. The parts are opaque here: this server could read none of it
+// and could not swap any of it without being found out. Not KV, which may
+// take a minute to show in one place what was written in another.
+
+const JOIN_MS = 10 * 60_000;
+// "code": a new browser shows the code, and both are signed in to the same
+// account. "invite": a browser that has the vault shows it, and whoever
+// holds the id in it may ask.
+const JOIN_KINDS = ["code", "invite"];
+const JOIN_PARTS = { ask: 8 * 1024, nonce: 256, answer: MAX_VAULT_BYTES + 8 * 1024 };
+const JOIN_WAIT_MS = 20_000;
+
+export class Join {
+  constructor(state) {
+    this.state = state;
+    this.waiting = new Set();
+  }
+
+  async fetch(request) {
+    const { method, who, part, have, body, kind } = await request.json();
+    const kept = await this.state.storage.get(["kind", "who", ...Object.keys(JOIN_PARTS)]);
+    if (method === "POST") {
+      if (kept.size) return empty(409);
+      await this.state.storage.put({ kind, who });
+      await this.state.storage.setAlarm(Date.now() + JOIN_MS);
+      return empty(201);
+    }
+    if (!kept.size) return empty(404);
+    // The account it was made under does everything. Nobody else may do more
+    // than ask to be let in, where it is an invitation, and hear the answer.
+    const guest = kept.get("kind") === "invite" && (method === "GET" || method === "DELETE" || part === "ask");
+    if (who !== kept.get("who") && !guest) return empty(403);
+    if (method === "PUT") {
+      if (kept.has(part)) return empty(409);
+      await this.state.storage.put(part, body);
+      this.tell();
+      return empty(204);
+    }
+    if (method === "DELETE") {
+      await this.alarm();
+      return empty(204);
+    }
+    // GET: once there is more than the asker has, or after a while.
+    const parts = (map) => Object.keys(JOIN_PARTS).filter((name) => map.has(name));
+    let now = kept;
+    if (parts(now).length <= have) {
+      await new Promise((resolve) => {
+        const over = () => { clearTimeout(timer); this.waiting.delete(over); resolve(); };
+        const timer = setTimeout(over, JOIN_WAIT_MS);
+        this.waiting.add(over);
+      });
+      now = await this.state.storage.get(["kind", ...Object.keys(JOIN_PARTS)]);
+      if (!now.size) return empty(404);
+    }
+    return json({ kind: now.get("kind"), ...Object.fromEntries(parts(now).map((name) => [name, now.get(name)])) });
+  }
+
+  tell() { for (const over of [...this.waiting]) over(); }
+
+  // Its time is up, or it has done what it was for.
+  async alarm() {
+    await this.state.storage.deleteAll();
+    this.tell();
+  }
+}
+
+async function join(id, part, request, url, env, headers) {
+  const { method } = request;
+  if (!["POST", "PUT", "GET", "DELETE"].includes(method) || (method === "PUT") !== Boolean(part)) return empty(405, headers);
+  // Ids cannot be guessed; and as with records, not tried in bulk either.
+  if (env.READS) {
+    const { success } = await env.READS.limit({ key: `join ${request.headers.get("CF-Connecting-IP") || "unknown"}` });
+    if (!success) return empty(429, { ...headers, "Retry-After": "60" });
+  }
+  const who = await account(request, env);
+  const ask = { method, who, part };
+  if (method === "POST") {
+    if (!who) return empty(401, headers);
+    try { ask.kind = (await request.json()).kind; } catch {}
+    if (!JOIN_KINDS.includes(ask.kind)) return empty(400, headers);
+  }
+  if (method === "PUT") {
+    ask.body = await request.text();
+    if (!ask.body) return empty(400, headers);
+    if (ask.body.length > JOIN_PARTS[part]) return empty(413, headers);
+  }
+  if (method === "GET") ask.have = Number(url.searchParams.get("have")) || 0;
+  const place = env.JOINS.get(env.JOINS.idFromName(id));
+  const answer = await place.fetch("https://join/", { method: "POST", body: JSON.stringify(ask) });
+  return new Response(answer.body, {
+    status: answer.status,
+    headers: { ...headers, "Cache-Control": "no-store", ...(answer.body ? { "Content-Type": "application/json" } : {}) },
+  });
 }
 
 async function claim(request, env, headers) {
@@ -415,6 +519,13 @@ export default {
         return empty(204, { ...headers, "Access-Control-Allow-Methods": "GET, PUT, DELETE", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400" });
       }
       return vault(request, env, headers);
+    }
+    if ((match = /^\/joins\/([0-9a-f]{32})(?:\/(ask|nonce|answer))?$/.exec(path))) {
+      const headers = cors(request, env, false);
+      if (request.method === "OPTIONS") {
+        return empty(204, { ...headers, "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400" });
+      }
+      return join(match[1], match[2], request, url, env, headers);
     }
     if ((match = /^\/auth\/([a-z]+)$/.exec(path)) && request.method === "GET") return startSignIn(match[1], url, env);
     if ((match = /^\/auth\/([a-z]+)\/callback$/.exec(path)) && PROVIDERS[match[1]]) return finishSignIn(match[1], url, request, env);
