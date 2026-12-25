@@ -201,6 +201,10 @@ pub enum RequestAsk<'a> {
     /// its cell: Answer.introduction. For a few seconds; asking again with the same goes on
     /// with it. NOT_YET: another request is being called out.
     Introduce(Introduce<'a>),
+    /// The Wi-Fi network the device makes while its owner's is gone: Answer.own_wifi.
+    OwnWifi,
+    /// Whether it is to make one. The owner only. Answer.own_wifi.
+    SetOwnWifi(bool),
 }
 
 impl RequestAsk<'_> {
@@ -249,6 +253,8 @@ impl RequestAsk<'_> {
     pub const NEARBY: u32 = 88;
     pub const SET_NEARBY: u32 = 89;
     pub const INTRODUCE: u32 = 90;
+    pub const OWN_WIFI: u32 = 91;
+    pub const SET_OWN_WIFI: u32 = 92;
 }
 
 /// One request, on a stream of its own.
@@ -260,7 +266,7 @@ pub struct Request<'a> {
 
 impl<'a> Message<'a> for Request<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true)];
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -310,6 +316,8 @@ impl<'a> Message<'a> for Request<'a> {
                 88 => Some(RequestAsk::Nearby),
                 89 => Some(RequestAsk::SetNearby(found[0].number != 0)),
                 90 => Some(RequestAsk::Introduce(Introduce::decode(found[0].bytes)?)),
+                91 => Some(RequestAsk::OwnWifi),
+                92 => Some(RequestAsk::SetOwnWifi(found[0].number != 0)),
                 _ => None,
             },
         })
@@ -363,6 +371,8 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::Nearby) => put_length(out, 88, 0),
             Some(RequestAsk::SetNearby(v)) => { put_u64(out, 89, u64::from(v)); }
             Some(RequestAsk::Introduce(v)) => { let at = begin(out, 90); v.encode(out); end(out, at); }
+            Some(RequestAsk::OwnWifi) => put_length(out, 91, 0),
+            Some(RequestAsk::SetOwnWifi(v)) => { put_u64(out, 92, u64::from(v)); }
         }
     }
 }
@@ -401,6 +411,7 @@ pub enum AnswerResult<'a> {
     Tailscale(Tailscale<'a>),
     Nearby(Nearby),
     Introduction(Introduction<'a>),
+    OwnWifi(OwnWifi<'a>),
 }
 
 impl AnswerResult<'_> {
@@ -427,6 +438,7 @@ impl AnswerResult<'_> {
     pub const TAILSCALE: u32 = 80;
     pub const NEARBY: u32 = 88;
     pub const INTRODUCTION: u32 = 90;
+    pub const OWN_WIFI: u32 = 91;
 }
 
 /// The answer to a request. An empty one says that it was done.
@@ -441,7 +453,7 @@ pub struct Answer<'a> {
 
 impl<'a> Message<'a> for Answer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true)];
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -470,6 +482,7 @@ impl<'a> Message<'a> for Answer<'a> {
                 80 => Some(AnswerResult::Tailscale(Tailscale::decode(found[1].bytes)?)),
                 88 => Some(AnswerResult::Nearby(Nearby::decode(found[1].bytes)?)),
                 90 => Some(AnswerResult::Introduction(Introduction::decode(found[1].bytes)?)),
+                91 => Some(AnswerResult::OwnWifi(OwnWifi::decode(found[1].bytes)?)),
                 _ => None,
             },
         })
@@ -502,6 +515,7 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Tailscale(v)) => { let at = begin(out, 80); v.encode(out); end(out, at); }
             Some(AnswerResult::Nearby(v)) => { let at = begin(out, 88); v.encode(out); end(out, at); }
             Some(AnswerResult::Introduction(v)) => { let at = begin(out, 90); v.encode(out); end(out, at); }
+            Some(AnswerResult::OwnWifi(v)) => { let at = begin(out, 91); v.encode(out); end(out, at); }
         }
     }
 }
@@ -1323,6 +1337,34 @@ impl<'a> Message<'a> for Nearby {
     fn encode(&self, out: &mut Vec<u8>) {
         some_u64(out, 1, u64::from(self.can));
         some_u64(out, 2, u64::from(self.on));
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OwnWifi<'a> {
+    /// The device makes it when it has had no network for a minute.
+    pub on: bool,
+    /// To join it by. The same for as long as the device has the same owner.
+    pub name: &'a str,
+    pub password: &'a str,
+}
+
+impl<'a> Message<'a> for OwnWifi<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false), bytes(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            on: found[0].number != 0,
+            name: crate::text(found[1].bytes)?,
+            password: crate::text(found[2].bytes)?,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, u64::from(self.on));
+        some_bytes(out, 2, self.name.as_bytes());
+        some_bytes(out, 3, self.password.as_bytes());
     }
 }
 

@@ -2,7 +2,7 @@
 
 use hs_cert::TransportPublic;
 use hs_crypto::dh::DhSecret;
-use hs_crypto::identity::{IdentitySecret, SEED_LEN};
+use hs_crypto::identity::{Fingerprint, IdentitySecret, SEED_LEN};
 use hs_crypto::kdf::Prk;
 use zeroize::Zeroizing;
 
@@ -23,6 +23,25 @@ pub struct DeviceSecrets {
     transport_seed: Zeroizing<[u8; 32]>,
     pub(crate) provision_dh: DhSecret,
     pub(crate) code: PairingCode,
+    backup_key: Zeroizing<[u8; 32]>,
+}
+
+/// Length of [`backup_password`].
+pub const BACKUP_PASSWORD_LEN: usize = 19;
+
+/// The password of the Wi-Fi network a device makes while its owner's is gone, from
+/// [`DeviceSecrets::backup_key`]: four groups of four letters and digits, 80 bits,
+/// none of which looks like another. A new owner has a new one.
+pub fn backup_password(key: &[u8; 32], owner: &Fingerprint) -> [u8; BACKUP_PASSWORD_LEN] {
+    let mut drawn = Zeroizing::new([0u8; 16]);
+    Prk::extract(b"home-safe/backup-wifi/v1", &[key])
+        .expand(&owner.0, &mut drawn[..])
+        .expect("16 bytes is a valid HKDF output length");
+    let mut password = [b'-'; BACKUP_PASSWORD_LEN];
+    for (i, byte) in drawn.iter().enumerate() {
+        password[i + i / 4] = b"0123456789abcdefghjkmnpqrstvwxyz"[usize::from(byte & 31)];
+    }
+    password
 }
 
 impl DeviceSecrets {
@@ -65,7 +84,13 @@ impl DeviceSecrets {
             transport_seed: derive(b"transport key"),
             provision_dh,
             code,
+            backup_key: derive(b"backup wifi"),
         }
+    }
+
+    /// What the passwords of its backup network come from ([`backup_password`]).
+    pub fn backup_key(&self) -> &[u8; 32] {
+        &self.backup_key
     }
 
     /// The key the device's TLS handshakes are signed with, and that its
@@ -107,6 +132,26 @@ impl core::fmt::Debug for DeviceSecrets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backup_password_is_the_owners() {
+        let a = DeviceSecrets::from_root(&[1u8; 32]);
+        let b = DeviceSecrets::from_root(&[2u8; 32]);
+        let of = |secrets: &DeviceSecrets, owner| {
+            backup_password(secrets.backup_key(), &Fingerprint([owner; 32]))
+        };
+        let password = of(&a, 5);
+        assert_eq!(password, of(&a, 5));
+        assert_ne!(password, of(&a, 6));
+        assert_ne!(password, of(&b, 5));
+        for (i, c) in password.iter().enumerate() {
+            let fits = match i % 5 {
+                4 => *c == b'-',
+                _ => c.is_ascii_digit() || c.is_ascii_lowercase() && !b"ilou".contains(c),
+            };
+            assert!(fits, "{}", core::str::from_utf8(&password).unwrap());
+        }
+    }
 
     #[test]
     fn derivation_is_deterministic_and_separated() {

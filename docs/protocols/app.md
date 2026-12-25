@@ -239,8 +239,10 @@ them.
 |---|---|---|
 | `nearby` | `nearby` | whether this device can (`can`), and whether it does (`on`) |
 | `set_nearby` | | on or off; owner only |
+| `own_wifi` | `own_wifi` | the [Wi-Fi network it makes](nearby.md#a-wi-fi-network-of-its-own) while the owner's is gone: whether it does (`on`), its name and its password |
+| `set_own_wifi` | `own_wifi` | on or off; owner only |
 
-Builds without it answer both with `BAD_REQUEST`.
+Builds without the one or the other answer `BAD_REQUEST`.
 
 ### A new device near this one
 

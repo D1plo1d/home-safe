@@ -1,4 +1,5 @@
-//! The device's own Wi-Fi network, for a phone to set it up over: carries
+//! The device's own Wi-Fi network, for a phone to set it up over, or to reach it
+//! over while its owner's network is gone: carries
 //! frames between the radio and `hs-softap`, and packets between that and
 //! the device core. The access point itself is `network::Radio`'s.
 
@@ -18,7 +19,7 @@ use hs_softap::{Endpoint, MAX_FRAME_LEN, Received, SoftAp};
 /// Packets for the device: from whom, to which of its ports, and what.
 pub static IN: Channel<CriticalSectionRawMutex, (Endpoint, u16, Vec<u8>), 8> = Channel::new();
 /// Packets from the device.
-pub static OUT: Channel<CriticalSectionRawMutex, (Endpoint, Vec<u8>), 8> = Channel::new();
+pub static OUT: Channel<CriticalSectionRawMutex, (Endpoint, Vec<u8>), 16> = Channel::new();
 
 /// Whether an address is one of a phone on the device's own network.
 pub fn is_own(ip: [u8; 4]) -> bool {

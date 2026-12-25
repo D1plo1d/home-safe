@@ -16,7 +16,7 @@ Expect the first hours on a board to go into this crate.
 |---|---|
 | `src/main.rs` | Start-up and the one loop that moves packets, sound, button presses and time between the hardware and the device core |
 | `src/network.rs` | Joining Wi-Fi and reporting why not; asking the time |
-| `src/own_wifi.rs` | The network the device makes to be set up over (the frames are `crates/hs-softap`) |
+| `src/own_wifi.rs` | The network the device makes to be set up over, or to be reached over while the owner's is gone (the frames are `crates/hs-softap`) |
 | `src/near.rs` | Reaching other devices with no network between, over ESP-NOW (feature `esp-now`, on by default; [how](../docs/protocols/nearby.md)) |
 | `src/bluetooth.rs` | Being set up over Bluetooth (feature `bluetooth`, on by default) |
 | `src/storage.rs` | The root secret and the device's state in flash |
@@ -241,7 +241,10 @@ If a board restarts when a browser connects, one of the two has run out:
    And whether a new board hears one that is set up while its own Wi-Fi and
    Bluetooth are on (`near::visit`): the driver has to go to another channel for
    120 ms and come back.
-7. **The time.** Without a time server and after a power cut longer than
+7. **The backup Wi-Fi.** Whether a phone joins it and stays, whether ESP-NOW goes on
+   beside it, whether listening for the owner's network on one channel leaves the
+   phone be, and how fast a large file goes over it.
+8. **The time.** Without a time server and after a power cut longer than
    three days, the device cannot present a certificate browsers accept.
 
 ## Before it is a product

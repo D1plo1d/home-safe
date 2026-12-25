@@ -90,6 +90,11 @@ impl Tuner {
         }
     }
 
+    /// The channel the network was on.
+    pub(crate) fn home(&self) -> u8 {
+        self.home
+    }
+
     /// The device is on a network, on this channel.
     pub(crate) fn on(&mut self, channel: u8) {
         self.home = channel;

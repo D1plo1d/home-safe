@@ -2262,7 +2262,7 @@ impl<A: Address> Cluster<A> {
                 cell: root(CELL).filter(|_| cell),
                 jobs: root(CLAIMS).filter(|_| cell),
                 answer,
-                on_network: shared.reachable.is_some(),
+                on_network: shared.radio_is_fixed(),
                 channel: anchor.map_or(0, |anchor| anchor.channel.into()),
                 anchor: anchor.as_ref().map_or(&[], |anchor| &anchor.who),
                 anchor_on_network: anchor.is_some_and(|anchor| !anchor.off_network),

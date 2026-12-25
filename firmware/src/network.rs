@@ -52,17 +52,36 @@ impl Radio {
         (radio, Interface::station())
     }
 
-    /// Makes the device a network of its own, with no password: what goes
-    /// over it is sealed already, and the page can then say "join it" and
-    /// nothing more. Drops the connection to any other network, which the
-    /// caller joins again.
+    /// Makes the device a network of its own to be set up over, with no
+    /// password: what goes over it is sealed already, and the page can then
+    /// say "join it" and nothing more. Drops the connection to any other
+    /// network, which the caller joins again.
     pub fn open_own(&mut self, name: &[u8]) {
-        let Ok(name) = name.try_into() else {
+        self.make(name, Some(AuthenticationMethodConfig::Open), 1);
+    }
+
+    /// The same for reaching the device while its owner's network is gone,
+    /// with a password (WPA2), on this channel.
+    pub fn open_backup(&mut self, name: &[u8], password: &[u8], channel: u8) {
+        let password = core::str::from_utf8(password).ok();
+        let password = password.and_then(|password| password.try_into().ok());
+        let authentication = password.map(AuthenticationMethodConfig::Wpa2Personal);
+        self.make(name, authentication, channel);
+    }
+
+    fn make(
+        &mut self,
+        name: &[u8],
+        authentication: Option<AuthenticationMethodConfig>,
+        channel: u8,
+    ) {
+        let (Ok(name), Some(authentication)) = (name.try_into(), authentication) else {
             return;
         };
         let own = AccessPointConfig::default()
             .with_ssid(name)
-            .with_authentication(AuthenticationMethodConfig::Open)
+            .with_authentication(authentication)
+            .with_channel(channel)
             .with_max_connections(4);
         // Both from the start, so that joining the owner's network later
         // does not restart this one under the phone that is on it.
@@ -90,7 +109,6 @@ impl Radio {
     }
 
     /// The channel the radio is on.
-    #[cfg(feature = "esp-now")]
     pub fn channel(&self) -> Option<u8> {
         self.controller.channel().ok().map(|(channel, _)| channel)
     }

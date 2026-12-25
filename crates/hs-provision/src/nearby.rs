@@ -70,6 +70,18 @@ pub fn local_name(identity: &Fingerprint) -> [u8; LOCAL_NAME_LEN] {
     name
 }
 
+/// Length of [`backup_name`].
+pub const BACKUP_NAME_LEN: usize = LOCAL_NAME_LEN + 7;
+
+/// What the Wi-Fi network is called that a device makes while its owner's is gone:
+/// `Home Secure 3F2A backup`. Not the [`local_name`], whose network has no password:
+/// a phone that remembers one would trip over the other.
+pub fn backup_name(identity: &Fingerprint) -> [u8; BACKUP_NAME_LEN] {
+    let mut name = *b"Home Secure 0000 backup";
+    name[..LOCAL_NAME_LEN].copy_from_slice(&local_name(identity));
+    name
+}
+
 /// The device's address on the Wi-Fi network it makes. Chosen to be one
 /// that home routers do not use, so that a phone still on its owner's
 /// network does not mistake the router for the device.
@@ -192,6 +204,10 @@ mod tests {
         let mut fingerprint = [0u8; 32];
         fingerprint[..2].copy_from_slice(&[0x3f, 0x2a]);
         assert_eq!(&local_name(&Fingerprint(fingerprint)), b"Home Secure 3F2A");
+        assert_eq!(
+            &backup_name(&Fingerprint(fingerprint)),
+            b"Home Secure 3F2A backup"
+        );
     }
 
     #[test]

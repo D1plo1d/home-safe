@@ -1,7 +1,9 @@
 # Without the network
 
 What devices do when the owner's Wi-Fi is gone, or one of them is out of its
-reach: they send to one another by radio, with nothing between. Implemented in
+reach: they send to one another by radio, with nothing between. And how a phone still
+reaches one: [over a Wi-Fi network of the device's own](#a-wi-fi-network-of-its-own).
+The radio links are implemented in
 `crates/hs-device/src/near.rs` and `cluster.rs`, and for the chips in
 `firmware/src/near.rs`; tested over simulated radios in
 `crates/hs-device/tests/nearby.rs`. **Never tried on a chip.**
@@ -66,7 +68,7 @@ its access point's and cannot leave. One that is off it looks for the others:
 
 | Field of a hello | |
 |---|---|
-| `on_network` | the sender is on a network, so its channel is fixed |
+| `on_network` | the sender is on a network, or makes one, so its channel is fixed |
 | `channel` | the channel it is on |
 | `anchor` | the first bytes of the identity of the device it goes by |
 | `anchor_on_network` | whether that one is on a network |
@@ -85,6 +87,59 @@ How long until all are in touch, in simulation, with one frame in twenty lost
 
 The second is slow because every pair needs a handshake, some 25 kB on a channel
 that carries 1 Mbit/s, and a device does one at a time.
+
+## A Wi-Fi network of its own
+
+Implemented in `crates/hs-device/src/hosting.rs`, `crates/hs-softap` and the firmware's
+main loop; in the app, `ownWifi` and `joinBackup` in `boot.js`.
+
+The owner can have a device make a Wi-Fi network whenever theirs is gone: **off
+unless switched on**, for each device (Settings, "Backup Wi-Fi"; `set_own_wifi`, [app
+protocol](app.md#without-the-network)). It then starts once the device has had no
+network for a minute, which leaves a router time to restart, and also after a power
+cut that took the router too.
+
+| | |
+|---|---|
+| Name | `Home Secure 3F2A backup`, with the start of the device's identity fingerprint |
+| Password | four groups of four letters and digits (WPA2) |
+| The device | 10.72.83.1, at the ports it is [set up at](provisioning.md#over-the-devices-own-wi-fi), for the same reason: it may not know the date |
+| Channel | the one the owner's network was on, or 6 if that is one where it would have to watch for radar first |
+
+It is the network a device is set up over, with a password: it leads nowhere, gives
+phones their addresses, and answers no name. What comes over it is a session like any
+other, with the same certificate and the same post-quantum handshake. The password
+only keeps strangers off the network; it lets nobody in to the device.
+
+```text
+password = HKDF(salt = "home-safe/backup-wifi/v1", ikm = backup key, info = owner's fingerprint)
+           16 bytes, five bits of each as one of 0123456789abcdefghjkmnpqrstvwxyz
+backup key = HKDF-Expand(prk of the device's root, "backup wifi", 32)
+```
+
+It stays the same for as long as the device has the same owner, so that a phone that
+has joined once joins again by itself. Whoever is let in can ask for it, and still
+knows it when they are not any more.
+
+**The app** asks for the name and password each time it connects and keeps them in
+the vault: when they are needed it is too late to ask. The page itself opens from the
+browser's copy. When a device cannot be reached the page shows how to join its
+network. A phone that has done so once tries 10.72.83.1 by itself from then on, after
+the device's likeliest address.
+
+**Meanwhile** the device goes on looking for the owner's network, mostly on the channel
+it is on, and only there while a phone is connected. When the network is back the
+device joins it and ends its own, at once if nobody is connected, and otherwise when
+they have gone or after five minutes. Its radio links go on beside it: it cannot leave
+its channel, says so in its hellos (`on_network`), and the others come to it.
+
+One device serves the phones that join it, and hands nothing on to the others: to
+reach another device, join that one's. What the cell shares is the same on both.
+
+Tested in Chrome against a simulator, with the page's own server out of reach
+(`nearby.mjs`), and beside the radio links in `nearby.rs`. Never on a chip, and never
+with a real phone. Some phones use mobile data when a Wi-Fi network has no internet,
+and then do not find the device, unless they are told to stay connected.
 
 ## A new device
 

@@ -200,32 +200,54 @@ async fn direct() {
     select(own_wifi::IN.ready_to_receive(), near).await;
 }
 
+/// The Wi-Fi network the device makes itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Own {
+    None,
+    /// To be set up over.
+    Setup,
+    /// To be reached over while the owner's network is gone.
+    Backup,
+}
+
 /// Whether to look for the network on every channel now, which takes the radio
 /// away from the devices near for seconds. Most often it comes back where it was,
 /// so that is where it is listened for while there are some, three times out of
-/// four. `listened` is how often in a row it was only that.
+/// four. The same while the device has a Wi-Fi of its own, and never away from there
+/// while a phone is connected to it. `listened` is how often in a row it was only
+/// that.
 #[cfg(feature = "esp-now")]
 async fn worth_a_search(
     device: &Device<core::net::SocketAddr>,
     radio: &mut network::Radio,
     network: &hs_device::Network,
+    own: Own,
     listened: &mut u8,
 ) -> bool {
-    if device.near(now()) == 0 || *listened >= 3 || radio.hears(network).await {
+    let guests = device.guests() > 0;
+    let alone = device.near(now()) == 0 && own == Own::None;
+    if alone || *listened >= 3 && !guests || radio.hears(network).await {
         *listened = 0;
         return true;
     }
-    *listened += 1;
+    *listened = listened.saturating_add(1);
     false
 }
+/// The same in a build that cannot listen on one channel only, to save flash.
 #[cfg(not(feature = "esp-now"))]
 async fn worth_a_search(
-    _: &Device<core::net::SocketAddr>,
+    device: &Device<core::net::SocketAddr>,
     _: &mut network::Radio,
     _: &hs_device::Network,
-    _: &mut u8,
+    own: Own,
+    listened: &mut u8,
 ) -> bool {
-    true
+    if own == Own::None || *listened >= 3 && device.guests() == 0 {
+        *listened = 0;
+        return true;
+    }
+    *listened = listened.saturating_add(1);
+    false
 }
 
 /// Hands the device core what has arrived by radio from other devices.
@@ -523,6 +545,7 @@ where
         spawner.spawn(near::run(radio.esp_now()).expect("room for the radio's task"));
         device.set_radio(true);
     }
+    device.set_hosting(true);
     // The ways to be set up over the air, for when the device offers them.
     spawner.spawn(own_wifi::run(Interface::access_point()).expect("room for the setup task"));
     #[cfg(feature = "bluetooth")]
@@ -577,7 +600,7 @@ where
     let mut next_time_check = Clock::now();
     let mut last_saved_time = Clock::now();
     let mut pressed_at: Option<Clock> = None;
-    let mut offering = false;
+    let mut own = Own::None;
     let mut next_keep = Clock::now();
     let mut packet = [0u8; 1500];
     let mut question = [0u8; 512];
@@ -692,16 +715,27 @@ where
         }
 
         // Being set up: the device's own Wi-Fi and Bluetooth are there while
-        // it listens, and for a moment after it has worked.
-        if device.offers_setup(now()) != offering {
-            offering = !offering;
-            if offering {
-                radio.open_own(&device.local_name());
-            } else {
-                radio.close_own();
-            }
+        // it listens, and for a moment after it has worked. And a Wi-Fi of its
+        // own while the owner's is gone, if the owner wants that.
+        let backup = device.hosting(now());
+        let wanted_own = match backup {
+            _ if device.offers_setup(now()) => Own::Setup,
+            Some(_) => Own::Backup,
+            None => Own::None,
+        };
+        if wanted_own != own {
             #[cfg(feature = "bluetooth")]
-            bluetooth::OFFER.signal(offering);
+            if (wanted_own == Own::Setup) != (own == Own::Setup) {
+                bluetooth::OFFER.signal(wanted_own == Own::Setup);
+            }
+            own = wanted_own;
+            match (own, device.backup_wifi(), backup) {
+                (Own::Setup, ..) => radio.open_own(&device.local_name()),
+                (Own::Backup, Some((name, password)), Some(channel)) => {
+                    radio.open_backup(&name, &password, channel)
+                }
+                _ => radio.close_own(),
+            }
         }
         tend_setup(&mut device);
         #[cfg(feature = "esp-now")]
@@ -713,18 +747,22 @@ where
             device.network_lost(now());
         }
         // A network may move to another channel, and take the device along.
+        if address.is_some()
+            && let Some(channel) = radio.channel()
+        {
+            device.on_channel(channel);
+        }
         #[cfg(feature = "esp-now")]
         if address.is_some() {
-            if let Some(channel) = radio.channel() {
-                device.on_channel(channel);
-            }
-        } else if offering {
+        } else if own == Own::Setup {
             // Its own Wi-Fi stays where it is; the radio goes to listen for a
             // device near it that would set it up.
             if let Some(channel) = device.visit(now(), near::CHANNELS) {
                 near::visit(channel);
             }
-        } else if let Some(channel) = device.tune(now()) {
+        } else if let Some(channel) = device.tune(now())
+            && own == Own::None
+        {
             radio.tune(channel);
         }
 
@@ -826,7 +864,7 @@ where
         if let Some(network) = &wanted
             && address.is_none()
             && Clock::now() >= next_join
-            && (worth_a_search(&device, &mut radio, network, &mut listened).await || {
+            && (worth_a_search(&device, &mut radio, network, own, &mut listened).await || {
                 next_join = Clock::now() + Duration::from_secs(15);
                 false
             })
