@@ -28,7 +28,7 @@ final class HomeSecureUITests: XCTestCase {
         keep("missing")
         let there = app.debugDescription.split(separator: "\n")
             .filter { $0.contains("label:") || $0.contains("identifier:") || $0.contains("WebView") }
-            .map { $0.trimmingCharacters(in: .whitespaces).replacing(/0x[0-9a-f]+, /, with: "") }.joined(separator: " / ").prefix(7000)
+            .map { $0.trimmingCharacters(in: .whitespaces).replacing(#/0x[0-9a-f]+, /#, with: "") }.joined(separator: " / ").prefix(7000)
         XCTFail("never saw \(what). There is: \(there)", file: file, line: line)
     }
 
