@@ -18,13 +18,15 @@ use hs_device::proto::app::UpdatesState;
 use hs_device::{Action, Boot, Device, Firmware, ImageSlot, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_release::{
-    BLOCK_CHUNKS, CHUNK, Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_hashes,
-    blocks_hash, chunk_hashes,
+    BLOCK_CHUNKS, CHUNK, Channel, Chip, DEVELOPMENT_SEED, Product, Release, ReleaseKey,
+    block_hashes, blocks_hash, chunk_hashes,
 };
 
 const START: u64 = 5_000_000;
 const SECOND: u64 = 1_000_000;
 const UNIX: u64 = 1_765_000_000;
+const PRODUCT: Product = Product::new("kettle");
+const OTHER: Product = Product::new("toaster");
 
 thread_local! {
     static DRAWN: Cell<u64> = const { Cell::new(1) };
@@ -72,8 +74,13 @@ fn image(version: u32, len: usize) -> Vec<u8> {
 }
 
 fn record(image: &[u8], channel: Channel) -> Vec<u8> {
+    record_of(PRODUCT, image, channel)
+}
+
+fn record_of(product: Product, image: &[u8], channel: Channel) -> Vec<u8> {
     release_key().sign(&Release {
         chip: Chip::Simulator,
+        product,
         channel,
         version: u32::from_be_bytes(image[..4].try_into().unwrap()),
         size: image.len() as u32,
@@ -101,6 +108,7 @@ fn piece(image: &[u8], what: u8, index: u32) -> Vec<u8> {
 /// A device's hardware, as far as the core sees it.
 struct Platform {
     root: u8,
+    product: Product,
     at: SocketAddr,
     slots: [Vec<u8>; 2],
     running: usize,
@@ -133,6 +141,7 @@ impl Platform {
         );
         device.set_firmware(Firmware {
             chip: Chip::Simulator,
+            product: self.product,
             version: self.version(),
             release_key: release_public(),
         });
@@ -190,6 +199,7 @@ impl Rig {
             .to_bytes();
             platforms.push(Platform {
                 root: 1 + i,
+                product: PRODUCT,
                 at: SocketAddr::from(([192, 168, 1, 21 + i], 443)),
                 slots: [image(version, len), Vec::new()],
                 running: 0,
@@ -214,7 +224,12 @@ impl Rig {
 
     /// All in one fleet and one cell, each told where the others are.
     fn one_cell(count: u8, version: u32, len: usize) -> Self {
-        let mut rig = Self::new(count, version, len);
+        Self::new(count, version, len).into_cell()
+    }
+
+    /// The same, of the devices there are.
+    fn into_cell(self) -> Self {
+        let mut rig = self;
         let key = hs_card::FleetKey::from_seed(&[42; 32]);
         let members: Vec<Fingerprint> = rig
             .devices
@@ -434,6 +449,9 @@ fn a_busy_machine_is_not_restarted() {
     rig.hand_over(0, &new, &record(&new, Channel::Stable));
     rig.run(60);
     assert_eq!(rig.platforms[0].restarts.len(), 0);
+    // It looks again soon by itself, whatever else goes on.
+    let again = rig.devices[0].poll_timeout().expect("a time to look again");
+    assert!(again.as_micros() <= rig.now.as_micros() + SECOND);
     printing.set(false);
     rig.run(1);
     assert_eq!(rig.platforms[0].restarts.len(), 1);
@@ -470,6 +488,22 @@ fn a_bent_piece_or_an_unsigned_record_is_refused() {
     );
     rig.run(1);
     assert_eq!(rig.platforms[0].slots[rig.platforms[0].running], new);
+}
+
+#[test]
+fn another_products_release_is_refused() {
+    // Signed by the same key, for the same chip, and newer: a toaster's.
+    let mut rig = Rig::new(1, 1, 50_000);
+    let new = image(2, 40_000);
+    let request = ask(Ask::UpdateRecord(&record_of(OTHER, &new, Channel::Stable)));
+    assert_eq!(
+        rig.devices[0].request(&request),
+        said(Status::BAD_CARD),
+        "a kettle does not become a toaster"
+    );
+    rig.run(5);
+    assert_eq!(rig.platforms[0].restarts.len(), 0);
+    assert_eq!(rig.devices[0].firmware_version(), 1);
 }
 
 #[test]
@@ -581,4 +615,125 @@ fn a_cell_takes_a_release_from_one_member_and_restarts_one_at_a_time() {
             "two on trial at once, at {at} s (device {i}): {events:?}"
         );
     }
+}
+
+#[test]
+fn products_of_one_cell_update_beside_one_another() {
+    let len = 2 * BLOCK_CHUNKS * CHUNK;
+    let mut rig = Rig::new(4, 1, len);
+    let now = rig.now;
+    for i in [1, 3] {
+        rig.platforms[i].product = OTHER;
+        rig.devices[i] = rig.platforms[i].boot(now);
+    }
+    let mut rig = rig.into_cell();
+    rig.run(20);
+    let hand = |rig: &mut Rig, to: usize, image: &[u8]| {
+        let record = record_of(rig.platforms[to].product, image, Channel::Stable);
+        assert_eq!(rig.hand_over(to, image, &record), said(Status::OK));
+    };
+    let (kettle, toaster) = (image(2, len - 100), image(3, len - 200));
+    hand(&mut rig, 0, &kettle);
+    hand(&mut rig, 1, &toaster);
+    rig.run(10 * 60);
+    for (i, platform) in rig.platforms.iter().enumerate() {
+        let new = if i % 2 == 0 { &kettle } else { &toaster };
+        assert_eq!(&platform.slots[platform.running], new, "device {i}");
+        assert!(platform.confirmed, "device {i}");
+    }
+    // Then something new for the leader's kind only: it does not wait for the
+    // others, who never get to that version.
+    let leader = rig.devices[0].leader().expect("a leader");
+    let leader = (0..4)
+        .find(|&i| rig.devices[i].pairing_code().identity == leader)
+        .unwrap();
+    let new = image(9, len - 300);
+    hand(&mut rig, leader, &new);
+    rig.run(10 * 60);
+    for (i, platform) in rig.platforms.iter().enumerate() {
+        let newest = if i % 2 == leader % 2 {
+            9
+        } else {
+            2 + i as u32 % 2
+        };
+        assert_eq!(platform.version(), newest, "device {i}");
+        assert!(platform.confirmed, "device {i}");
+    }
+}
+
+#[test]
+fn one_that_is_busy_after_all_does_not_hold_the_others_up() {
+    use hs_device::Machine;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Printing(Rc<Cell<bool>>);
+    impl Machine for Printing {
+        fn request(&mut self, _: bool, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn busy(&self) -> bool {
+            self.0.get()
+        }
+    }
+
+    let len = 40_000;
+    let mut rig = Rig::one_cell(3, 1, len);
+    rig.run(20);
+    // The lowest by name that does not lead would go first.
+    let leader = rig.devices[0].leader().expect("a leader");
+    let first = (0..3)
+        .filter(|&i| rig.devices[i].pairing_code().identity != leader)
+        .min_by_key(|&i| rig.devices[i].pairing_code().identity.0)
+        .unwrap();
+    let printing = Rc::new(Cell::new(false));
+    rig.devices[first].set_machine(Box::new(Printing(printing.clone())));
+    let new = image(2, len - 100);
+    let taken = rig.hand_over(first, &new, &record(&new, Channel::Stable));
+    assert_eq!(taken, said(Status::OK));
+    // It says that it is ready, and then somebody prints something.
+    rig.run(5);
+    printing.set(true);
+    rig.run(15 * 60);
+    assert_eq!(rig.platforms[first].restarts.len(), 0);
+    let other = (0..3)
+        .find(|&i| i != first && rig.devices[i].pairing_code().identity != leader)
+        .unwrap();
+    assert_eq!(rig.platforms[other].version(), 2);
+    assert!(rig.platforms[other].confirmed);
+    // And when that is done it takes its turn.
+    printing.set(false);
+    rig.run(5 * 60);
+    assert_eq!(rig.platforms[first].version(), 2);
+}
+
+#[test]
+fn nothing_is_fetched_while_a_machine_has_to_be_on_time() {
+    use hs_device::Machine;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Playing(Rc<Cell<bool>>);
+    impl Machine for Playing {
+        fn request(&mut self, _: bool, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn keeps_time(&self) -> bool {
+            self.0.get()
+        }
+    }
+
+    let len = 3 * BLOCK_CHUNKS * CHUNK;
+    let mut rig = Rig::one_cell(2, 1, len);
+    rig.run(20);
+    let playing = Rc::new(Cell::new(true));
+    rig.devices[1].set_machine(Box::new(Playing(playing.clone())));
+    let new = image(2, len - 100);
+    let taken = rig.hand_over(0, &new, &record(&new, Channel::Stable));
+    assert_eq!(taken, said(Status::OK));
+    rig.run(10 * 60);
+    // It knows of the release by now, and has not touched its flash for it.
+    assert_eq!(rig.state(1), UpdatesState::FETCHING);
+    assert!(rig.platforms[1].slots[1].is_empty());
+    playing.set(false);
+    rig.run(5 * 60);
+    assert_eq!(rig.platforms[1].version(), 2);
 }

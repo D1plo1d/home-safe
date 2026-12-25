@@ -123,7 +123,7 @@ cargo run -p hs-release --features tool -- keygen release-key.seed   # once; kee
 HS_RELEASE_KEY=$(cargo run -q -p hs-release --features tool -- public release-key.seed) \
 HS_VERSION=7 firmware/build.sh c5
 espflash save-image --chip esp32c5 firmware/target/riscv32imac-unknown-none-elf/release/hs-firmware image.bin
-cargo run -p hs-release --features tool -- sign release-key.seed c5 stable 7 image.bin release.record
+cargo run -p hs-release --features tool -- sign release-key.seed c5 home-secure stable 7 image.bin release.record
 ```
 
 Built without `HS_RELEASE_KEY`, the firmware trusts the development key
