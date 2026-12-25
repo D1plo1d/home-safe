@@ -87,6 +87,10 @@ files = ["hs-device/files"]
 # Pictures of a product's camera, to browsers that watch (docs/protocols/pictures.md).
 pictures = ["hs-device/pictures"]
 
+# A webcam on the USB port of the ESP32-S31 (src/usb_camera.rs), that makes H.264 or
+# JPEGs. It wants external RAM.
+usb-camera = ["pictures", "dep:hs-uvc", "dep:hs-film", "dep:embassy-usb-driver", "dep:embassy-usb-synopsys-otg"]
+
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with
@@ -113,6 +117,10 @@ embassy-time = "0.5.2"
 embassy-futures = "0.1"
 static_cell = "2"
 hs-softap = { path = "../crates/hs-softap" }
+hs-uvc = { path = "../crates/hs-uvc", optional = true }
+hs-film = { path = "../crates/hs-film", optional = true }
+embassy-usb-driver = { version = "0.3", optional = true }
+embassy-usb-synopsys-otg = { version = "0.5", features = ["host"], optional = true }
 hs-shelf = { path = "../crates/hs-shelf", features = ["card"], optional = true }
 embedded-hal-bus = { version = "0.3", optional = true }
 # The Bluetooth host, above the controller in esp-radio.
@@ -150,3 +158,9 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.esp-radio]
 opt-level = 3
+
+# esp-hal's USB driver, with a way to read a camera without waking a task for each of its
+# 8000 packets a second (vendor/README.md). A product that includes this firmware and wants
+# `usb-camera` has to say the same.
+[patch.crates-io]
+embassy-usb-synopsys-otg = { path = "../vendor/embassy-usb-synopsys-otg" }

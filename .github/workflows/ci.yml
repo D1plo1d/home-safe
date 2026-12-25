@@ -51,6 +51,10 @@ jobs:
       - run: cargo test --workspace --locked
       # The SD card's file, on pretend cards; not a default feature.
       - run: cargo test -p hs-shelf --features card --locked
+      # What was added to the USB driver, for cameras.
+      - name: Test the USB driver's stream
+        working-directory: vendor/embassy-usb-synopsys-otg
+        run: cargo test --features host --lib
       # The smaller connections of chips with little RAM.
       - name: Test the device with compact connections
         run: cargo test --locked -p hs-device --features compact
@@ -88,7 +92,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film
+              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film -p hs-uvc
           done
 
   stack:
@@ -245,6 +249,10 @@ jobs:
       - name: Build for the ESP32-S31 with an SD card
         run: |
           HS_FEATURES="--features sd-card --features files --features records --features pictures" firmware/build.sh s31
+          firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
+      - name: Build for the ESP32-S31 with a USB camera
+        run: |
+          HS_FEATURES="--features sd-card --features files --features usb-camera --features psram" firmware/build.sh s31
           firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       # Tailscale is a build feature; keep it building and fitting
       # (docs/tailscale-on-device.md).

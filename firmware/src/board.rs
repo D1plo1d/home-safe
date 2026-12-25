@@ -39,9 +39,10 @@ pub const HEAP_BYTES: usize = 1024
 pub const HEAP_BYTES: usize = 300 * 1024;
 #[cfg(all(feature = "esp32s31", feature = "bluetooth", not(feature = "psram")))]
 pub const HEAP_BYTES: usize = 238 * 1024;
-/// With external RAM for the rest, internal memory is left to the product.
+/// With external RAM for the rest, internal memory is left to the product. A printer with a
+/// camera has none to spare.
 #[cfg(all(feature = "esp32s31", feature = "psram"))]
-pub const HEAP_BYTES: usize = 96 * 1024;
+pub const HEAP_BYTES: usize = 92 * 1024;
 #[cfg(feature = "esp32")]
 pub const HEAP_BYTES: usize = 71 * 1024;
 
@@ -221,7 +222,7 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         adc1: p.ADC1,
         aes: Some(crate::aes::AesParts {
             aes: p.AES,
-            dma: p.DMA_AXI_CH1,
+            dma: p.DMA_AXI_CH2,
         }),
         #[cfg(feature = "psram")]
         psram: p.PSRAM,

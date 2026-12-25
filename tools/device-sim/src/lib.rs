@@ -86,6 +86,7 @@
 //! pace it would arrive.
 
 mod air;
+pub mod camera;
 mod meter;
 mod qr;
 mod sound;

@@ -812,8 +812,6 @@ checksum = "709b49b63e9d407dec4a3fb227d212f0469d885ecf0496fb7a2dc1dbbdd678c7"
 [[package]]
 name = "embassy-usb-synopsys-otg"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6cc8eac124b888ad2608a1b8be1b69471e7dd8aabd502b168642cc3688f22d42"
 dependencies = [
  "critical-section",
  "document-features",
@@ -1764,6 +1762,8 @@ dependencies = [
  "embassy-sync 0.8.0",
  "embassy-sync 0.9.0",
  "embassy-time",
+ "embassy-usb-driver",
+ "embassy-usb-synopsys-otg",
  "embedded-hal-bus",
  "embedded-quic",
  "esp-alloc",
@@ -1772,8 +1772,10 @@ dependencies = [
  "esp-radio",
  "esp-rtos",
  "hs-device",
+ "hs-film",
  "hs-shelf",
  "hs-softap",
+ "hs-uvc",
  "static_cell",
  "trouble-host",
 ]
@@ -1872,6 +1874,14 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "hs-uvc"
+version = "0.0.0"
+dependencies = [
+ "embassy-usb-driver",
+ "hs-film",
 ]
 
 [[package]]
