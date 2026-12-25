@@ -1263,7 +1263,7 @@ impl<A: Address> Device<A> {
             let first_beat = Instant::from_micros(now.as_micros().saturating_sub(micros(position)));
             (first_beat, now.add_us(BEAT_MS * 1000))
         });
-        if self.music.is_some() {
+        if self.music.is_some() && !finishing {
             // A new attempt: whatever the light was saying about the last
             // one is over.
             self.stumbled = None;

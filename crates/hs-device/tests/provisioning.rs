@@ -595,6 +595,30 @@ fn the_ending_of_the_music_does_not_change_what_the_light_says() {
     assert_eq!(device.light(NOW).showing, Showing::NetworkNotFound);
 }
 
+/// Nor what was heard, if that was for another device.
+#[test]
+fn the_ending_does_not_make_the_light_forget_whose_the_request_was() {
+    let mut first = device(None);
+    let code = first.pairing_code().clone();
+    let (sound, _) = say(&code, &request(owner()));
+    play_to(&mut first, &sound);
+    first.network_joined(NOW, [10, 0, 0, 2], 443);
+    let mut device = device(Some(&first.state().to_bytes()));
+    device.set_listening(true);
+    let (sound, _) = say(&code, &request(Fingerprint([9; 32])));
+    let mut played = 0;
+    while device.light(NOW).showing != Showing::NotForThisDevice {
+        device.push_audio(NOW, &sound[played..played + 320]);
+        played += 320;
+    }
+    let mut start = sound[..(0.48 * AUDIO_RATE as f32) as usize].to_vec();
+    start.extend([0; AUDIO_RATE as usize]);
+    let heard = device.heard().false_starts;
+    play_to(&mut device, &start);
+    assert_eq!(device.heard().false_starts, heard + 1, "it was one");
+    assert_eq!(device.light(NOW).showing, Showing::NotForThisDevice);
+}
+
 #[test]
 fn the_light_says_when_it_heard_something_it_could_not_use() {
     // Cut off after the count-in: cyan, for half a minute, then waiting.
