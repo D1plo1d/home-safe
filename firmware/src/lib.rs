@@ -200,6 +200,34 @@ async fn direct() {
     select(own_wifi::IN.ready_to_receive(), near).await;
 }
 
+/// Whether to look for the network on every channel now, which takes the radio
+/// away from the devices near for seconds. Most often it comes back where it was,
+/// so that is where it is listened for while there are some, three times out of
+/// four. `listened` is how often in a row it was only that.
+#[cfg(feature = "esp-now")]
+async fn worth_a_search(
+    device: &Device<core::net::SocketAddr>,
+    radio: &mut network::Radio,
+    network: &hs_device::Network,
+    listened: &mut u8,
+) -> bool {
+    if device.near(now()) == 0 || *listened >= 3 || radio.hears(network).await {
+        *listened = 0;
+        return true;
+    }
+    *listened += 1;
+    false
+}
+#[cfg(not(feature = "esp-now"))]
+async fn worth_a_search(
+    _: &Device<core::net::SocketAddr>,
+    _: &mut network::Radio,
+    _: &hs_device::Network,
+    _: &mut u8,
+) -> bool {
+    true
+}
+
 /// Hands the device core what has arrived by radio from other devices.
 #[cfg(feature = "esp-now")]
 fn tend_near(device: &mut Device<core::net::SocketAddr>) {
@@ -544,7 +572,7 @@ where
     let mut wanted = device.state().network.clone();
     let mut address: Option<[u8; 4]> = None;
     let mut next_join = Clock::now();
-    // How often in a row it was only listened for, others being near.
+    // How often in a row it was only listened for (`worth_a_search`).
     let mut listened = 0;
     let mut next_time_check = Clock::now();
     let mut last_saved_time = Clock::now();
@@ -685,6 +713,7 @@ where
             device.network_lost(now());
         }
         // A network may move to another channel, and take the device along.
+        #[cfg(feature = "esp-now")]
         if address.is_some() {
             if let Some(channel) = radio.channel() {
                 device.on_channel(channel);
@@ -789,16 +818,11 @@ where
         if let Some(network) = &wanted
             && address.is_none()
             && Clock::now() >= next_join
-            // Looking for it on every channel takes the radio away from the
-            // devices near for seconds. Most often it comes back where it was,
-            // so that is where it is listened for, three times out of four.
-            && (device.near(now()) == 0 || listened >= 3 || radio.hears(network).await || {
-                listened += 1;
+            && (worth_a_search(&device, &mut radio, network, &mut listened).await || {
                 next_join = Clock::now() + Duration::from_secs(15);
                 false
             })
         {
-            listened = 0;
             // Joining takes seconds, and little else happens meanwhile. The
             // light is kept going from here (the flicker that says so), and
             // so is whichever phone is waiting to hear how it went.

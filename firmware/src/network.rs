@@ -6,11 +6,10 @@ use embassy_net::{IpAddress, Stack, dns::DnsQueryType};
 use embassy_time::{Duration, with_timeout};
 use esp_hal::peripherals::WIFI;
 use esp_radio::wifi::ap::AccessPointConfig;
-use esp_radio::wifi::scan::ScanConfig;
 use esp_radio::wifi::sta::StationConfig;
 use esp_radio::wifi::{
     AuthenticationMethodConfig, Config, ConnectionError, ControllerConfig, DisconnectReason,
-    Interface, SecondaryChannel, WifiController,
+    Interface, WifiController,
 };
 use hs_device::{Network, ProvisionStatus, sntp};
 
@@ -91,25 +90,30 @@ impl Radio {
     }
 
     /// The channel the radio is on.
+    #[cfg(feature = "esp-now")]
     pub fn channel(&self) -> Option<u8> {
         self.controller.channel().ok().map(|(channel, _)| channel)
     }
 
     /// Goes to another channel. Not while on a network, or joining one.
+    #[cfg(feature = "esp-now")]
     pub fn tune(&mut self, channel: u8) {
         if self.channel() != Some(channel) {
-            let _ = self.controller.set_channel(channel, SecondaryChannel::None);
+            let _ = self
+                .controller
+                .set_channel(channel, esp_radio::wifi::SecondaryChannel::None);
         }
     }
 
     /// Whether a network is there, on the channel the radio is on: a tenth of
     /// a second, where joining one that is not there takes the radio through
     /// all channels for seconds.
+    #[cfg(feature = "esp-now")]
     pub async fn hears(&mut self, network: &Network) -> bool {
         let (Some(channel), Ok(ssid)) = (self.channel(), network.ssid.as_bytes().try_into()) else {
             return false;
         };
-        let config = ScanConfig::default()
+        let config = esp_radio::wifi::scan::ScanConfig::default()
             .with_ssid(ssid)
             .with_channel(channel)
             .with_max(1);

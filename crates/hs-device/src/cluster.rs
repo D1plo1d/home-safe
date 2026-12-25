@@ -137,6 +137,9 @@ pub(crate) fn scope_of(key: &[u8]) -> usize {
 /// still learn they cannot talk. Everything else devices say is a [`PeerMessage`],
 /// and none of those begins with this byte.
 const MESSAGE_HELLO: u8 = 1;
+/// Whether this build can reach devices by radio. In one that cannot, what is only for
+/// that is left out: the smallest images have no room for it.
+const NEARBY: bool = cfg!(feature = "nearby");
 /// Bytes of a roster in one packet.
 const ROSTER_PIECE: usize = 1024;
 /// Bytes that a [`proto::Device`] takes in a message, at most.
@@ -256,13 +259,16 @@ impl Address for core::net::SocketAddr {
     // else is.
     fn from_radio([a, b, c, d, e, f]: [u8; 6]) -> Option<Self> {
         let ip = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, a, b, c, 0xff, 0xfe, d, e, f];
-        Some(core::net::SocketAddr::from((ip, 0)))
+        NEARBY.then(|| core::net::SocketAddr::from((ip, 0)))
     }
 
     fn radio(&self) -> Option<[u8; 6]> {
         let core::net::SocketAddr::V6(v6) = self else {
             return None;
         };
+        if !NEARBY {
+            return None;
+        }
         match (v6.ip().octets(), v6.port()) {
             ([0xfe, 0x80, 0, 0, 0, 0, 0, 0, a, b, c, 0xff, 0xfe, d, e, f], 0) => {
                 Some([a, b, c, d, e, f])
@@ -740,7 +746,7 @@ impl<A: Address> Cluster<A> {
     /// Says which ways this device has to its peers now: its network, and the
     /// radio.
     pub(crate) fn ways(&mut self, now: Instant, online: bool, radio: bool) {
-        let radio = radio && cfg!(feature = "nearby");
+        let radio = radio && NEARBY;
         if (online, radio) == (self.online, self.radio) {
             return;
         }
@@ -834,6 +840,7 @@ impl<A: Address> Cluster<A> {
     pub(crate) fn near(&self, now: Instant) -> Vec<Fingerprint> {
         self.links
             .iter()
+            .filter(|_| NEARBY)
             .filter(|link| link.up(now) && link.at.is_some_and(|at| at.radio().is_some()))
             .map(|link| link.peer)
             .collect()
@@ -843,7 +850,8 @@ impl<A: Address> Cluster<A> {
     /// missing, or has just asked for one. Otherwise nobody has reason to, and
     /// connections are few.
     pub(crate) fn expects_near(&self, now: Instant, fleet: &crate::fleet::Fleet) -> bool {
-        self.radio
+        NEARBY
+            && self.radio
             && self.links.iter().any(|link| {
                 fleet.in_cell(&link.peer)
                     && (link.quiet(now)
@@ -2095,7 +2103,8 @@ impl<A: Address> Cluster<A> {
             .iter()
             .filter(|link| link.at.is_some() && link.keys.iter().any(Option::is_some))
             .map(|link| link.next_hello.as_micros());
-        let calls = self.links.iter().filter(|_| self.radio).map(|link| {
+        let radio = NEARBY && self.radio;
+        let calls = self.links.iter().filter(|_| radio).map(|link| {
             // Once it would be quiet; and, by radio, when to try the network.
             let after = match link.at {
                 None => 0,
@@ -2229,7 +2238,7 @@ impl<A: Address> Cluster<A> {
         // Only what this device has heard itself, or word of one that is long
         // gone would go round for ever.
         let anchor = fleet
-            .filter(|_| !self.online)
+            .filter(|_| NEARBY && !self.online)
             .and_then(|fleet| self.anchor(now, fleet, false));
         let hello = |peer: &Fingerprint, answer: bool| {
             // The cell's only to devices of the cell.
@@ -2248,7 +2257,7 @@ impl<A: Address> Cluster<A> {
             hello.encode(&mut message);
             message
         };
-        if let Some(fleet) = fleet.filter(|_| self.radio) {
+        if let Some(fleet) = fleet.filter(|_| NEARBY && self.radio) {
             self.call_quiet(now, me, peers, fleet, &hello);
         }
         for peer in due {
@@ -2276,7 +2285,7 @@ impl<A: Address> Cluster<A> {
         }
 
         let mut dial = None;
-        let (online, radio) = (self.online, self.radio);
+        let (online, radio) = (self.online, NEARBY && self.radio);
         let everyone: Vec<Peer> = peers.iter().chain(&self.fleet_peers).cloned().collect();
         for peer in &everyone {
             let link = self.link(&peer.identity, now);

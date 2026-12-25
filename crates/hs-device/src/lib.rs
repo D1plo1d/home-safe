@@ -342,7 +342,7 @@ pub(crate) struct Shared {
 impl Shared {
     /// Whether this device may use its radio to reach the others of its cell.
     pub(crate) fn uses_radio(&self) -> bool {
-        self.radio && !self.state.radio_off && self.fleet.is_some()
+        cfg!(feature = "nearby") && self.radio && !self.state.radio_off && self.fleet.is_some()
     }
 
     /// Whether there is any way to other devices.
@@ -586,7 +586,7 @@ impl<A: Address> Device<A> {
     /// is gone ([`Device::network_lost`]) and to go where [`Device::tune`]
     /// says. Needs the feature `nearby`.
     pub fn set_radio(&mut self, radio: bool) {
-        self.shared.radio = radio && cfg!(feature = "nearby");
+        self.shared.radio = radio;
     }
 
     /// The channel the access point of the network just joined is on.
