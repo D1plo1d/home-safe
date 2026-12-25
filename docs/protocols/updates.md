@@ -113,9 +113,11 @@ the others to hear, and restarts when:
 - it is the lowest of the ready members by replica name;
 - if it leads the cell, every other member of its kind already runs the new version, and none of another kind is waiting to restart; or it has waited half an hour.
 
-What a device does can be in the way: a product's machine says while a
-restart would do harm (`Machine::busy`), and until then its device waits,
-without holding up the others. A member that said it was ready and then got
+What a device does can be in the way. While a product's machine says that a
+restart would do harm (`Machine::busy`), its device waits, without holding up
+the others. And while it does something that has to be on time
+(`Machine::keeps_time`), the image is not fetched, as writing to flash stops
+what runs from there for some tens of milliseconds at a time. A member that said it was ready and then got
 busy says so (`confirmed`, with the version it runs), and one that has been
 ready for more than half an hour is not waited for any more: it may be off.
 

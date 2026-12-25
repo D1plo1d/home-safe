@@ -975,6 +975,7 @@ impl<A: Address> Device<A> {
             leading: shared.leader == Some(shared.fingerprint),
             linked,
             busy: shared.machine.as_ref().is_some_and(|m| m.busy()),
+            keeps_time: shared.machine.as_ref().is_some_and(|m| m.keeps_time()),
             turns,
         };
         if let Some(value) = self.shared.updates.tick(&ctx) {

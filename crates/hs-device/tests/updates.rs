@@ -702,3 +702,35 @@ fn one_that_is_busy_after_all_does_not_hold_the_others_up() {
     rig.run(5 * 60);
     assert_eq!(rig.platforms[first].version(), 2);
 }
+
+#[test]
+fn nothing_is_fetched_while_a_machine_has_to_be_on_time() {
+    use hs_device::Machine;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Playing(Rc<Cell<bool>>);
+    impl Machine for Playing {
+        fn request(&mut self, _: bool, _: &[u8]) -> Vec<u8> {
+            Vec::new()
+        }
+        fn keeps_time(&self) -> bool {
+            self.0.get()
+        }
+    }
+
+    let len = 3 * BLOCK_CHUNKS * CHUNK;
+    let mut rig = Rig::one_cell(2, 1, len);
+    rig.run(20);
+    let playing = Rc::new(Cell::new(true));
+    rig.devices[1].set_machine(Box::new(Playing(playing.clone())));
+    let new = image(2, len - 100);
+    let taken = rig.hand_over(0, &new, &record(&new, Channel::Stable));
+    assert_eq!(taken, said(Status::OK));
+    rig.run(10 * 60);
+    // It knows of the release by now, and has not touched its flash for it.
+    assert_eq!(rig.state(1), UpdatesState::FETCHING);
+    assert!(rig.platforms[1].slots[1].is_empty());
+    playing.set(false);
+    rig.run(5 * 60);
+    assert_eq!(rig.platforms[1].version(), 2);
+}

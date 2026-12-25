@@ -279,6 +279,8 @@ pub(crate) struct Context {
     pub linked: bool,
     /// Whether restarting now would do harm.
     pub busy: bool,
+    /// Whether writing much to flash now would.
+    pub keeps_time: bool,
     /// The members' turns as written in the cell's store: replica, value.
     pub turns: Vec<([u8; 8], Vec<u8>)>,
 }
@@ -1254,7 +1256,7 @@ impl Updates {
             }
         }
 
-        self.ask_pieces(now);
+        self.ask_pieces(now, ctx.keeps_time);
 
         // Taking turns to restart into a release fetched whole.
         let ready = !ctx.busy
@@ -1348,7 +1350,7 @@ impl Updates {
 
     /// Asks for what the fetch, the record of a release seen, or a policy
     /// seen, needs next; gives up on questions not answered in time.
-    fn ask_pieces(&mut self, now: u64) {
+    fn ask_pieces(&mut self, now: u64, keeps_time: bool) {
         let before = self.fetch.asked.len();
         self.fetch
             .asked
@@ -1402,6 +1404,10 @@ impl Updates {
         let Some(staged) = &self.staged else {
             return;
         };
+        if keeps_time {
+            // An image is much to write.
+            return;
+        }
         let id = staged.id();
         for (what, index) in self.wanted() {
             if self.fetch.asked.len() >= WINDOW {
