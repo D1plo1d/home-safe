@@ -43,6 +43,10 @@ sized for one WebTransport session.
 | Inbound: QUIC + inner decryption | 164 k | 1.5 ms | 1.0 ms |
 | Outbound: QUIC only | 105 k | 989 µs | 659 µs |
 | Outbound: QUIC + inner encryption | 167 k | 1.6 ms | 1.0 ms |
+| **The same, with the packets encrypted by the chip's hardware (not on these two)** | | | |
+| Inbound: QUIC only | 18 k | 169 µs | 113 µs |
+| Outbound: QUIC only | 21 k | 197 µs | 131 µs |
+| Outbound: a camera's pictures, all of it | 15 k | 138 µs | 92 µs |
 | **Primitives** | | | |
 | ML-KEM-768 key generation | 1.8 M | 17 ms | 11 ms |
 | ML-KEM-768 encapsulate | 1.6 M | 15 ms | 10 ms |
@@ -83,5 +87,11 @@ nothing on the modem.
 6. **Save the transport public key at first boot.** Deriving it is one
    P-256 multiplication, 70 ms on a C6 and most of what start-up costs.
    The weekly certificate itself is a few hashes.
-7. **These chips have one core.** Every percentage above comes out of the
+7. **Hardware for AES is worth more than anything else.** On the ESP32-S31 the chip's own
+   encrypts packets (`firmware/src/aes.rs`), and the device then prefers AES-128-GCM to
+   ChaCha20. What is left is about a fifth on a stream and a tenth for a camera's
+   pictures, whose second layer goes the same way
+   ([pictures](protocols/pictures.md)). Added on 25 December 2026; how long the hardware
+   takes is not in the numbers, and it has not run.
+8. **These chips have one core.** Every percentage above comes out of the
    same core that runs Wi-Fi, the QUIC stack and the device's application.

@@ -219,6 +219,10 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         bluetooth: p.BT,
         rng: p.RNG,
         adc1: p.ADC1,
+        aes: Some(crate::aes::AesParts {
+            aes: p.AES,
+            dma: p.DMA_AXI_CH1,
+        }),
         #[cfg(feature = "psram")]
         psram: p.PSRAM,
     }

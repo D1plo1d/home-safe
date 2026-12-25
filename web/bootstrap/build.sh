@@ -20,7 +20,7 @@ else
 fi
 rm -rf web/bootstrap/dist
 mkdir -p web/bootstrap/dist
-cp web/bootstrap/www/index.html web/bootstrap/www/boot.js web/bootstrap/www/roots.js web/bootstrap/www/changes.js web/bootstrap/www/rows.js web/bootstrap/www/tailscale.js web/bootstrap/www/sw.js web/bootstrap/www/blink.js web/bootstrap/www/nearby.js web/bootstrap/www/groups.js web/bootstrap/www/lend.js web/bootstrap/www/join.js web/bootstrap/www/names.js web/bootstrap/www/proto.js web/bootstrap/www/messages.js web/bootstrap/www/older.js \
+cp web/bootstrap/www/index.html web/bootstrap/www/boot.js web/bootstrap/www/roots.js web/bootstrap/www/changes.js web/bootstrap/www/rows.js web/bootstrap/www/tailscale.js web/bootstrap/www/sw.js web/bootstrap/www/blink.js web/bootstrap/www/nearby.js web/bootstrap/www/groups.js web/bootstrap/www/lend.js web/bootstrap/www/watch.js web/bootstrap/www/join.js web/bootstrap/www/names.js web/bootstrap/www/proto.js web/bootstrap/www/messages.js web/bootstrap/www/older.js \
   web/bootstrap/dist/
 cp target/wasm32-unknown-unknown/release/hs_bootstrap.wasm target/wasm32-unknown-unknown/release/hs_fleet.wasm target/wasm32-unknown-unknown/release/hs_join.wasm web/bootstrap/dist/
 ls -l web/bootstrap/dist

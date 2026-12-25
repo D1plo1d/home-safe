@@ -122,6 +122,10 @@ message Request {
     Nothing own_wifi = 91;
     // Whether it is to make one. The owner only. Answer.own_wifi.
     bool set_own_wifi = 92;
+
+    // Be sent the pictures of the machine's camera on this connection, or no longer
+    // (docs/protocols/pictures.md): Answer.watching.
+    bool watch = 96;
   }
 }
 
@@ -164,6 +168,8 @@ message Answer {
     Nearby nearby = 88;
     Introduction introduction = 90;
     OwnWifi own_wifi = 91;
+    // The key they are encrypted with, 32 bytes, or none: it is not sent any.
+    bytes watching = 96;
   }
 }
 

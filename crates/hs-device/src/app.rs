@@ -57,6 +57,9 @@ pub const EVENT_MACHINE: u8 = b'M';
 /// First byte of a datagram the device answers with the same content
 /// behind [`DATAGRAM_PONG`].
 pub const DATAGRAM_PING: u8 = b'P';
+/// First byte of a datagram in which a browser says which pictures have come
+/// (`docs/protocols/pictures.md`).
+pub const DATAGRAM_SEEN: u8 = b'S';
 /// First byte of the answer to a ping.
 pub const DATAGRAM_PONG: u8 = b'p';
 
@@ -735,6 +738,21 @@ fn itself(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) 
                 shared.actions.push_back(crate::Action::Persist);
             }
             Some(status(Status::OK))
+        }
+        #[cfg(feature = "pictures")]
+        RequestAsk::Watch(on) => {
+            let shows = shared.machine.as_ref()?.picture_room().is_some();
+            if !shows || user.is_none() {
+                return None;
+            }
+            if !on {
+                shared.watch = Some(None);
+                return Some(done(AnswerResult::Watching(&[])));
+            }
+            let mut key = [0; 32];
+            (shared.entropy)(&mut key);
+            shared.watch = Some(Some(key));
+            Some(done(AnswerResult::Watching(&key)))
         }
         RequestAsk::OwnWifi => Some(own_wifi(shared)),
         RequestAsk::SetOwnWifi(on) => {

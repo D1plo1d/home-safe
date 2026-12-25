@@ -146,8 +146,10 @@ impl Tls {
         }
         let mut cipher_suites = Reader::new(r.vec16().map_err(dec)?);
         let mut best_suite = CIPHER_SUITES.len();
+        let mut preferred = None;
         while !cipher_suites.is_empty() {
             let id = cipher_suites.u16().map_err(dec)?;
+            preferred = preferred.or(crate::crypto::preferred_suite().filter(|s| *s as u16 == id));
             if let Some(i) = CIPHER_SUITES[..best_suite]
                 .iter()
                 .position(|s| *s as u16 == id)
@@ -155,13 +157,13 @@ impl Tls {
                 best_suite = i;
             }
         }
-        let suite = CIPHER_SUITES
-            .get(best_suite)
-            .copied()
-            .ok_or(TransportError::tls(
-                alert::HANDSHAKE_FAILURE,
-                "tls: no common cipher suite",
-            ))?;
+        let suite =
+            preferred
+                .or(CIPHER_SUITES.get(best_suite).copied())
+                .ok_or(TransportError::tls(
+                    alert::HANDSHAKE_FAILURE,
+                    "tls: no common cipher suite",
+                ))?;
         if self.hrr_group != 0 && self.suite != Some(suite) {
             return Err(illegal("tls: cipher suite changed after HRR"));
         }

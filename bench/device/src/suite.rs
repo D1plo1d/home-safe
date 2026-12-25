@@ -1,6 +1,7 @@
 //! The measurements. Platform-independent, so the same code can be run on a
 //! host for a smoke test and on the emulated device for real numbers.
 
+use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::hint::black_box;
@@ -139,7 +140,16 @@ pub fn run(p: &mut impl Platform) {
     proofs(p);
     let (device, frame) = provisioning(p, &mut rng);
     modem(p, &mut rng, &device, &frame);
-    quic_layer(p, &mut rng);
+    quic_layer(p, &mut rng, "quic");
+    // The same if the chip's own hardware does the encryption, as on the ESP32-S31: what
+    // is left for the processor. Here nothing is encrypted at all.
+    static NONE: quic::GcmHardware = quic::GcmHardware {
+        seal: |_, _, _, _| Some([0; 16]),
+        open: |_, _, _, _, _| Some(true),
+        block: |_, _| true,
+    };
+    quic::set_gcm_hardware(&NONE);
+    quic_layer(p, &mut rng, "quic_hw");
 }
 
 fn primitives(p: &mut impl Platform, rng: &mut Stream) {
@@ -386,7 +396,7 @@ fn pump(
     }
 }
 
-fn quic_layer(p: &mut impl Platform, rng: &mut Stream) {
+fn quic_layer(p: &mut impl Platform, rng: &mut Stream, called: &str) {
     static ALPN: [&[u8]; 1] = [b"h3"];
     let identity = loop {
         if let Some(id) = quic::Identity::from_p256_secret(&rng.array()) {
@@ -433,7 +443,7 @@ fn quic_layer(p: &mut impl Platform, rng: &mut Stream) {
     }
     assert!(connected, "handshake did not complete");
     while server.poll_event().is_some() {}
-    p.report("quic_handshake_server", handshake);
+    p.report(&format!("{called}_handshake_server"), handshake);
 
     // Bulk transfer in each direction: what QUIC's own encryption and
     // bookkeeping cost per kilobyte, on top of our inner encryption.
@@ -462,7 +472,7 @@ fn quic_layer(p: &mut impl Platform, rng: &mut Stream) {
         upload_cost += p.instructions() - start;
         while client.poll_event().is_some() {}
     }
-    p.report("quic_server_receive_32k", upload_cost);
+    p.report(&format!("{called}_server_receive_32k"), upload_cost);
 
     let mut download_cost = 0u64;
     let mut written = 0usize;
@@ -485,5 +495,39 @@ fn quic_layer(p: &mut impl Platform, rng: &mut Stream) {
         }
         while server.poll_event().is_some() {}
     }
-    p.report("quic_server_send_32k", download_cost);
+    p.report(&format!("{called}_server_send_32k"), download_cost);
+
+    // Pictures go as datagrams, each of which is a packet.
+    while server.poll_event().is_some() {}
+    let mut pictures_cost = 0u64;
+    let (mut written, mut arrived) = (0usize, 0usize);
+    let most = server.datagram_max_size().expect("datagrams");
+    let piece = vec![0x5au8; most];
+    while written < TOTAL || pump_left(&mut arrived, &mut client, &mut scratch) {
+        let start = p.instructions();
+        while written < TOTAL && server.datagram_send(&piece).is_ok() {
+            written += most;
+        }
+        pictures_cost += p.instructions() - start;
+        let (cost, any) = pump(p, &mut client, &mut server, &mut now);
+        pictures_cost += cost;
+        pump_left(&mut arrived, &mut client, &mut scratch);
+        if !any {
+            break;
+        }
+    }
+    p.report(
+        &format!("{called}_server_datagrams_32k"),
+        pictures_cost * TOTAL as u64 / arrived as u64,
+    );
+}
+
+/// Takes what datagrams have come. Returns whether there were any.
+fn pump_left(arrived: &mut usize, client: &mut Conn<'_>, scratch: &mut [u8]) -> bool {
+    let before = *arrived;
+    while client.poll_event().is_some() {}
+    while let Ok(n) = client.datagram_recv(scratch) {
+        *arrived += n;
+    }
+    *arrived != before
 }

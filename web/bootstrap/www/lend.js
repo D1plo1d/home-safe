@@ -35,16 +35,20 @@ export async function keep(bytes) {
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 let tidy = () => {};
 
+// What may be saved as a file, by how it begins.
+const KINDS = [["png", "image/png", (b) => PNG.every((v, i) => b[i] === v)], ["jpg", "image/jpeg", (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff], ["mp4", "video/mp4", (b) => [0x66, 0x74, 0x79, 0x70].every((v, i) => b[4 + i] === v)]];
+
 /**
  * A picture for paper of `width` by `height` millimetres, such as a label: in the browser's
- * own print screen, or as a file, which a phone offers to its other apps. Nothing but a PNG,
- * and only just after a person has tapped something.
+ * own print screen, or as a file, which a phone offers to its other apps. A PNG, or to save
+ * also a JPEG or an MP4, and only just after a person has tapped something.
  */
 export async function picture({ picture: bytes, name, width, height, how }) {
   if (navigator.userActivation?.isActive === false) throw new Error("Nobody has asked for that");
-  if (!PNG.every((b, i) => bytes[i] === b)) throw new Error("That is not a PNG picture");
-  const called = `${String(name || "picture").replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "picture"}.png`;
-  const file = new File([bytes], called, { type: "image/png" }), address = URL.createObjectURL(file);
+  const [ending, type] = KINDS.find(([, , is]) => is(bytes)) || [];
+  if (!ending || (ending !== "png" && how !== "save")) throw new Error("That is not a PNG picture");
+  const called = `${String(name || "picture").replace(/[^\p{L}\p{N} _-]/gu, "").trim().slice(0, 60) || "picture"}.${ending}`;
+  const file = new File([bytes], called, { type }), address = URL.createObjectURL(file);
   if (how === "save") {
     try {
       if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) return await navigator.share({ files: [file] });
