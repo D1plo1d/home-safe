@@ -40,7 +40,8 @@ What that has meant so far, as rules to keep:
   down (the name and password of the device's own) is kept while it is up, and shown
   at the moment they are stuck, not before.
 - **Plain words.** Say what happened and what to do, in the person's terms.
-- **No question the app could answer itself**, and no permission it does not
+- **No question the app could answer itself** (the Wi-Fi of the last device is there for
+  the next, in one line with "Use another" beside it), and no permission it does not
   need (the microphone was dropped once the device no longer answers by
   sound).
 - **Look before shipping.** Changes to screens are checked at phone size

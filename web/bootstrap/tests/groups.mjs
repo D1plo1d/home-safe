@@ -98,9 +98,12 @@ async function setUp(device, name, first) {
   } else {
     await page.click("#unlock");
   }
-  await page.fill("#network", "Attic Network");
-  await page.fill("#password", "correct horse battery");
   await page.fill("#name", name);
+  // Asked once: after that the page has them.
+  if (await page.isVisible("#network")) {
+    await page.fill("#network", "Attic Network");
+    await page.fill("#password", "correct horse battery");
+  }
   await page.click("#send");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 60000 });
 }

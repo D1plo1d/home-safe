@@ -259,11 +259,13 @@
   /* Another app to get, with its button. */
   .app { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 0 0; padding: .9rem 1.1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; }
   .app a { flex: none; padding: .45rem 1rem; border-radius: 1rem; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 650; text-decoration: none; }
-  /* A row in Settings that leads somewhere. */
-  button.row {
+  /* A row in Settings that leads somewhere, or a thing with a way to change it. */
+  .row {
     display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; height: auto; min-height: 4rem; padding: .75rem 1rem .75rem 1.1rem;
     border-radius: .9rem; text-align: left; font-size: 1rem; font-weight: 400; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
   }
+  .label { margin: 1rem 0 .35rem; font-size: .85rem; font-weight: 550; color: var(--ink); }
+  .link { flex: none; width: auto; height: auto; padding: .6rem 0; font-size: .95rem; font-weight: 650; background: none; color: var(--accent); }
   .chevron { flex: none; width: .55rem; height: .55rem; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); margin-right: .3rem; }
   /* Switches, one per device. */
   .notice { margin: 1rem 0 0; padding: .9rem 1.1rem 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .9rem; }
