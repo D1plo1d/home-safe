@@ -63,11 +63,12 @@ message Hello {
   Root jobs = 3;
   // "Say hello back at once."
   bool answer = 4;
-  // The sender is on a network: its radio cannot go to another channel.
+  // The sender is on a network, or has one of its own: its radio cannot go to another
+  // channel.
   bool on_network = 5;
   // Off its network, and in touch with others by radio: the channel they stay on, the
   // one of them that all go by (the first eight bytes of its identity), and whether that
-  // one is on a network.
+  // one says `on_network`.
   uint32 channel = 6;
   bytes anchor = 7;
   bool anchor_on_network = 8;

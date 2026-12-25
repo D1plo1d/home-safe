@@ -118,6 +118,10 @@ message Request {
     // its cell: Answer.introduction. For a few seconds; asking again with the same goes on
     // with it. NOT_YET: another request is being called out.
     Introduce introduce = 90;
+    // The Wi-Fi network the device makes while its owner's is gone: Answer.own_wifi.
+    Nothing own_wifi = 91;
+    // Whether it is to make one. The owner only. Answer.own_wifi.
+    bool set_own_wifi = 92;
   }
 }
 
@@ -159,6 +163,7 @@ message Answer {
     Tailscale tailscale = 80;
     Nearby nearby = 88;
     Introduction introduction = 90;
+    OwnWifi own_wifi = 91;
   }
 }
 
@@ -441,6 +446,14 @@ message Nearby {
   bool can = 1;
   // It does.
   bool on = 2;
+}
+
+message OwnWifi {
+  // The device makes it when it has had no network for a minute.
+  bool on = 1;
+  // To join it by. The same for as long as the device has the same owner.
+  string name = 2;
+  string password = 3;
 }
 
 message Introduce {

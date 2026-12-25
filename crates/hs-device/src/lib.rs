@@ -37,6 +37,7 @@ mod depot;
 mod files;
 mod fleet;
 mod holding;
+mod hosting;
 mod https;
 #[cfg(feature = "nearby")]
 mod introduce;
@@ -285,6 +286,10 @@ pub(crate) struct Shared {
     /// A request it calls out for a new device near it.
     #[cfg(feature = "nearby")]
     calling: Option<introduce::Calling>,
+    /// Its own Wi-Fi network while the owner's is gone, and what the password of that
+    /// comes from.
+    pub(crate) hosting: hosting::Hosting,
+    backup_key: [u8; 32],
     /// The leader of the cluster as far as this device knows, and the
     /// election's term.
     leader: Option<Fingerprint>,
@@ -513,6 +518,8 @@ impl<A: Address> Device<A> {
                 radio: false,
                 #[cfg(feature = "nearby")]
                 calling: None,
+                hosting: hosting::Hosting::default(),
+                backup_key: *secrets.backup_key(),
                 stores: core::array::from_fn(|_| {
                     hs_cluster::store::Store::new(hs_cluster::Replica(
                         fingerprint.0[..8].try_into().expect("eight bytes"),
@@ -624,6 +631,11 @@ impl<A: Address> Device<A> {
                 let (me, peers) = (&shared.fingerprint, &shared.state.peers);
                 self.cluster.met(now, me, peers, fleet)
             });
+        // The others come to it.
+        if let Some(channel) = shared.hosting.channel {
+            self.cluster.channel = channel;
+            return Some(channel);
+        }
         met.busy = self.slots.iter().any(|slot| slot.peer.radio().is_some());
         let (channel, came) = self.tuner.tune(now, met);
         self.cluster.channel = channel;
@@ -1213,6 +1225,7 @@ impl<A: Address> Device<A> {
             return;
         }
         let before = self.provisioning.heard();
+        let finishing = self.provisioning.asker_is_finishing();
         let heard = self.provisioning.hear(&self.secrets, samples);
         let micros = |samples: usize| samples as u64 * 1_000_000 / u64::from(AUDIO_RATE);
 
@@ -1233,6 +1246,10 @@ impl<A: Address> Device<A> {
         let after = self.provisioning.heard();
         if after.not_for_this_device != before.not_for_this_device {
             self.stumble(now, Showing::NotForThisDevice);
+        } else if finishing {
+            // One ending in sixty or so sounds like another beginning for a
+            // moment. The light has what came of the request to say.
+            self.music = None;
         } else if (after.false_starts, after.damaged) != (before.false_starts, before.damaged) {
             self.stumble(now, Showing::Garbled);
         }
@@ -1699,9 +1716,9 @@ impl<A: Address> Device<A> {
     ///
     /// Only a request to set the device up can come of such a connection
     /// while the device is new; for its owner it is a connection like any
-    /// other.
+    /// other, which is what its backup network ([`Device::hosting`]) is for.
     pub fn handle_setup_udp(&mut self, now: Instant, from: A, port: u16, packet: &mut [u8]) {
-        if !self.offers_setup(now) {
+        if !self.offers_setup(now) && self.shared.hosting.channel.is_none() {
             return;
         }
         if let Some(period) = nearby::setup_period(port) {

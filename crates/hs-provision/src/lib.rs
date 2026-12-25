@@ -30,7 +30,7 @@ mod seal;
 pub use code::{
     MAX_PAIRING_CODE_LEN, MAX_PAIRING_TEXT_LEN, PAIRING_CODE_LEN, PairingCode, PairingText,
 };
-pub use device::DeviceSecrets;
+pub use device::{BACKUP_PASSWORD_LEN, DeviceSecrets, backup_password};
 pub use message::{
     Hostname, Lookup, MAX_HOSTNAME_LEN, MAX_SSID_LEN, MAX_WIFI_SECRET_LEN, ProvisionRequest,
     ProvisionStatus, Ssid, WifiSecret,

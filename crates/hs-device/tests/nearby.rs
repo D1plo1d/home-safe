@@ -223,6 +223,7 @@ impl World {
         let now = self.now;
         self.land();
         for unit in self.units.iter_mut().filter(|unit| unit.on) {
+            unit.device.hosting(now);
             if !unit.online
                 && let Some(channel) = unit.device.tune(now)
             {
@@ -666,4 +667,48 @@ fn how_long_it_takes() {
         took.sort_unstable();
         println!("{what}: {} ms, at worst {} ms", took[20], took[39]);
     }
+}
+
+/// Two that make their own Wi-Fi cannot go looking: they stay on the channel the
+/// network was on, and the others come to them there.
+#[test]
+fn those_that_make_their_own_wifi_stay_where_they_are() {
+    let mut world = World::new(4);
+    world.until(60, World::all_up).unwrap();
+    for unit in &mut world.units[2..] {
+        unit.device.set_hosting(true);
+        let on = ask(Ask::SetOwnWifi(true));
+        assert_eq!(asking::status(&unit.device.request(&on)), Status::OK);
+    }
+    for i in 0..4 {
+        world.lose_network(i);
+    }
+    world.until(30, World::all_up).unwrap();
+    world.run(120);
+    let hosting = |world: &mut World, i: usize| {
+        let now = world.now;
+        world.units[i].device.hosting(now)
+    };
+    assert_eq!(hosting(&mut world, 1), None);
+    assert_eq!(hosting(&mut world, 2), Some(3));
+    assert!(world.all_up());
+    // Power cuts: those that come back know no channel, and neither did the ones that
+    // make their own Wi-Fi, which are then on the usual one.
+    for i in 0..4 {
+        world.restart(i, false);
+        world.units[i].device.set_hosting(i >= 2);
+    }
+    world.run(61);
+    world
+        .until(400, |world| {
+            let there = world.all_up();
+            there && world.units.iter().all(|unit| unit.channel == 6)
+        })
+        .expect("all come to the usual channel");
+    assert_eq!(hosting(&mut world, 3), Some(6));
+    let before = world.now;
+    world.until(120, |world| {
+        assert!(world.units[2..].iter().all(|unit| unit.channel == 6));
+        world.now.since(before) > 100 * SECOND
+    });
 }

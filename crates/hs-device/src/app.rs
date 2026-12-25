@@ -736,6 +736,17 @@ fn itself(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) 
             }
             Some(status(Status::OK))
         }
+        RequestAsk::OwnWifi => Some(own_wifi(shared)),
+        RequestAsk::SetOwnWifi(on) => {
+            if !owner {
+                return Some(status(Status::NOT_OWNER));
+            }
+            if shared.hosting.can && shared.state.hosts != on {
+                shared.state.hosts = on;
+                shared.actions.push_back(crate::Action::Persist);
+            }
+            Some(own_wifi(shared))
+        }
         #[cfg(feature = "certificates")]
         RequestAsk::Roots => Some(roots(shared)),
         // Whoever chooses the roots can pose as the lookup server to the
@@ -829,4 +840,18 @@ fn jobs(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) ->
         Answer::NotYet => status(Status::NOT_YET),
         Answer::NotFound => status(Status::NOT_FOUND),
     })
+}
+
+/// The network the device makes while its owner's is gone. `BAD_REQUEST` from a
+/// device that cannot.
+fn own_wifi(shared: &Shared) -> Vec<u8> {
+    let Some((name, password)) = shared.backup_wifi().filter(|_| shared.hosting.can) else {
+        return status(Status::BAD_REQUEST);
+    };
+    let text = |bytes| core::str::from_utf8(bytes).unwrap_or_default();
+    done(AnswerResult::OwnWifi(hs_proto::app::OwnWifi {
+        on: shared.state.hosts,
+        name: text(&name),
+        password: text(&password),
+    }))
 }

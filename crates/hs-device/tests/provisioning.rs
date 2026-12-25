@@ -574,6 +574,27 @@ fn the_light_says_what_went_wrong_until_the_next_attempt() {
     );
 }
 
+/// Now and then a bit of the ending sounds like another beginning.
+#[test]
+fn the_ending_of_the_music_does_not_change_what_the_light_says() {
+    let mut device = device(None);
+    let code = device.pairing_code().clone();
+    let (sound, _) = say(&code, &request(owner()));
+    let mut played = 0;
+    while actions(&mut device).is_empty() {
+        device.push_audio(NOW, &sound[played..played + 320]);
+        played += 320;
+    }
+    device.network_failed(ProvisionStatus::NetworkNotFound);
+    // What is a beginning anywhere else, and then nothing.
+    let mut start = sound[..(0.48 * AUDIO_RATE as f32) as usize].to_vec();
+    start.extend([0; AUDIO_RATE as usize]);
+    let heard = device.heard().false_starts;
+    play_to(&mut device, &start);
+    assert_eq!(device.heard().false_starts, heard + 1, "it was one");
+    assert_eq!(device.light(NOW).showing, Showing::NetworkNotFound);
+}
+
 #[test]
 fn the_light_says_when_it_heard_something_it_could_not_use() {
     // Cut off after the count-in: cyan, for half a minute, then waiting.

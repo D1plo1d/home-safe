@@ -1047,7 +1047,15 @@ async function reach(device) {
   let nameFailed = false;
   let tailnetFailed = false;
   counters.tried = [];
-  for (const address of inOrder(device)) {
+  const [likeliest, ...others] = inOrder(device);
+  for (const address of [likeliest, ...(ownWifi.joined(device) ? [null] : []), ...others]) {
+    // A phone that has been on the device's own Wi-Fi joins it again by itself when
+    // there is no other.
+    if (!address) {
+      const transport = await ownWifi.dial(device).catch(() => null);
+      if (transport) return transport;
+      continue;
+    }
     try {
       counters.tried.push(address.host);
       const transport = dial(device, address);
@@ -1068,6 +1076,37 @@ async function reach(device) {
   }
   throw Object.assign(new Error(`Could not reach ${device.name}. Is this phone on the same network?`), { unreachable: true });
 }
+
+// The Wi-Fi network a device makes while its owner's is gone
+// (docs/protocols/nearby.md#a-wi-fi-network-of-its-own). The vault keeps its name and
+// password from the last time the device was reached (`device.wifi`): when it is
+// needed it is too late to ask. That this phone has joined one is a fact about this
+// browser, and kept beside the vault.
+const OWN_WIFI = "home-secure/own-wifi/v1";
+const ownWifi = {
+  seen() {
+    try { return JSON.parse(localStorage.getItem(OWN_WIFI)) || []; } catch { return []; }
+  },
+  joined(device) { return Boolean(device.wifi) && this.seen().includes(device.wifi.name); },
+  // Opens a session over it. It is no address for the book: every device has the
+  // same one there.
+  async dial(device) {
+    const { onItsWifi } = await import("./nearby.js");
+    const { host, port } = onItsWifi();
+    counters.tried?.push(host);
+    const transport = dial(device, { host, port });
+    await transport.ready;
+    if (!this.joined(device)) localStorage.setItem(OWN_WIFI, JSON.stringify([...this.seen(), device.wifi.name].slice(-32)));
+    return Object.assign(transport, { straight: true });
+  },
+  // What the device says of it now. Whether that is news.
+  learn(device, told) {
+    const wifi = told?.on ? { name: told.name, password: told.password } : undefined;
+    if (JSON.stringify(wifi) === JSON.stringify(device.wifi)) return false;
+    if (wifi) device.wifi = wifi; else delete device.wifi;
+    return true;
+  },
+};
 
 // The most requests under way at once. The device lets a page have four, and
 // takes a moment to notice that one is over.
@@ -1106,7 +1145,7 @@ const at = (doing, error) => new Error(`${doing} failed (${error?.message || err
 // was how its setup was confirmed. It was found at the first place looked.
 async function connect(device, onEvent, transport, module = call) {
   const call = module;
-  if (transport) {
+  if (transport && !transport.straight) {
     const [address] = inOrder(device);
     reachedAt(device, address);
     // Found by a number, a moment after its name failed while its light
@@ -1236,9 +1275,10 @@ async function connect(device, onEvent, transport, module = call) {
   // for the answer.
   connection.ask({ addresses: {} }).then(async ({ addresses: told }) => {
     const moved = rememberAddresses(device, told ? reportedAddresses(told) : []);
+    const wifi = await connection.ask({ ownWifi: {} }).then((answer) => ownWifi.learn(device, answer.ownWifi), () => false);
     const linked = await linkLookup(device, connection).catch(() => false);
     await giveRoots(connection).catch(() => {});
-    if ((moved || linked) && vault.data.devices.includes(device)) await vault.save();
+    if ((moved || wifi || linked) && vault.data.devices.includes(device)) await vault.save();
     const [{ host, port }] = device.addresses;
     Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length, linked: Boolean(device.lookup?.claimed) });
   }).catch(() => {});
@@ -1630,6 +1670,17 @@ async function neighbours() {
   return (await Promise.all(some)).filter(Boolean);
 }
 
+// Coming back to the page from the phone's settings presses this button. A few times
+// at most: an attempt that fails is held against the page.
+function onReturn(button) {
+  let returns = 0;
+  const returned = () => {
+    if (!button.isConnected) return document.removeEventListener("visibilitychange", returned);
+    if (document.visibilityState === "visible" && !button.disabled && returns++ < 3) button.click();
+  };
+  document.addEventListener("visibilitychange", returned);
+}
+
 // The device is on the network it was given, and this phone cannot reach it.
 function elsewhere(name, network, again, step) {
   say("");
@@ -1799,15 +1850,8 @@ function add(pairing, step = 0, details = {}, focus = "") {
       another: () => again.otherWay(),
       back: () => add(pairing, step, details),
     }, step);
-    // A few times at most: an attempt that fails is held against the page.
-    let returns = 0;
-    const button = $("onIt");
-    const returned = () => {
-      if (!button.isConnected) return document.removeEventListener("visibilitychange", returned);
-      if (document.visibilityState === "visible" && !button.disabled && returns++ < 3) button.click();
-    };
-    document.addEventListener("visibilitychange", returned);
-    if (setup.onItsWifi) button.click();
+    onReturn($("onIt"));
+    if (setup.onItsWifi) $("onIt").click();
   };
 
   show(`<div id="asking">
@@ -2055,8 +2099,10 @@ function lost(device) {
       <p>This phone isn't on the same network as <span class="name"></span>, and can't reach it through Tailscale.</p>
       ${plan([["Open the Tailscale app.", ""], ["Switch it on, then come back here.", ""]])}
       <p class="note">Still nothing? Check that <span class="name"></span> has power.</p>
-      <div class="actions"><button id="retry">Try again</button><button id="others" class="quiet">Back to your devices</button></div>`, {
+      <div class="actions"><button id="retry">Try again</button>${device.wifi ? `<button id="straight" class="quiet">I'm at home and my Wi-Fi is down</button>` : ""}
+        <button id="others" class="quiet">Back to your devices</button></div>`, {
       retry: () => visit(device),
+      ...(device.wifi ? { straight: () => joinBackup(device) } : {}),
       others: () => devices(),
     });
     whole(document.querySelector("#panel b"), device.name);
@@ -2065,10 +2111,12 @@ function lost(device) {
   }
   show(`<h1>Could not reach <b></b></h1>
     <p>Check that it has power and that this phone is on the same Wi-Fi network. If the phone uses a VPN, switch it off for a moment.</p>
+    ${device.wifi ? `<p>Is your Wi-Fi down? Then <span class="name"></span> makes a Wi-Fi network of its own, and this phone can join that.</p>` : ""}
     <p class="expect">${light("address")}<span>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</span></p>
-    <div class="actions"><button id="retry">Try again</button><button id="camera" class="quiet">Use the camera</button>
-      <button id="others" class="quiet">Back</button></div>`, {
+    <div class="actions"><button id="retry">Try again</button>${device.wifi ? `<button id="straight" class="quiet">My Wi-Fi is down</button>` : ""}
+      <button id="camera" class="quiet">Use the camera</button><button id="others" class="quiet">Back</button></div>`, {
     retry: () => visit(device),
+    ...(device.wifi ? { straight: () => joinBackup(device) } : {}),
     camera: () => readTheLight(0, {
       read: async (address) => {
         // Look there first, and forget it again if the device is not there.
@@ -2087,6 +2135,77 @@ function lost(device) {
     others: () => devices(),
   });
   whole(document.querySelector("#panel b"), device.name);
+  if (device.wifi) whole(document.querySelector("#panel .name"), device.name);
+}
+
+// Reaching a device over its own Wi-Fi while the owner's is gone. The person has to
+// join it, which a page cannot do for them; the phone remembers it, and next time
+// there is nothing to do.
+function joinBackup(device) {
+  say("");
+  show(`<h1>Join its own Wi-Fi</h1>
+    <p>When your Wi-Fi has been down for a minute, <b></b> makes a network of its own.</p>
+    <output id="wifiPassword" class="code"></output>
+    <button id="copy" class="quiet">Copy the password</button>
+    ${plan([
+    ["Open this phone's Wi-Fi settings", ""],
+    [`Join <span class="whole" id="wifiName"></span>`, "With the password above. If the phone says there is no internet, choose to stay connected."],
+    ["Come back to this page", "It carries on by itself."]])}
+    <div class="actions"><button id="onIt">I've joined it</button><button id="back" class="quiet">Back</button></div>`, {
+    copy: async () => { await navigator.clipboard.writeText(device.wifi.password); say("Copied."); },
+    onIt: async () => {
+      say(`Connecting to ${device.name}…`);
+      let transport;
+      try { transport = await ownWifi.dial(device); } catch {
+        throw new Error(`This phone is not on ${device.wifi.name} yet. Not in the list? It takes a minute to appear after your Wi-Fi goes.`);
+      }
+      await open(device, transport);
+    },
+    back: () => lost(device),
+  });
+  whole(document.querySelector("#panel b"), device.name);
+  $("wifiName").textContent = device.wifi.name;
+  $("wifiPassword").textContent = device.wifi.password;
+  onReturn($("onIt"));
+}
+
+// Which devices make a Wi-Fi network of their own when the owner's is down.
+function backupWifi(message = "", isError = false) {
+  say("");
+  show(`<h1>Backup Wi-Fi</h1>
+    <p>When your Wi-Fi has been down for a minute, a device can make a small Wi-Fi network of its own. Once this phone joins it, the device works as usual, without the internet.</p>
+    <ul class="switches" id="switches"></ul>
+    <p class="note">Nothing to write down: when a device cannot be reached, this phone shows you the name and the password.</p>
+    <div class="actions"><button id="done">Done</button></div>`, { done: () => settings() });
+  for (const device of vault.data.devices) {
+    const li = document.createElement("li");
+    li.innerHTML = `<label><span><b></b><small></small></span><input type="checkbox" role="switch" class="switch"></label>`;
+    li.querySelector("b").textContent = device.name;
+    li.querySelector("small").textContent = device.wifi ? device.wifi.name : "Off";
+    const toggle = li.querySelector("input");
+    toggle.checked = Boolean(device.wifi);
+    toggle.setAttribute("aria-label", `Backup Wi-Fi of ${device.name}`);
+    toggle.addEventListener("change", async () => {
+      for (const other of document.querySelectorAll("#switches input")) other.disabled = true;
+      let connection;
+      try {
+        say(`Connecting to ${device.name}…`);
+        connection = await connect(device, () => {});
+        const { status, ownWifi: told } = await connection.ask({ setOwnWifi: toggle.checked });
+        if (status === Status.NOT_OWNER) throw new Error(`Only the person who set up ${device.name} can change that.`);
+        if (!told) throw new Error(`${device.name} cannot make a network of its own. It may need newer firmware.`);
+        ownWifi.learn(device, told);
+        await vault.save();
+        backupWifi(told.on ? `${device.name} makes its own Wi-Fi when yours is down.` : `${device.name} makes no Wi-Fi of its own.`);
+      } catch (error) {
+        backupWifi(error.unreachable ? `Could not reach ${device.name}. Try again when it is on.` : String(error.message || error), true);
+      } finally {
+        try { connection?.close(); } catch {}
+      }
+    });
+    $("switches").append(li);
+  }
+  say(message, isError);
 }
 
 // ------------------------------------------------------------- Tailscale
@@ -2479,9 +2598,13 @@ function settings() {
   say("");
   const list = vault.data.devices;
   const away = list.filter(onTailnet).length;
+  const count = (n) => (n === list.length ? (n === 1 ? "your device" : `all ${n} devices`) : `${n} of ${list.length} devices`);
   const tailscale = tailscaleOffered() && list.length ? `<h2>Away from home</h2>
-    <button id="away" class="row" type="button"><span><b>Tailscale</b><small>${away ? `On for ${away === list.length ? (list.length === 1 ? "your device" : `all ${list.length} devices`) : `${away} of ${list.length} devices`}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
-  show(`<h1>Settings</h1>${tailscale}
+    <button id="away" class="row" type="button"><span><b>Tailscale</b><small>${away ? `On for ${count(away)}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
+  const backed = list.filter((device) => device.wifi).length;
+  const down = list.length ? `<h2>When your Wi-Fi is down</h2>
+    <button id="down" class="row" type="button"><span><b>Backup Wi-Fi</b><small>${backed ? `On for ${count(backed)}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
+  show(`<h1>Settings</h1>${tailscale}${down}
     <h2>Your account</h2>
     <div id="finding"><p class="note">No account server here: this list stays in this browser.</p></div>
     <h2>Backup</h2>
@@ -2491,6 +2614,7 @@ function settings() {
     download: saveBackupFile,
     done: () => devices(),
     ...(tailscale ? { away: () => awayFromHome() } : {}),
+    ...(down ? { down: () => backupWifi() } : {}),
   });
   offerSignIn($("finding"));
 }
@@ -2538,6 +2662,7 @@ window.homeSecure = {
   lookup: (i = 0) => vault.data?.devices[i]?.lookup,
   changes: () => vault.data?.changes,
   route: () => setup.route,
+  wifi: (i = 0) => vault.data?.devices[i]?.wifi,
   sync: () => sync.run().then(() => sync.state),
   signIn: (provider) => signIn(provider),
 };

@@ -163,11 +163,12 @@ pub struct Hello<'a> {
     pub jobs: Option<Root>,
     /// "Say hello back at once."
     pub answer: bool,
-    /// The sender is on a network: its radio cannot go to another channel.
+    /// The sender is on a network, or has one of its own: its radio cannot go to another
+    /// channel.
     pub on_network: bool,
     /// Off its network, and in touch with others by radio: the channel they stay on, the
     /// one of them that all go by (the first eight bytes of its identity), and whether that
-    /// one is on a network.
+    /// one says `on_network`.
     pub channel: u32,
     pub anchor: &'a [u8],
     pub anchor_on_network: bool,

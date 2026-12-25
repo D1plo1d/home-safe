@@ -59,7 +59,10 @@ async function device(ways, ...more) {
 }
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
+// Whether the page's server can be reached: not from a device's own Wi-Fi.
+let internet = true;
 const site = http.createServer((request, response) => {
+  if (!internet) return request.socket.destroy();
   const path = new URL(request.url, "http://x").pathname;
   const file = path === "/" ? "index.html" : path.slice(1);
   try {
@@ -414,6 +417,80 @@ try {
     step("the same when the others are off");
     await context.close();
     far.stop();
+  }
+
+  // 7. The owner's Wi-Fi is gone: the device makes its own, and works as before.
+  {
+    const own = await device("wifi,bluetooth");
+    const context = await phone(own, { radios: [own], query: "&setup=127.0.0.1" });
+    await newVault();
+    await fill();
+    await page.click("#send");
+    await opened();
+    const again = async () => {
+      await page.goto("about:blank");
+      await page.goto(`${origin}/?setup=127.0.0.1`);
+      await page.click("#unlock");
+      await page.waitForSelector("#panel .devices");
+    };
+    const pick = () => page.click(".devices li .open");
+    const wifi = () => page.evaluate(() => window.homeSecure.wifi());
+
+    await again();
+    check(await wifi() === undefined, "off, unless it is switched on");
+    await page.click("#settings");
+    await shot("backup-settings");
+    await page.click("#down");
+    await shot("backup-off");
+    await page.click("#switches input");
+    await page.waitForFunction(() => document.querySelector("#status").textContent.includes("when yours is down"), null, { timeout: 20000 });
+    const { name, password } = await wifi();
+    check(name === `${own.name} backup` && /^([0-9a-z]{4}-){3}[0-9a-z]{4}$/.test(password), `its name and password are kept (${name})`);
+    await pause(500);
+    await shot("backup-on");
+    step("Settings: backup Wi-Fi switched on for a device, its name and password kept");
+
+    // Gone, but not for long enough.
+    const gone = (seconds) => fetch(`${own.room}/network?gone=${seconds}`, { method: "POST" });
+    await gone(20);
+    await again();
+    await pick();
+    await page.waitForSelector("#straight", { timeout: 40000 });
+    await pause(500);
+    await shot("backup-lost");
+    await page.click("#straight");
+    check((await page.textContent("#wifiPassword")) === password && (await page.textContent("#wifiName")) === name, "the page says what to join, and with what");
+    await pause(500);
+    await shot("backup-join");
+    await page.click("#onIt");
+    check((await error()).includes("is not on"), "a phone that is not on it is told so");
+    step("the Wi-Fi goes: the page says how to join the device's own, and that it is not there yet");
+
+    await gone(90);
+    await page.click("#onIt");
+    await opened();
+    await page.frameLocator("#app").locator("#switch").click();
+    await page.waitForFunction(async (room) => (await (await fetch(`${room}/state`)).json()).output, own.room, { timeout: 10000 });
+    step("once it is, the device's app works over it");
+
+    internet = false;
+    await again();
+    await pick();
+    await opened();
+    internet = true;
+    check((await page.evaluate(() => window.homeSecure.counters.tried)).length === 2, "after the likeliest address, its own Wi-Fi is tried");
+    step("and the next time there is nothing to press: a phone that knows that Wi-Fi is on it by itself, and the page opens from what it keeps");
+
+    // Back again.
+    await page.goto("about:blank");
+    await fetch(`${own.room}/network`, { method: "POST" });
+    await again();
+    await pick();
+    await opened();
+    check((await page.evaluate(() => window.homeSecure.counters.tried)).length === 1, "found where it was");
+    step("the Wi-Fi is back: all as before");
+    await context.close();
+    own.stop();
   }
 } catch (problem) {
   failed = true;

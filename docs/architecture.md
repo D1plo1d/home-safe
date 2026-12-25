@@ -337,6 +337,12 @@ devices and networks:
   beside an ordinary Wi-Fi connection; it is worth another look when either changes.
   Tested over simulated radios, never on a chip.
 
+- **A Wi-Fi network of the device's own while the owner's is gone** ([how](protocols/nearby.md#a-wi-fi-network-of-its-own);
+  the owner, 2026-12-25). For the browser, which cannot use ESP-NOW: the same access
+  point a device is set up over, with a password, and over it the same session as
+  ever. Off unless switched on. Chosen over a session through Bluetooth, which would
+  carry a few tens of kilobytes a second, too little for a 3D printer's files.
+
 - **The store over those links.** Changes are deltas that merge in any
   order, pushed on to every peer as soon as they are made or arrive.
   Hellos carry the copy's root digest; copies that differ narrow the

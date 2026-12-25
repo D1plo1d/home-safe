@@ -37,6 +37,8 @@
 //!   its own from then on. `POST /address?drop=<IPv4>` takes an address
 //!   away: the device stops answering there. Loopback addresses only, so
 //!   that this cannot put the device on the network.
+//! - `POST /network?gone=<seconds>`: the network the device is on is gone, and has
+//!   been for that long. `POST /network` brings it back.
 //!
 //! # Trying it by hand
 //!
@@ -540,6 +542,28 @@ impl Sim {
         Ok(())
     }
 
+    /// The network goes, and has been gone for so many seconds (`gone=`); or, without
+    /// that, it is back.
+    fn network(&mut self, query: &str) {
+        let now = self.now();
+        let gone = query
+            .strip_prefix("gone=")
+            .and_then(|gone| gone.parse::<u64>().ok());
+        self.online = gone.is_none();
+        self.device
+            .network_joined(now, self.address.octets(), self.udp_port);
+        self.device.hosting(now);
+        match gone {
+            Some(seconds) => {
+                say!("device-sim: the network has been gone for {seconds} s");
+                self.device.network_lost(now);
+                let then = now.as_micros().saturating_sub(seconds * 1_000_000);
+                self.device.hosting(Instant::from_micros(then));
+            }
+            None => say!("device-sim: the network is back"),
+        }
+    }
+
     /// Writes what the device keeps to the state file, if there is one.
     fn save(&self) {
         let Some(path) = &self.state_file else {
@@ -753,6 +777,10 @@ impl Sim {
                 Ok(()) => ("204 No Content", "text/plain", Vec::new()),
                 Err(problem) => ("400 Bad Request", "text/plain", problem.into_bytes()),
             },
+            ("POST", "/network") => {
+                self.network(query);
+                ("204 No Content", "text/plain", Vec::new())
+            }
             ("POST", "/microphone") => match &self.microphone {
                 Some(microphone) => {
                     microphone.lock().expect("microphone queue").extend(
@@ -890,6 +918,7 @@ pub fn run(product: Product) -> ! {
     device.set_speaker(!options.no_speaker);
     let ways = options.onboarding.unwrap_or(Onboarding::SOUND);
     device.set_onboarding(ways);
+    device.set_hosting(ways.includes(Onboarding::WIFI));
     let mut setup_sockets = Vec::new();
     if ways.includes(Onboarding::WIFI) {
         let at = options.setup_address.unwrap_or(Ipv4Addr::LOCALHOST);
@@ -938,7 +967,11 @@ pub fn run(product: Product) -> ! {
         bluetooth: ways.includes(Onboarding::BLUETOOTH),
         qr: None,
         microphone: None,
-        started: StdInstant::now(),
+        // It has been on for a while, so that things can have been otherwise for a
+        // while (`/network`).
+        started: StdInstant::now()
+            .checked_sub(Duration::from_secs(600))
+            .unwrap_or_else(StdInstant::now),
         // A quiet room with a little echo.
         room: Channel::small_room().with_noise_dbfs(-45.0),
         rng: SimRng::new(u64::from_le_bytes(
@@ -1177,6 +1210,8 @@ pub fn run(product: Product) -> ! {
                     .handle_setup_udp(now, from, *port, &mut packet[..n]);
             }
         }
+        // Its own network while the other is gone is where it is set up over.
+        sim.device.hosting(sim.now());
         // By radio.
         let online = sim.online;
         let at = sim.now();
