@@ -18,9 +18,9 @@
 
 extern crate alloc;
 
-#[cfg(feature = "bluetooth")]
 #[cfg(feature = "esp32s31")]
 pub mod aes;
+#[cfg(feature = "bluetooth")]
 mod bluetooth;
 pub mod board;
 #[cfg(feature = "sd-card")]
