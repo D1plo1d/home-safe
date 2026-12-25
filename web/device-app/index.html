@@ -69,11 +69,13 @@
       document.getElementById("name").textContent = e.data.name;
     }
   });
+  // Request.switch and Answer.output of proto/app.proto. Both are field 18, a
+  // number, which begins 90 01; a larger app would bring a library.
   const switchTo = async (how) => {
     try {
-      const reply = await request([3, how]);
-      if (reply[0] !== 0) throw new Error("the device refused");
-      show(reply[1] === 1);
+      const reply = await request([0x90, 1, how]);
+      if (reply[0] !== 0x90) throw new Error("the device refused");
+      show(reply[2] === 1);
       note.textContent = "";
     } catch (error) {
       note.textContent = "Could not reach the device: " + error.message;

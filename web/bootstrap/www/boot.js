@@ -8,6 +8,8 @@
 // the device. See web/bootstrap/src/engine.rs for the operations.
 
 import { ROOTS } from "./roots.js";
+import { decode, encode } from "./proto.js";
+import { Answer, Request, Status, TailscaleState } from "./messages.js";
 import { capture, compact, merge, stamper, view } from "./changes.js";
 import { rows } from "./rows.js";
 import { CONTROL as BUILT_IN_CONTROL } from "./tailscale.js";
@@ -800,7 +802,7 @@ async function lookUp(device) {
   // Older than what is known already: an answer from a cache.
   if (counter <= BigInt(lookup.seen || 0)) return;
   lookup.seen = counter.toString();
-  const told = reportedAddresses(concat(new Uint8Array([0]), opened.subarray(8)));
+  const told = reportedAddresses(addressList(opened.subarray(8)));
   device.addresses = [...told, ...addresses(device).filter((known) => !told.some((t) => sameAddress(t, known)))].slice(0, MAX_ADDRESSES);
   for (const old of ["ipv4", "port", "via"]) delete device[old];
   counters.lookedUp = told.map(({ host, port }) => `${host}:${port}`).join(" ");
@@ -813,12 +815,12 @@ async function giveRoots(connection) {
   // A test on this computer may give its own (with a server of its own).
   const test = new URLSearchParams(location.search).get("roots");
   const roots = unhex(test && ["localhost", "127.0.0.1"].includes(location.hostname) ? test : ROOTS);
-  const version = (bytes) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(0);
-  const has = await connection.request(new Uint8Array([6]));
-  if (has[0] !== 0 || has.length !== 5 || version(has.subarray(1)) >= version(roots)) return;
+  const version = new DataView(roots.buffer, roots.byteOffset).getUint32(0);
+  const has = await connection.ask({ roots: {} });
+  if (has.status !== Status.OK || has.rootsVersion >= version) return;
   // Only the device's owner may give them; anyone else is told so.
-  const given = await connection.request(concat(new Uint8Array([6]), roots));
-  if (given[0] === 0) counters.rootsGiven = version(roots);
+  const given = await connection.ask({ setRoots: roots });
+  if (given.status === Status.OK) counters.rootsGiven = version;
 }
 
 // Once connected: share the device's lookup. If the device has one this
@@ -826,10 +828,10 @@ async function giveRoots(connection) {
 // this page is signed in, the record is claimed for this account too; and
 // if the device has none and this is its owner, it is given one.
 async function linkLookup(device, connection) {
-  const told = await connection.request(new Uint8Array([5]));
-  if (told[0] !== 0) return false;
+  const { status, lookup } = await connection.ask({ lookup: {} });
+  if (status !== Status.OK) return false;
   let changed = false;
-  const has = told.length > 17 ? { token: hex(told.subarray(1, 17)), device: text.decode(told.subarray(17)) } : null;
+  const has = lookup.server ? { token: hex(lookup.token), device: lookup.server } : null;
   if (has && has.token !== device.lookup?.token) {
     const server = LOOKUP?.device === has.device ? LOOKUP.api : null;
     if (!server) return false;
@@ -850,7 +852,7 @@ async function linkLookup(device, connection) {
   // is at once. Only its owner may; for anyone else it is refused, and the
   // device sends its next update when its address changes.
   if (changed && device.lookup.claimed) {
-    await connection.request(concat(new Uint8Array([5]), unhex(device.lookup.token), utf8.encode(device.lookup.device))).catch(() => {});
+    await connection.ask({ setLookup: { token: unhex(device.lookup.token), server: device.lookup.device } }).catch(() => {});
   }
   return changed;
 }
@@ -977,23 +979,31 @@ function reachedAt(device, address) {
 // What a device says its addresses are (docs/protocols/app.md), leaving
 // out any kind this page does not know and anything that is not what its
 // kind says it is.
-function reportedAddresses(response) {
+function reportedAddresses({ address }) {
   const out = [];
-  if (response[0] !== 0) return out;
-  for (let at = 1; at + 4 <= response.length;) {
-    const [kind, high, low, length] = response.subarray(at);
-    const host = response.subarray(at + 4, at + 4 + length);
-    at += 4 + length;
-    const port = (high << 8) | low;
-    if (host.length < length || !port) continue;
-    if (kind === 1 && /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(text.decode(host))) out.push({ host: text.decode(host), port });
-    if (kind === 2 && length === 4) out.push({ host: host.join("."), port });
-    if (kind === 3 && length === 16) {
-      const groups = Array.from({ length: 8 }, (_, i) => ((host[2 * i] << 8) | host[2 * i + 1]).toString(16));
+  for (const { port, name, ipv4, ipv6 } of address) {
+    if (!port || port > 65535) continue;
+    if (name && /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(name)) out.push({ host: name, port });
+    if (ipv4?.length === 4) out.push({ host: ipv4.join("."), port });
+    if (ipv6?.length === 16) {
+      const groups = Array.from({ length: 8 }, (_, i) => ((ipv6[2 * i] << 8) | ipv6[2 * i + 1]).toString(16));
       out.push({ host: `[${groups.join(":")}]`, port });
     }
   }
   return out;
+}
+
+// The same from the form that a lookup record has them in
+// (docs/protocols/lookup.md), as had the answers of older devices.
+function addressList(bytes) {
+  const address = [], kinds = { 1: "name", 2: "ipv4", 3: "ipv6" };
+  for (let at = 0; at + 4 <= bytes.length;) {
+    const [kind, high, low, length] = bytes.subarray(at);
+    const host = bytes.slice(at + 4, at + 4 + length);
+    at += 4 + length;
+    if (host.length === length && kinds[kind]) address.push({ port: (high << 8) | low, [kinds[kind]]: kind === 1 ? text.decode(host) : host });
+  }
+  return { address };
 }
 
 // After a connection the book is the address that worked, then what the
@@ -1155,10 +1165,23 @@ async function connect(device, onEvent, transport, module = call) {
   };
   let underWay = 0;
   const waiting = [];
+  let older = null;
   const connection = {
     closed: transport.closed,
     close: () => { call(OP.reset); transport.close(); },
     sendDatagram: (content) => writeDatagram(call(OP.datagramSeal, content)),
+
+    // Asks what a Request of proto/app.proto says, and gives back the Answer.
+    async ask(request) {
+      const send = (bytes) => this.request(bytes);
+      if (!older) {
+        const reply = await send(encode(Request, request));
+        // That is no message: the device is from before there were any.
+        if (reply.length !== 1 || reply[0] !== 1) return decode(Answer, reply);
+        older = await import("./older.js");
+      }
+      return older.ask(send, request, addressList);
+    },
 
     // One request, one response, in turn.
     async request(content) {
@@ -1203,8 +1226,8 @@ async function connect(device, onEvent, transport, module = call) {
 
   // Where the device says it can be found, for next time. Nothing waits
   // for the answer.
-  connection.request(new Uint8Array([4])).then(async (told) => {
-    const moved = rememberAddresses(device, reportedAddresses(told));
+  connection.ask({ addresses: {} }).then(async ({ addresses: told }) => {
+    const moved = rememberAddresses(device, told ? reportedAddresses(told) : []);
     const linked = await linkLookup(device, connection).catch(() => false);
     await giveRoots(connection).catch(() => {});
     if ((moved || linked) && vault.data.devices.includes(device)) await vault.save();
@@ -1230,21 +1253,20 @@ async function cachedApp(hash) {
 }
 
 async function deviceApp(connection) {
-  const info = await connection.request(new Uint8Array([1]));
-  if (info[0] !== 0) throw new Error("The device refused");
-  const hash = hex(info.slice(6, 38));
+  const { info } = await connection.ask({ info: {} });
+  if (!info) throw new Error("The device refused");
+  const hash = hex(info.appHash);
   let app = await cachedApp(hash);
   if (!app) {
-    const response = await connection.request(new Uint8Array([2]));
-    if (response[0] !== 0) throw new Error("The device refused");
-    app = response.slice(1);
+    ({ app } = await connection.ask({ app: {} }));
+    if (!app) throw new Error("The device refused");
     counters.appDownloads += 1;
     if (hex(new Uint8Array(await crypto.subtle.digest("SHA-256", app))) !== hash) {
       throw new Error("The device's app does not match what it announced");
     }
     try { await (await caches.open("home-secure-apps")).put(`/app/${hash}`, new Response(app)); } catch {}
   }
-  return { html: text.decode(app), name: text.decode(info.slice(38)) };
+  return { html: text.decode(app), name: info.name };
 }
 
 // What an app's device can work together with: others whose app says the same.
@@ -2014,46 +2036,36 @@ function lost(device) {
 // there too. Offered after setup ("Local access only" chosen by default)
 // and in Settings, never pushed.
 
-const TS = { status: 0x40, on: 0x41, off: 0x42 };
-const TS_STATES = ["off", "starting", "sign-in", "joined", "trouble"];
+const TS_STATES = { [TailscaleState.OFF]: "off", [TailscaleState.STARTING]: "starting", [TailscaleState.SIGN_IN]: "sign-in", [TailscaleState.JOINED]: "joined" };
 const TAILSCALE_APP = "https://tailscale.com/download";
 
 // What the device says of Tailscale, or null from one that has no
 // Tailscale (or would not say).
-function tailscaleState(response) {
-  if (response[0] !== 0 || response.length < 2) return null;
-  const state = { state: TS_STATES[response[1]] || "trouble" };
-  if (state.state === "sign-in") state.url = text.decode(response.subarray(3, 3 + response[2]));
-  if (state.state === "joined") {
-    state.ipv4 = Array.from(response.subarray(2, 6)).join(".");
-    state.name = text.decode(response.subarray(7, 7 + response[6]));
-  }
+const tailscaleStatus = async (connection) => {
+  const { tailscale: told } = await connection.ask({ tailscale: {} }).catch(() => ({}));
+  if (!told) return null;
+  const state = { state: TS_STATES[told.state] || "trouble" };
+  if (state.state === "sign-in") state.url = told.signInUrl;
+  if (state.state === "joined") Object.assign(state, { ipv4: told.ipv4.join("."), name: told.name });
   return state;
-}
-
-const tailscaleStatus = async (connection) =>
-  tailscaleState(await connection.request(new Uint8Array([TS.status])).catch(() => new Uint8Array([1])));
+};
 
 async function tailscaleOn(device, connection, authKey = "") {
-  const host = utf8.encode(CONTROL.host);
-  const auth = utf8.encode(authKey);
-  const reply = await connection.request(concat(
-    new Uint8Array([TS.on, CONTROL.port >> 8, CONTROL.port & 255]), unhex(CONTROL.key),
-    new Uint8Array([host.length]), host, new Uint8Array([auth.length]), auth));
-  if (reply[0] === 6) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
-  if (reply[0] !== 0) throw new Error(`${device.name} cannot use Tailscale.`);
+  const { status } = await connection.ask({ tailscaleOn: { host: CONTROL.host, port: CONTROL.port, controlKey: unhex(CONTROL.key), authKey } });
+  if (status === Status.NOT_OWNER) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
+  if (status !== Status.OK) throw new Error(`${device.name} cannot use Tailscale.`);
 }
 
 async function tailscaleOff(device, connection) {
-  const reply = await connection.request(new Uint8Array([TS.off]));
-  if (reply[0] === 6) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
+  const { status } = await connection.ask({ tailscaleOff: {} });
+  if (status === Status.NOT_OWNER) throw new Error(`Only the person who set up ${device.name} can change how it is reached.`);
   await refreshAddresses(device, connection);
 }
 
 // The device's addresses again, now that its tailnet ones have come or
 // gone, kept for next time.
 async function refreshAddresses(device, connection) {
-  const told = reportedAddresses(await connection.request(new Uint8Array([4])));
+  const told = reportedAddresses((await connection.ask({ addresses: {} })).addresses || { address: [] });
   const before = JSON.stringify(device.addresses);
   device.addresses = [addresses(device)[0], ...told].filter((a, i, all) => a && all.findIndex((b) => sameAddress(a, b)) === i).slice(0, MAX_ADDRESSES);
   // An address of the tailnet the device has left is not one any more.

@@ -5,7 +5,7 @@
 // not the lookup server, not devices.
 
 const CACHE = "home-secure-app";
-const FILES = ["./", "index.html", "boot.js", "roots.js", "changes.js", "rows.js", "tailscale.js", "blink.js", "nearby.js", "groups.js", "lend.js", "hs_bootstrap.wasm", "hs_fleet.wasm"];
+const FILES = ["./", "index.html", "boot.js", "roots.js", "changes.js", "rows.js", "tailscale.js", "blink.js", "nearby.js", "groups.js", "lend.js", "proto.js", "messages.js", "older.js", "hs_bootstrap.wasm", "hs_fleet.wasm"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));

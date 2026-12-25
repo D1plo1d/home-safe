@@ -17,6 +17,9 @@
 //! Built as the firmware is, and for a 32-bit computer, whose frames are
 //! close to the chips' (`firmware/check-frames.py`).
 
+#[path = "../../../crates/hs-device/tests/asking/mod.rs"]
+mod asking;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -24,12 +27,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
+use asking::{Ask, For, Item, Read, Status, ask, join, said, status, told};
 use hs_card::{Card, CarryOn, FleetKey, Revocations, Roster, UpdatePolicy};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{
-    ADDRESS_IPV4, OP_CARRY_ON, OP_FLEET, OP_READ, OP_REVOKE, OP_ROSTER, OP_SET, OP_STANDING,
-    OP_UPDATE_POLICY, OP_UPDATE_RECORD, OP_WRITE, STATUS_NOT_YET, STATUS_OK,
-};
+use hs_device::proto::app::StandingState;
 use hs_device::{
     Action, DepotRoom, Device, Fetch, FetchProblem, FileId, FileKey, FileNaming, FileProblem,
     FileRef, Files, Firmware, Flash, Instant, Machine, Network, Outcome, Proposal, Room, State,
@@ -133,7 +134,7 @@ impl OnAChip {
 
     fn request(&self, what: &str, request: Vec<u8>) {
         let answer = self.call(what, move |device| device.request(&request));
-        assert_eq!(answer[0], STATUS_OK, "{what}");
+        assert_eq!(status(&answer), Status::OK, "{what}");
     }
 
     /// What it would keep in flash.
@@ -386,28 +387,23 @@ fn main() {
             cell: 0,
             issued: UNIX * 1000,
         });
-        let mut request = vec![OP_FLEET];
-        request.extend_from_slice(key.public().as_bytes());
-        request.extend_from_slice(&card);
-        device.request("joining a fleet", request.clone());
+        device.request("joining a fleet", join(&key, &card, None));
         // Where the other is.
         let (other, transport, _) = names[1 - i];
         let SocketAddr::V4(at) = devices[1 - i].at else {
             unreachable!()
         };
-        request.extend_from_slice(&other.0);
-        request.extend_from_slice(&transport);
-        request.push(ADDRESS_IPV4);
-        request.extend_from_slice(&at.port().to_be_bytes());
-        request.push(4);
-        request.extend_from_slice(&at.ip().octets());
+        let mut from = other.0.to_vec();
+        from.extend_from_slice(&transport);
+        from.extend_from_slice(&at.ip().octets());
+        from.extend_from_slice(&at.port().to_be_bytes());
+        let request = join(&key, &card, Some(&from));
         device.request("being told of another device", request);
-        let mut request = vec![OP_ROSTER];
-        request.extend_from_slice(&key.sign_roster(&Roster {
+        let request = ask(Ask::Roster(&key.sign_roster(&Roster {
             cell: 0,
             serial: 1,
             members: vec![names[0].0, names[1].0],
-        }));
+        })));
         device.request("taking its cell's roster", request);
     }
 
@@ -420,8 +416,8 @@ fn main() {
         let up = device.call("", |device| device.fleet_links());
         assert_eq!(up, 1, "linked");
     }
-    let mut request = vec![OP_SET, 5];
-    request.extend_from_slice(b"light\x01");
+    let (key_of, value) = (&b"light"[..], &[1][..]);
+    let request = ask(Ask::Set(Item { key: key_of, value }));
     devices[0].call("writing shared data", move |device| {
         device.request(&request);
     });
@@ -430,12 +426,15 @@ fn main() {
     // The first writes and signs data of its own; the second holds a copy,
     // checks whose it is, and reads it.
     // For the cell, so that it is encrypted, and the other needs the key.
-    let mut request = vec![OP_WRITE, 1, 6];
-    request.extend_from_slice(b"status\x01\x04heat\x00\x0239");
+    let heat = [(b"heat".to_vec(), Some(b"39".to_vec()))];
+    let request = asking::write(For::CELL, b"status", &heat);
     devices[0].request("writing data of its own", request);
-    let mut request = vec![OP_READ];
-    request.extend_from_slice(&names[0].0.0);
-    request.extend_from_slice(b"\x01\x06statusheat");
+    let request = ask(Ask::Read(Read {
+        writer: &names[0].0.0,
+        audience: For::CELL,
+        branch: b"status",
+        name: b"heat",
+    }));
     eprintln!("signing it, and handing it to the other");
     let mut now = run(&both, now, 20);
     let held = devices[1].call("", |device| device.shards().unwrap().shards_held());
@@ -443,8 +442,8 @@ fn main() {
     loop {
         let request = request.clone();
         let answer = devices[1].call("reading it", move |device| device.request(&request));
-        if answer != [STATUS_NOT_YET] {
-            assert_eq!((answer[0], &answer[18..]), (STATUS_OK, &b"39"[..]));
+        if answer != said(Status::NOT_YET) {
+            assert_eq!(told!(Read, &answer).value, b"39");
             break;
         }
         now = run(&both, now, 1);
@@ -496,8 +495,10 @@ fn main() {
         for left in (0..120).rev() {
             *now = run(&both, *now, 1);
             let done = devices.iter().all(|device| {
-                let at = device.call("", |device| device.request(&[OP_STANDING]));
-                at[1] == 2 && at[5] == count && at.len() == 56 && at[46] & at[55] & 2 != 0
+                let at = device.call("", |device| device.request(&ask(Ask::Standing)));
+                let at = told!(Standing, &at);
+                let votes = at.member.iter().filter(|member| member.votes).count();
+                at.state == StandingState::DECIDES && at.count == count.into() && votes == 2
             });
             if done && AGREED.load(Ordering::Relaxed) == what {
                 return;
@@ -506,44 +507,42 @@ fn main() {
         }
     };
     agree(&mut now, 1, 0);
-    let mut request = vec![OP_CARRY_ON];
-    request.extend_from_slice(&key.sign_carry_on(&CarryOn {
+    let request = ask(Ask::CarryOn(&key.sign_carry_on(&CarryOn {
         cell: 0,
         count: 1,
         after: [0; 32],
         device: names[1].0,
-    }));
+    })));
     devices[1].request("going on by itself", request);
     agree(&mut now, 1, 1);
 
     // What the owner's app hands over.
-    let mut request = vec![OP_REVOKE];
-    request.extend_from_slice(&key.sign_revocations(&Revocations {
+    let request = ask(Ask::Revoke(&key.sign_revocations(&Revocations {
         serial: 1,
         not_before: 0,
         revoked: vec![Fingerprint([7; 32]); 32],
-    }));
+    })));
     devices[0].request("taking revocations", request);
-    let mut request = vec![OP_UPDATE_POLICY];
-    request.extend_from_slice(&key.sign_policy(&UpdatePolicy {
+    let request = ask(Ask::UpdatePolicy(&key.sign_policy(&UpdatePolicy {
         serial: 1,
         stable: true,
         beta: true,
         hold_at: 0,
-    }));
+    })));
     devices[0].request("taking a policy on updates", request);
     let image = vec![3u8; 40_000];
-    let mut request = vec![OP_UPDATE_RECORD];
-    request.extend_from_slice(&ReleaseKey::from_seed(&DEVELOPMENT_SEED).sign(&Release {
-        chip: Chip::Simulator,
-        channel: Channel::Stable,
-        version: 2,
-        size: image.len() as u32,
-        blocks: blocks_hash(image.len() as u32, &block_hashes(&image)),
-        lowest: 3,
-        highest: 3,
-        time: UNIX * 1000,
-    }));
+    let request = ask(Ask::UpdateRecord(
+        &ReleaseKey::from_seed(&DEVELOPMENT_SEED).sign(&Release {
+            chip: Chip::Simulator,
+            channel: Channel::Stable,
+            version: 2,
+            size: image.len() as u32,
+            blocks: blocks_hash(image.len() as u32, &block_hashes(&image)),
+            lowest: 3,
+            highest: 3,
+            time: UNIX * 1000,
+        }),
+    ));
     devices[0].request("checking a release", request);
 
     // Everything at once, after a restart.

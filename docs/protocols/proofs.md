@@ -26,7 +26,7 @@ paths are about `log₂ n` long for `n` items.
 ## What devices write
 
 A device's own data comes from its app
-([requests `70` to `73`](app.md#data-of-the-devices-own)) or from the
+([app protocol](app.md#data-of-the-devices-own)) or from the
 product's machine (`Machine::write`). An item in a branch starts with its
 name, so that whoever has it can say what it is, and a value cannot pass for
 another item's:
@@ -123,7 +123,7 @@ of this page, it needs outside cryptographic review.
 
 Each device has an ML-DSA-44 signing key made from a seed derived from its
 root secret. Its membership card names the key by
-`SHA-256("home-safe/signer/v1" ‖ public key)` (app request `28` gives that
+`SHA-256("home-safe/signer/v1" ‖ public key)` (app request `signer` gives that
 to whoever makes the card). Card and key together are the device's *signer
 record*: anyone with the fleet's key can check that the owner vouched for
 the device, that it has not been revoked since, and what it signs with.

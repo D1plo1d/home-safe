@@ -4,6 +4,8 @@
 //
 //   node web/bootstrap/tests/groups.mjs <dist dir> <device-sim binary> [pictures dir]
 
+import { decode, encode } from "../www/proto.js";
+import { Answer, Request, StandingState } from "../www/messages.js";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -110,12 +112,11 @@ const fromApp = (message) => page.frames().find((f) => f !== page.mainFrame()).e
   addEventListener("message", (e) => { if (e.data?.id === id) resolve(e.data.error || [...e.data.response]); });
   parent.postMessage({ homeSecure: 1, id, ...message }, "*");
 }), message);
+// The answer to a request of proto/app.proto.
+const asked = async (request) => decode(Answer, Uint8Array.from(await fromApp({ request: [...encode(Request, request)] })));
 // The devices this one knows of its group: how many, and how many are up.
 async function others() {
-  const reply = await fromApp({ request: [0x22] });
-  const each = [];
-  for (let at = 1; at < reply.length; at += 32 + 1 + 7) each.push(reply[at + 32]);
-  return each;
+  return (await asked({ peers: {} })).peers.peer.map((one) => Number(one.up));
 }
 async function until(what, test, seconds = 40) {
   for (let i = 0; i < seconds * 4; i += 1) { if (await test()) return; await pause(250); }
@@ -165,14 +166,14 @@ try {
   step("one that is switched off is taken out of the group");
 
   // One of the two that are left has a second vote.
-  const standing = () => fromApp({ request: [0x2a] });
-  const flags = (now) => now.slice(38).filter((_, i) => i % 9 === 8);
+  const standing = async () => (await asked({ standing: {} })).standing;
   const agree = (count) => until("both decide", async () => {
-    const now = await standing(), both = flags(now);
-    return now[1] === 2 && now[5] === count && both.length === 2 && both.every((one) => one & 2 && one & 5) && both.some((one) => one & 8);
+    const { state, count: now, member } = await standing();
+    return state === StandingState.DECIDES && now === count && member.length === 2
+      && member.every((one) => one.votes && (one.linked || one.here)) && member.some((one) => one.goesFirst);
   }, 90);
   await agree(0);
-  const first = flags(await standing()).find((one) => one & 4) & 8 ? "bo" : "ada", other = first === "bo" ? "ada" : "bo";
+  const first = (await standing()).member.find((one) => one.here).goesFirst ? "bo" : "ada", other = first === "bo" ? "ada" : "bo";
   const at = { ada: 0, bo: 1 };
   let sharing;
   const open = async (name) => {
@@ -197,13 +198,13 @@ try {
   for (const [one, two] of [[other, first], [first, other]]) {
     await page.getByRole("radio", { name: one }).click();
     await page.getByText(`If they lose touch, ${one} goes on and ${two} waits`).waitFor({ timeout: 30000 });
-    check(flags(await standing()).find((flag) => Boolean(flag & 4) === (one === first)) & 8, `${one} is first`);
+    check((await standing()).member.find((each) => each.here === (one === first)).goesFirst, `${one} is first`);
     check(await page.getByRole("radio", { name: one }).isChecked(), "and it says so");
   }
   step("their owner can choose which one, under Advanced");
   devices[at[other]].child.kill();
   await page.getByText(`${first} goes on by itself.`).waitFor({ timeout: 150000 });
-  check((await standing())[1] === 2, "it decides, though nobody told it to");
+  check((await standing()).state === StandingState.DECIDES, "it decides, though nobody told it to");
   await picture("goes-on");
   devices[at[other]] = await startDevice("lamps", other);
   await agree(0);
@@ -213,14 +214,14 @@ try {
   await open(other);
   devices[at[first]].child.kill();
   await page.getByText(`${first} cannot be reached`).waitFor({ timeout: 150000 });
-  check((await standing())[1] === 1, "nothing is decided");
+  check((await standing()).state === StandingState.UNDECIDED, "nothing is decided");
   await picture("gone");
   await page.getByRole("button", { name: `Go on without ${first}` }).click();
   await page.getByText("something could be made twice").waitFor();
   await picture("sure");
   await page.getByRole("button", { name: `Go on without ${first}` }).click();
   await page.getByText(`${other} goes on by itself.`).waitFor({ timeout: 30000 });
-  check((await standing())[1] === 2, "it decides alone");
+  check((await standing()).state === StandingState.DECIDES, "it decides alone");
   await picture("alone");
   step("the one that is left of two goes on when its owner says so");
   devices[at[first]] = await startDevice("lamps", first);
@@ -234,7 +235,7 @@ try {
   devices[at[first]].child.kill();
   await toggle(first).click();
   await page.getByText(`${first} is on its own again.`).waitFor({ timeout: 90000 });
-  await until("nobody is waited for", async () => (await standing())[1] === 0);
+  await until("nobody is waited for", async () => (await standing()).state === StandingState.ALONE);
   await page.click("#done");
   await sharing;
   step("one of two that is gone for good is taken out, and the other goes on");

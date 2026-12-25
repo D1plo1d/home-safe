@@ -61,9 +61,10 @@ enum Source {
         data: Vec<u8>,
         at: usize,
     },
-    /// A success status, then the device's web app.
+    /// The start of the answer, then the device's web app.
     App {
-        status_sent: bool,
+        start: Vec<u8>,
+        start_sent: bool,
         at: usize,
     },
 }
@@ -78,10 +79,14 @@ impl Source {
                 *at = end;
                 (chunk, end == data.len())
             }
-            Source::App { status_sent, at } => {
-                if !*status_sent {
-                    *status_sent = true;
-                    return (&[app::STATUS_OK], web_app.is_empty());
+            Source::App {
+                start,
+                start_sent,
+                at,
+            } => {
+                if !*start_sent {
+                    *start_sent = true;
+                    return (start, web_app.is_empty());
                 }
                 let end = web_app.len().min(*at + RESPONSE_CHUNK);
                 let chunk = &web_app[*at..end];
@@ -416,8 +421,8 @@ impl Wt {
                             .open_record(&mut records.received)
                             .map_err(|_| Abandon)?;
                         let Some(record) = record else { break };
-                        let first = records.request.first().or(record.content.first());
-                        let limit = first.map_or(0, |&first| app::max_request_len(first));
+                        let mut start = records.request.iter().chain(record.content).copied();
+                        let limit = app::max_request_len([start.next(), start.next()]);
                         if records.answered || records.request.len() + record.content.len() > limit
                         {
                             return Err(Abandon);
@@ -431,8 +436,9 @@ impl Wt {
                         records.response =
                             Some(match app::handle(shared, user.as_ref(), &records.request) {
                                 Reply::Bytes(data) => Source::Bytes { data, at: 0 },
-                                Reply::App => Source::App {
-                                    status_sent: false,
+                                Reply::App(start) => Source::App {
+                                    start,
+                                    start_sent: false,
                                     at: 0,
                                 },
                             });

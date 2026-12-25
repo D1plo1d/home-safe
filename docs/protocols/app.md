@@ -1,12 +1,14 @@
-# Application protocol, version 1
+# Application protocol, version 2
 
 What a browser asks of a device once the [session](session.md) is up.
+The messages are Protocol Buffers, described in
+[`proto/app.proto`](../../proto/app.proto); this page says what they do.
 Implemented in `crates/hs-device/src/app.rs` (device) and
 `web/bootstrap/www/boot.js` (browser).
 
-This is the first, small version: enough for the bootstrap page to fetch and
-run a device's own app, and for that app to drive one switched output. The
-on-device programs of the roadmap will extend it.
+It is enough for the bootstrap page to fetch and run a device's own app, for
+that app to drive one switched output, and for a product to bring requests of
+its own.
 
 ## Requests
 
@@ -14,23 +16,72 @@ The client opens a bidirectional record stream and sends the request as one
 or more records, the last one marked. The device answers on the same stream
 the same way. One request per stream.
 
-A request is an operation byte followed by its arguments. A response is a
-status byte (`00` done, `01` not understood) followed by the result.
+A request is a `Request`: one of the fields of `ask`. The answer is an
+`Answer`: a `status`, which is not there if it was done, and one of the
+fields of `result` if there is something to say. So an answer of no bytes at
+all is "done". Which result belongs to which request is in the description;
+in the tables here it is in the right-hand column.
 
-| Operation | Request | Result |
+| Request | Answer | |
 |---|---|---|
-| Info | `01` | output[1] ‖ app length[4] ‖ app SHA-256[32] ‖ device name (UTF-8, to the end) |
-| App | `02` | the device's web app: one HTML document |
-| Switch | `03` ‖ how[1] | output[1] |
-| Addresses | `04` | zero or more of: kind[1] ‖ port[2] ‖ length[1] ‖ host[length] |
-| Lookup | `05` | token[16] ‖ server, or nothing |
-| Set lookup | `05` ‖ token[16] ‖ server, or `05 00` to clear | nothing; owner only |
-| Roots | `06`, or `06` ‖ bundle (owner only) | version[4] of the roots the device has (zero for none), after replacing them with `bundle`; `06` (not the owner) when someone else gives a bundle; `01` from a device that does not check certificates. See [lookup](lookup.md#checking-the-servers-certificate) |
+| `info` | `info` | the device's name, its output, and its app's length and SHA-256 |
+| `app` | `app` | the device's web app: one HTML document |
+| `switch` | `output` | reads the output, or turns it on, off or over |
+| `addresses` | `addresses` | [where it can be reached](#addresses) |
+| `lookup` | `lookup` | the token and the server; empty if it has none |
+| `set_lookup` | | sets them, or clears them if it is empty; owner only |
+| `roots` | `roots_version` | the version of the roots the device has, zero for none; `BAD_REQUEST` from a device that does not check certificates. See [lookup](lookup.md#checking-the-servers-certificate) |
+| `set_roots` | `roots_version` | replaces them; owner only |
 
-`how` is `00` report, `01` on, `02` off, `03` toggle. `output` is `00` off
-or `01` on. Numbers are big endian.
+A device answers `BAD_REQUEST` to a request that it does not know or that
+is not whole, and `NOT_OWNER` to one that only its owner may make: the first
+user enrolled on it.
 
-Requests `40` to `42` are about Tailscale ([below](#tailscale)).
+### Changing the messages
+
+Devices and browsers of different ages talk to each other. A field that is
+not known is skipped, so messages grow by new fields. A number never gets a
+new meaning; the numbers of fields that go are reserved.
+
+`cargo run -p hs-proto-gen` makes the types for Rust and JavaScript from the
+description, and a test fails if they are not the newest. The code that reads
+and writes them is this project's own, because of what the usual libraries
+cost on a chip. For all the messages here in both directions, in bytes of an
+ESP32-C5's flash:
+
+| | |
+|---|---|
+| `crates/hs-proto` | 12,100 |
+| `micropb` 0.8 | 20,900 |
+| `prost` 0.14 | 38,200 |
+| `femtopb` 0.9 | 40,900 |
+
+Reading copies and allocates nothing. Both implementations are tested
+against another library's with random messages (`tools/proto-gen/tests`,
+`web/bootstrap/tests/proto.mjs`). In a firmware image the change from
+hand-written bytes to messages cost 7.4 kB, and no static memory.
+
+### What is not in messages
+
+- **A product's own requests**: `60`, then whatever its app and its
+  [machine](#the-machine) have agreed on. Its answer is the machine's, whole.
+- **[Datagrams](#datagrams)**, which are one byte and at most what the machine says.
+- **What is signed, hashed or sealed**: cards, rosters, revocations,
+  policies, releases. Messages carry those as bytes. Two libraries may write one
+  message differently, so what a signature is over has a form of its own.
+- **What two devices say to each other** ([cluster](cluster.md)) and what a
+  device keeps in flash.
+- **Setting a device up** ([provisioning](provisioning.md)): each byte of a
+  request takes 40 ms of the song.
+
+### Older devices
+
+Before December 2026 a request was an operation byte followed by arguments
+packed by hand. Every field of `ask` has a number of 16 or more, so the first
+byte of a message is `80` or more, and all operation bytes were below that:
+neither can be taken for the other. A device from then answers a message with the
+single byte `01`, which is not a message. The page then fetches `older.js` and
+asks that device in the old way. A device answers the old requests with `01`.
 
 ## Addresses
 
@@ -38,17 +89,17 @@ How a browser finds the device next time. The device lists every address
 it knows itself to have, each with the UDP port it listens on there, the
 one to try first first:
 
-| Kind | Host |
+| Host | |
 |---|---|
-| `01` | a DNS name (ASCII, lower case), such as `greenhouse-1.local` |
-| `02` | an IPv4 address, four bytes |
-| `03` | an IPv6 address, sixteen bytes |
+| `name` | a DNS name (ASCII, lower case), such as `greenhouse-1.local` |
+| `ipv4` | four bytes |
+| `ipv6` | sixteen bytes |
 
 Today a device reports two: its IPv4 address on the network it joined, and
 its name with `.local`. The number comes first because, while it is
 current, it works on phones that cannot look a `.local` name up. A device
-that does not yet know its address reports none. A client skips kinds it
-does not know, which is how further ones (an overlay network's address and
+that does not yet know its address reports none. A client skips addresses
+whose kind it does not know, which is how further ones (an overlay network's address and
 name, say) can be added.
 
 The browser asks after every handshake and keeps the answer, in its vault,
@@ -76,7 +127,7 @@ as that device's *address book*:
   then reaches the same device, and is kept for a week, so that switching
   a VPN off is noticed. It is a fact about the browser, so it is stored
   beside the vault, not in it.
-- A device from before this request answers `01`. The browser then keeps
+- A device that does not know this request leaves the browser with
   the book it has. One it has no book for yet is looked for at the address
   it gave when it was set up, if it gave one, and at its name.
 
@@ -95,25 +146,23 @@ inner handshake).
 ## Programs
 
 A device built with program support runs WebAssembly programs that can be
-replaced while it runs. It keeps one per channel (`00` stable, `01` beta)
+replaced while it runs. It keeps one per channel (stable and beta)
 and runs the one on the channel it follows. What a program is, and how one
 takes over from another without a gap, is in `crates/hs-programs`.
 
-| Operation | Request | Result |
+| Request | Answer | |
 |---|---|---|
-| Programs | `10` | following[1] ‖ running[1] ‖ then for stable and for beta: `00`, or `01` ‖ SHA-256[32] |
-| Install | `11` ‖ channel[1] ‖ module | none |
-| Follow | `12` ‖ channel[1] | none |
-| Call | `13` ‖ request | the program's response |
-
-A module may be at most 64 kB. Further statuses:
+| `programs` | `programs` | the channel it follows, whether a program runs, and the SHA-256 of the one on each channel |
+| `install` | | puts a module of at most 64 kB on a channel |
+| `follow` | | follows a channel |
+| `call` | `called` | passes a request to the running program |
 
 | Status | Meaning |
 |---|---|
-| `02` | not a program this device can run |
-| `03` | the new program would not take the running one's state; the running one carries on |
-| `04` | the program failed to answer; it carries on |
-| `05` | there is no program there |
+| `NOT_A_PROGRAM` | not a program this device can run |
+| `STATE_REFUSED` | the new program would not take the running one's state; the running one carries on |
+| `PROGRAM_FAILED` | the program failed to answer; it carries on |
+| `NO_PROGRAM` | there is no program there |
 
 Installing on the channel the device follows, and following another
 channel, replace the running program between two requests. If the
@@ -127,63 +176,56 @@ device's output and can do nothing else to the device.
 The owner's browser makes devices part of the owner's fleet, and of a cell
 within it ([cluster protocol](cluster.md)).
 
-| Operation | Request | Result |
+| Request | Answer | |
 |---|---|---|
-| Peers | `22` | for each device known: identity[32] ‖ up[1] ‖ address |
-| Leader | `23` | term[8] ‖ `00` (none known), `01` (this device), or `02` ‖ identity[32] |
-| Fleet | `24` ‖ fleet public key[1312] ‖ card[2567] (‖ start), or `24` alone to leave | none |
-| Revoke | `25` ‖ revocations | none |
-| Roster | `27` ‖ roster | none |
-| Signer | `28` | the fingerprint of the key this device signs its data with[32]; zeros if it writes none |
-| Standing | `2a` | state[1] ‖ count[4] ‖ name[32] ‖ (device[8] ‖ flags[1]) × n |
-| Go on alone | `2b` ‖ statement | none |
-| Goes on first | `2c` ‖ device[8] | none |
+| `peers` | `peers` | each device known: its identity, whether it is up, its IPv4 address and port if known |
+| `leader` | `leader` | the term, and the identity of the leader if one is known; `here` if it is this device |
+| `join_fleet` | | the fleet's public key[1312], a card[2567] and perhaps a device to start from; owner only |
+| `leave_fleet` | | owner only |
+| `revoke` | | revocations; owner only |
+| `roster` | | a roster; owner only |
+| `signer` | `signer` | the fingerprint of the key this device signs its data with; no bytes if it writes none |
+| `standing` | `standing` | how its cell stands |
+| `carry_on` | | a statement; owner only |
+| `goes_first` | | the first eight bytes of a device's identity; owner only |
 
-Fleet gives the device its owner's fleet key and its own membership card
+`join_fleet` gives the device its owner's fleet key and its own membership card
 (`crates/hs-card`); the card must name this device's identity, its
-transport key and the key Signer answers with (or zeros in place of that:
+transport key and the key `signer` answers with (or zeros in place of that:
 the device is then of the fleet, but nobody takes
 [data it writes](#data-of-the-devices-own)), and says which cell it is in. From then on the device links
 with any device that shows a card of the same fleet, and with nobody else.
-`start` names a device of the fleet to start from: identity[32] ‖ transport
-key[64] ‖ addresses, the identity and key from that device's pairing code
-and `addresses` a list in the form [Addresses](#addresses) answers with
-(the device keeps the first IPv4 address). The app names one when it sets a
-device up; it may send Fleet again to name more. A card of the same fleet
+`start` names a device of the fleet to start from: the identity[32] and
+transport key[64] from that device's pairing code, and its
+[addresses](#addresses) (the device keeps the first IPv4 address). The app names
+one when it sets a device up; it may ask again to name more. A card of the same fleet
 replaces the old one and keeps the revocations, and the roster if the cell
 is the same.
 
-Roster says who is in the device's cell, signed with the fleet key: the
+`roster` says who is in the device's cell, signed with the fleet key: the
 cell's election and its jobs count only these devices. A roster of another
 cell, or not newer than the one the device has, is refused.
 
-Peers lists the devices of the fleet the device knows where to find: its
+`peers` lists the devices of the fleet the device knows where to find: its
 cell's members (found through the fleet, at most sixteen) and any it was
-told to start from. `up` is `01` if the device was heard from in the last
-ninety seconds, and `address` is `00` and six zero bytes, or `01` ‖ IPv4[4]
-‖ port[2].
+told to start from. `up` is true if the device was heard from in the last
+ninety seconds.
 
 | Status | Meaning |
 |---|---|
-| `06` | only the device's owner may ask that |
-| `0a` | the card is not signed by that key or not for this device; the revocations or roster are not signed by the fleet's key, not newer, or of another cell; or the device has no fleet |
+| `BAD_CARD` | the card is not signed by that key or not for this device; the revocations or roster are not signed by the fleet's key, not newer, or of another cell; or the device has no fleet |
 
-Standing and Go on alone are about the [records](records.md) that the machines of the
-cell agree on, in products that have them; others answer `01`. `state`: `00`, the
-device is in no cell with others; `01`, nothing can be decided now; `02`, it can.
-`count` and `name` say when the cell was last told to go on without some of it, and
-then come its members by the first eight bytes of their identity. `flags`: 1, there is
-a link with it; 2, it votes; 4, it is this device; 8, it has two
-votes, and of two devices is the one that goes on without the other. `statement` is
-[signed](records.md#going-on-without-the-others) for the cell as it stands: `0f` if it
-is not, any more.
+`standing` and `carry_on` are about the [records](records.md) that the machines of the
+cell agree on, in products that have them; others answer `BAD_REQUEST`. `count` and
+`name` say when the cell was last told to go on without some of it. Of each member
+it says whether there is a link with it, whether it votes, whether it is this device,
+and whether it has two votes, and so is the one of two devices that goes on without
+the other. A statement is [signed](records.md#going-on-without-the-others) for the cell
+as it stands: `NOT_NEWER` if it is not, any more.
 
-*Goes on first* sets which of a cell of two goes on when they lose touch
-([records](records.md#choosing-which-one)): `0d` if not both are there now. `00` says that
-it was asked for; Standing says when it is so.
-
-Fleet, Revoke, Roster, Go on alone and Goes on first are the owner's alone: the first user enrolled on
-the device.
+`goes_first` sets which of a cell of two goes on when they lose touch
+([records](records.md#choosing-which-one)): `NOT_YET` if not both are there now. That it
+was done says that it was asked for; `standing` says when it is so.
 
 ## Shared data
 
@@ -192,23 +234,23 @@ The data the devices of a cluster share ([cluster protocol](cluster.md#the-share
 Keys that start `cell/` are held only by the devices of this device's
 cell; all others by every device of the fleet ([scopes](cluster.md#scopes)).
 Keys that start `cell/dev/` ‖ a device's replica name[8] ‖ `/` belong to
-that device: only it writes them, so Set and Delete of such a key on any
-other device answer `01`.
+that device: only it writes them, so `set` and `delete` of such a key on any
+other device answer `BAD_REQUEST`.
 
 Any user of the device may read and write it. A device that is not in a
 cluster has a store of its own all the same.
 
-| Operation | Request | Result |
+| Request | Answer | |
 |---|---|---|
-| Get | `30` ‖ key | value |
-| Set | `31` ‖ key length[1] ‖ key ‖ value | none |
-| Delete | `32` ‖ key | none |
-| List | `33` ‖ prefix | for each key starting with the prefix, in order: key length[1] ‖ key ‖ value length[2] ‖ value |
+| `get` | `value` | the value of a key |
+| `set` | | |
+| `delete` | | |
+| `list` | `items` | each key that starts with this, in order, and its value |
 
 | Status | Meaning |
 |---|---|
-| `08` | the key has no value |
-| `09` | the key is empty or longer than 64 bytes, the value longer than 512, or the store has no room |
+| `NOT_FOUND` | the key has no value |
+| `TOO_LARGE` | the key is empty or longer than 64 bytes, the value longer than 512, or the store has no room |
 
 ## Data of the device's own
 
@@ -222,32 +264,24 @@ items, each branch for an *audience*: what is not for the whole fleet is
 encrypted, and the devices that hold copies cannot read it
 ([who can](proofs.md#who-can-read-it)).
 
-| Operation | Request | Result |
+| Request | Answer | |
 |---|---|---|
-| Write | `70` ‖ audience[1] ‖ branch ‖ change × n | none |
-| Read | `71` ‖ writer[32] ‖ audience[1] ‖ branch ‖ item's name | as of ‖ value |
-| Branches | `72` | for each branch of this device's: audience[1] ‖ name length[1] ‖ name ‖ version[8] ‖ items[4] |
-| Items | `73` ‖ audience[1] ‖ branch ‖ after | for each item: name length[1] ‖ name ‖ value length[2] ‖ value |
-
-```text
-audience = 00 this device | 01 its cell | 02 the whole fleet
-branch = name length[1] ‖ name
-change = 01 ‖ name length[1] ‖ name ‖ value length[2] ‖ value    set an item
-       | 00 ‖ name length[1] ‖ name                              remove it
-as of  = newest[1] ‖ version[8] ‖ time[8]
-```
+| `write` | | changes to one branch |
+| `read` | `read` | an item of a device's: its value, and as of when |
+| `branches` | `branches` | this device's branches: for whom, their names, versions and how many items |
+| `items` | `items` | the items of one of them after a name |
 
 A write changes one branch, all of it or nothing, and is answered once it
 would outlast a power cut. A branch is made by the first write to it. Names
 are 1 to 64 bytes, values at most 2,048, and there are at most eight
-branches. If in doubt, write for the cell (`01`): on a device in no cell, that is
+branches. If in doubt, write for the cell: on a device in no cell, that is
 for nobody else until it is in one. The same name for another audience is
 another branch.
 
 `writer` is a device's identity: this one's, or any other's of the fleet,
 whose items this device finds, checks and hands on. That takes a moment, so
-the first answer is `0d`; ask again shortly. The browser takes the device's
-word for having checked. `as of` says whether this is the newest the writer
+the first answer is `NOT_YET`; ask again shortly. The browser takes the device's
+word for having checked. The answer says whether this is the newest the writer
 is known to have said, the branch's version, and when the writer signed it
 in Unix milliseconds (zero: it did not know the time); with the writer off,
 show it as of then.
@@ -260,13 +294,13 @@ Any user of the device may read all that it can, and write this device's.
 
 | Status | Meaning |
 |---|---|
-| `07` | there are eight branches already |
-| `08` | there is no such item, or (Items) branch. For Read, `as of` follows |
-| `09` | a name or value is empty or too long, or there is no room |
-| `0d` | still asking other devices: ask again (the same request) shortly |
-| `11` | this device has nowhere to keep data of its own |
-| `12` | nobody that has the item, or the key to it, answered with anything that checked out |
-| `13` | it is for other devices than this one |
+| `TOO_MANY` | there are eight branches already |
+| `NOT_FOUND` | there is no such item, or (`items`) branch. With `read`, the answer has as of when all the same |
+| `TOO_LARGE` | a name or value is empty or too long, or there is no room |
+| `NOT_YET` | still asking other devices: ask again (the same request) shortly |
+| `NOT_KEPT` | this device has nowhere to keep data of its own |
+| `UNREACHABLE` | nobody that has the item, or the key to it, answered with anything that checked out |
+| `NOT_FOR_THIS` | it is for other devices than this one |
 
 ## Jobs
 
@@ -274,27 +308,28 @@ Jobs a cell hands out exactly once, such as print jobs for its printers
 ([cluster protocol](cluster.md#jobs)). Requests go to the cell's leader; any
 user may make them, and the user who claims a job holds it.
 
-| Operation | Request | Result |
+| Request | Answer | |
 |---|---|---|
-| Post | `34` ‖ id length[1] ‖ id ‖ data | none |
-| Claim | `35` ‖ id | lease until[8] (Unix ms) |
-| Renew | `36` ‖ id | lease until[8] |
-| Done | `37` ‖ id | none |
-| Release | `38` ‖ id | none |
+| `post` | | an id, and what belongs to the job |
+| `claim` | `lease_until` | |
+| `renew` | `lease_until` | |
+| `done` | | |
+| `release` | | |
 
-An id is at most 56 bytes. A job is read with Get or List as the key
-`job/<id>`: `state[1] ‖ holder[32] ‖ lease until[8] ‖ data`, state `00`
-open, `01` claimed, `02` done. Set and Delete refuse `job/` keys (`01`).
+An id is at most 56 bytes. A job is read with `get` or `list` as the key
+`job/<id>`, whose value is `state[1] ‖ holder[32] ‖ lease until[8] ‖ data`, state
+`00` open, `01` claimed, `02` done, as the cell keeps it. `set` and `delete`
+refuse `job/` keys (`BAD_REQUEST`).
 
 | Status | Meaning |
 |---|---|
-| `08` | no such job |
-| `0b` | this device does not lead its cell: `0b ‖ 00`, or `0b ‖ 01 ‖ identity[32]` of the leader |
-| `0c` | someone else holds the job, or it is done: `0c ‖` the job's value |
-| `0d` | not confirmed yet: ask again (the same request) shortly |
+| `NOT_FOUND` | no such job |
+| `NOT_LEADER` | this device does not lead its cell; `leader` in the answer says who does, if it knows |
+| `TAKEN` | someone else holds the job, or it is done: `job` in the answer has it |
+| `NOT_YET` | not confirmed yet: ask again (the same request) shortly |
 
 A claim lasts thirty seconds unless renewed. Asking again is safe: a
-request already confirmed answers `00` again.
+request already confirmed is answered the same again.
 
 ## The machine
 
@@ -302,9 +337,9 @@ A product built on Home Secure is more than a switch: it brings a machine
 (`hs_device::Machine`) and the web app that drives it. What they say to each
 other is their own affair; the device carries it.
 
-| Operation | Request | Result |
-|---|---|---|
-| Machine | `60` ‖ the machine's request, up to 16 kB | the machine's answer, whole: its first byte is a status as elsewhere |
+| Request | Answer |
+|---|---|
+| `60` ‖ the machine's request, up to 16 kB | the machine's answer, whole: its first byte is `00` if it was done, or else a number of `Status` |
 
 A device that is no more than a switch answers `01`. Any user may ask; the
 machine is told whether it is the owner. A machine can also write
@@ -340,7 +375,7 @@ person's list; its device hears who is in its cell.
 | `M` | device to client | something the machine has to say, up to 1000 bytes |
 | `P` | client to device | ping; the device answers with `p` and the same bytes |
 | `p` | device to client | answer to a ping |
-| `T` | device to client | the device's Tailscale state changed; ask for it with `40` |
+| `T` | device to client | the device's Tailscale state changed; ask for it with `tailscale` |
 
 Events are best effort, as datagrams are. A client that needs the current
 state asks for it.
@@ -350,33 +385,33 @@ state asks for it.
 A device built with Tailscale (feature `tailscale`) can join its owner's
 tailnet, so that phones with Tailscale reach it from anywhere at its
 tailnet address, the same way as at home. One without answers these with
-`01`. See [tailscale-on-device.md](../tailscale-on-device.md).
+`BAD_REQUEST`. See [tailscale-on-device.md](../tailscale-on-device.md).
 
-| Operation | Request | Result |
+| Request | |
+|---|---|
+| `tailscale` | how it stands |
+| `tailscale_on` | the control server and its key, and perhaps an auth key; owner only |
+| `tailscale_off` | owner only |
+
+Each is answered with `tailscale`, which has the state, and what belongs to it:
+
+| State | | |
 |---|---|---|
-| State | `40` | state[1], then what the state has |
-| On | `41` ‖ port[2] ‖ control key[32] ‖ host length[1] ‖ host ‖ auth length[1] ‖ auth key | the state, as for `40`; owner only (`06` for anyone else) |
-| Off | `42` | the state (off); owner only |
+| `OFF` | | |
+| `STARTING` | reaching the control server | |
+| `SIGN_IN` | waiting for sign-in | the sign-in address |
+| `JOINED` | on the tailnet | its IPv4 address, its MagicDNS name, its relay region (zero for none yet) |
+| `TROUBLE` | the control server refused (an auth key it did not accept, say) or cannot be reached | |
 
-The states, with what follows each:
-
-| State | | Followed by |
-|---|---|---|
-| `00` | off | |
-| `01` | starting: reaching the control server | |
-| `02` | waiting for sign-in | length[1] ‖ the sign-in address (UTF-8) |
-| `03` | on the tailnet | IPv4 address[4] ‖ name length[1] ‖ MagicDNS name ‖ relay region[2] (zero for none yet) |
-| `04` | in trouble: the control server refused (an auth key it did not accept, say) or cannot be reached | |
-
-`41` gives the control server (Tailscale's is `controlplane.tailscale.com`,
+`tailscale_on` gives the control server (Tailscale's is `controlplane.tailscale.com`,
 port 80) and its public key, which the device keeps and uses to rejoin
 after a restart, and optionally an auth key, which it uses once and does
 not keep. Without an auth key the device asks to join and the state
-becomes `02`: someone signs in at the address and approves it. `42` logs
+becomes `SIGN_IN`: someone signs in at the address and approves it. `tailscale_off` logs
 the device out of the tailnet and forgets the server.
 
 While on the tailnet the device lists its tailnet address and MagicDNS
-name with its other addresses (`04`), at the same port.
+name with its [other addresses](#addresses), at the same port.
 
 ## The device's app
 

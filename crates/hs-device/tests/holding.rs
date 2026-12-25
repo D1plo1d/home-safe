@@ -7,15 +7,14 @@
 //!
 //! The cards are the real store (`hs-shelf`) on a pretend disk.
 
+mod asking;
+
 use std::cell::Cell;
 use std::net::SocketAddr;
 
+use asking::{AnswerResult, Ask, For, ItemsAfter, Read, Status, ask, join, said, status, told};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{
-    ADDRESS_IPV4, OP_BRANCHES, OP_FLEET, OP_ITEMS, OP_READ, OP_REVOKE, OP_ROSTER, OP_SIGNER,
-    OP_WRITE, STATUS_BAD_CARD, STATUS_NOT_FOR_THIS, STATUS_NOT_FOUND, STATUS_NOT_OWNER,
-    STATUS_NOT_YET, STATUS_OK, STATUS_TOO_LARGE, STATUS_TOO_MANY, STATUS_UNREACHABLE,
-};
+use hs_device::proto::app::Branch;
 use hs_device::{
     Action, Audience, Device, Flash, Instant, Network, NotWritten, Room, Shelved, State, Write,
 };
@@ -206,31 +205,26 @@ impl Rig {
             .map(|d| d.pairing_code().identity)
             .collect();
         for i in 0..rig.devices.len() {
-            let signer = rig.devices[i].request(&[OP_SIGNER]);
-            assert_eq!(signer[1..], rig.devices[i].signer());
+            let signer = rig.devices[i].request(&ask(Ask::Signer));
+            let signer = told!(Signer, &signer);
+            assert_eq!(signer, rig.devices[i].signer());
             let code = rig.devices[i].pairing_code();
             let card = key.sign_card(&hs_card::Card {
                 identity: code.identity,
                 transport: code.transport.0,
-                signer: signer[1..].try_into().unwrap(),
+                signer: signer.try_into().unwrap(),
                 cell: 0,
                 issued: UNIX * 1000,
             });
-            let mut request = vec![OP_FLEET];
-            request.extend_from_slice(key.public().as_bytes());
-            request.extend_from_slice(&card);
-            if i > 0 {
-                let first = rig.devices[0].pairing_code();
-                request.extend_from_slice(&first.identity.0);
-                request.extend_from_slice(&first.transport.0);
-                request.extend_from_slice(&[ADDRESS_IPV4]);
-                request.extend_from_slice(&443u16.to_be_bytes());
-                request.extend_from_slice(&[4, 192, 168, 1, 21]);
-            }
-            assert_eq!(rig.devices[i].request(&request), [STATUS_OK]);
+            let first = rig.devices[0].pairing_code();
+            let mut from = first.identity.0.to_vec();
+            from.extend_from_slice(&first.transport.0);
+            from.extend_from_slice(&[192, 168, 1, 21, 1, 187]);
+            let request = join(&key, &card, (i > 0).then_some(&from[..]));
+            assert_eq!(rig.devices[i].request(&request), said(Status::OK));
             if i < members {
                 let answer = rig.devices[i].request(&roster(1, &identities[..members]));
-                assert_eq!(answer, [STATUS_OK]);
+                assert_eq!(answer, said(Status::OK));
             }
         }
         rig.run(120);
@@ -367,7 +361,7 @@ impl Rig {
         // As many as a request takes.
         for changes in changes.chunks(20) {
             let answer = self.devices[index].request(&write(b"jobs", changes));
-            assert_eq!(answer, [STATUS_OK]);
+            assert_eq!(answer, said(Status::OK));
             self.step();
         }
     }
@@ -389,14 +383,15 @@ impl Rig {
         branch: &[u8],
         item: &[u8],
     ) -> Vec<u8> {
-        let mut request = vec![OP_READ];
-        request.extend_from_slice(&self.id(writer));
-        request.extend_from_slice(&[audience as u8, branch.len() as u8]);
-        request.extend_from_slice(branch);
-        request.extend_from_slice(item);
+        let request = ask(Ask::Read(Read {
+            writer: &self.id(writer),
+            audience: For(audience as u32),
+            branch,
+            name: item,
+        }));
         for _ in 0..400 {
             let answer = self.devices[reader].request(&request);
-            if answer != [STATUS_NOT_YET] {
+            if answer != said(Status::NOT_YET) {
                 return answer;
             }
             self.run(1);
@@ -406,10 +401,9 @@ impl Rig {
 
     fn read(&mut self, reader: usize, writer: usize, item: usize) -> Option<Vec<u8>> {
         let answer = self.ask(reader, writer, b"jobs", &name(item));
-        match answer[0] {
-            STATUS_OK => Some(answer[18..].to_vec()),
-            STATUS_UNREACHABLE => None,
-            other => panic!("status {other}"),
+        match status(&answer) {
+            Status::UNREACHABLE => None,
+            _ => Some(told!(Read, &answer).value.to_vec()),
         }
     }
 
@@ -421,13 +415,11 @@ impl Rig {
 /// Who is in the cell.
 fn roster(serial: u64, members: &[Fingerprint]) -> Vec<u8> {
     let key = hs_card::FleetKey::from_seed(&[42; 32]);
-    let mut request = vec![OP_ROSTER];
-    request.extend_from_slice(&key.sign_roster(&hs_card::Roster {
+    ask(Ask::Roster(&key.sign_roster(&hs_card::Roster {
         cell: 0,
         serial,
         members: members.to_vec(),
-    }));
-    request
+    })))
 }
 
 /// A request to write for the group.
@@ -436,18 +428,7 @@ fn write(branch: &[u8], changes: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
 }
 
 fn write_for(audience: Audience, branch: &[u8], changes: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
-    let mut request = vec![OP_WRITE, audience as u8, branch.len() as u8];
-    request.extend_from_slice(branch);
-    for (name, value) in changes {
-        request.push(u8::from(value.is_some()));
-        request.push(name.len() as u8);
-        request.extend_from_slice(name);
-        if let Some(value) = value {
-            request.extend_from_slice(&(value.len() as u16).to_be_bytes());
-            request.extend_from_slice(value);
-        }
-    }
-    request
+    asking::write(For(audience as u32), branch, changes)
 }
 
 fn name(i: usize) -> Vec<u8> {
@@ -540,10 +521,8 @@ fn a_card_does_not_follow_a_device_into_another_fleet() {
         cell: 0,
         issued: UNIX * 1000,
     });
-    let mut request = vec![OP_FLEET];
-    request.extend_from_slice(key.public().as_bytes());
-    request.extend_from_slice(&card);
-    assert_eq!(rig.devices[1].request(&request), [STATUS_OK]);
+    let request = join(&key, &card, None);
+    assert_eq!(rig.devices[1].request(&request), said(Status::OK));
     rig.run(5);
     assert_ne!(rig.devices[1].card_key().unwrap().expose(), before.expose());
     assert_eq!(rig.held(1), 0);
@@ -565,7 +544,10 @@ fn nor_does_its_own_data() {
     assert!(there(&rig));
 
     // Out of the fleet, it is still the same device.
-    assert_eq!(rig.devices[1].request(&[OP_FLEET]), [STATUS_OK]);
+    assert_eq!(
+        rig.devices[1].request(&ask(Ask::LeaveFleet)),
+        said(Status::OK)
+    );
     rig.run(5);
     rig.restart(1);
     assert_eq!(rig.read(1, 1, 3), Some(value(3, 0)));
@@ -579,18 +561,17 @@ fn nor_does_its_own_data() {
         cell: 0,
         issued: UNIX * 1000,
     });
-    let mut request = vec![OP_FLEET];
-    request.extend_from_slice(key.public().as_bytes());
-    request.extend_from_slice(&card);
-    assert_eq!(rig.devices[1].request(&request), [STATUS_OK]);
+    let request = join(&key, &card, None);
+    assert_eq!(rig.devices[1].request(&request), said(Status::OK));
     rig.run(5);
-    assert_eq!(rig.devices[1].request(&[OP_BRANCHES]), [STATUS_OK]);
+    let branches = rig.devices[1].request(&ask(Ask::Branches));
+    assert!(told!(Branches, &branches).branch.is_empty());
     assert!(!there(&rig));
     rig.write(1, [(0, 3)].into_iter());
     rig.run(1);
     rig.restart(1);
     let answer = rig.ask(1, 1, b"jobs", &name(0));
-    let version = u64::from_be_bytes(answer[2..10].try_into().unwrap());
+    let version = told!(Read, &answer).version;
     assert!(version > 4, "{version}");
 }
 
@@ -602,7 +583,7 @@ fn a_device_alone_keeps_what_it_writes() {
     let set = |name: &[u8], value: &[u8]| (name.to_vec(), Some(value.to_vec()));
     let device = &mut rig.devices[0];
     let request = write(b"settings", &[set(b"heat", b"38"), set(b"light", b"blue")]);
-    assert_eq!(device.request(&request), [STATUS_OK]);
+    assert_eq!(device.request(&request), said(Status::OK));
     // The answer goes out once it is kept.
     assert_eq!(device.poll_action(), Some(Action::SaveData));
     let now = rig.now;
@@ -611,43 +592,49 @@ fn a_device_alone_keeps_what_it_writes() {
         b"settings",
         &[(b"light".to_vec(), None), set(b"heat", b"39")],
     );
-    assert_eq!(device.request(&request), [STATUS_OK]);
+    assert_eq!(device.request(&request), said(Status::OK));
     rig.run(3);
     rig.restart(0);
 
     let answer = rig.ask(0, 0, b"settings", b"heat");
-    assert_eq!(answer[..2], [STATUS_OK, 1]);
-    assert_eq!(answer[2..10], 2u64.to_be_bytes());
-    assert_eq!(answer[18..], *b"39");
-    assert_eq!(rig.ask(0, 0, b"settings", b"light")[0], STATUS_NOT_FOUND);
-    assert_eq!(rig.ask(0, 0, b"nothing", b"light")[0], STATUS_NOT_FOUND);
-    let mut list = vec![STATUS_OK, Audience::Group as u8, 8];
-    list.extend_from_slice(b"settings");
-    list.extend_from_slice(&2u64.to_be_bytes());
-    list.extend_from_slice(&1u32.to_be_bytes());
-    assert_eq!(rig.devices[0].request(&[OP_BRANCHES]), list);
+    let heat = told!(Read, &answer);
+    assert!(heat.newest);
+    assert_eq!((heat.version, heat.value), (2, &b"39"[..]));
+    assert_eq!(
+        status(&rig.ask(0, 0, b"settings", b"light")),
+        Status::NOT_FOUND
+    );
+    assert_eq!(
+        status(&rig.ask(0, 0, b"nothing", b"light")),
+        Status::NOT_FOUND
+    );
+    let branches = rig.devices[0].request(&ask(Ask::Branches));
+    let branches: Vec<_> = told!(Branches, &branches).branch.iter().collect();
+    let expected = Branch {
+        audience: For::CELL,
+        name: b"settings",
+        version: 2,
+        items: 1,
+    };
+    assert_eq!(branches, [expected]);
 
     // All of a branch, page by page.
     rig.write(0, (0..100).map(|i| (i, 0)));
     let (mut after, mut found, mut pages) = (Vec::new(), Vec::new(), 0);
     loop {
-        let mut request = vec![OP_ITEMS, 1, 4];
-        request.extend_from_slice(b"jobs");
-        request.extend_from_slice(&after);
-        let answer = rig.devices[0].request(&request);
-        assert_eq!(answer[0], STATUS_OK);
-        let mut rest = &answer[1..];
-        if rest.is_empty() {
+        let answer = rig.devices[0].request(&ask(Ask::Items(ItemsAfter {
+            audience: For::CELL,
+            branch: b"jobs",
+            after: &after,
+        })));
+        let items: Vec<_> = told!(Items, &answer).item.iter().collect();
+        let Some(last) = items.last() else {
             break;
-        }
+        };
+        assert!(answer.len() < 4096);
         pages += 1;
-        while !rest.is_empty() {
-            let (name, tail) = rest[1..].split_at(rest[0].into());
-            let len = usize::from(u16::from_be_bytes([tail[0], tail[1]]));
-            found.push((name.to_vec(), tail[2..2 + len].to_vec()));
-            after = name.to_vec();
-            rest = &tail[2 + len..];
-        }
+        after = last.key.to_vec();
+        found.extend(items.iter().map(|i| (i.key.to_vec(), i.value.to_vec())));
     }
     let mut all: Vec<_> = (0..100).map(|i| (name(i), value(i, 0))).collect();
     all.sort();
@@ -659,16 +646,17 @@ fn a_device_alone_keeps_what_it_writes() {
 fn what_cannot_be_kept_is_refused() {
     let mut rig = Rig::new(1, |_| false);
     let item = |name: usize, value: usize| vec![(vec![b'n'; name], Some(vec![1; value]))];
-    let mut ask = |branch: &[u8], changes: &[_]| rig.devices[0].request(&write(branch, changes))[0];
-    assert_eq!(ask(b"a", &item(64, 2048)), STATUS_OK);
-    assert_eq!(ask(b"a", &item(65, 1)), STATUS_TOO_LARGE);
-    assert_eq!(ask(b"a", &item(0, 1)), STATUS_TOO_LARGE);
-    assert_eq!(ask(b"a", &item(1, 2049)), STATUS_TOO_LARGE);
-    assert_eq!(ask(b"", &item(1, 1)), STATUS_TOO_LARGE);
+    let mut ask =
+        |branch: &[u8], changes: &[_]| status(&rig.devices[0].request(&write(branch, changes)));
+    assert_eq!(ask(b"a", &item(64, 2048)), Status::OK);
+    assert_eq!(ask(b"a", &item(65, 1)), Status::TOO_LARGE);
+    assert_eq!(ask(b"a", &item(0, 1)), Status::TOO_LARGE);
+    assert_eq!(ask(b"a", &item(1, 2049)), Status::TOO_LARGE);
+    assert_eq!(ask(b"", &item(1, 1)), Status::TOO_LARGE);
     for branch in 1..8 {
-        assert_eq!(ask(&[branch], &item(1, 1)), STATUS_OK);
+        assert_eq!(ask(&[branch], &item(1, 1)), Status::OK);
     }
-    assert_eq!(ask(&[9], &item(1, 1)), STATUS_TOO_MANY);
+    assert_eq!(ask(&[9], &item(1, 1)), Status::TOO_MANY);
     rig.run(1);
     // Until there is no more room; then only what makes some.
     let full = (0..1000usize)
@@ -676,12 +664,15 @@ fn what_cannot_be_kept_is_refused() {
             let item = [(name(*i), Some(vec![1; 2000]))];
             let answer = rig.devices[0].request(&write(b"a", &item));
             rig.act(0);
-            answer != [STATUS_OK]
+            answer != said(Status::OK)
         })
         .unwrap();
     assert!((85..100).contains(&full), "{full}");
     let less = [(name(0), None), (name(1), Some(vec![2; 1000]))];
-    assert_eq!(rig.devices[0].request(&write(b"a", &less)), [STATUS_OK]);
+    assert_eq!(
+        rig.devices[0].request(&write(b"a", &less)),
+        said(Status::OK)
+    );
 
     // A device not given anywhere to keep it.
     let mut other = Device::<SocketAddr>::new(&[9; 32], None, b"", entropy, 1);
@@ -692,7 +683,10 @@ fn what_cannot_be_kept_is_refused() {
     };
     assert_eq!(other.write(write), Err(NotWritten::NotKept));
     // Nobody is let in to it, so nobody may ask.
-    assert_eq!(other.request(&[OP_BRANCHES]), [STATUS_NOT_OWNER]);
+    assert_eq!(
+        other.request(&asking::ask(Ask::Branches)),
+        said(Status::NOT_OWNER)
+    );
 }
 
 /// Nothing is signed that a power cut could still undo: a version others
@@ -758,10 +752,9 @@ fn only_the_key_the_owner_vouched_for_counts() {
         not_before: 0,
         revoked: vec![Fingerprint(rig.id(0))],
     });
-    let mut request = vec![OP_REVOKE];
-    request.extend_from_slice(&list);
+    let request = ask(Ask::Revoke(&list));
     for device in &mut rig.devices[1..] {
-        assert_eq!(device.request(&request), [STATUS_OK]);
+        assert_eq!(device.request(&request), said(Status::OK));
     }
     rig.run(30);
     for i in 1..4 {
@@ -776,10 +769,8 @@ fn only_the_key_the_owner_vouched_for_counts() {
         cell: 0,
         issued: UNIX * 1000,
     });
-    let mut request = vec![OP_FLEET];
-    request.extend_from_slice(key.public().as_bytes());
-    request.extend_from_slice(&card);
-    assert_eq!(rig.devices[1].request(&request), [STATUS_BAD_CARD]);
+    let request = join(&key, &card, None);
+    assert_eq!(rig.devices[1].request(&request), said(Status::BAD_CARD));
 }
 
 /// What is written for the group is held by devices that are not in it, who can
@@ -796,7 +787,7 @@ fn only_the_group_reads_what_is_for_it() {
         write_for(Audience::Device, b"notes", &one("nobody else")),
     ];
     for request in requests {
-        assert_eq!(rig.devices[0].request(&request), [STATUS_OK]);
+        assert_eq!(rig.devices[0].request(&request), said(Status::OK));
         rig.step();
     }
     rig.run(90);
@@ -810,13 +801,14 @@ fn only_the_group_reads_what_is_for_it() {
             Audience::Device => b"notes",
         };
         let answer = rig.ask_for(audience, reader, 0, branch, b"next");
-        let text = answer
-            .get(18..)
-            .map(|t| String::from_utf8(t.to_vec()).unwrap());
-        (answer[0], text.unwrap_or_default())
+        let text = match asking::answer(&answer).result {
+            Some(AnswerResult::Read(item)) => item.value.to_vec(),
+            _ => Vec::new(),
+        };
+        (status(&answer), String::from_utf8(text).unwrap())
     };
-    let ok = |text: &str| (STATUS_OK, text.to_string());
-    let not_for_this = (STATUS_NOT_FOR_THIS, String::new());
+    let ok = |text: &str| (Status::OK, text.to_string());
+    let not_for_this = (Status::NOT_FOR_THIS, String::new());
     for reader in 0..5 {
         assert_eq!(
             see(&mut rig, Audience::Fleet, reader),
@@ -851,7 +843,7 @@ fn only_the_group_reads_what_is_for_it() {
     rig.platforms[0].on = false;
     let request = roster(2, &ids[..4]);
     for device in &mut rig.devices[1..4] {
-        assert_eq!(device.request(&request), [STATUS_OK]);
+        assert_eq!(device.request(&request), said(Status::OK));
     }
     rig.run(60);
     assert_eq!(see(&mut rig, Audience::Group, 3), ok("a gift for Sam"));
@@ -861,10 +853,10 @@ fn only_the_group_reads_what_is_for_it() {
     rig.restart(0);
     let request = roster(3, &[ids[0], ids[2], ids[3]]);
     for device in &mut rig.devices[..4] {
-        assert_eq!(device.request(&request), [STATUS_OK]);
+        assert_eq!(device.request(&request), said(Status::OK));
     }
     let request = write_for(Audience::Group, b"queue", &one("a surprise"));
-    assert_eq!(rig.devices[0].request(&request), [STATUS_OK]);
+    assert_eq!(rig.devices[0].request(&request), said(Status::OK));
     rig.run(90);
     assert_eq!(see(&mut rig, Audience::Group, 2), ok("a surprise"));
     assert_eq!(see(&mut rig, Audience::Group, 3), ok("a surprise"));
@@ -889,16 +881,19 @@ fn the_same_again_is_no_news() {
     for audience in [Audience::Device, Audience::Group, Audience::Fleet] {
         let request = write_for(audience, b"a", &[(name(1), Some(value(1, 0)))]);
         for _ in 0..2 {
-            assert_eq!(rig.devices[0].request(&request), [STATUS_OK]);
+            assert_eq!(rig.devices[0].request(&request), said(Status::OK));
         }
     }
-    let answer = rig.devices[0].request(&[OP_BRANCHES]);
-    let mut audiences: Vec<_> = answer[1..]
-        .chunks(15)
+    let answer = rig.devices[0].request(&ask(Ask::Branches));
+    let mut audiences: Vec<_> = told!(Branches, &answer)
+        .branch
+        .iter()
         .map(|branch| {
-            assert_eq!(branch[1..3], [1, b'a']);
-            assert_eq!(branch[3..], [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1]);
-            branch[0]
+            assert_eq!(
+                (branch.name, branch.version, branch.items),
+                (&b"a"[..], 1, 1)
+            );
+            branch.audience.0
         })
         .collect();
     audiences.sort();

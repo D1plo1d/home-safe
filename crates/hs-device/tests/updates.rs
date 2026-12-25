@@ -7,14 +7,14 @@
 //! what the core asks to keep, and restarts that build the core afresh from
 //! that flash. An image's first four bytes are its version.
 
+mod asking;
+
 use std::cell::Cell;
 use std::net::SocketAddr;
 
+use asking::{AnswerResult, Ask, Status, UpdatePiece, ask, join, said, status, told};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{
-    ADDRESS_IPV4, OP_FLEET, OP_ROSTER, OP_UPDATE_PIECE, OP_UPDATE_POLICY, OP_UPDATE_RECORD,
-    OP_UPDATES, STATUS_BAD_REQUEST, STATUS_NOT_ALLOWED, STATUS_OK,
-};
+use hs_device::proto::app::UpdatesState;
 use hs_device::{Action, Boot, Device, Firmware, ImageSlot, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_release::{
@@ -230,33 +230,26 @@ impl Rig {
                 cell: 0,
                 issued: UNIX * 1000,
             });
-            let mut alone = vec![OP_FLEET];
-            alone.extend_from_slice(key.public().as_bytes());
-            alone.extend_from_slice(&card);
-            assert_eq!(rig.devices[i].request(&alone), [STATUS_OK]);
+            let alone = join(&key, &card, None);
+            assert_eq!(rig.devices[i].request(&alone), said(Status::OK));
             for j in (0..rig.devices.len()).filter(|&j| j != i) {
                 let other = rig.devices[j].pairing_code();
                 let SocketAddr::V4(v4) = rig.platforms[j].at else {
                     unreachable!()
                 };
-                let mut request = vec![OP_FLEET];
-                request.extend_from_slice(key.public().as_bytes());
-                request.extend_from_slice(&card);
-                request.extend_from_slice(&other.identity.0);
-                request.extend_from_slice(&other.transport.0);
-                request.extend_from_slice(&[ADDRESS_IPV4]);
-                request.extend_from_slice(&v4.port().to_be_bytes());
-                request.push(4);
-                request.extend_from_slice(&v4.ip().octets());
-                assert_eq!(rig.devices[i].request(&request), [STATUS_OK]);
+                let mut from = other.identity.0.to_vec();
+                from.extend_from_slice(&other.transport.0);
+                from.extend_from_slice(&v4.ip().octets());
+                from.extend_from_slice(&v4.port().to_be_bytes());
+                let request = join(&key, &card, Some(&from));
+                assert_eq!(rig.devices[i].request(&request), said(Status::OK));
             }
-            let mut roster = vec![OP_ROSTER];
-            roster.extend_from_slice(&key.sign_roster(&hs_card::Roster {
+            let roster = ask(Ask::Roster(&key.sign_roster(&hs_card::Roster {
                 cell: 0,
                 serial: 1,
                 members: members.clone(),
-            }));
-            assert_eq!(rig.devices[i].request(&roster), [STATUS_OK]);
+            })));
+            assert_eq!(rig.devices[i].request(&roster), said(Status::OK));
         }
         rig
     }
@@ -373,23 +366,24 @@ impl Rig {
 
     /// Hands a release to device `index` as the app does, piece by piece.
     fn hand_over(&mut self, index: usize, image: &[u8], record: &[u8]) -> Vec<u8> {
-        let mut request = vec![OP_UPDATE_RECORD];
-        request.extend_from_slice(record);
+        let request = ask(Ask::UpdateRecord(record));
         let mut reply = self.devices[index].request(&request);
-        while reply.len() == 6 && reply[0] == STATUS_OK {
-            let what = reply[1];
-            let at = u32::from_be_bytes(reply[2..6].try_into().unwrap());
-            let mut request = vec![OP_UPDATE_PIECE, what];
-            request.extend_from_slice(&at.to_be_bytes());
-            request.extend_from_slice(&piece(image, what, at));
+        while let Some(AnswerResult::Wanted(wanted)) = asking::answer(&reply).result {
+            let (what, index_of) = (wanted.what, wanted.index);
+            let request = ask(Ask::UpdatePiece(UpdatePiece {
+                what,
+                index: index_of,
+                content: &piece(image, what as u8, index_of),
+            }));
             reply = self.devices[index].request(&request);
             self.act(index);
         }
         reply
     }
 
-    fn status(&mut self, index: usize) -> Vec<u8> {
-        self.devices[index].request(&[OP_UPDATES])
+    fn state(&mut self, index: usize) -> UpdatesState {
+        let answer = self.devices[index].request(&ask(Ask::Updates));
+        told!(Updates, &answer).state
     }
 }
 
@@ -399,19 +393,19 @@ fn a_device_alone_takes_a_release_from_the_app_and_keeps_it() {
     let new = image(2, 70_000);
     assert_eq!(
         rig.hand_over(0, &new, &record(&new, Channel::Stable)),
-        [STATUS_OK]
+        said(Status::OK)
     );
     rig.run(1);
     // Alone, it installs at once and comes up on trial.
     assert_eq!(rig.platforms[0].restarts.len(), 1);
     assert_eq!(rig.platforms[0].slots[rig.platforms[0].running], new);
     assert_eq!(rig.devices[0].firmware_version(), 2);
-    assert_eq!(rig.status(0)[17], 3, "on trial");
+    assert_eq!(rig.state(0), UpdatesState::ON_TRIAL);
     // A minute up on its network, it confirms itself.
     rig.run(65);
     assert_eq!(rig.platforms[0].confirmations.len(), 1);
     assert!(rig.platforms[0].confirmed);
-    assert_eq!(rig.status(0)[17], 0);
+    assert_eq!(rig.state(0), UpdatesState::IDLE);
     // And keeps being version 2 across a restart.
     let now = rig.now;
     rig.devices[0] = rig.platforms[0].boot(now);
@@ -452,23 +446,27 @@ fn a_bent_piece_or_an_unsigned_record_is_refused() {
     let new = image(2, 40_000);
     let mut bent = record(&new, Channel::Stable);
     bent[30] ^= 1;
-    let mut request = vec![OP_UPDATE_RECORD];
-    request.extend_from_slice(&bent);
-    assert_ne!(rig.devices[0].request(&request)[0], STATUS_OK);
+    let request = ask(Ask::UpdateRecord(&bent));
+    assert_ne!(status(&rig.devices[0].request(&request)), Status::OK);
 
-    let mut request = vec![OP_UPDATE_RECORD];
-    request.extend_from_slice(&record(&new, Channel::Stable));
+    let request = ask(Ask::UpdateRecord(&record(&new, Channel::Stable)));
     let reply = rig.devices[0].request(&request);
-    assert_eq!(reply[..2], [STATUS_OK, 1], "the block hashes first");
-    let mut piece_request = vec![OP_UPDATE_PIECE, 1, 0, 0, 0, 0];
+    assert_eq!(told!(Wanted, &reply).what, 1, "the block hashes first");
     let mut blocks = piece(&new, 1, 0);
     blocks[5] ^= 1;
-    piece_request.extend_from_slice(&blocks);
-    assert_eq!(rig.devices[0].request(&piece_request), [STATUS_BAD_REQUEST]);
+    let piece_request = ask(Ask::UpdatePiece(UpdatePiece {
+        what: 1,
+        index: 0,
+        content: &blocks,
+    }));
+    assert_eq!(
+        rig.devices[0].request(&piece_request),
+        said(Status::BAD_REQUEST)
+    );
     // The real pieces still go in, and nothing bent was written.
     assert_eq!(
         rig.hand_over(0, &new, &record(&new, Channel::Stable)),
-        [STATUS_OK]
+        said(Status::OK)
     );
     rig.run(1);
     assert_eq!(rig.platforms[0].slots[rig.platforms[0].running], new);
@@ -478,29 +476,30 @@ fn a_bent_piece_or_an_unsigned_record_is_refused() {
 fn beta_releases_need_the_fleets_word() {
     let mut rig = Rig::one_cell(1, 1, 30_000);
     let new = image(3, 20_000);
-    let mut request = vec![OP_UPDATE_RECORD];
-    request.extend_from_slice(&record(&new, Channel::Beta));
-    assert_eq!(rig.devices[0].request(&request), [STATUS_NOT_ALLOWED]);
+    let request = ask(Ask::UpdateRecord(&record(&new, Channel::Beta)));
+    assert_eq!(rig.devices[0].request(&request), said(Status::NOT_ALLOWED));
     let key = hs_card::FleetKey::from_seed(&[42; 32]);
-    let mut policy = vec![OP_UPDATE_POLICY];
-    policy.extend_from_slice(&key.sign_policy(&hs_card::UpdatePolicy {
-        serial: 1,
-        stable: true,
-        beta: true,
-        hold_at: 0,
-    }));
-    assert_eq!(rig.devices[0].request(&policy), [STATUS_OK]);
-    assert_eq!(rig.devices[0].request(&request)[0], STATUS_OK);
+    let policy = ask(Ask::UpdatePolicy(&key.sign_policy(
+        &hs_card::UpdatePolicy {
+            serial: 1,
+            stable: true,
+            beta: true,
+            hold_at: 0,
+        },
+    )));
+    assert_eq!(rig.devices[0].request(&policy), said(Status::OK));
+    assert_eq!(status(&rig.devices[0].request(&request)), Status::OK);
     // Held at version 2, it is refused again.
-    let mut hold = vec![OP_UPDATE_POLICY];
-    hold.extend_from_slice(&key.sign_policy(&hs_card::UpdatePolicy {
-        serial: 2,
-        stable: true,
-        beta: true,
-        hold_at: 2,
-    }));
-    assert_eq!(rig.devices[0].request(&hold), [STATUS_OK]);
-    assert_eq!(rig.devices[0].request(&request), [STATUS_NOT_ALLOWED]);
+    let hold = ask(Ask::UpdatePolicy(&key.sign_policy(
+        &hs_card::UpdatePolicy {
+            serial: 2,
+            stable: true,
+            beta: true,
+            hold_at: 2,
+        },
+    )));
+    assert_eq!(rig.devices[0].request(&hold), said(Status::OK));
+    assert_eq!(rig.devices[0].request(&request), said(Status::NOT_ALLOWED));
 }
 
 #[test]
@@ -511,7 +510,7 @@ fn an_image_that_never_comes_up_goes_back() {
     rig.platforms[0].joins = false;
     assert_eq!(
         rig.hand_over(0, &new, &record(&new, Channel::Stable)),
-        [STATUS_OK]
+        said(Status::OK)
     );
     rig.run(1);
     assert_eq!(rig.devices[0].firmware_version(), 2);
@@ -521,9 +520,8 @@ fn an_image_that_never_comes_up_goes_back() {
     assert!(rig.platforms[0].confirmed);
     assert_eq!(rig.devices[0].firmware_version(), 1);
     // And that release is not taken again.
-    let mut request = vec![OP_UPDATE_RECORD];
-    request.extend_from_slice(&record(&new, Channel::Stable));
-    assert_ne!(rig.devices[0].request(&request)[0], STATUS_OK);
+    let request = ask(Ask::UpdateRecord(&record(&new, Channel::Stable)));
+    assert_ne!(status(&rig.devices[0].request(&request)), Status::OK);
 }
 
 #[test]
@@ -541,7 +539,7 @@ fn a_cell_takes_a_release_from_one_member_and_restarts_one_at_a_time() {
     let handed = rig.now.as_micros() / SECOND;
     assert_eq!(
         rig.hand_over(0, &new, &record(&new, Channel::Stable)),
-        [STATUS_OK]
+        said(Status::OK)
     );
     // Within a quarter of an hour, every member has it and runs it.
     rig.run(15 * 60);

@@ -1,0 +1,20 @@
+[package]
+name = "hs-proto-gen"
+description = "Makes the message types of Rust and JavaScript from proto/."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+protox = { version = "0.10", default-features = false }
+prost-reflect = { version = "0.16", features = ["serde"] }
+
+[dev-dependencies]
+hs-proto = { path = "../../crates/hs-proto" }
+serde_json = "1"
+
+[lints]
+workspace = true

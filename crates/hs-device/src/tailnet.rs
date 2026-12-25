@@ -11,7 +11,7 @@
 //! platform's: [`crate::Action::Connect`], [`crate::Device::tcp_received`]
 //! and the rest.
 //!
-//! Turning it on is the owner's (app request [`OP_TAILSCALE_ON`]), with the
+//! Turning it on is the owner's (app request [`TailscaleOn`](hs_proto::app::TailscaleOn)), with the
 //! control server's address and key; the device then signs in with an
 //! auth key, or gives the app an address for a person to approve it at.
 //! The setting is kept with the device's state; the sign-in is the
@@ -23,6 +23,7 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use hs_proto::app::{AnswerResult, RequestAsk, Status, Tailscale, TailscaleState};
 use hs_tailnet::node::{Conn, Control, Keys, Node, Out};
 
 use crate::Instant;
@@ -35,27 +36,8 @@ pub(crate) type TailNode = Node<32, 32>;
 /// Tailscale's capability version this node speaks.
 pub const CAPABILITY_VERSION: u16 = 130;
 
-/// What the app asks: `40` → the state (below).
-pub const OP_TAILSCALE: u8 = 0x40;
-/// `41 ‖ port[2] ‖ control key[32] ‖ host length[1] ‖ host ‖ auth key
-/// length[1] ‖ auth key` → status. The owner's only.
-pub const OP_TAILSCALE_ON: u8 = 0x41;
-/// `42` → status: log out of the tailnet and turn Tailscale off. The
-/// owner's only.
-pub const OP_TAILSCALE_OFF: u8 = 0x42;
 /// Event datagram: the Tailscale state changed; ask again.
 pub const EVENT_TAILSCALE: u8 = b'T';
-
-/// Off.
-pub const STATE_OFF: u8 = 0;
-/// Connecting to the control server, or registering.
-pub const STATE_STARTING: u8 = 1;
-/// Waiting for a person to approve it: `‖ url length[1] ‖ url`.
-pub const STATE_SIGN_IN: u8 = 2;
-/// On the tailnet: `‖ ipv4[4] ‖ name length[1] ‖ name ‖ relay region[2]`.
-pub const STATE_JOINED: u8 = 3;
-/// The control server cannot be reached or refused; trying again.
-pub const STATE_TROUBLE: u8 = 4;
 
 /// Which TCP connection, for the platform.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,29 +160,28 @@ impl Tailnet {
     /// The state for the app.
     pub fn status(&self) -> Vec<u8> {
         let node = &self.node;
-        let mut out = Vec::new();
+        let mut told = Tailscale::default();
+        let ipv4 = node.map.ipv4.unwrap_or([0; 4]);
         match node.control {
-            Control::Off => out.push(STATE_OFF),
+            Control::Off => {}
             Control::Mapped if node.map.ipv4.is_some() => {
-                out.push(STATE_JOINED);
-                out.extend_from_slice(&node.map.ipv4.unwrap_or([0; 4]));
                 let name = &node.map.name[..node.map.name_len as usize];
                 let name = name.strip_suffix(b".").unwrap_or(name);
-                out.push(name.len() as u8);
-                out.extend_from_slice(name);
-                out.extend_from_slice(&node.relay_region().unwrap_or(0).to_be_bytes());
+                told.state = TailscaleState::JOINED;
+                told.ipv4 = &ipv4;
+                told.name = core::str::from_utf8(name).unwrap_or_default();
+                told.relay_region = node.relay_region().unwrap_or(0).into();
             }
-            Control::Failed => out.push(STATE_TROUBLE),
+            Control::Failed => told.state = TailscaleState::TROUBLE,
             _ => match node.sign_in_url() {
                 Some(url) => {
-                    out.push(STATE_SIGN_IN);
-                    out.push(url.len() as u8);
-                    out.extend_from_slice(url.as_bytes());
+                    told.state = TailscaleState::SIGN_IN;
+                    told.sign_in_url = url;
                 }
-                None => out.push(STATE_STARTING),
+                None => told.state = TailscaleState::STARTING,
             },
         }
-        out
+        crate::app::done(AnswerResult::Tailscale(told))
     }
 
     /// The device's tailnet address and name, once joined.
@@ -299,11 +280,11 @@ pub(crate) fn poll_action(shared: &mut crate::Shared) -> Option<crate::Action> {
     })
 }
 
-/// The state for the app (request `40`).
+/// The state for the app, as an answer.
 pub(crate) fn status(shared: &crate::Shared) -> Vec<u8> {
     match (&shared.tailnet, shared.leaving) {
         (Some(tn), None) => tn.status(),
-        _ => alloc::vec![STATE_OFF],
+        _ => crate::app::done(AnswerResult::Tailscale(Tailscale::default())),
     }
 }
 
@@ -328,52 +309,31 @@ pub(crate) fn tend_leaving(shared: &mut crate::Shared, now_ms: u64) {
     }
 }
 
-/// App requests `40`, `41`, `42`; `None` for any other.
+/// The app's requests about Tailscale; `None` for any other.
+#[inline(never)]
 pub(crate) fn request(
     shared: &mut crate::Shared,
     user: Option<&crate::Fingerprint>,
-    request: &[u8],
+    ask: RequestAsk<'_>,
 ) -> Option<Vec<u8>> {
-    use crate::app::{STATUS_BAD_REQUEST, STATUS_NOT_OWNER, STATUS_OK};
-    let (&op, rest) = request.split_first()?;
-    if !(OP_TAILSCALE..=OP_TAILSCALE_OFF).contains(&op) {
-        return None;
-    }
     let owner = user.is_some() && user == shared.state.users.first();
-    let reply = |shared: &crate::Shared| {
-        let mut out = alloc::vec![STATUS_OK];
-        out.extend_from_slice(&status(shared));
-        out
-    };
-    Some(match op {
-        OP_TAILSCALE if rest.is_empty() => reply(shared),
-        OP_TAILSCALE_ON => {
-            if !owner {
-                return Some(alloc::vec![STATUS_NOT_OWNER]);
+    match ask {
+        RequestAsk::Tailscale => {}
+        RequestAsk::TailscaleOn(_) | RequestAsk::TailscaleOff if !owner => {
+            return Some(crate::app::status(Status::NOT_OWNER));
+        }
+        RequestAsk::TailscaleOn(on) => {
+            let settings = Settings {
+                host: on.host.into(),
+                port: u16::try_from(on.port).ok()?,
+                key: on.control_key.try_into().ok()?,
+            };
+            // Both are kept with a length of one byte.
+            let fits = |text: &str| text.len() <= 255;
+            if on.host.is_empty() || !fits(on.host) || !fits(on.auth_key) || settings.port == 0 {
+                return None;
             }
-            let parse = || -> Option<(Settings, Option<String>)> {
-                let port = u16::from_be_bytes(rest.get(..2)?.try_into().ok()?);
-                let key: [u8; 32] = rest.get(2..34)?.try_into().ok()?;
-                let host_len = usize::from(*rest.get(34)?);
-                let host = core::str::from_utf8(rest.get(35..35 + host_len)?).ok()?;
-                let at = 35 + host_len;
-                let auth_len = usize::from(*rest.get(at)?);
-                let auth = core::str::from_utf8(rest.get(at + 1..at + 1 + auth_len)?).ok()?;
-                if at + 1 + auth_len != rest.len() || host.is_empty() || port == 0 {
-                    return None;
-                }
-                Some((
-                    Settings {
-                        host: host.into(),
-                        port,
-                        key,
-                    },
-                    (!auth.is_empty()).then(|| auth.into()),
-                ))
-            };
-            let Some((settings, auth)) = parse() else {
-                return Some(alloc::vec![STATUS_BAD_REQUEST]);
-            };
+            let auth = (!on.auth_key.is_empty()).then_some(on.auth_key);
             shared.leaving = None;
             if shared.state.tailscale.as_ref() != Some(&settings) {
                 shared.state.tailscale = Some(settings.clone());
@@ -394,14 +354,10 @@ pub(crate) fn request(
                         .actions
                         .push_back(crate::Action::Close(TcpConn::Relay));
                 }
-                configure(shared, &settings, auth.as_deref());
+                configure(shared, &settings, auth);
             }
-            reply(shared)
         }
-        OP_TAILSCALE_OFF if rest.is_empty() => {
-            if !owner {
-                return Some(alloc::vec![STATUS_NOT_OWNER]);
-            }
+        RequestAsk::TailscaleOff => {
             if shared.state.tailscale.take().is_some() {
                 shared.actions.push_back(crate::Action::Persist);
             }
@@ -410,8 +366,8 @@ pub(crate) fn request(
                 tn.with(now_ms, |node, sink| node.log_out(sink));
                 shared.leaving = Some(now_ms + 10_000);
             }
-            reply(shared)
         }
-        _ => alloc::vec![STATUS_BAD_REQUEST],
-    })
+        _ => return None,
+    }
+    Some(status(shared))
 }

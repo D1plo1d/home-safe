@@ -1,8 +1,8 @@
 //! Devices of one owner's fleet, and of one cell within it.
 //!
 //! The owner's app gives each device the fleet's key, a membership card
-//! signed with it, and its cell's roster ([`app::OP_FLEET`](crate::app::OP_FLEET),
-//! [`app::OP_ROSTER`](crate::app::OP_ROSTER)), and names a device of the
+//! signed with it, and its cell's roster ([`JoinFleet`](hs_proto::app::JoinFleet),
+//! [`Roster`](hs_proto::app::RequestAsk::Roster)), and names a device of the
 //! fleet to start from. A device links with any device that shows a card of
 //! the same fleet, and with nobody else. It finds its cell's members through
 //! the DHT and from each other, and keeps where they are in flash.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "web/bootstrap", "web/fleet"]
+members = ["crates/*", "web/bootstrap", "web/fleet", "tools/proto-gen"]
 # Standalone packages with their own targets, profiles and lockfiles.
 exclude = ["bench/device", "bench/stack", "firmware", "tools/wt-probe", "tools/device-sim", "vendor/embedded-quic", "vendor/ml-dsa"]
 
@@ -28,6 +28,7 @@ hs-chain = { path = "crates/hs-chain" }
 hs-card = { path = "crates/hs-card" }
 hs-mldsa = { path = "crates/hs-mldsa" }
 hs-proof = { path = "crates/hs-proof" }
+hs-proto = { path = "crates/hs-proto" }
 hs-release = { path = "crates/hs-release" }
 hs-softap = { path = "crates/hs-softap" }
 hs-shelf = { path = "crates/hs-shelf" }

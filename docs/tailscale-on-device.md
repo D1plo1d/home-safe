@@ -54,7 +54,7 @@ channel and relay (`Action::Connect` and `Close`, `tcp_connected`,
 `tcp_received`, `tcp_closed`, `poll_tcp`): `firmware/src/tailnet.rs` with
 a task per connection, `tools/device-sim/src/tcp.rs` with threads.
 
-The owner turns it on and off from the app (requests `40` to `42`, event
+The owner turns it on and off from the app (requests `tailscale`, `tailscale_on` and `tailscale_off`, event
 `T`: [protocols/app.md](protocols/app.md#tailscale)). The app gives the
 device Tailscale's control server and its key with the request, so the
 device never fetches the key; the app's copy is written in by the Pages

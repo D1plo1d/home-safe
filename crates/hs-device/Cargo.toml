@@ -58,6 +58,7 @@ hs-provision = { workspace = true, features = ["device"] }
 hs-session.workspace = true
 hs-cluster.workspace = true
 hs-proof.workspace = true
+hs-proto.workspace = true
 hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 

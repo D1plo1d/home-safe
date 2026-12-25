@@ -88,7 +88,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf
+              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf
           done
 
   stack:
@@ -326,6 +326,11 @@ jobs:
       - name: Install Playwright
         working-directory: web/bootstrap
         run: npm install --no-save playwright-core
+      # Messages with anything in them, written by another library.
+      - name: The page reads and writes messages as others do
+        run: |
+          cargo run --release --locked -p hs-proto-gen --example vectors > vectors.txt
+          node web/bootstrap/tests/proto.mjs vectors.txt | tee -a "$GITHUB_STEP_SUMMARY"
       # A real Chrome runs the page against the real device core on a host:
       # passkey vault, provisioning by sound through a simulated room,
       # WebTransport with pinned hashes, the inner handshake, the device's

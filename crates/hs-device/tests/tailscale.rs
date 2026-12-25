@@ -5,16 +5,16 @@
 //! turns Tailscale off and the device leaves. Real sockets, the test
 //! control server and relay from `hs-testcontrol`.
 
+mod asking;
+
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant as Clock};
 
+use asking::{Ask, Status, ask as request, said, told};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{OP_ADDRESSES, STATUS_NOT_OWNER, STATUS_OK};
-use hs_device::tailnet::{
-    OP_TAILSCALE, OP_TAILSCALE_OFF, OP_TAILSCALE_ON, STATE_JOINED, STATE_OFF, STATE_SIGN_IN,
-    TcpConn,
-};
+use hs_device::proto::app::{AddressHost, Tailscale, TailscaleOn, TailscaleState};
+use hs_device::tailnet::TcpConn;
 use hs_device::{Action, Device, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_testcontrol::Server;
@@ -184,12 +184,12 @@ async fn ask(
 async fn until(
     device: &mpsc::UnboundedSender<Request>,
     what: &str,
-    done: impl Fn(&[u8]) -> bool,
+    done: impl Fn(&Tailscale<'_>) -> bool,
 ) -> Vec<u8> {
     let deadline = Clock::now() + Duration::from_secs(30);
     loop {
-        let status = ask(device, Some(OWNER), &[OP_TAILSCALE]).await;
-        if done(&status) {
+        let status = ask(device, Some(OWNER), &request(Ask::Tailscale)).await;
+        if done(&told!(Tailscale, &status)) {
             return status;
         }
         assert!(Clock::now() < deadline, "{what}: last {status:?}");
@@ -199,14 +199,12 @@ async fn until(
 
 fn turn_on(server: &Server, auth: &str) -> Vec<u8> {
     let host = server.control.ip().to_string();
-    let mut req = vec![OP_TAILSCALE_ON];
-    req.extend_from_slice(&server.control.port().to_be_bytes());
-    req.extend_from_slice(&server.control_public);
-    req.push(host.len() as u8);
-    req.extend_from_slice(host.as_bytes());
-    req.push(auth.len() as u8);
-    req.extend_from_slice(auth.as_bytes());
-    req
+    request(Ask::TailscaleOn(TailscaleOn {
+        host: &host,
+        port: server.control.port().into(),
+        control_key: &server.control_public,
+        auth_key: auth,
+    }))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -217,23 +215,21 @@ async fn a_device_joins_a_tailnet_is_reached_through_it_and_leaves() {
     let (local, device) = spawn_device(Server::relay_roots());
 
     // Off at first; only the owner may turn it on.
-    assert_eq!(
-        ask(&device, Some(OWNER), &[OP_TAILSCALE]).await,
-        [STATUS_OK, STATE_OFF]
-    );
+    let status = ask(&device, Some(OWNER), &request(Ask::Tailscale)).await;
+    assert_eq!(told!(Tailscale, &status).state, TailscaleState::OFF);
     assert_eq!(
         ask(&device, Some(Fingerprint([6; 32])), &turn_on(&server, "")).await,
-        [STATUS_NOT_OWNER]
+        said(Status::NOT_OWNER)
     );
 
     // On, without an auth key: an address to approve the device at.
     let reply = ask(&device, Some(OWNER), &turn_on(&server, "")).await;
-    assert_eq!(reply[0], STATUS_OK);
+    assert_ne!(told!(Tailscale, &reply).state, TailscaleState::OFF);
     let status = until(&device, "a sign-in address", |s| {
-        s.get(1) == Some(&STATE_SIGN_IN)
+        s.state == TailscaleState::SIGN_IN
     })
     .await;
-    let url = String::from_utf8(status[3..3 + status[2] as usize].to_vec()).unwrap();
+    let url = told!(Tailscale, &status).sign_in_url;
     assert!(
         url.starts_with(&format!("http://{}/a/", server.control)),
         "{url}"
@@ -256,22 +252,23 @@ async fn a_device_joins_a_tailnet_is_reached_through_it_and_leaves() {
 
     // Joined, with a relay.
     let status = until(&device, "joined with a relay", |s| {
-        s.get(1) == Some(&STATE_JOINED) && s.ends_with(&[0, 1])
+        s.state == TailscaleState::JOINED && s.relay_region == 1
     })
     .await;
-    let ip = Ipv4Addr::new(status[2], status[3], status[4], status[5]);
-    let name = String::from_utf8(status[7..7 + status[6] as usize].to_vec()).unwrap();
+    let joined = told!(Tailscale, &status);
+    let ip = Ipv4Addr::from(<[u8; 4]>::try_from(joined.ipv4).unwrap());
+    let name = joined.name;
     assert_eq!(name, "greenhouse-1.test.ts.net");
     assert!(server.nodes().iter().any(|n| n.ip == ip && n.authorized));
 
     // The device lists its tailnet address and name with the rest.
-    let addresses = ask(&device, Some(OWNER), &[OP_ADDRESSES]).await;
-    assert_eq!(addresses[0], STATUS_OK);
-    assert!(
-        addresses.windows(4).any(|w| w == ip.octets()),
-        "{addresses:?}"
-    );
-    assert!(addresses.windows(name.len()).any(|w| w == name.as_bytes()));
+    let addresses = ask(&device, Some(OWNER), &request(Ask::Addresses)).await;
+    let there = |addresses: &[u8], host: AddressHost<'_>| {
+        let mut all = told!(Addresses, addresses).address.iter();
+        all.any(|address| address.host == Some(host))
+    };
+    assert!(there(&addresses, AddressHost::Ipv4(&ip.octets())));
+    assert!(there(&addresses, AddressHost::Name(name)));
 
     // A phone with Tailscale: QUIC to the device's tailnet address (at its
     // own port, 443 on a real device), through the relay, as a browser's
@@ -345,15 +342,13 @@ async fn a_device_joins_a_tailnet_is_reached_through_it_and_leaves() {
     }
 
     // Off: the device logs out and is gone from the tailnet.
-    assert_eq!(
-        ask(&device, Some(OWNER), &[OP_TAILSCALE_OFF]).await,
-        [STATUS_OK, STATE_OFF]
-    );
+    let status = ask(&device, Some(OWNER), &request(Ask::TailscaleOff)).await;
+    assert_eq!(told!(Tailscale, &status).state, TailscaleState::OFF);
     let deadline = Clock::now() + Duration::from_secs(15);
     while server.nodes().iter().any(|n| n.ip == ip) {
         assert!(Clock::now() < deadline, "the device left the tailnet");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let addresses = ask(&device, Some(OWNER), &[OP_ADDRESSES]).await;
-    assert!(!addresses.windows(4).any(|w| w == ip.octets()));
+    let addresses = ask(&device, Some(OWNER), &request(Ask::Addresses)).await;
+    assert!(!there(&addresses, AddressHost::Ipv4(&ip.octets())));
 }
