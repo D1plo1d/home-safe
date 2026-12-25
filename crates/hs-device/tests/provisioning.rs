@@ -665,6 +665,67 @@ fn a_lookup_given_by_sound_is_kept_and_used() {
 }
 
 #[test]
+fn a_machine_can_show_the_qr_code_until_the_device_has_an_owner() {
+    use hs_device::{Machine, Setup, Showing};
+    use std::sync::{Arc, Mutex};
+
+    type Told = Arc<Mutex<Vec<(Option<String>, Showing)>>>;
+    struct Screen(Told);
+    impl Machine for Screen {
+        fn request(&mut self, _owner: bool, _request: &[u8]) -> Vec<u8> {
+            vec![0]
+        }
+        fn setup(&mut self, setup: &Setup<'_>) {
+            assert!(!format!("{setup:?}").contains('#'), "no secret in a log");
+            let link = setup.link.map(str::to_owned);
+            self.0.lock().unwrap().push((link, setup.showing));
+        }
+    }
+
+    let told = Told::default();
+    let news = || core::mem::take(&mut *told.lock().unwrap());
+    let mut packet = [0; 1500];
+    let mut device = device(None);
+    device.set_machine(Box::new(Screen(told.clone())));
+    let mut at = |device: &mut Device<u8>, ms: u64| {
+        let _ = device.poll_udp(Instant::from_micros(ms * 1000), &mut packet);
+    };
+    // Told once, and what it is told is what a browser can use.
+    at(&mut device, 1);
+    at(&mut device, 21);
+    let link = device.setup_link();
+    assert_eq!(news(), [(Some(link.clone()), Showing::Waiting)]);
+    let (app, code) = link.split_once('#').unwrap();
+    assert_eq!(app, hs_device::DEFAULT_APP_ADDRESS);
+    let code = PairingCode::from_text(code).unwrap();
+    assert_eq!(&code, device.pairing_code());
+    // Another address is told of.
+    device.set_app_address("https://app.example/?at=10.0.0.2:4433");
+    at(&mut device, 41);
+    let link = device.setup_link();
+    assert!(link.starts_with("https://app.example/?at=10.0.0.2:4433#"));
+    assert_eq!(news(), [(Some(link.clone()), Showing::Waiting)]);
+
+    // The wrong password: it can be tried again, from the same code.
+    let (samples, _) = say(&code, &self::request(owner()));
+    play_to(&mut device, &samples);
+    device.network_failed(ProvisionStatus::AuthenticationFailed);
+    at(&mut device, 100_000);
+    assert_eq!(news(), [(Some(link), Showing::WrongPassword)]);
+
+    // Once there is an owner there is nothing to show, not even when the
+    // device listens for another network.
+    let (samples, _) = say(&code, &self::request(owner()));
+    play_to(&mut device, &samples);
+    device.network_joined(Instant::from_micros(100_001_000), [10, 0, 0, 2], 443);
+    at(&mut device, 100_002);
+    assert_eq!(news(), [(None, Showing::Address)]);
+    device.set_listening(true);
+    at(&mut device, 500_000);
+    assert_eq!(news(), [(None, Showing::Waiting)]);
+}
+
+#[test]
 fn a_machine_answers_users_and_nobody_else() {
     use hs_device::{Machine, app};
 
