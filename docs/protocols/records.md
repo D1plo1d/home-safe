@@ -141,15 +141,10 @@ statement by itself.
 
 ## Between devices
 
-Messages of kind `12` between devices of a cell, sealed under their keys like all
-others, each a packet of `pipe.rs`:
-
-```text
-packet    = from[4] ‖ to[4] ‖ next expected[4] ‖ number[4] ‖ flags[1] ‖ bytes
-in a pipe = 00 ‖ statement | 01 ‖ message
-```
-
-The messages are listed in `crates/hs-cluster/src/ledger/wire.rs`. A device takes one
+`records` between devices of a cell, sealed under their keys like all others. Each is a
+`Packet` of `crates/hs-cluster/src/pipe.rs`, which puts together messages of any size
+in order; in them is a `RecordsMessage`: the statement above, or a `LedgerMessage`
+([`proto/cluster.proto`](../../proto/cluster.proto)). A device takes one
 that says that its cell has gone on without it only with the statement for it.
 
 In flash they are in the journal of the device's own data

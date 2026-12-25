@@ -617,7 +617,8 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
     let ask = Request::decode(request).and_then(|request| request.ask);
     if ask == Some(RequestAsk::App) {
         let mut start = Vec::new();
-        hs_proto::put_length(&mut start, APP, shared.app.len());
+        // It is too long to be put into an answer in memory.
+        hs_proto::put_length(&mut start, AnswerResult::APP, shared.app.len());
         return Reply::App(start);
     }
     let reply = ask.and_then(|ask| {
@@ -635,9 +636,6 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
     });
     Reply::Bytes(reply.unwrap_or_else(|| status(Status::BAD_REQUEST)))
 }
-
-/// `Answer.app`: it is too long to be put into an answer in memory.
-const APP: u32 = 17;
 
 /// What every device answers.
 #[inline(never)]

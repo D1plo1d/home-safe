@@ -69,14 +69,13 @@ kilobyte at a time, four pieces in flight, a question unanswered for three
 seconds asked of the next holder:
 
 ```text
-ask   = 0c ‖ 01 ‖ object[32] ‖ what[1] ‖ index[4]
-piece = 0c ‖ 02 ‖ object[32] ‖ what[1] ‖ index[4] ‖ bytes
-none  = 0c ‖ 03 ‖ object[32] ‖ what[1] ‖ index[4]
-what  = 00 record (1 kB pieces) | 01 block hashes (1 kB pieces)
-      | 02 chunk hashes of block `index` | 03 chunk `index` | 04 policy (1 kB pieces)
+what  = 0 record (1 kB pieces) | 1 block hashes (1 kB pieces)
+      | 2 chunk hashes of block `index` | 3 chunk `index` | 4 policy (1 kB pieces)
 ```
 
-`object` is the release's id, or the policy's digest. The order of
+These are `Update`s ([`proto/cluster.proto`](../../proto/cluster.proto)): `ask`, and
+`piece` or `none` in answer. `object` is the release's id, or the policy's digest.
+The order of
 fetching is:
 
 1. **The record**, checked against the release key.

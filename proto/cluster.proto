@@ -1,0 +1,651 @@
+// What the devices of a fleet say to each other, each message sealed in a packet of
+// its own. docs/protocols/cluster.md says what they mean and who is listened to.
+//
+// The Rust types (crates/hs-proto/src/cluster.rs) are made from this file:
+//
+//     cargo run -p hs-proto-gen
+//
+// To change a message, add fields. Never give a number a new meaning, and
+// reserve the numbers of fields that go: devices of a fleet are not all updated at
+// once, and each skips the fields it does not know.
+syntax = "proto3";
+
+package home_secure.cluster;
+
+// Everything but a hello, which is `01 ‖ lowest[1] ‖ highest[1]` and then a Hello.
+// Those three bytes are the same in every version, so that devices far apart learn
+// that they cannot talk. No message begins with 01.
+message PeerMessage {
+  oneof say {
+    // The election of the cell's leader.
+    Vote vote = 1;
+    // Comparing the shared data.
+    Groups groups = 2;
+    Buckets buckets = 3;
+    Entries entries = 4;
+    // Passing a change to it on.
+    Broadcast broadcast = 5;
+    // "I hold this change to a job", to the leader that made it.
+    Held held = 6;
+    // Who is linked with whom in the fleet.
+    Membership membership = 7;
+    // Finding things in the fleet.
+    Dht dht = 8;
+    // Where members of the sender's cell are. Within a cell.
+    Devices members = 9;
+    // The cell's roster, passed on.
+    RosterPart roster = 10;
+    // Firmware updates.
+    Update update = 11 [lazy = true];
+    // Data kept for others.
+    Kept kept = 12 [lazy = true];
+    // From the sender's machine to the receiver's. Within a cell.
+    bytes machine = 13;
+    // Files, fetched and kept for each other.
+    File file = 14 [lazy = true];
+    // Keys to what members wrote for the cell. Within a cell.
+    Keys keys = 15 [lazy = true];
+    // What the cell agrees on. Within a cell.
+    Packet records = 16 [lazy = true];
+  }
+}
+
+message Nothing {}
+
+message Hello {
+  // Digests of what the sender has of the shared data. The cell's and the jobs' only
+  // to a device of the same cell.
+  Root fleet = 1;
+  Root cell = 2;
+  Root jobs = 3;
+  // "Say hello back at once."
+  bool answer = 4;
+}
+
+message Root {
+  fixed64 digest = 1;
+  // This copy has been in touch with others lately: it knows what was deleted.
+  bool in_touch = 2;
+}
+
+message Vote {
+  enum Kind {
+    NONE = 0;
+    // "Would you vote for me in this term?"
+    PRE_VOTE = 1;
+    PRE_VOTE_REPLY = 2;
+    REQUEST_VOTE = 3;
+    VOTE = 4;
+    // "I lead this term."
+    HEARTBEAT = 5;
+    HEARTBEAT_SEEN = 6;
+  }
+  Kind kind = 1;
+  uint64 term = 2;
+  bool granted = 3;
+}
+
+// The scopes of the shared data, wherever one is named: 0 the fleet's, 1 the cell's,
+// 2 the cell's jobs.
+
+message Groups {
+  uint32 scope = 1;
+  // Sixteen, of eight bytes each.
+  bytes digests = 2;
+}
+
+message Buckets {
+  uint32 scope = 1;
+  uint32 group = 2;
+  // Sixteen, of eight bytes each.
+  bytes digests = 3;
+}
+
+message Entries {
+  uint32 scope = 1;
+  uint32 bucket = 2;
+  // There are no more in this bucket.
+  bool last = 3;
+  // "Answer with those of yours that I do not have."
+  bool answer = 4;
+  repeated Change change = 5;
+}
+
+// A change to the shared data: the later one to a key wins.
+message Change {
+  uint64 time = 1;
+  // The device that made it: the first eight bytes of its identity.
+  bytes replica = 2;
+  bytes key = 3;
+  // None: it was deleted.
+  optional bytes value = 4;
+}
+
+message Broadcast {
+  uint32 scope = 1;
+  oneof what {
+    Gossip gossip = 2;
+    // The ids of changes that the sender has, eight bytes each.
+    bytes have = 3;
+    // "Send me these."
+    bytes want = 4;
+    // "Do not send me whole ones."
+    Nothing prune = 5;
+  }
+}
+
+message Gossip {
+  uint32 hops = 1;
+  // A Change, as whoever made it wrote it: it is known by a hash of these bytes.
+  bytes change = 2;
+}
+
+message Held {
+  uint64 time = 1;
+  bytes key = 2;
+}
+
+// How to reach a device of the fleet.
+message Device {
+  bytes identity = 1;
+  bytes transport_key = 2;
+  // None: not known.
+  bytes ipv4 = 3;
+  uint32 port = 4;
+}
+
+message Devices {
+  repeated Device device = 1;
+}
+
+message Membership {
+  oneof what {
+    Nothing join = 1;
+    // Word of a new device.
+    ForwardJoin forward_join = 2;
+    Nothing joined = 3;
+    Nothing disconnect = 4;
+    // "Will you link with me?" True: it has to.
+    bool neighbor = 5;
+    // Whether it will.
+    bool neighbor_reply = 6;
+    // Names to swap.
+    Shuffle shuffle = 7;
+    // The other half.
+    ShuffleReply shuffle_reply = 8;
+  }
+}
+
+message ForwardJoin {
+  Device device = 1;
+  uint32 ttl = 2;
+}
+
+message Shuffle {
+  fixed32 id = 1;
+  Device origin = 2;
+  repeated Device device = 3;
+  uint32 ttl = 4;
+}
+
+message ShuffleReply {
+  fixed32 id = 1;
+  repeated Device device = 2;
+}
+
+message Dht {
+  oneof what {
+    fixed32 ping = 1;
+    fixed32 pong = 2;
+    Find find = 3;
+    Found found = 4;
+    Store store = 5;
+  }
+}
+
+// "Who is nearest this?"
+message Find {
+  fixed32 id = 1;
+  bytes target = 2;
+  // "And what is under it?"
+  bool value = 3;
+}
+
+message Found {
+  fixed32 id = 1;
+  repeated Device device = 2;
+  // As many as fit.
+  repeated Entry entry = 3;
+}
+
+message Store {
+  bytes key = 1;
+  Entry entry = 2;
+}
+
+// Only its writer stores one.
+message Entry {
+  // An identity.
+  bytes writer = 1;
+  uint64 stamp = 2;
+  // In seconds.
+  uint32 ttl = 3;
+  // Of a cell's key a Device; of a release's or a policy's a Holder.
+  bytes data = 4;
+}
+
+// Who has a firmware release whole, or an update policy, and which.
+message Holder {
+  Device device = 1;
+  // The release's id, or the policy's SHA-256.
+  bytes id = 2;
+  // The release's version, or the policy's serial.
+  uint64 version = 3;
+  // The release is a beta.
+  bool beta = 4;
+}
+
+message RosterPart {
+  uint64 serial = 1;
+  uint32 piece = 2;
+  // How many there are. Zero: "that is the newest I have".
+  uint32 pieces = 3;
+  bytes content = 4;
+}
+
+// docs/protocols/updates.md says what the parts of a release are.
+message Update {
+  // The release's id, or the policy's SHA-256.
+  bytes object = 1;
+  uint32 what = 2;
+  uint32 index = 3;
+  oneof say {
+    Nothing ask = 4;
+    bytes piece = 5;
+    // "I do not have that."
+    Nothing none = 6;
+  }
+}
+
+// How a ShardMessage gets there (docs/protocols/proofs.md), in pieces if it has to.
+message Kept {
+  oneof say {
+    // One that fits.
+    ShardMessage whole = 1 [lazy = true];
+    // "I have one of this many bytes for you."
+    Offer offer = 2;
+    Ask ask = 3;
+    Piece piece = 4;
+    // "That is all", or "I do not want it".
+    fixed32 done = 5;
+  }
+}
+
+message Offer {
+  fixed32 id = 1;
+  uint32 length = 2;
+}
+
+message Ask {
+  fixed32 id = 1;
+  uint32 index = 2;
+}
+
+message Piece {
+  fixed32 id = 1;
+  uint32 index = 2;
+  bytes content = 3;
+}
+
+// Checkpoints, shards, updates and proofs are hashed or signed, so they have forms of
+// their own: docs/protocols/proofs.md. Here they are bytes.
+message ShardMessage {
+  oneof say {
+    // "Keep this head": from its writer.
+    Head push_head = 1;
+    // "Keep this shard": from its writer.
+    PushShard push_shard = 2;
+    GetHead get_head = 3;
+    HeadIs head_is = 4;
+    ReadShard read = 5;
+    ReadIs read_is = 6;
+    // "Send me this shard afresh": to its writer.
+    ShardName fresh = 7;
+    PushChanges push_changes = 8;
+    // "My shard is at this version: its witness now?" To its writer.
+    Witness witness = 9;
+    // "Which key does this writer sign with?" An identity.
+    bytes get_signer = 10;
+    SignerIs signer_is = 11;
+  }
+}
+
+message Branch {
+  // An identity.
+  bytes writer = 1;
+  bytes branch = 2;
+}
+
+message Head {
+  bytes checkpoint = 1;
+  // How many bits of a key name its shard.
+  uint32 depth = 2;
+  // Oldest first.
+  repeated HeadUpdate update = 3;
+}
+
+message HeadUpdate {
+  uint64 version = 1;
+  bytes update = 2;
+}
+
+message PushShard {
+  bytes checkpoint = 1;
+  bytes shard = 2;
+}
+
+message GetHead {
+  fixed32 id = 1;
+  Branch branch = 2;
+  // "I have the updates up to this version."
+  uint64 since = 3;
+  // The version of the newest checkpoint it has.
+  uint64 have = 4;
+}
+
+message HeadIs {
+  fixed32 id = 1;
+  // None: it is not here, or
+  Head head = 2;
+  // yours is the newest.
+  bool same = 3;
+}
+
+message ReadShard {
+  fixed32 id = 1;
+  Branch branch = 2;
+  bytes key = 3;
+  // How deep the reader thinks that the branch is cut.
+  uint32 depth = 4;
+  // How deep it knows the way to the key, at this version.
+  uint32 known = 5;
+  uint64 version = 6;
+}
+
+message ReadIs {
+  fixed32 id = 1;
+  // None: it is not held here.
+  ProvedItem item = 2;
+}
+
+message ProvedItem {
+  // None: the one that the reader asked at.
+  optional bytes checkpoint = 1;
+  // None: there is no such item.
+  optional bytes value = 2;
+  bytes proof = 3;
+}
+
+message ShardName {
+  Branch branch = 1;
+  // The first bits of the keys in it, and how many of them count.
+  bytes prefix = 2;
+  uint32 bits = 3;
+}
+
+message PushChanges {
+  ShardName shard = 1;
+  uint64 base = 2;
+  uint64 version = 3;
+  // At `version`.
+  bytes root = 4;
+  bytes witness = 5;
+  repeated ItemChange change = 6;
+}
+
+message ItemChange {
+  bytes key = 1;
+  // None: it was removed.
+  optional bytes value = 2;
+}
+
+message Witness {
+  fixed32 id = 1;
+  ShardName shard = 2;
+  uint64 since = 3;
+}
+
+message SignerIs {
+  bytes writer = 1;
+  // None: it is not held here.
+  bytes record = 2;
+}
+
+// docs/protocols/files.md. A file's `id` is 32 bytes, its `short_id` the first eight.
+// Sets of pieces are sixteen bytes, the highest first.
+message File {
+  oneof say {
+    Want want = 1;
+    FilePacket packet = 2;
+    // "I do not have that": its short id.
+    bytes not_here = 3;
+    FileAsk ask = 4;
+    Have have = 5;
+    MapAsk ask_map = 6;
+    MapPart map = 7;
+    Keep keep = 8;
+    Forget forget = 9;
+  }
+}
+
+message Want {
+  bytes id = 1;
+  uint32 first = 2;
+  // Bit i: packet first + i.
+  uint32 wanted = 3;
+}
+
+message FilePacket {
+  bytes short_id = 1;
+  uint32 number = 2;
+  bytes sealed = 3;
+}
+
+// "What do you have of it?"
+message FileAsk {
+  bytes id = 1;
+  // "Go on keeping it until then": Unix milliseconds, or zero.
+  uint64 until = 2;
+}
+
+message Have {
+  bytes short_id = 1;
+  bytes pieces = 2;
+  // Those that it is fetching.
+  bytes coming = 3;
+  // Its machine has all of it.
+  bool whole = 4;
+  bool map = 5;
+  // In kilobytes.
+  uint32 room = 6;
+}
+
+message MapAsk {
+  bytes id = 1;
+  uint32 part = 2;
+}
+
+message MapPart {
+  bytes short_id = 1;
+  uint32 part = 2;
+  bytes content = 3;
+}
+
+message Keep {
+  bytes id = 1;
+  uint64 until = 2;
+  bytes pieces = 3;
+  uint32 length = 4;
+}
+
+message Forget {
+  bytes id = 1;
+  bytes secret = 2;
+}
+
+// docs/protocols/proofs.md, "Who can read it".
+message Keys {
+  oneof say {
+    // "Whose key do you have?" The first eight bytes of an identity.
+    bytes ask = 1;
+    Grant give = 2;
+  }
+}
+
+message Grant {
+  bytes writer = 1;
+  uint32 cell = 2;
+  // What the writer knew when it gave the key out.
+  uint64 roster = 3;
+  uint64 revocations = 4;
+  // Which of the writer's keys it is.
+  uint32 number = 5;
+  bytes names_key = 6;
+  bytes key = 7;
+}
+
+// Messages of any size, in order: the pieces of a RecordsMessage.
+message Packet {
+  // The numbers of the two ends. `to` is zero from one that does not know the other.
+  fixed32 from = 1;
+  fixed32 to = 2;
+  // Everything before this one has come.
+  uint32 expected = 3;
+  uint32 number = 4;
+  // It is the last of a message.
+  bool last = 5;
+  // None: there is only the rest to say.
+  optional bytes content = 6;
+}
+
+// docs/protocols/records.md.
+message RecordsMessage {
+  oneof say {
+    // Why the sender's era is what it is: signed by an admin.
+    bytes statement = 1;
+    LedgerMessage ledger = 2 [lazy = true];
+  }
+}
+
+message LedgerMessage {
+  oneof say {
+    Era hello = 1;
+    LedgerAsk ask = 2;
+    // The answer.
+    TermState have = 3;
+    // "This is how it is."
+    TermState follow = 4;
+    LedgerWrite write = 5;
+    // "I have saved everything up to this."
+    Saved saved = 6;
+    Counts counts = 7;
+    Propose propose = 8;
+    ProposeAnswer answer = 9;
+    // From one of a lower era: "this is what I have".
+    State mine = 10;
+    // "That is in here now, and this is how it is."
+    State taken = 11;
+    // "I follow a later term": this one.
+    uint64 later = 12;
+    // "This one is to have the second vote."
+    bytes prefer = 13;
+  }
+}
+
+message Era {
+  uint32 count = 1;
+  bytes name = 2;
+}
+
+message Version {
+  uint64 term = 1;
+  uint32 count = 2;
+}
+
+message State {
+  Version version = 1;
+  Version split = 2;
+  Voters voters = 3;
+  repeated Record record = 4;
+}
+
+message Voters {
+  // Eight bytes each.
+  bytes devices = 1;
+  // The first has two votes.
+  bool casting = 2;
+}
+
+message Record {
+  bytes key = 1;
+  Version version = 2;
+  // None: it was deleted.
+  optional bytes value = 3;
+}
+
+message TermState {
+  uint64 term = 1;
+  State state = 2;
+}
+
+message LedgerAsk {
+  uint64 term = 1;
+  bool new = 2;
+}
+
+message LedgerWrite {
+  uint64 term = 1;
+  Version version = 2;
+  oneof change {
+    RecordChange record = 3;
+    Voters voters = 4;
+  }
+}
+
+message RecordChange {
+  bytes key = 1;
+  // None: it is deleted.
+  optional bytes value = 2;
+}
+
+message Saved {
+  uint64 term = 1;
+  Version version = 2;
+}
+
+message Counts {
+  uint64 term = 1;
+  Version version = 2;
+  // What every device of the group has saved.
+  Version all = 3;
+}
+
+message Propose {
+  fixed32 id = 1;
+  bytes key = 2;
+  // None: there is to be no such record.
+  Version was = 3;
+  // None: it is to be deleted.
+  optional bytes value = 4;
+}
+
+message ProposeAnswer {
+  enum Outcome {
+    NONE = 0;
+    DONE = 1;
+    CHANGED = 2;
+    FULL = 3;
+  }
+  fixed32 id = 1;
+  Outcome outcome = 2;
+}

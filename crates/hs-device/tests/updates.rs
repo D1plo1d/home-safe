@@ -78,8 +78,8 @@ fn record(image: &[u8], channel: Channel) -> Vec<u8> {
         version: u32::from_be_bytes(image[..4].try_into().unwrap()),
         size: image.len() as u32,
         blocks: blocks_hash(image.len() as u32, &block_hashes(image)),
-        lowest: 3,
-        highest: 3,
+        lowest: 4,
+        highest: 4,
         time: UNIX * 1000,
     })
 }

@@ -32,6 +32,8 @@ fn value(kind: &Kind, dice: &mut Dice) -> Value {
         Kind::Bool => Value::Bool(dice.roll(2) == 1),
         Kind::Uint32 => Value::U32(dice.number(33) as u32),
         Kind::Uint64 => Value::U64(dice.number(53)),
+        Kind::Fixed32 => Value::U32(dice.number(33) as u32),
+        Kind::Fixed64 => Value::U64(dice.number(63)),
         Kind::Enum(of) => Value::EnumNumber(dice.roll(of.values().len() as u64) as i32),
         Kind::Bytes => Value::Bytes(dice.bytes().into()),
         Kind::String => {

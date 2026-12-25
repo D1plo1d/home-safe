@@ -101,7 +101,7 @@ fn is_empty(kind: &Kind) -> bool {
 fn borrows(message: &MessageDescriptor) -> bool {
     message.fields().any(|field| {
         field.is_list()
-            || match field.kind() {
+            || match kind_of(&field) {
                 Kind::Bytes | Kind::String => true,
                 Kind::Message(message) => borrows(&message),
                 _ => false,
@@ -109,11 +109,21 @@ fn borrows(message: &MessageDescriptor) -> bool {
     })
 }
 
+/// What a field is in Rust: a lazy message stays bytes, for whoever it is for.
+fn kind_of(field: &FieldDescriptor) -> Kind {
+    let options = field.field_descriptor_proto().options.as_ref();
+    if options.is_some_and(|options| options.lazy()) {
+        Kind::Bytes
+    } else {
+        field.kind()
+    }
+}
+
 fn rust_type(kind: &Kind) -> String {
     match kind {
         Kind::Bool => "bool".into(),
-        Kind::Uint32 => "u32".into(),
-        Kind::Uint64 => "u64".into(),
+        Kind::Uint32 | Kind::Fixed32 => "u32".into(),
+        Kind::Uint64 | Kind::Fixed64 => "u64".into(),
         Kind::Bytes => "&'a [u8]".into(),
         Kind::String => "&'a str".into(),
         Kind::Enum(of) => enum_name(of),
@@ -124,16 +134,21 @@ fn rust_type(kind: &Kind) -> String {
     }
 }
 
-/// Reads a value of this type from `v`, and what `Value` it has to be.
-fn read_value(kind: &Kind) -> (&'static str, String) {
+/// Reads a value of this type from what was found, `v`, and what it has to be.
+fn read_value(kind: &Kind, v: &str) -> (&'static str, String) {
     match kind {
-        Kind::Bool => ("Number", "v != 0".into()),
-        Kind::Uint32 => ("Number", "v as u32".into()),
-        Kind::Uint64 => ("Number", "v".into()),
-        Kind::Enum(of) => ("Number", format!("{}(v as u32)", enum_name(of))),
-        Kind::Bytes => ("Bytes", "v".into()),
-        Kind::String => ("Bytes", "crate::text(v)?".into()),
-        Kind::Message(message) => ("Bytes", format!("{}::decode(v)?", message_name(message))),
+        Kind::Bool => ("number", format!("{v}.number != 0")),
+        Kind::Uint32 => ("number", format!("{v}.number as u32")),
+        Kind::Uint64 => ("number", format!("{v}.number")),
+        Kind::Fixed32 => ("fixed", format!("{v}.number as u32")),
+        Kind::Fixed64 => ("fixed", format!("{v}.number")),
+        Kind::Enum(of) => ("number", format!("{}({v}.number as u32)", enum_name(of))),
+        Kind::Bytes => ("bytes", format!("{v}.bytes")),
+        Kind::String => ("bytes", format!("crate::text({v}.bytes)?")),
+        Kind::Message(message) => {
+            let name = message_name(message);
+            ("bytes", format!("{name}::decode({v}.bytes)?"))
+        }
         _ => unreachable!(),
     }
 }
@@ -143,6 +158,8 @@ fn put_value(kind: &Kind, number: u32, value: &str) -> String {
     match kind {
         Kind::Bool | Kind::Uint32 => format!("put_u64(out, {number}, u64::from({value}));"),
         Kind::Uint64 => format!("put_u64(out, {number}, {value});"),
+        Kind::Fixed32 => format!("put_fixed32(out, {number}, {value});"),
+        Kind::Fixed64 => format!("put_fixed64(out, {number}, {value});"),
         Kind::Enum(_) => format!("put_u64(out, {number}, u64::from({value}.0));"),
         Kind::Bytes => format!("put_bytes(out, {number}, {value});"),
         Kind::String => format!("put_bytes(out, {number}, {value}.as_bytes());"),
@@ -158,6 +175,7 @@ fn put_unless_zero(kind: &Kind, number: u32, value: &str) -> String {
     let put = put_value(kind, number, value);
     match kind {
         Kind::Bytes | Kind::String => put.replace("put_bytes(", "some_bytes("),
+        Kind::Fixed32 | Kind::Fixed64 => format!("if {value} != 0 {{ {put} }}"),
         _ => put.replace("put_u64(", "some_u64("),
     }
 }
@@ -183,14 +201,17 @@ fn rust_message(out: &mut String, message: &MessageDescriptor) {
         let fields: Vec<_> = oneof.fields().collect();
         let borrowed = fields
             .iter()
-            .any(|field| rust_type(&field.kind()).contains("'a"));
+            .any(|field| rust_type(&kind_of(field)).contains("'a"));
         let life = if borrowed { "<'a>" } else { "" };
         writeln!(out, "\n/// What `{name}::{}` is one of.", oneof.name()).unwrap();
         writeln!(out, "#[derive(Clone, Copy, Debug, PartialEq)]").unwrap();
         writeln!(out, "pub enum {}{life} {{", oneof_name(&oneof)).unwrap();
+        let mut numbers = String::new();
         for field in fields {
             doc(out, "    ", &file, field.path());
-            let (variant, kind) = (camel(field.name()), field.kind());
+            let (variant, kind) = (camel(field.name()), kind_of(&field));
+            let (name, number) = (field.name().to_uppercase(), field.number());
+            writeln!(numbers, "    pub const {name}: u32 = {number};").unwrap();
             if is_empty(&kind) {
                 writeln!(out, "    {variant},").unwrap();
             } else {
@@ -198,42 +219,51 @@ fn rust_message(out: &mut String, message: &MessageDescriptor) {
             }
         }
         writeln!(out, "}}").unwrap();
+        // For what is written without being there as a whole.
+        let ty = oneof_name(&oneof);
+        let any = if life.is_empty() { "" } else { "<'_>" };
+        writeln!(out, "\nimpl {ty}{any} {{\n{numbers}}}").unwrap();
     }
 
     writeln!(out).unwrap();
     doc(out, "", &file, message.path());
     writeln!(out, "#[derive(Clone, Copy, Debug, Default, PartialEq)]").unwrap();
     writeln!(out, "pub struct {name}{life} {{").unwrap();
-    let (mut read, mut put, mut lists) = (String::new(), Vec::new(), String::new());
+    // What to look for, what is made of what was found, and how it is written.
+    let (mut fields, mut set, mut put) = (Vec::new(), String::new(), Vec::new());
+    let mut check = String::new();
     let mut plain: Vec<_> = message.fields().filter(|field| !in_oneof(field)).collect();
     plain.sort_by_key(FieldDescriptor::number);
+    let mut slots = 0;
     for field in plain {
         doc(out, "    ", &file, field.path());
-        let (of, number, kind) = (field.name(), field.number(), field.kind());
+        let (of, number, kind) = (field.name(), field.number(), kind_of(&field));
         let ty = rust_type(&kind);
-        let (value, reads) = read_value(&kind);
-        let has_presence = field.supports_presence();
         if field.cardinality() == Cardinality::Repeated {
             assert!(
                 matches!(kind, Kind::Message(_)),
                 "repeated {ty} is not in hs-proto"
             );
             writeln!(out, "    pub {of}: Repeated<'a, {ty}>,").unwrap();
-            writeln!(lists, "            {of}: Repeated::In(bytes, {number}),").unwrap();
             // Looked at now, so that a broken one is noticed.
-            writeln!(
-                read,
-                "                ({number}, Value::Bytes(v)) => {{ {reads}; }}"
-            )
-            .unwrap();
+            let is = ty.replace("<'a>", "");
+            let is = format!("|v| {is}::decode(v).is_some()");
+            writeln!(check, "        all(message, {number}, {is})?;").unwrap();
+            writeln!(set, "            {of}: Repeated::In(message, {number}),").unwrap();
             put.push((number, format!("        self.{of}.encode(out, {number});")));
-        } else if has_presence {
+            continue;
+        }
+        let found = format!("found[{slots}]");
+        slots += 1;
+        let (value, reads) = read_value(&kind, &found);
+        fields.push(format!("{value}({number}, false)"));
+        if field.supports_presence() {
             writeln!(out, "    pub {of}: Option<{ty}>,").unwrap();
-            writeln!(
-                read,
-                "                ({number}, Value::{value}(v)) => m.{of} = Some({reads}),"
-            )
-            .unwrap();
+            let some = match kind {
+                Kind::Bytes => format!("{found}.some()"),
+                _ => format!("if {found}.there {{ Some({reads}) }} else {{ None }}"),
+            };
+            writeln!(set, "            {of}: {some},").unwrap();
             let put_it = put_value(&kind, number, "v");
             put.push((
                 number,
@@ -241,18 +271,22 @@ fn rust_message(out: &mut String, message: &MessageDescriptor) {
             ));
         } else {
             writeln!(out, "    pub {of}: {ty},").unwrap();
-            writeln!(
-                read,
-                "                ({number}, Value::{value}(v)) => m.{of} = {reads},"
-            )
-            .unwrap();
+            writeln!(set, "            {of}: {reads},").unwrap();
             let put_it = put_unless_zero(&kind, number, &format!("self.{of}"));
             put.push((number, format!("        {put_it}")));
         }
     }
-    for oneof in oneofs(message) {
+    let oneofs = oneofs(message);
+    assert!(
+        oneofs.len() < 2,
+        "hs-proto has room for one oneof in a message"
+    );
+    for oneof in oneofs {
         let (of, ty) = (oneof.name(), oneof_name(&oneof));
-        let life = if oneof.fields().any(|f| rust_type(&f.kind()).contains("'a")) {
+        let life = if oneof
+            .fields()
+            .any(|f| rust_type(&kind_of(&f)).contains("'a"))
+        {
             "<'a>"
         } else {
             ""
@@ -263,32 +297,32 @@ fn rust_message(out: &mut String, message: &MessageDescriptor) {
         )
         .unwrap();
         writeln!(out, "    pub {of}: Option<{ty}{life}>,").unwrap();
-        let mut arms = String::new();
+        let (mut arms, mut reads_it) = (String::new(), String::new());
         let first = oneof.fields().map(|field| field.number()).min().unwrap();
+        let found = format!("found[{slots}]");
+        slots += 1;
         for field in oneof.fields() {
-            let (number, kind, variant) = (field.number(), field.kind(), camel(field.name()));
-            if is_empty(&kind) {
-                writeln!(
-                    read,
-                    "                ({number}, Value::Bytes(_)) => m.{of} = Some({ty}::{variant}),"
-                )
-                .unwrap();
-                write!(
-                    arms,
-                    "\n            Some({ty}::{variant}) => put_length(out, {number}, 0),"
-                )
-                .unwrap();
+            let (number, kind, variant) = (field.number(), kind_of(&field), camel(field.name()));
+            let (value, reads) = read_value(&kind, &found);
+            fields.push(format!("{value}({number}, true)"));
+            let (reads, writes) = if is_empty(&kind) {
+                (String::new(), format!(") => put_length(out, {number}, 0),"))
             } else {
-                let (value, reads) = read_value(&kind);
-                writeln!(read, "                ({number}, Value::{value}(v)) => m.{of} = Some({ty}::{variant}({reads})),").unwrap();
-                write!(
-                    arms,
-                    "\n            Some({ty}::{variant}(v)) => {{ {} }}",
-                    put_value(&kind, number, "v")
-                )
-                .unwrap();
-            }
+                let put_it = put_value(&kind, number, "v");
+                (format!("({reads})"), format!("(v)) => {{ {put_it} }}"))
+            };
+            writeln!(
+                reads_it,
+                "                {number} => Some({ty}::{variant}{reads}),"
+            )
+            .unwrap();
+            write!(arms, "\n            Some({ty}::{variant}{writes}").unwrap();
         }
+        writeln!(
+            set,
+            "            {of}: match which {{\n{reads_it}                _ => None,\n            }},"
+        )
+        .unwrap();
         put.push((
             first,
             format!("        match self.{of} {{\n            None => {{}}{arms}\n        }}"),
@@ -300,20 +334,16 @@ fn rust_message(out: &mut String, message: &MessageDescriptor) {
     let put: String = put.into_iter().map(|(_, line)| line + "\n").collect();
 
     writeln!(out, "\nimpl<'a> Message<'a> for {name}{life} {{").unwrap();
-    writeln!(out, "    fn decode(bytes: &'a [u8]) -> Option<Self> {{").unwrap();
-    let mutable = if read.is_empty() { "" } else { "mut " };
-    if lists.is_empty() {
-        writeln!(out, "        let {mutable}m = Self::default();").unwrap();
-    } else {
-        writeln!(
-            out,
-            "        let {mutable}m = Self {{\n{lists}            ..Self::default()\n        }};"
-        )
-        .unwrap();
-    }
-    writeln!(out, "        let mut fields = Fields::new(bytes);").unwrap();
-    writeln!(out, "        for field in &mut fields {{\n            match field {{\n{read}                _ => {{}}\n            }}\n        }}").unwrap();
-    writeln!(out, "        fields.whole().then_some(m)\n    }}\n").unwrap();
+    writeln!(
+        out,
+        "    fn decode(message: &'a [u8]) -> Option<Self> {{\n        \
+         const FIELDS: &[u16] = &[{}];\n        \
+         let mut found = [Slot::default(); {slots}];\n        \
+         let which = find(message, FIELDS, &mut found)?;\n{check}        \
+         Some(Self {{\n{set}        }})\n    }}\n",
+        fields.join(", ")
+    )
+    .unwrap();
     writeln!(
         out,
         "    fn encode(&self, out: &mut Vec<u8>) {{\n{put}    }}\n}}"
@@ -337,9 +367,9 @@ pub fn rust(file: &FileDescriptor) -> String {
     let name = file.name();
     let mut out = format!(
         "//! {FROM}{name} by `cargo run -p hs-proto-gen`: change that, not this.\n\n\
-         #![allow(missing_docs, clippy::all, unused_imports, unused_mut)]\n\n\
+         #![allow(missing_docs, clippy::all, unused_imports, unused_variables, unused_mut)]\n\n\
          use alloc::vec::Vec;\n\n\
-         use crate::{{Fields, Message, Repeated, Value, begin, end, put_bytes, put_length, put_u64, some_bytes, some_u64}};\n"
+         use crate::{{Slot, Message, Repeated, all, begin, bytes, end, find, fixed, number, put_bytes, put_fixed32, put_fixed64, put_length, put_u64, some_bytes, some_u64}};\n"
     );
     let (messages, enums) = all(file);
     enums.iter().for_each(|of| rust_enum(&mut out, of));
@@ -416,12 +446,11 @@ pub fn javascript(file: &FileDescriptor) -> String {
 
 /// Every file that is made, and what is in it.
 pub fn made() -> Vec<(PathBuf, String)> {
-    let app = read("app.proto");
+    let (app, cluster) = (read("app.proto"), read("cluster.proto"));
+    let to = |path: &str| root().join(path);
     vec![
-        (root().join("crates/hs-proto/src/app.rs"), rust(&app)),
-        (
-            root().join("web/bootstrap/www/messages.js"),
-            javascript(&app),
-        ),
+        (to("crates/hs-proto/src/app.rs"), rust(&app)),
+        (to("crates/hs-proto/src/cluster.rs"), rust(&cluster)),
+        (to("web/bootstrap/www/messages.js"), javascript(&app)),
     ]
 }

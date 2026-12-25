@@ -33,7 +33,7 @@ A hash in the map is that of a whole piece, sealed.
 **Whoever has the reference can read the file, and nobody else can**, the devices
 that keep it included. So who may read a file is settled by who is given its
 reference: what machines say to each other
-([`0e`](cluster.md#what-machines-say-to-each-other)) goes only to the cell, and so
+([`machine`](cluster.md#what-machines-say-to-each-other)) goes only to the cell, and so
 does what a device writes for its cell ([proofs](proofs.md#who-can-read-it)).
 
 Because the hashes are of what is sealed, a device that cannot read a file can
@@ -78,26 +78,26 @@ There is no list of who has what, which could be wrong or lost: devices are aske
 
 ## Messages
 
-Messages of kind `10` between devices (`cluster.md`), each of them sealed under the
-keys of the two devices like all others. Packets and pieces are numbered from 0;
-sets of pieces are 128 bits, piece 0 the lowest.
+A `File` ([`proto/cluster.proto`](../../proto/cluster.proto)) between devices
+([cluster](cluster.md#messages)), each of them sealed under the keys of the two
+devices like all others. Packets and pieces are numbered from 0; sets of pieces are
+128 bits, piece 0 the lowest.
 
-```text
-want     = 10 ‖ 00 ‖ id[32] ‖ first[4] ‖ wanted[4]
-packet   = 10 ‖ 01 ‖ id[first 8] ‖ number[4] ‖ sealed bytes ‖ tag[16]
-not here = 10 ‖ 02 ‖ id[first 8]
-ask      = 10 ‖ 03 ‖ id[32] ‖ until[8]
-have     = 10 ‖ 04 ‖ id[first 8] ‖ pieces[16] ‖ coming[16] ‖ flags[1] ‖ room[4]
-ask map  = 10 ‖ 05 ‖ id[32] ‖ part[1]
-map      = 10 ‖ 06 ‖ id[first 8] ‖ part[1] ‖ up to 1,024 bytes of it
-keep     = 10 ‖ 07 ‖ id[32] ‖ until[8] ‖ pieces[16] ‖ length[4]
-forget   = 10 ‖ 08 ‖ id[32] ‖ secret[32]
-```
+| | |
+|---|---|
+| `want` | up to 32 packets, please |
+| `packet` | one of them, sealed as above |
+| `not_here` | I do not have that |
+| `ask` | what do you have of it? And go on keeping it until then |
+| `have` | the answer |
+| `ask_map`, `map` | a part of the map, up to 1,024 bytes |
+| `keep` | keep these pieces until then |
+| `forget` | forget it: here is the secret |
 
 Bit `i` of `wanted` asks for packet `first + i`. `until` is in milliseconds since
 1970, 0 if whoever asks does not want it kept; a device never keeps a file for more
 than thirty days from now. `coming` are the pieces that a device has been asked to
-keep and is fetching. Flags: 1, its machine has all of the file; 2, it has the map.
+keep and is fetching. `whole`: its machine has all of the file; `map`: it has the map.
 `room` is in kilobytes.
 
 ## Fetching

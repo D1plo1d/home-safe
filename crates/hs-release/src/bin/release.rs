@@ -22,8 +22,8 @@ use hs_release::{
 };
 
 /// The cluster protocol versions this source tree speaks.
-const LOWEST: u16 = 3;
-const HIGHEST: u16 = 3;
+const LOWEST: u16 = 4;
+const HIGHEST: u16 = 4;
 
 fn fail(message: &str) -> ! {
     eprintln!("{message}");

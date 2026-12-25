@@ -51,7 +51,7 @@ ESP32-C5's flash:
 
 | | |
 |---|---|
-| `crates/hs-proto` | 12,100 |
+| `crates/hs-proto` | 11,000 |
 | `micropb` 0.8 | 20,900 |
 | `prost` 0.14 | 38,200 |
 | `femtopb` 0.9 | 40,900 |
@@ -59,7 +59,8 @@ ESP32-C5's flash:
 Reading copies and allocates nothing. Both implementations are tested
 against another library's with random messages (`tools/proto-gen/tests`,
 `web/bootstrap/tests/proto.mjs`). In a firmware image the change from
-hand-written bytes to messages cost 7.4 kB, and no static memory.
+hand-written bytes to messages cost 16.8 kB, those between devices included, and no
+static memory.
 
 ### What is not in messages
 
@@ -69,10 +70,12 @@ hand-written bytes to messages cost 7.4 kB, and no static memory.
 - **What is signed, hashed or sealed**: cards, rosters, revocations,
   policies, releases. Messages carry those as bytes. Two libraries may write one
   message differently, so what a signature is over has a form of its own.
-- **What two devices say to each other** ([cluster](cluster.md)) and what a
-  device keeps in flash.
+- **What a device keeps in flash.**
 - **Setting a device up** ([provisioning](provisioning.md)): each byte of a
   request takes 40 ms of the song.
+
+What two devices say to each other is in messages too, from a description of its own
+([cluster](cluster.md)).
 
 ### Older devices
 

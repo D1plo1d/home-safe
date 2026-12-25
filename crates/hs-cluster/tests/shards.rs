@@ -4,6 +4,8 @@
 //! would send it, in packets of at most 1,100 bytes with 34 bytes of
 //! overhead each, as in `dht.rs`.
 
+mod sizes;
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
@@ -12,10 +14,9 @@ use hs_cluster::membership::Node;
 use hs_cluster::shards::{BranchRef, Config, Event, Message, Out, Read, Shards, Shelved};
 use hs_proof::checkpoint::{Signer, SignerPublic, branch_of};
 use hs_proof::{Change, key_of};
+use sizes::PACKET;
 
-const PACKET: u64 = 34;
 const PAYLOAD: u64 = 1_100;
-const DESCRIPTION: u64 = 103;
 const SECOND: u64 = 1000;
 const MINUTE: u64 = 60 * SECOND;
 const DEVICES: usize = if cfg!(debug_assertions) {
@@ -41,24 +42,11 @@ enum Wire {
 
 fn size(wire: &Wire) -> u64 {
     match wire {
-        Wire::Dht(message) => {
-            PACKET
-                + match message {
-                    dht::Message::Ping { .. } | dht::Message::Pong { .. } => 4,
-                    dht::Message::Find { .. } => 4 + 32 + 1,
-                    dht::Message::Found { nodes, entries, .. } => {
-                        5 + DESCRIPTION * nodes.len() as u64
-                            + entries
-                                .iter()
-                                .map(|e| 22 + e.data.len() as u64)
-                                .sum::<u64>()
-                    }
-                    dht::Message::Store { entry, .. } => 54 + entry.data.len() as u64,
-                }
-        }
+        Wire::Dht(message) => sizes::dht(message),
         Wire::Shards(bytes) => {
             let len = bytes.len() as u64;
-            len + PACKET * len.div_ceil(PAYLOAD)
+            // As `Kept.whole` of a `PeerMessage`, or in pieces.
+            len + (PACKET + 6) * len.div_ceil(PAYLOAD)
         }
     }
 }

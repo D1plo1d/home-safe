@@ -1,34 +1,25 @@
-//! What a ledger says and what it saves, as bytes.
+//! What a ledger says ([`LedgerMessage`]), and what it saves, as bytes:
 //!
 //! ```text
-//! message   = 00 ‖ era                        hello
-//!           | 01 ‖ term[8] ‖ new[1]           ask
-//!           | 02 ‖ term[8] ‖ state            have
-//!           | 03 ‖ term[8] ‖ state            follow
-//!           | 04 ‖ term[8] ‖ version ‖ change write
-//!           | 05 ‖ term[8] ‖ version          saved
-//!           | 06 ‖ term[8] ‖ version ‖ version counts, and what all have
-//!           | 07 ‖ id[4] ‖ key ‖ was ‖ value  propose
-//!           | 08 ‖ id[4] ‖ outcome[1]         answer
-//!           | 09 ‖ state                      mine
-//!           | 0a ‖ state                      taken
-//!           | 0b ‖ term[8]                    later
-//!           | 0c ‖ device[8]                  prefer
 //! saved     = 00 ‖ about ‖ state              all of it
 //!           | 01 ‖ about ‖ version ‖ version ‖ voters ‖ record × n
 //! about     = era ‖ term[8] ‖ (00 | 01 ‖ device[8])
 //! state     = version ‖ version ‖ voters ‖ record × n
 //! voters    = count[1] ‖ device[8] × count   count + 80 hex: the first has two votes
 //! record    = key ‖ version ‖ value
-//! change    = 00 ‖ key ‖ value | 01 ‖ voters
 //! era       = count[4] ‖ name[32]
 //! version   = term[8] ‖ count[4]
-//! was       = version, 0 for none
 //! key       = length[1] ‖ bytes
 //! value     = length[2] ‖ bytes, or ff ff if it was deleted
 //! ```
 
 use alloc::vec::Vec;
+
+use hs_proto::cluster::{
+    self as proto, LedgerMessage, LedgerMessageSay as Say, LedgerWriteChange,
+    ProposeAnswerOutcome as Told,
+};
+use hs_proto::{Message as _, begin, end};
 
 use super::{Change, Era, Message, Outcome, Promise, Proposal, Record, State, Version};
 use crate::Replica;
@@ -233,167 +224,259 @@ pub(super) fn restore(bytes: &[u8], state: &mut State) -> Option<(Era, Promise)>
     Some((era, Promise { term, to }))
 }
 
+fn tell_version(version: Version) -> proto::Version {
+    proto::Version {
+        term: version.term,
+        count: version.count,
+    }
+}
+
+fn told_version(version: Option<proto::Version>) -> Version {
+    let version = version.unwrap_or_default();
+    Version {
+        term: version.term,
+        count: version.count,
+    }
+}
+
+fn told_era(era: proto::Era<'_>) -> Option<Era> {
+    Some(Era {
+        count: era.count,
+        name: era.name.try_into().ok()?,
+    })
+}
+
+fn told_voters(voters: proto::Voters<'_>) -> Option<(Vec<Replica>, bool)> {
+    let (devices, rest) = voters.devices.as_chunks::<8>();
+    let devices = devices.iter().map(|id| Replica(*id)).collect();
+    rest.is_empty().then_some((devices, voters.casting))
+}
+
+/// A key and what it is, unless they are longer than there can be.
+fn told_record(key: &[u8], value: Option<&[u8]>) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let fits = key.len() <= usize::from(u8::MAX) && value.is_none_or(|v| v.len() < GONE.into());
+    fits.then(|| (key.to_vec(), value.map(<[u8]>::to_vec)))
+}
+
+fn told_state(told: proto::State<'_>) -> Option<State> {
+    let (voters, casting) = told_voters(told.voters.unwrap_or_default())?;
+    let mut state = State {
+        version: told_version(told.version),
+        split: told_version(told.split),
+        voters,
+        casting,
+        ..State::default()
+    };
+    for record in told.record.iter() {
+        let (key, value) = told_record(record.key, record.value)?;
+        let version = told_version(record.version);
+        state.records.insert(key, Record { value, version });
+    }
+    Some(state)
+}
+
+/// Writes a state, one record after the other.
+fn tell_state(out: &mut Vec<u8>, state: &State) {
+    let devices = devices(&state.voters);
+    let head = proto::State {
+        version: Some(tell_version(state.version)),
+        split: Some(tell_version(state.split)),
+        voters: Some(proto::Voters {
+            devices: &devices,
+            casting: state.casting,
+        }),
+        ..proto::State::default()
+    };
+    head.encode(out);
+    for (key, record) in state.records.iter() {
+        let at = begin(out, RECORDS);
+        let record = proto::Record {
+            key,
+            version: Some(tell_version(record.version)),
+            value: record.value.as_deref(),
+        };
+        record.encode(out);
+        end(out, at);
+    }
+}
+
+/// `State.record`, and `TermState.state`.
+const RECORDS: u32 = 4;
+const STATE: u32 = 2;
+
+fn devices(voters: &[Replica]) -> Vec<u8> {
+    voters.iter().flat_map(|voter| voter.0).collect()
+}
+
 /// The era in a message, if that is what it says.
 pub(super) fn hello(bytes: &[u8]) -> Option<Era> {
-    let mut reader = Reader(bytes);
-    (reader.byte()? == 0).then(|| reader.era())?
+    match LedgerMessage::decode(bytes)?.say? {
+        Say::Hello(era) => told_era(era),
+        _ => None,
+    }
 }
 
 /// A message that carries a state, without copying that first.
-pub(super) fn with_state(kind: u8, term: Option<u64>, state: &State) -> Vec<u8> {
+pub(super) fn with_state(field: u32, term: Option<u64>, state: &State) -> Vec<u8> {
     let mut out = Vec::new();
-    out.push(kind);
-    if let Some(term) = term {
-        out.extend_from_slice(&term.to_be_bytes());
+    out.reserve_exact(80 + 8 * state.voters.len() + state.size() + 8 * state.records.len());
+    let at = begin(&mut out, field);
+    match term {
+        None => tell_state(&mut out, state),
+        Some(term) => {
+            let term = proto::TermState { term, state: None };
+            term.encode(&mut out);
+            let at = begin(&mut out, STATE);
+            tell_state(&mut out, state);
+            end(&mut out, at);
+        }
     }
-    put_state(&mut out, state);
+    end(&mut out, at);
     out
 }
 
-pub(super) const HAVE: u8 = 2;
-pub(super) const FOLLOW: u8 = 3;
-pub(super) const MINE: u8 = 9;
-pub(super) const TAKEN: u8 = 10;
+pub(super) const HAVE: u32 = Say::HAVE;
+pub(super) const FOLLOW: u32 = Say::FOLLOW;
+pub(super) const MINE: u32 = Say::MINE;
+pub(super) const TAKEN: u32 = Say::TAKEN;
 
 impl Message {
     pub(super) fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        let begin = |out: &mut Vec<u8>, kind: u8, term: u64| {
-            out.push(kind);
-            out.extend_from_slice(&term.to_be_bytes());
-        };
-        match self {
-            Self::Hello { era } => {
-                out.push(0);
-                put_era(&mut out, *era);
-            }
-            Self::Ask { term, new } => {
-                begin(&mut out, 1, *term);
-                out.push(u8::from(*new));
-            }
+        let ids;
+        let say = match self {
+            Self::Hello { era } => Say::Hello(proto::Era {
+                count: era.count,
+                name: &era.name,
+            }),
+            Self::Ask { term, new } => Say::Ask(proto::LedgerAsk {
+                term: *term,
+                new: *new,
+            }),
             Self::Have { term, state } => return with_state(HAVE, Some(*term), state),
             Self::Follow { term, state } => return with_state(FOLLOW, Some(*term), state),
             Self::Write {
                 term,
                 version,
                 change,
-            } => {
-                begin(&mut out, 4, *term);
-                put_version(&mut out, *version);
-                match change {
-                    Change::Record(key, value) => {
-                        out.push(0);
-                        put_key(&mut out, key);
-                        put_value(&mut out, value.as_deref());
-                    }
+            } => Say::Write(proto::LedgerWrite {
+                term: *term,
+                version: Some(tell_version(*version)),
+                change: Some(match change {
+                    Change::Record(key, value) => LedgerWriteChange::Record(proto::RecordChange {
+                        key,
+                        value: value.as_deref(),
+                    }),
                     Change::Voters(voters, casting) => {
-                        out.push(1);
-                        put_voters(&mut out, voters, *casting);
+                        ids = devices(voters);
+                        LedgerWriteChange::Voters(proto::Voters {
+                            devices: &ids,
+                            casting: *casting,
+                        })
                     }
-                }
-            }
-            Self::Saved { term, version } => {
-                begin(&mut out, 5, *term);
-                put_version(&mut out, *version);
-            }
-            Self::Counts { term, version, all } => {
-                begin(&mut out, 6, *term);
-                put_version(&mut out, *version);
-                put_version(&mut out, *all);
-            }
-            Self::Propose { id, proposal } => {
-                out.push(7);
-                out.extend_from_slice(&id.to_be_bytes());
-                put_key(&mut out, &proposal.key);
-                put_version(&mut out, proposal.was.unwrap_or_default());
-                put_value(&mut out, proposal.value.as_deref());
-            }
-            Self::Answer { id, outcome } => {
-                out.push(8);
-                out.extend_from_slice(&id.to_be_bytes());
-                out.push(match outcome {
-                    Outcome::Done => 0,
-                    Outcome::Changed => 1,
-                    Outcome::Full => 2,
-                });
-            }
+                }),
+            }),
+            Self::Saved { term, version } => Say::Saved(proto::Saved {
+                term: *term,
+                version: Some(tell_version(*version)),
+            }),
+            Self::Counts { term, version, all } => Say::Counts(proto::Counts {
+                term: *term,
+                version: Some(tell_version(*version)),
+                all: Some(tell_version(*all)),
+            }),
+            Self::Propose { id, proposal } => Say::Propose(proto::Propose {
+                id: *id,
+                key: &proposal.key,
+                was: proposal.was.map(tell_version),
+                value: proposal.value.as_deref(),
+            }),
+            Self::Answer { id, outcome } => Say::Answer(proto::ProposeAnswer {
+                id: *id,
+                outcome: match outcome {
+                    Outcome::Done => Told::DONE,
+                    Outcome::Changed => Told::CHANGED,
+                    Outcome::Full => Told::FULL,
+                },
+            }),
             Self::Mine { state } => return with_state(MINE, None, state),
             Self::Taken { state } => return with_state(TAKEN, None, state),
-            Self::Later { term } => begin(&mut out, 11, *term),
-            Self::Prefer { who } => {
-                out.push(12);
-                out.extend_from_slice(&who.0);
-            }
-        }
-        out
+            Self::Later { term } => Say::Later(*term),
+            Self::Prefer { who } => Say::Prefer(&who.0),
+        };
+        LedgerMessage { say: Some(say) }.to_bytes()
     }
 
     pub(super) fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        let mut reader = Reader(bytes);
-        let read = &mut reader;
-        let message = match read.byte()? {
-            0 => Self::Hello { era: read.era()? },
-            1 => Self::Ask {
-                term: read.long()?,
-                new: read.byte()? != 0,
+        Some(match LedgerMessage::decode(bytes)?.say? {
+            Say::Hello(era) => Self::Hello {
+                era: told_era(era)?,
             },
-            HAVE => Self::Have {
-                term: read.long()?,
-                state: read.state()?,
+            Say::Ask(ask) => Self::Ask {
+                term: ask.term,
+                new: ask.new,
             },
-            FOLLOW => Self::Follow {
-                term: read.long()?,
-                state: read.state()?,
+            Say::Have(have) => Self::Have {
+                term: have.term,
+                state: told_state(have.state?)?,
             },
-            4 => Self::Write {
-                term: read.long()?,
-                version: read.version()?,
-                change: match read.byte()? {
-                    0 => Change::Record(read.key()?, read.value()?),
-                    _ => {
-                        let (voters, casting) = read.voters()?;
+            Say::Follow(follow) => Self::Follow {
+                term: follow.term,
+                state: told_state(follow.state?)?,
+            },
+            Say::Write(write) => Self::Write {
+                term: write.term,
+                version: told_version(write.version),
+                change: match write.change? {
+                    LedgerWriteChange::Record(change) => {
+                        let (key, value) = told_record(change.key, change.value)?;
+                        Change::Record(key, value)
+                    }
+                    LedgerWriteChange::Voters(voters) => {
+                        let (voters, casting) = told_voters(voters)?;
                         Change::Voters(voters, casting)
                     }
                 },
             },
-            5 => Self::Saved {
-                term: read.long()?,
-                version: read.version()?,
+            Say::Saved(saved) => Self::Saved {
+                term: saved.term,
+                version: told_version(saved.version),
             },
-            6 => Self::Counts {
-                term: read.long()?,
-                version: read.version()?,
-                all: read.version()?,
+            Say::Counts(counts) => Self::Counts {
+                term: counts.term,
+                version: told_version(counts.version),
+                all: told_version(counts.all),
             },
-            7 => Self::Propose {
-                id: read.word()?,
-                proposal: Proposal {
-                    key: read.key()?,
-                    was: Some(read.version()?).filter(|was| *was != Version::default()),
-                    value: read.value()?,
-                },
-            },
-            8 => Self::Answer {
-                id: read.word()?,
-                outcome: match read.byte()? {
-                    0 => Outcome::Done,
-                    1 => Outcome::Changed,
-                    2 => Outcome::Full,
+            Say::Propose(propose) => {
+                let (key, value) = told_record(propose.key, propose.value)?;
+                let was = propose.was.map(|was| told_version(Some(was)));
+                Self::Propose {
+                    id: propose.id,
+                    proposal: Proposal {
+                        key,
+                        was: was.filter(|was| *was != Version::default()),
+                        value,
+                    },
+                }
+            }
+            Say::Answer(answer) => Self::Answer {
+                id: answer.id,
+                outcome: match answer.outcome {
+                    Told::DONE => Outcome::Done,
+                    Told::CHANGED => Outcome::Changed,
+                    Told::FULL => Outcome::Full,
                     _ => return None,
                 },
             },
-            MINE => Self::Mine {
-                state: read.state()?,
+            Say::Mine(state) => Self::Mine {
+                state: told_state(state)?,
             },
-            TAKEN => Self::Taken {
-                state: read.state()?,
+            Say::Taken(state) => Self::Taken {
+                state: told_state(state)?,
             },
-            11 => Self::Later { term: read.long()? },
-            12 => Self::Prefer {
-                who: Replica(read.array()?),
+            Say::Later(term) => Self::Later { term },
+            Say::Prefer(who) => Self::Prefer {
+                who: Replica(who.try_into().ok()?),
             },
-            _ => return None,
-        };
-        reader.0.is_empty().then_some(message)
+        })
     }
 }

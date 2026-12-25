@@ -1,6 +1,9 @@
-# Cluster protocol, version 3
+# Cluster protocol, version 4
 
-How devices of one owner find each other and keep in touch. Implemented in
+How devices of one owner find each other and keep in touch. Their messages are
+[Protocol Buffers](https://protobuf.dev), described in
+[`proto/cluster.proto`](../../proto/cluster.proto); this page says what they do.
+Implemented in
 `crates/hs-device/src/cluster.rs`; tested over a simulated network in
 `crates/hs-device/tests/cluster.rs`.
 
@@ -20,7 +23,7 @@ a leader among themselves, keep the cell's data, and hand out its jobs.
 The app names one device of the fleet for a new device to start from; the
 device finds its cell's members through the fleet's DHT (each member writes
 where it is under its cell's key every twenty minutes) and from each other
-(`0b`: a member tells a member where the others are), and keeps where they
+(`members`: a member tells a member where the others are), and keeps where they
 are in flash, at most sixteen, about a hundred bytes each.
 
 Only the owner (the first user enrolled on a device) may give it a card, a
@@ -32,7 +35,7 @@ compromised device exposes what was replicated to it; that is the price of
 replication, and why only the owner signs cards.
 
 A roster goes from device to device: the owner's browser gives a new one to
-whichever device it can reach, and that one passes it on (`0f`), in pieces of a
+whichever device it can reach, and that one passes it on (`roster`), in pieces of a
 kilobyte, to every device it is linked with that is or was of the cell, with
 each hello until it says that it has it. The receiver checks the owner's
 signature and takes only a newer one, so passing it on needs no trust. A device
@@ -154,28 +157,34 @@ new address.
 
 ## Messages
 
-The first byte of a sealed packet's content says what it is. A device
-ignores kinds it does not know.
+A sealed packet has a hello in it or a `PeerMessage`, which says one of these. A
+device ignores what it does not know.
 
-| Kind | Content | Meaning |
-|---|---|---|
-| `01` | lowest[1] ‖ highest[1] ‖ in touch[1] ‖ fleet root[8] (‖ cell root[8]) | hello |
-| `02` | scope[1] ‖ digest[8] × 16 | the sender's group digests |
-| `03` | scope[1] ‖ group[1] ‖ digest[8] × 16 | the sender's bucket digests in one group |
-| `04` | scope[1] ‖ bucket[1] ‖ flags[1] ‖ changes | entries of one bucket |
-| `06` | kind[1] ‖ term[8] ‖ granted[1] | the election (below) |
-| `07` | kind[1] ‖ … | fleet membership (below) |
-| `08` | kind[1] ‖ … | broadcast: passing changes on (below) |
-| `0a` | kind[1] ‖ … | the DHT (below) |
-| `0b` | device × n | where the sender's cell's members are |
-| `0c` | … | firmware updates ([updates](updates.md)) |
-| `0d` | kind[1] ‖ … | data kept for others (below) |
-| `0e` | anything | from the sender's machine to the receiver's, within a cell (below) |
-| `10` | kind[1] ‖ … | files, fetched and kept for each other ([files](files.md)) |
-| `11` | kind[1] ‖ … | keys to what members wrote for the cell (below) |
-| `12` | … | what the cell agrees on ([records](records.md)) |
-| `0f` | `01` ‖ serial[8] ‖ piece[1] ‖ pieces[1] ‖ bytes, or `02` ‖ serial[8] | the cell's roster, passed on; or "the newest I have" |
-| `09` | time[8] ‖ key | "I hold this change to a job", to the leader that made it |
+| | |
+|---|---|
+| `vote` | the election (below) |
+| `groups`, `buckets` | the sender's digests of the shared store, or of one group of it (below) |
+| `entries` | entries of one bucket |
+| `broadcast` | passing changes on (below) |
+| `held` | "I hold this change to a job", to the leader that made it |
+| `membership` | who is linked with whom in the fleet (below) |
+| `dht` | finding things in the fleet (below) |
+| `members` | where the sender's cell's members are |
+| `roster` | a piece of the cell's roster, passed on; or, with no pieces, "the newest I have" |
+| `update` | firmware updates ([updates](updates.md)) |
+| `kept` | data kept for others (below) |
+| `machine` | anything, from the sender's machine to the receiver's, within a cell (below) |
+| `file` | files, fetched and kept for each other ([files](files.md)) |
+| `keys` | keys to what members wrote for the cell (below) |
+| `records` | what the cell agrees on ([records](records.md)) |
+
+```text
+hello = 01 ‖ lowest[1] ‖ highest[1] ‖ Hello
+```
+
+No `PeerMessage` begins with `01`. `Hello` has the root of each scope of the store,
+and whether the sender's copy is in touch; `answer` asks the receiver to say hello
+back at once.
 
 A hello is sent every thirty seconds, and at once as the first word under
 new keys (the dialler first; the other answers when it hears it). A peer
@@ -189,9 +198,11 @@ there is none, each ignores everything but the other's hellos. The first
 three bytes of a hello are the same in every version, so that devices far
 apart in version still learn that they cannot talk, and the one that is
 behind can be told to update. A device sends nothing but hellos to a peer
-whose hello it has not yet heard. This is version 3, and the only one
-spoken: version 1 had no version field and version 2 no scopes, and no
-device kept either.
+whose hello it has not yet heard. This is version 4, the first of Protocol
+Buffers, and the only one spoken: no real device has run an earlier one.
+
+A new field, or a new thing for a `PeerMessage` to say, needs no new version: who
+does not know it skips it. A version is for a change that the others must know of.
 
 ## The shared store
 
@@ -202,11 +213,6 @@ values at most 512. A device refuses a write that would make its copy, in
 its stored form, larger than 3584 bytes, so that it fits a 4 kB sector of
 flash.
 
-```text
-change = time[8] ‖ replica[8] ‖ key length[1] ‖ key
-         ‖ 00 (deleted), or 01 ‖ value length[2] ‖ value
-```
-
 ### Scopes
 
 Keys that start `cell/` belong to the device's cell: only the devices of
@@ -214,10 +220,8 @@ the cell hold them, and they travel only over links within the cell. All
 other keys belong to the fleet, and every device holds them. Each scope is
 a store of its own, with its own digests; the two together are limited to
 the 3584 bytes. A hello carries the fleet's root to every peer and the
-cell's root and the jobs' root, after it, only to devices of the same cell;
-`in touch` has bit 0 for the fleet's store and bit 1 for the cell's, and bit
-7 asks the receiver to say hello back at once. The digest messages and
-broadcast name the scope; a device ignores cell-scope messages from a
+cell's root and the jobs' root only to devices of the same cell. The digest
+messages and broadcast name the scope; a device ignores cell-scope messages from a
 device outside its cell.
 
 Data about one device (a printer's state, say) goes under `cell/`: its
@@ -254,7 +258,7 @@ signed checkpoints and per-reader tags are the planned answers.
 
 ### Passing changes on
 
-A change made on a device, by a browser, is broadcast (`08`, Plumtree,
+A change made on a device, by a browser, is broadcast (Plumtree,
 `crates/hs-cluster`): sent whole down the links of a tree that spans the
 devices, and by id down the others. Every link a device has, within its
 cell or across the fleet, takes part (the cell's own data only within the
@@ -265,12 +269,12 @@ once, however many devices there are, and devices with no link between
 them share everything through those between them.
 
 ```text
-08 ‖ scope ‖ 01 ‖ hops[1] ‖ change      a whole change
-08 ‖ scope ‖ 02 ‖ id[8] × n             ids of changes the sender has, every half second
-08 ‖ scope ‖ 03 ‖ id[8] × n             send me these
-08 ‖ scope ‖ 04                         prune
 id = SHA-256("home-safe/broadcast/v1" ‖ change)[..8]
 ```
+
+The ids go out every half second. `change` is a `Change` as the device that made it
+wrote it: the others pass those bytes on as they are, so that it has the same id
+everywhere.
 
 ### Finding what differs
 
@@ -288,15 +292,15 @@ Sixteen consecutive buckets make a group; a group's digest is the exclusive
 or of its buckets', and the root the exclusive or of all of them.
 
 1. A device whose root differs from the one in a peer's hello sends its
-   group digests (`02`), at most once a second per peer, and says hello
+   group digests (`groups`), at most once a second per peer, and says hello
    back at once, so that the peer does the same.
-2. The peer answers with its bucket digests (`03`) for each group whose
+2. The peer answers with its bucket digests (`buckets`) for each group whose
    digest differs from its own.
 3. For each bucket that differs, the first device sends all its entries in
-   it (`04`, flag 2 "answer"), in as many messages as it takes, the last
-   marked with flag 1.
+   it (`entries` with `answer`), in as many messages as it takes, the last
+   marked `last`.
 4. The peer merges them, and when the last arrives answers with each of its
-   own entries in that bucket that it did not receive (`04`, no flag 2).
+   own entries in that bucket that it did not receive (`entries` without `answer`).
 
 The cost grows with the difference, not with the size of the store or the
 number of devices. A lost packet only leaves a difference that the next
@@ -311,7 +315,7 @@ peers at all; a device out of touch keeps everything.
 
 A device that has been out of touch for longer than that may still hold
 what the others deleted and have since forgotten deleting. A hello's
-`in touch` byte is `01` if the sender's copy is in touch. A device out of
+`in_touch` says whether the sender's copy is in touch. A device out of
 touch that hears from one in touch first forgets everything it held when
 it lost touch, keeping only what was written since, and takes the rest
 afresh from its peers.
@@ -328,13 +332,13 @@ requests `post`, `claim`, `renew`, `done` and `release`).
 - The leader stamps each write with its term (term × 2²⁴, plus a count), so
   a later leader's writes win over an earlier one's whatever the clocks
   say; it writes nothing once it has seen a later term's writes.
-- A device that receives a change to a job sends the leader `09`. A write
+- A device that receives a change to a job sends the leader `held`. A write
   counts once the leader and enough others to make a majority of the cell
   hold it; until then the answer is "not yet", and the asker asks again. A
   write not confirmed in ten seconds is given up and written again when
   asked.
 - A new leader first compares jobs with a majority of the cell, asking each
-  peer to say hello back at once (bit 7). Any two majorities share a
+  peer to say hello back at once. Any two majorities share a
   device, so it then holds every write that counted. A write it holds from
   an earlier term counts only once it has written it again.
 - A claim is a lease of thirty seconds, renewed by its holder; the leader
@@ -354,14 +358,14 @@ its pre-vote extension, over the sealed links. (In products with
 devices its roster names, so every member agrees on who they are; a device
 with no roster yet is a cell of one.
 
-| Kind | Message | |
-|---|---|---|
-| `01` | pre-vote | "would you vote for me in term `term`?" Changes nobody's term |
-| `02` | pre-vote reply | `granted`: yes; `term`: the answering device's term |
-| `03` | request vote | "vote for me in term `term`" |
-| `04` | vote | `granted`: given; `term`: the answering device's term |
-| `05` | heartbeat | "I lead term `term`" |
-| `06` | heartbeat seen | the answer to a heartbeat |
+| `Vote` | |
+|---|---|
+| `PRE_VOTE` | "would you vote for me in term `term`?" Changes nobody's term |
+| `PRE_VOTE_REPLY` | `granted`: yes; `term`: the answering device's term |
+| `REQUEST_VOTE` | "vote for me in term `term`" |
+| `VOTE` | `granted`: given; `term`: the answering device's term |
+| `HEARTBEAT` | "I lead term `term`" |
+| `HEARTBEAT_SEEN` | the answer to a heartbeat |
 
 A leader sends a heartbeat every second. A device that hears none for three
 to six seconds (chosen at random) asks the others whether it would win; a
@@ -418,17 +422,8 @@ for it to start from, and membership finds the rest; a device alone in
 the membership joins again every thirty seconds through a device it knows. Membership messages to a device not linked
 with yet wait (at most sixteen) while this device dials it.
 
-```text
-07 01                                         join
-07 02 ‖ ttl[1] ‖ device                       word of a new device
-07 03                                         joined
-07 04                                         disconnect
-07 05 ‖ high[1]                               will you link with me?
-07 06 ‖ accepted[1]                           the answer
-07 07 ‖ id[4] ‖ ttl[1] ‖ origin ‖ count[1] ‖ device × count   names to swap
-07 08 ‖ id[4] ‖ count[1] ‖ device × count     the other half
-device = identity[32] ‖ transport key[64] ‖ 00 ‖ 0[6], or 01 ‖ IPv4[4] ‖ port[2]
-```
+A `Device` in these messages is where to find one: its identity, its transport key,
+and its IPv4 address and port if they are known.
 
 ### The DHT
 
@@ -442,7 +437,7 @@ nearest it. A key holds one entry per writer (newest
 stamp wins), each with a lifetime, and stored only when it comes from its
 writer; writers write again before it ends, which
 also moves entries onto devices that have since become nearest. Bands are
-refreshed hourly. Devices carry it (`0a`, below) to find their cells'
+refreshed hourly. Devices carry it (`dht`) to find their cells'
 members; a question may need a dial first, so a device waits ten seconds
 for an answer.
 
@@ -451,9 +446,9 @@ build):
 
 | | |
 |---|---|
-| Contacts per device | 24.8 on average, 42 at most (4.3 kB of descriptions) |
-| Upkeep, quiet | 16.2 bytes/s per device sent |
-| A lookup | 83 messages, 7.7 kB in all, 115 ms; the true nearest three found 299 times in 300 |
+| Contacts per device | 24.8 on average, 42 at most (4.7 kB of descriptions) |
+| Upkeep, quiet | 17.7 bytes/s per device sent |
+| A lookup | 83 messages, 8.4 kB in all, 115 ms; the true nearest three found 299 times in 300 |
 | Keys stored | all 300 found; 299 after a fifth of devices dropped off at once |
 
 Lookups ended once the nearest three had answered until December 2026: 69
@@ -482,16 +477,6 @@ ten thousand devices is then some six hundred cells of sixteen, or more of
 fewer, each device keeping at most fifteen links in its cell and five in
 the fleet.
 
-```text
-0a 01 ‖ id[4]                                  are you there?
-0a 02 ‖ id[4]                                  yes
-0a 03 ‖ id[4] ‖ target[32] ‖ value[1]          who is nearest this? (and what is under it?)
-0a 04 ‖ id[4] ‖ count[1] ‖ device × count ‖ entry × n   the answer, as many entries as fit
-0a 05 ‖ key[32] ‖ entry                        keep this
-entry = writer[32] ‖ stamp[8] ‖ ttl[4] ‖ length[2] ‖ data
-0b ‖ device × n                                where the sender's cell's members are
-```
-
 A member writes its own description under SHA-256("home-safe/dht/v1" ‖
 "cell/" ‖ fleet id[8] ‖ cell[2]) every twenty minutes, to last forty, and
 looks the key up every fifteen seconds while some member of its roster is
@@ -499,7 +484,7 @@ not known, and hourly after. A device that has just started writes again
 after fifteen seconds, a minute and five minutes: at first it knows few
 others, and its description can go to devices nobody looks on. When two
 members link, each keeps where the other is, tells it where the members it
-knows are (`0b`), and tells every member again when it learns of more.
+knows are (`members`), and tells every member again when it learns of more.
 Tested: twelve devices in three cells, each told only of the device set up
 before it, all know where their cells' members are, keep one leader per
 cell, and share every value within two minutes. Over a hundred runs with
@@ -516,15 +501,15 @@ counting every byte as the device would send it, with links of 2–20 ms:
 | | |
 |---|---|
 | Links per device | 4.9 active, 21 passive |
-| Quiet, per device | 51 bytes/s sent: 37 membership, 14 hellos, under 1 new links |
-| A 60-byte change | reaches all 10,000; 1.000 whole copies per device; 144 bytes per device in all |
+| Quiet, per device | 54 bytes/s sent: 40 membership, 14 hellos, under 1 new links |
+| A 60-byte change | reaches all 10,000; 1.000 whole copies per device; 157 bytes per device in all |
 | Depth | 12.8 hops on average, 23 at most |
 | A fifth drop off at once | survivors stay one network; 0.05% of deliveries missed while links fail (made up by hellos); everything after reaches all |
 
 ## What machines say to each other
 
 A product's machine (`hs_device::Machine`) can say up to 1100 bytes at a time to
-the machine of another device of its cell (`0e`). The device seals it and sees to
+the machine of another device of its cell (`machine`). The device seals it and sees to
 who it is from; whether it arrives, and what it means, is for the machines. A
 machine is told who is in its cell and who was heard from in the last ninety
 seconds. Between cells nothing is carried.
@@ -532,39 +517,37 @@ seconds. Between cells nothing is carried.
 ## Data kept for others
 
 Copies of other devices' branches, and questions about them, are the
-messages of [proofs](proofs.md#across-the-fleet), carried as kind `0d`:
+messages of [proofs](proofs.md#across-the-fleet), carried as `kept`:
 
-```text
-0d 00 ‖ message                      one that fits a packet
-0d 01 ‖ id[4] ‖ length[4]            I have one of this many bytes for you
-0d 02 ‖ id[4] ‖ index[2]             its piece
-0d 03 ‖ id[4] ‖ index[2] ‖ bytes     the piece
-0d 04 ‖ id[4]                        that is all, or: I do not want it
-```
+| `Kept` | |
+|---|---|
+| `whole` | one that fits a packet |
+| `offer` | I have one of this many bytes for you |
+| `ask` | its piece `index`, please |
+| `piece` | the piece |
+| `done` | that is all, or: I do not want it |
 
-A copy to keep is always offered (`01`), even if it would fit, so that it
+A copy to keep is always offered, even if it would fit, so that it
 is known to have arrived; so is an answer too large for a packet. Whoever
 it is for asks for the pieces, at most four at once of everything arriving
 and three of one message, and again after a second for what did not come.
-An offer is made again every second until something is asked for or `04`
+An offer is made again every second until something is asked for or `done`
 comes, and after three seconds without another question; it is given up
 after twelve seconds of silence, and with it whatever else waits for a
 device that never answered. A device too busy to take one says nothing and
 is offered it again; one that would have to be larger than it takes is
-refused with `04`. One device is offered three at a time, and four lookups
+refused with `done`. One device is offered three at a time, and four lookups
 in the DHT are under way at once: a chip has room for about eight packets.
 
 ## Keys
 
 What a device writes for its cell is encrypted, and members give each other the keys
-([who can read it](proofs.md#who-can-read-it)). Kind `11`, taken only from
-members of the cell:
+([who can read it](proofs.md#who-can-read-it)). These are
+`keys`, taken only from members of the cell:
 
-```text
-11 00 ‖ member[8]        whose key do you have? (first bytes of an identity)
-11 01 ‖ writer[32] ‖ cell[2] ‖ roster[8] ‖ revocations[8] ‖ key number[2]
-      ‖ names key[32] ‖ key[32]
-```
+- `ask`: whose key do you have? The first bytes of an identity.
+- `give`: a writer's key and its names key, and which cell and which of the writer's
+  keys it is.
 
 The numbers of the roster and the revocations are the writer's when it gave the key
 out. A key given under newer ones than the receiver has is dropped, and asked
@@ -583,7 +566,7 @@ chip). For each peer, a hello is about 50 bytes each way every thirty
 seconds, whatever the number of devices or keys. Copies that differ cost
 about 170 bytes for the group digests, 130 for each group that differs,
 and the entries of each bucket that differs, each way. The leader's
-heartbeat and its answer are 44 bytes each way every second.
+heartbeat and its answer are about 40 bytes each way every second.
 
 A dial that nobody has answered yet gives way: if a browser or another
 device opens a connection meanwhile and there is no room for it, the dial is

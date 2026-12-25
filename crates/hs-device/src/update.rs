@@ -31,6 +31,8 @@ use alloc::vec::Vec;
 use hs_card::{FleetPublic, POLICY_LEN, UpdatePolicy};
 use hs_cluster::dht;
 use hs_crypto::identity::Fingerprint;
+use hs_proto::Message as _;
+use hs_proto::cluster::{self as proto, PeerMessageSay, UpdateSay as Say};
 use hs_release::{
     BLOCK_CHUNKS, CHUNK, Channel, Chip, RECORD_LEN, Release, ReleasePublic, block_hash, chunk_hash,
 };
@@ -66,12 +68,6 @@ pub enum Boot {
     /// The running image is new and not yet confirmed.
     OnTrial,
 }
-
-/// The cluster message kind of updates.
-pub(crate) const MESSAGE_UPDATE: u8 = 12;
-const ASK: u8 = 1;
-const PIECE: u8 = 2;
-const NONE: u8 = 3;
 
 /// What part of an object a piece is.
 const WHAT_RECORD: u8 = 0;
@@ -323,10 +319,17 @@ fn policy_key(fleet: hs_card::FleetId) -> dht::Key {
     dht::key_of(&[b"update-policy/".as_slice(), &fleet.0].concat())
 }
 
-/// A DHT entry's device, and what follows it.
-fn parse_entry(data: &[u8]) -> Option<(Peer, &[u8])> {
-    let (peer, rest) = data.split_at_checked(Peer::LEN)?;
-    Some((Peer::read(peer.try_into().ok()?)?, rest))
+/// What a DHT entry says: a device, which has to be the one that wrote it, the id of
+/// what it holds, its version, and whether it is a beta.
+fn holder(entry: &dht::Entry) -> Option<(Peer, [u8; 32], u64, bool)> {
+    let holder = proto::Holder::decode(&entry.data)?;
+    let peer = Peer::told(&holder.device?).filter(|peer| peer.identity.0 == entry.writer)?;
+    Some((
+        peer,
+        holder.id.try_into().ok()?,
+        holder.version,
+        holder.beta,
+    ))
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {
@@ -344,25 +347,24 @@ fn piece_of(bytes: &[u8], index: u32) -> Option<&[u8]> {
     (!piece.is_empty()).then(|| &piece[..piece.len().min(CHUNK)])
 }
 
-fn ask(object: &[u8; 32], what: u8, index: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(39);
-    out.push(MESSAGE_UPDATE);
-    out.push(ASK);
-    out.extend_from_slice(object);
-    out.push(what);
-    out.extend_from_slice(&index.to_be_bytes());
-    out
+/// Something about a part of an object.
+fn message(object: &[u8; 32], what: u8, index: u32, say: Say<'_>) -> Vec<u8> {
+    let update = proto::Update {
+        object,
+        what: what.into(),
+        index,
+        say: Some(say),
+    };
+    hs_proto::within(PeerMessageSay::UPDATE, &update)
 }
 
-fn answer(kind: u8, object: &[u8; 32], what: u8, index: u32, bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(39 + bytes.len());
-    out.push(MESSAGE_UPDATE);
-    out.push(kind);
-    out.extend_from_slice(object);
-    out.push(what);
-    out.extend_from_slice(&index.to_be_bytes());
-    out.extend_from_slice(bytes);
-    out
+fn ask(object: &[u8; 32], what: u8, index: u32) -> Vec<u8> {
+    message(object, what, index, Say::Ask)
+}
+
+/// The piece, or that it is not here.
+fn answer(object: &[u8; 32], what: u8, index: u32, piece: Option<&[u8]>) -> Vec<u8> {
+    message(object, what, index, piece.map_or(Say::None, Say::Piece))
 }
 
 impl Updates {
@@ -820,24 +822,19 @@ impl Updates {
         }
     }
 
-    /// A message of kind [`MESSAGE_UPDATE`] from a device of the fleet.
+    /// What a device of the fleet says about updates.
     pub(crate) fn receive(&mut self, from: Fingerprint, message: &[u8]) {
-        let [kind, rest @ ..] = message else {
+        let Some(update) = proto::Update::decode(message) else {
             return;
         };
-        let Some((object, rest)) = rest.split_first_chunk::<32>() else {
+        let (Ok(object), Ok(what)) = (update.object.try_into(), u8::try_from(update.what)) else {
             return;
         };
-        let Some((&what, rest)) = rest.split_first() else {
-            return;
-        };
-        let Some((index, bytes)) = rest.split_first_chunk::<4>() else {
-            return;
-        };
-        let index = u32::from_be_bytes(*index);
-        match *kind {
-            ASK => self.serve(from, *object, what, index),
-            PIECE => {
+        let object: &[u8; 32] = object;
+        let index = update.index;
+        match update.say {
+            Some(Say::Ask) => self.serve(from, *object, what, index),
+            Some(Say::Piece(bytes)) => {
                 let ours = self.staged.as_ref().is_some_and(|s| s.id() == *object);
                 if what == WHAT_RECORD {
                     self.take_record_piece(object, index, bytes);
@@ -847,72 +844,50 @@ impl Updates {
                     self.take_piece(what, index, bytes);
                 }
             }
-            NONE => {
+            Some(Say::None) => {
                 // That source has no such piece: try another.
                 self.fetch
                     .asked
                     .retain(|(w, i, _)| !(*w == what && *i == index));
                 self.fetch.next_source = self.fetch.next_source.wrapping_add(1);
             }
-            _ => {}
+            None => {}
         }
     }
 
     fn serve(&mut self, to: Fingerprint, object: [u8; 32], what: u8, index: u32) {
-        let none = || answer(NONE, &object, what, index, &[]);
-        if what == WHAT_POLICY {
-            let reply = match &self.policy {
-                Some((_, bytes)) if digest(bytes) == object => match piece_of(bytes, index) {
-                    Some(piece) => answer(PIECE, &object, what, index, piece),
-                    None => none(),
-                },
-                _ => none(),
-            };
-            self.out.push_back(Out::Reply(to, reply));
-            return;
-        }
-        let Some((held, slot)) = self.holding(&object) else {
-            self.out.push_back(Out::Reply(to, none()));
-            return;
-        };
-        match what {
-            WHAT_RECORD => {
-                let reply = match piece_of(&held.record, index) {
-                    Some(piece) => answer(PIECE, &object, what, index, piece),
-                    None => none(),
-                };
-                self.out.push_back(Out::Reply(to, reply));
-            }
-            WHAT_BLOCKS => {
-                let reply = match piece_of(&held.blocks, index) {
-                    Some(piece) => answer(PIECE, &object, what, index, piece),
-                    None => none(),
-                };
-                self.out.push_back(Out::Reply(to, reply));
-            }
-            WHAT_CHUNK_HASHES | WHAT_CHUNK => {
+        let piece = match (what, self.holding(&object)) {
+            (WHAT_POLICY, _) => match &self.policy {
+                Some((_, bytes)) if digest(bytes) == object => piece_of(bytes, index),
+                _ => None,
+            },
+            (WHAT_RECORD, Some((held, _))) => piece_of(&held.record, index),
+            (WHAT_BLOCKS, Some((held, _))) => piece_of(&held.blocks, index),
+            (WHAT_CHUNK_HASHES | WHAT_CHUNK, Some((held, slot))) => {
                 let block = if what == WHAT_CHUNK {
                     index / BLOCK_CHUNKS as u32
                 } else {
                     index
                 };
-                if block >= held.written || self.serving.len() >= SERVING_AT_MOST {
-                    self.out.push_back(Out::Reply(to, none()));
+                if block < held.written && self.serving.len() < SERVING_AT_MOST {
+                    self.serving.push_back(Serving {
+                        to,
+                        object,
+                        what,
+                        index,
+                        slot,
+                        hashes: Vec::new(),
+                        reading: None,
+                    });
+                    self.read_next();
                     return;
                 }
-                self.serving.push_back(Serving {
-                    to,
-                    object,
-                    what,
-                    index,
-                    slot,
-                    hashes: Vec::new(),
-                    reading: None,
-                });
-                self.read_next();
+                None
             }
-            _ => self.out.push_back(Out::Reply(to, none())),
-        }
+            _ => None,
+        };
+        let reply = answer(&object, what, index, piece);
+        self.out.push_back(Out::Reply(to, reply));
     }
 
     /// Asks the platform for the next read the first question served
@@ -964,7 +939,7 @@ impl Updates {
         let serving = self.serving.front_mut().expect("there");
         match serving.what {
             WHAT_CHUNK => {
-                let reply = answer(PIECE, &object, WHAT_CHUNK, serving.index, bytes);
+                let reply = answer(&object, WHAT_CHUNK, serving.index, Some(bytes));
                 let to = serving.to;
                 self.serving.pop_front();
                 self.out.push_back(Out::Reply(to, reply));
@@ -975,11 +950,10 @@ impl Updates {
                 serving.hashes.extend_from_slice(&chunk_hash(chunk, bytes));
                 if serving.hashes.len() / 32 == release.chunks_in(serving.index) {
                     let reply = answer(
-                        PIECE,
                         &object,
                         WHAT_CHUNK_HASHES,
                         serving.index,
-                        &serving.hashes,
+                        Some(&serving.hashes),
                     );
                     let to = serving.to;
                     self.serving.pop_front();
@@ -1054,18 +1028,23 @@ impl Updates {
             .flatten()
             .max_by_key(|held| held.release.version);
         if let Some(held) = newest {
-            let mut data = Vec::with_capacity(Peer::LEN + 37);
-            me.write(&mut data);
-            data.extend_from_slice(&held.release.version.to_be_bytes());
-            data.push(held.release.channel as u8);
-            data.extend_from_slice(&held.id());
+            let data = proto::Holder {
+                device: Some(me.tell()),
+                id: &held.id(),
+                version: held.release.version.into(),
+                beta: held.release.channel == Channel::Beta,
+            };
+            let data = data.to_bytes();
             self.out.push_back(Out::Put(release_key(chip), data));
         }
         if let (Some((policy, bytes)), Some(fleet)) = (&self.policy, self.fleet) {
-            let mut data = Vec::with_capacity(Peer::LEN + 40);
-            me.write(&mut data);
-            data.extend_from_slice(&policy.serial.to_be_bytes());
-            data.extend_from_slice(&digest(bytes));
+            let data = proto::Holder {
+                device: Some(me.tell()),
+                id: &digest(bytes),
+                version: policy.serial,
+                beta: false,
+            };
+            let data = data.to_bytes();
             self.out.push_back(Out::Put(policy_key(fleet), data));
         }
     }
@@ -1081,19 +1060,9 @@ impl Updates {
             let mut best: Option<(u64, [u8; 32])> = None;
             let mut holders: Vec<(Peer, [u8; 32])> = Vec::new();
             for entry in entries {
-                let Some((peer, rest)) = parse_entry(&entry.data) else {
+                let Some((peer, id, serial, _)) = holder(entry) else {
                     continue;
                 };
-                let Some((serial, id)) = rest.split_first_chunk::<8>() else {
-                    continue;
-                };
-                let (Ok(id), serial) = (<[u8; 32]>::try_from(id), u64::from_be_bytes(*serial))
-                else {
-                    continue;
-                };
-                if peer.identity.0 != entry.writer {
-                    continue;
-                }
                 holders.push((peer, id));
                 if serial > have && best.is_none_or(|(b, _)| serial > b) {
                     best = Some((serial, id));
@@ -1113,21 +1082,16 @@ impl Updates {
         let mut best: Option<(u32, [u8; 32])> = None;
         let mut holders: Vec<(Peer, [u8; 32])> = Vec::new();
         for entry in entries {
-            let Some((peer, rest)) = parse_entry(&entry.data) else {
+            let Some((peer, id, version, beta)) = holder(entry) else {
                 continue;
             };
-            let [v0, v1, v2, v3, channel, id @ ..] = rest else {
+            let Ok(version) = u32::try_from(version) else {
                 continue;
             };
-            let Ok(id) = <[u8; 32]>::try_from(id) else {
-                continue;
-            };
-            let version = u32::from_be_bytes([*v0, *v1, *v2, *v3]);
-            if peer.identity.0 != entry.writer || self.refused.contains(&id) {
+            if self.refused.contains(&id) {
                 continue;
             }
             holders.push((peer, id));
-            let beta = *channel == Channel::Beta as u8;
             if version > newest
                 && self.policy().allows(version, beta)
                 && best.is_none_or(|(b, _)| version > b)

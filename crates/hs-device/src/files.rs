@@ -25,6 +25,8 @@ use alloc::vec::Vec;
 use hs_crypto::aead::{TAG_LEN, open, seal};
 use hs_crypto::identity::Fingerprint;
 use hs_crypto::kdf::{SymmetricKey, sha256};
+use hs_proto::Message as _;
+use hs_proto::cluster::{self as proto, FileSay as Say, PeerMessageSay};
 use sha2::{Digest, Sha256};
 
 use crate::cluster::Peer;
@@ -33,22 +35,6 @@ use crate::depot::{
     packets, piece_packets, pieces,
 };
 use crate::machine::{Fetch, FetchProblem, FileId, FileKey, FileRef, Files, Machine, Member};
-
-/// Message kind: files (`10 ‖ kind[1] ‖ …`).
-pub(crate) const MESSAGE_FILES: u8 = 16;
-const WANT: u8 = 0;
-const PACKET: u8 = 1;
-const NOT_HERE: u8 = 2;
-const ASK: u8 = 3;
-const HAVE: u8 = 4;
-const ASK_MAP: u8 = 5;
-const MAP: u8 = 6;
-const KEEP: u8 = 7;
-const FORGET: u8 = 8;
-
-/// What is in the first byte of a HAVE's flags.
-const WHOLE: u8 = 1;
-const HAS_MAP: u8 = 2;
 
 /// Devices that keep each piece, the one it came from included.
 pub const COPIES: usize = 3;
@@ -106,6 +92,11 @@ const PLANS: usize = 16;
 const READ: usize = 8 * LEN;
 /// The map in packets.
 const MAP_PART: usize = 1024;
+
+/// What there is to say about files, as a message.
+fn message(say: Say<'_>) -> Vec<u8> {
+    hs_proto::within(PeerMessageSay::FILE, &proto::File { say: Some(say) })
+}
 
 /// What locks a file against being forgotten, and what opens that. Whoever can
 /// read the file has it.
@@ -286,12 +277,13 @@ impl Survey {
                 Some((_, at, linked)) => (*at, *linked) = (now, true),
                 None => self.asked.push((who, now, peer.is_none())),
             }
-            let mut message = alloc::vec![MESSAGE_FILES, ASK];
-            message.extend_from_slice(&self.id);
-            message.extend_from_slice(&self.until.to_be_bytes());
+            let ask = message(Say::Ask(proto::FileAsk {
+                id: &self.id,
+                until: self.until,
+            }));
             outbox.push_back(match peer {
-                Some(peer) => Out::Reach(peer, message),
-                None => Out::Send(who, message),
+                Some(peer) => Out::Reach(peer, ask),
+                None => Out::Send(who, ask),
             });
         }
     }
@@ -559,7 +551,7 @@ impl Sharing {
         self.due = 0;
     }
 
-    /// A message of kind [`MESSAGE_FILES`], without the kind. `far`: it is not of
+    /// What another device says about files. `far`: it is not of
     /// this device's cell.
     pub(crate) fn receive(
         &mut self,
@@ -567,21 +559,26 @@ impl Sharing {
         from: Fingerprint,
         far: bool,
         wall: u64,
-        message: &[u8],
+        said: &[u8],
         machine: &mut dyn Machine,
     ) {
         // Nobody has a file kept for longer than is usual.
         let until_of = |until: u64| until.min(wall.saturating_add(KEEP_FOR));
-        let Some((&kind, rest)) = message.split_first() else {
+        let id = |id: &[u8]| FileId::try_from(id).ok();
+        let bits = |bits: &[u8]| bits.try_into().ok().map(u128::from_be_bytes);
+        let Some(say) = proto::File::decode(said).and_then(|file| file.say) else {
             return;
         };
-        match kind {
-            WANT if rest.len() == 40 => {
+        match say {
+            Say::Want(want) => {
+                let Some(id) = id(want.id) else {
+                    return;
+                };
                 let question = Question {
                     from,
-                    id: rest[..32].try_into().expect("32 bytes"),
-                    first: u32::from_be_bytes(rest[32..36].try_into().expect("four bytes")),
-                    wanted: u32::from_be_bytes(rest[36..].try_into().expect("four bytes")),
+                    id,
+                    first: want.first,
+                    wanted: want.wanted,
                 };
                 // One device at a time cannot keep the others waiting.
                 let of_theirs = self.questions.iter().filter(|q| q.from == from).count();
@@ -589,85 +586,103 @@ impl Sharing {
                     self.questions.push_back(question);
                 }
             }
-            PACKET => self.packet(now, from, rest, machine),
-            NOT_HERE => {
+            Say::Packet(packet) => self.packet(now, from, &packet, machine),
+            Say::NotHere(id) => {
                 if let Some(coming) = &mut self.coming
                     && coming.source == Some(from)
-                    && *rest == coming.id[..8]
+                    && *id == coming.id[..8]
                 {
                     coming.leave_source(false);
                 }
             }
-            ASK if rest.len() == 40 => {
-                let id: FileId = rest[..32].try_into().expect("32 bytes");
-                let until = u64::from_be_bytes(rest[32..].try_into().expect("eight bytes"));
-                let answer = self.have(&id, until_of(until), far, machine);
-                self.outbox.push_back(Out::Send(from, answer));
+            Say::Ask(ask) => {
+                let Some(id) = id(ask.id) else {
+                    return;
+                };
+                let have = self.have(from, &id, until_of(ask.until), far, machine);
+                let have = message(Say::Have(proto::Have {
+                    short_id: &id[..8],
+                    pieces: &have.pieces.to_be_bytes(),
+                    coming: &have.coming.to_be_bytes(),
+                    whole: have.whole,
+                    map: have.map,
+                    room: (have.room >> 10).try_into().unwrap_or(u32::MAX),
+                }));
+                self.outbox.push_back(Out::Send(from, have));
             }
-            HAVE if rest.len() == 8 + 16 + 16 + 1 + 4 => {
-                let bits = |at: usize| {
-                    u128::from_be_bytes(rest[at..at + 16].try_into().expect("16 bytes"))
+            Say::Have(told) => {
+                let (Some(pieces), Some(coming)) = (bits(told.pieces), bits(told.coming)) else {
+                    return;
                 };
                 let have = Have {
                     who: from,
-                    pieces: bits(8),
-                    coming: bits(24),
-                    whole: rest[40] & WHOLE != 0,
-                    map: rest[40] & HAS_MAP != 0,
-                    room: u64::from(u32::from_be_bytes(
-                        rest[41..].try_into().expect("four bytes"),
-                    )) << 10,
+                    pieces,
+                    coming,
+                    whole: told.whole,
+                    map: told.map,
+                    room: u64::from(told.room) << 10,
                 };
                 for survey in self.surveys() {
-                    if survey.id[..8] == rest[..8]
+                    if survey.id[..8] == *told.short_id
                         && survey.asked.iter().any(|(who, _, _)| *who == from)
                     {
                         survey.heard(&have);
                     }
                 }
             }
-            ASK_MAP if rest.len() == 33 => {
-                let id: FileId = rest[..32].try_into().expect("32 bytes");
-                let at = usize::from(rest[32]) * MAP_PART;
+            Say::AskMap(ask) => {
+                let Some(id) = id(ask.id) else {
+                    return;
+                };
+                let at = (ask.part as usize).saturating_mul(MAP_PART);
                 if let Some(map) = self.map(&id)
                     && at < map.len()
                 {
-                    let mut message = alloc::vec![MESSAGE_FILES, MAP];
-                    message.extend_from_slice(&id[..8]);
-                    message.push(rest[32]);
-                    message.extend_from_slice(&map[at..map.len().min(at + MAP_PART)]);
-                    self.outbox.push_back(Out::Send(from, message));
+                    let part = Say::Map(proto::MapPart {
+                        short_id: &id[..8],
+                        part: ask.part,
+                        content: &map[at..map.len().min(at + MAP_PART)],
+                    });
+                    self.outbox.push_back(Out::Send(from, message(part)));
                 }
             }
-            MAP if rest.len() > 9 => {
+            Say::Map(part) => {
                 if let Some(plan) = self.plans.front_mut()
-                    && plan.id[..8] == rest[..8]
-                    && plan.map.len() == usize::from(rest[8]) * MAP_PART
+                    && plan.id[..8] == *part.short_id
+                    && !part.content.is_empty()
+                    && plan.map.len() / MAP_PART == part.part as usize
+                    && plan.map.len().is_multiple_of(MAP_PART)
                 {
-                    plan.map.extend_from_slice(&rest[9..]);
+                    plan.map.extend_from_slice(part.content);
                     (plan.asked, plan.times) = (0, 0);
                 }
             }
-            KEEP if rest.len() == 32 + 8 + 16 + 4 => {
-                let id: FileId = rest[..32].try_into().expect("32 bytes");
-                let until = u64::from_be_bytes(rest[32..40].try_into().expect("eight bytes"));
-                let wanted = u128::from_be_bytes(rest[40..56].try_into().expect("16 bytes"));
-                let len = u32::from_be_bytes(rest[56..].try_into().expect("four bytes"));
-                self.plan(now, id, len, wanted, until_of(until), far);
+            Say::Keep(keep) => {
+                let (Some(id), Some(wanted)) = (id(keep.id), bits(keep.pieces)) else {
+                    return;
+                };
+                self.plan(now, id, keep.length, wanted, until_of(keep.until), far);
             }
-            FORGET if rest.len() == 64 => {
-                let id: FileId = rest[..32].try_into().expect("32 bytes");
-                let secret: [u8; 32] = rest[32..].try_into().expect("32 bytes");
-                self.forget(&id, &secret);
+            Say::Forget(forget) => {
+                let (Some(id), Ok(secret)) = (id(forget.id), forget.secret.try_into()) else {
+                    return;
+                };
+                self.forget(&id, secret);
             }
-            _ => return,
         }
         self.due = 0;
     }
 
-    /// What this device has of a file.
-    fn have(&mut self, id: &FileId, until: u64, far: bool, machine: &mut dyn Machine) -> Vec<u8> {
-        let (mut have, mut coming, mut room, mut flags) = (0, 0, 0, 0);
+    /// What this device has of a file, for `who` asks.
+    fn have(
+        &mut self,
+        who: Fingerprint,
+        id: &FileId,
+        until: u64,
+        far: bool,
+        machine: &mut dyn Machine,
+    ) -> Have {
+        let (mut have, mut coming, mut room) = (0u128, 0u128, 0);
         if let Some(depot) = &mut self.depot {
             if let Some(at) = depot.find(id) {
                 (have, coming) = (depot.kept[at].have, depot.kept[at].coming);
@@ -675,7 +690,7 @@ impl Sharing {
                     depot.renew(at, until);
                 }
             }
-            room = depot.room(far) >> 10;
+            room = depot.room(far);
         }
         if let Some(plan) = self.plans.iter().find(|plan| plan.id == *id) {
             coming |= plan.wanted & !have;
@@ -683,19 +698,14 @@ impl Sharing {
         if self.gone.contains(id) {
             room = 0;
         }
-        if has(machine, id) {
-            flags |= WHOLE;
+        Have {
+            who,
+            pieces: have,
+            coming,
+            whole: has(machine, id),
+            map: self.map(id).is_some(),
+            room,
         }
-        if self.map(id).is_some() {
-            flags |= HAS_MAP;
-        }
-        let mut message = alloc::vec![MESSAGE_FILES, HAVE];
-        message.extend_from_slice(&id[..8]);
-        message.extend_from_slice(&have.to_be_bytes());
-        message.extend_from_slice(&coming.to_be_bytes());
-        message.push(flags);
-        message.extend_from_slice(&(room.min(u64::from(u32::MAX)) as u32).to_be_bytes());
-        message
     }
 
     fn map(&mut self, id: &FileId) -> Option<Vec<u8>> {
@@ -801,17 +811,17 @@ impl Sharing {
         }
     }
 
-    fn packet(&mut self, now: u64, from: Fingerprint, rest: &[u8], machine: &mut dyn Machine) {
+    fn packet(
+        &mut self,
+        now: u64,
+        from: Fingerprint,
+        packet: &proto::FilePacket<'_>,
+        machine: &mut dyn Machine,
+    ) {
         let Some(coming) = &mut self.coming else {
             return;
         };
-        let Some((id, rest)) = rest.split_first_chunk::<8>() else {
-            return;
-        };
-        let Some((number, sealed)) = rest.split_first_chunk::<4>() else {
-            return;
-        };
-        let number = u32::from_be_bytes(*number);
+        let (id, number, sealed) = (packet.short_id, packet.number, packet.sealed);
         if coming.source != Some(from) || *id != coming.id[..8] {
             return;
         }
@@ -1116,10 +1126,11 @@ impl Sharing {
                         let who = has[plan.times % has.len()];
                         plan.asked = now;
                         plan.times += 1;
-                        let mut message = alloc::vec![MESSAGE_FILES, ASK_MAP];
-                        message.extend_from_slice(&id);
-                        message.push((plan.map.len() / MAP_PART) as u8);
-                        self.outbox.push_back(Out::Send(who, message));
+                        let ask = Say::AskMap(proto::MapAsk {
+                            id: &id,
+                            part: (plan.map.len() / MAP_PART) as u32,
+                        });
+                        self.outbox.push_back(Out::Send(who, message(ask)));
                     }
                     return;
                 }
@@ -1306,11 +1317,12 @@ impl Sharing {
         let bits = wanted
             .iter()
             .fold(0u32, |bits, number| bits | 1 << (number - first));
-        let mut message = alloc::vec![MESSAGE_FILES, WANT];
-        message.extend_from_slice(&coming.id);
-        message.extend_from_slice(&first.to_be_bytes());
-        message.extend_from_slice(&bits.to_be_bytes());
-        self.outbox.push_back(Out::Send(source, message));
+        let want = Say::Want(proto::Want {
+            id: &coming.id,
+            first,
+            wanted: bits,
+        });
+        self.outbox.push_back(Out::Send(source, message(want)));
     }
 
     fn answer(&mut self, question: &Question, machine: &mut dyn Machine) {
@@ -1325,9 +1337,8 @@ impl Sharing {
             };
             let sealed = self.sealed(&question.id, first, run, machine);
             if sealed.is_empty() {
-                let mut message = alloc::vec![MESSAGE_FILES, NOT_HERE];
-                message.extend_from_slice(&question.id[..8]);
-                self.outbox.push_back(Out::Send(question.from, message));
+                let not_here = message(Say::NotHere(&question.id[..8]));
+                self.outbox.push_back(Out::Send(question.from, not_here));
                 return;
             }
             // It may be fewer, at the end of a piece.
@@ -1335,12 +1346,13 @@ impl Sharing {
             most -= count;
             bits &= !(((1u64 << count) - 1) as u32) << skip | ((1u64 << skip) - 1) as u32;
             for (i, sealed) in sealed.chunks(SEALED).enumerate() {
-                let mut message = Vec::with_capacity(14 + sealed.len());
-                message.extend_from_slice(&[MESSAGE_FILES, PACKET]);
-                message.extend_from_slice(&question.id[..8]);
-                message.extend_from_slice(&(first + i as u32).to_be_bytes());
-                message.extend_from_slice(sealed);
-                self.outbox.push_back(Out::Send(question.from, message));
+                let packet = Say::Packet(proto::FilePacket {
+                    short_id: &question.id[..8],
+                    number: first + i as u32,
+                    sealed,
+                });
+                self.outbox
+                    .push_back(Out::Send(question.from, message(packet)));
             }
         }
     }
@@ -1474,20 +1486,9 @@ impl Sharing {
         let Around { now, wall, me, .. } = *around;
         let until = wall + KEEP_FOR;
         let mut all = survey.have.clone();
-        let mine = self.have(&file.id, until, false, machine);
-        let bits = |at: usize| u128::from_be_bytes(mine[at..at + 16].try_into().expect("16 bytes"));
-        let room = self.depot.as_ref().map_or(0, |depot| depot.room(false));
         all.push(Have {
-            who: me,
-            pieces: bits(10),
-            coming: bits(26),
-            whole: mine[42] & WHOLE != 0,
             map: false,
-            room: if self.gone.contains(&file.id) {
-                0
-            } else {
-                room
-            },
+            ..self.have(me, &file.id, until, false, machine)
         });
         let Some(at) = self.cared.iter().position(|cared| cared.id == file.id) else {
             return;
@@ -1584,12 +1585,13 @@ impl Sharing {
                 self.plan(now, file.id, file.len, bits, until, false);
                 continue;
             }
-            let mut message = alloc::vec![MESSAGE_FILES, KEEP];
-            message.extend_from_slice(&file.id);
-            message.extend_from_slice(&until.to_be_bytes());
-            message.extend_from_slice(&bits.to_be_bytes());
-            message.extend_from_slice(&file.len.to_be_bytes());
-            self.outbox.push_back(Out::Send(who, message));
+            let keep = Say::Keep(proto::Keep {
+                id: &file.id,
+                until,
+                pieces: &bits.to_be_bytes(),
+                length: file.len,
+            });
+            self.outbox.push_back(Out::Send(who, message(keep)));
         }
     }
 
@@ -1618,10 +1620,11 @@ impl Sharing {
         let mut any = false;
         for have in survey.have.iter().filter(|h| (h.pieces | h.coming) != 0) {
             any = true;
-            let mut message = alloc::vec![MESSAGE_FILES, FORGET];
-            message.extend_from_slice(&this.file.id);
-            message.extend_from_slice(&forget_secret(&this.file.key));
-            self.outbox.push_back(Out::Send(have.who, message));
+            let forget = Say::Forget(proto::Forget {
+                id: &this.file.id,
+                secret: &forget_secret(&this.file.key),
+            });
+            self.outbox.push_back(Out::Send(have.who, message(forget)));
         }
         this.times += 1;
         // Those that are off keep it until its time is over.

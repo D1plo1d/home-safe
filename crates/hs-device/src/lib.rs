@@ -2512,7 +2512,7 @@ impl<A: Address> Device<A> {
         self.shared.leader = election.leader().and_then(full);
         for (to, vote) in out {
             if let Some(peer) = full(to) {
-                self.cluster.send(&peer, &cluster::encode_vote(vote));
+                self.cluster.send(&peer, &cluster::tell_vote(vote));
             }
         }
     }
