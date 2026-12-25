@@ -90,7 +90,7 @@ Consequences that shape the design:
 | `firmware/` | Firmware for the ESP32-C5, ESP32-S31 and classic ESP32: the hardware under the device core | Built and linked for all three chips; never run |
 | `crates/hs-cluster` | Shared data that merges without conflict; leader election | Both carried between devices by `hs-device` |
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
-| `crates/hs-proto`, `proto/`, `tools/proto-gen` | What browsers and devices, and devices among themselves, say to each other, as Protocol Buffers: the descriptions, what is made from it for Rust and JavaScript, and a codec of a few kilobytes | Built ([app](protocols/app.md), [cluster](protocols/cluster.md)) |
+| `crates/hs-proto`, `proto/`, `tools/proto-gen` | What browsers and devices, and devices among themselves, say to each other, as Protocol Buffers: the descriptions, what is made from it for Rust and JavaScript, and a codec of a few kilobytes, for products' own messages too | Built ([app](protocols/app.md), [cluster](protocols/cluster.md)) |
 | `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices write them, hold copies for others and read them back (`hs-device`) |
 | `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
