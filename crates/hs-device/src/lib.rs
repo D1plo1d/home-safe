@@ -43,6 +43,7 @@ mod light;
 mod lookup;
 mod machine;
 pub mod mdns;
+pub mod near;
 mod own;
 mod provision;
 #[cfg(feature = "records")]
@@ -273,6 +274,10 @@ pub(crate) struct Shared {
     reachable: Option<([u8; 4], u16)>,
     /// The peers heard from recently, as of the last look.
     peers_up: Vec<Fingerprint>,
+    /// Those of them that are reached by radio.
+    peers_near: Vec<Fingerprint>,
+    /// The platform can send to devices by radio, with no network between.
+    radio: bool,
     /// The leader of the cluster as far as this device knows, and the
     /// election's term.
     leader: Option<Fingerprint>,
@@ -335,6 +340,16 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// Whether this device may use its radio to reach the others of its cell.
+    pub(crate) fn uses_radio(&self) -> bool {
+        self.radio && !self.state.radio_off && self.fleet.is_some()
+    }
+
+    /// Whether there is any way to other devices.
+    pub(crate) fn connected(&self) -> bool {
+        self.reachable.is_some() || self.uses_radio()
+    }
+
     /// Asks the platform to save the device's own data, if there is
     /// something to.
     pub(crate) fn save_own(&mut self) {
@@ -422,6 +437,8 @@ pub struct Device<A> {
     telling: Option<Instant>,
     /// The other devices of its cluster, while it runs.
     cluster: Cluster<A>,
+    /// Which channel its radio is on while there is no network.
+    tuner: near::Tuner,
     /// Its part in choosing the cluster's leader, and the members it was
     /// made for.
     election: Option<(hs_cluster::election::Election, Electorate)>,
@@ -482,6 +499,8 @@ impl<A: Address> Device<A> {
                 output_changed: false,
                 reachable: None,
                 peers_up: Vec::new(),
+                peers_near: Vec::new(),
+                radio: false,
                 stores: core::array::from_fn(|_| {
                     hs_cluster::store::Store::new(hs_cluster::Replica(
                         fingerprint.0[..8].try_into().expect("eight bytes"),
@@ -529,6 +548,7 @@ impl<A: Address> Device<A> {
             slots: Vec::new(),
             max_connections,
             cluster: Cluster::new(),
+            tuner: near::Tuner::new(fingerprint.0[16..20].try_into().expect("four bytes")),
             election: None,
             provisioning: Provisioning::new(),
             clock: None,
@@ -557,6 +577,53 @@ impl<A: Address> Device<A> {
     /// after one has worked, so that the answer arrives.
     pub fn offers_setup(&self, now: Instant) -> bool {
         self.listening || self.lingering.is_some_and(|until| now < until)
+    }
+
+    /// Says that the platform can send to devices by radio, with no network
+    /// between them: it sends what [`Device::poll_udp`] has for a
+    /// [radio's address](Address::radio) there, and hands what it receives
+    /// that way to [`Device::handle_udp`]. It then has to say when the network
+    /// is gone ([`Device::network_lost`]) and to go where [`Device::tune`]
+    /// says. Needs the feature `nearby`.
+    pub fn set_radio(&mut self, radio: bool) {
+        self.shared.radio = radio && cfg!(feature = "nearby");
+    }
+
+    /// The channel the access point of the network just joined is on.
+    pub fn on_channel(&mut self, channel: u8) {
+        self.tuner.on(channel);
+        self.cluster.channel = channel;
+    }
+
+    /// The channel the radio has to be on now, to be asked for often (every
+    /// 20 ms or so) while the device is on no network and is not joining one.
+    /// `None`: it does not matter.
+    pub fn tune(&mut self, now: Instant) -> Option<u8> {
+        if self.shared.reachable.is_some() || !self.shared.uses_radio() {
+            return None;
+        }
+        let shared = &self.shared;
+        let mut met = shared
+            .fleet
+            .as_ref()
+            .map_or_else(Default::default, |fleet| {
+                let (me, peers) = (&shared.fingerprint, &shared.state.peers);
+                self.cluster.met(now, me, peers, fleet)
+            });
+        met.busy = self.slots.iter().any(|slot| slot.peer.radio().is_some());
+        let (channel, came) = self.tuner.tune(now, met);
+        self.cluster.channel = channel;
+        if came {
+            self.cluster.call_now(now);
+        }
+        Some(channel)
+    }
+
+    /// How many devices are reached by radio at the moment. While there are
+    /// some, looking for the network again takes the radio away from them: it
+    /// is better done less often.
+    pub fn near(&self, now: Instant) -> usize {
+        self.cluster.near(now).len()
     }
 
     /// The pairing code to show as this device's QR code.
@@ -942,7 +1009,7 @@ impl<A: Address> Device<A> {
     fn tend_updates(&mut self, now: Instant) {
         let shared = &self.shared;
         let me = match (&shared.fleet, shared.reachable) {
-            (Some(fleet), Some(address)) => Some(cluster::me_again(shared, fleet, address)),
+            (Some(fleet), Some(_)) => Some(cluster::me_again(shared, fleet)),
             _ => None,
         };
         let replica: [u8; 8] = shared.fingerprint.0[..8].try_into().expect("eight bytes");
@@ -1281,6 +1348,7 @@ impl<A: Address> Device<A> {
     pub fn network_joined(&mut self, now: Instant, ipv4: [u8; 4], port: u16) {
         self.link = Link::Up;
         self.shared.reachable = Some((ipv4, port));
+        self.see_ways(now);
         #[cfg(feature = "tailscale")]
         if let Some(tn) = self.shared.tailnet.as_mut() {
             tn.node.set_lan(ipv4, port);
@@ -1311,6 +1379,34 @@ impl<A: Address> Device<A> {
         let status = ProvisionStatus::Joined { ipv4, port };
         self.provisioning
             .answer(&mut sealer, via, &status, self.shared.entropy);
+    }
+
+    /// Reports that the device is off its network: it did not leave, but the
+    /// network is gone or out of reach. The platform goes on trying to join it.
+    pub fn network_lost(&mut self, now: Instant) {
+        if self.shared.reachable.take().is_none() {
+            return;
+        }
+        self.link = Link::Joining;
+        self.telling = None;
+        // Nothing more comes of what was connected through it, and
+        // connections are few.
+        for slot in &mut self.slots {
+            if !slot.setup && slot.peer.radio().is_none() {
+                slot.conn.close(now, 0, "the network is gone");
+                if let Some(peer) = slot.link.as_ref().and_then(|link| link.dialled()) {
+                    self.cluster.dial_gave_way(&peer, now);
+                }
+            }
+        }
+        self.see_ways(now);
+    }
+
+    /// Tells the cluster which ways there are to other devices.
+    fn see_ways(&mut self, now: Instant) {
+        let shared = &self.shared;
+        self.cluster
+            .ways(now, shared.reachable.is_some(), shared.uses_radio());
     }
 
     /// Reports that the network could not be joined, and why. The device
@@ -1426,8 +1522,8 @@ impl<A: Address> Device<A> {
         Some(Box::leak(Box::new(config)))
     }
 
-    /// Handles a UDP packet that arrived on the device's port. The packet
-    /// is decrypted in place.
+    /// Handles a UDP packet that arrived on the device's port, or one that
+    /// came by radio ([`Device::set_radio`]). The packet is decrypted in place.
     pub fn handle_udp(&mut self, now: Instant, from: A, packet: &mut [u8]) {
         self.shared.wall_millis = self.wall_millis(now);
         self.shared.now_ms = now.as_micros() / 1000;
@@ -1444,6 +1540,9 @@ impl<A: Address> Device<A> {
                 }
                 self.tailnet_inner(now);
             }
+            return;
+        }
+        if from.radio().is_some() && !self.shared.uses_radio() {
             return;
         }
         // A sealed message from another device of the cluster.
@@ -1544,6 +1643,19 @@ impl<A: Address> Device<A> {
                 self.shared.actions.push_back(Action::Persist);
             }
             self.shared.peers_up = self.cluster.up(now);
+            self.shared.peers_near = self.cluster.near(now);
+            return;
+        }
+        // By radio, connections are for the cell's devices alone, and only
+        // while one of them has reason to make one.
+        if from.radio().is_some()
+            && !self.slots.iter().any(|slot| slot.peer == from)
+            && !self
+                .shared
+                .fleet
+                .as_ref()
+                .is_some_and(|fleet| self.cluster.expects_near(now, fleet))
+        {
             return;
         }
         self.connection_packet(now, from, packet, None);
@@ -1591,6 +1703,11 @@ impl<A: Address> Device<A> {
                 }
                 let config = match setup {
                     Some(period) => self.setup_tls(now, period),
+                    // Devices pin each other's keys, not this week's
+                    // certificate: one that does not know the date is as good.
+                    None if from.radio().is_some() && self.clock.is_none() => {
+                        self.setup_tls(now, Period::at(0))
+                    }
                     None => self.tls(now),
                 };
                 let Some(config) = config else {
@@ -1601,6 +1718,10 @@ impl<A: Address> Device<A> {
                 if conn.accept(config, now, packet, None, entropy).is_err() {
                     return;
                 }
+                let within = match from.radio() {
+                    Some(_) => cluster::NEAR_DIAL_FOR,
+                    None => AUTHENTICATION_DEADLINE_MICROS,
+                };
                 self.slots.push(Slot {
                     peer: from,
                     conn,
@@ -1608,9 +1729,7 @@ impl<A: Address> Device<A> {
                     link: None,
                     upload: None,
                     setup: setup.is_some(),
-                    deadline: Instant::from_micros(
-                        now.as_micros() + AUTHENTICATION_DEADLINE_MICROS,
-                    ),
+                    deadline: now.add_us(within),
                 });
                 self.slots.len() - 1
             }
@@ -1672,6 +1791,14 @@ impl<A: Address> Device<A> {
                 && slot.conn.alpn() == cluster::PEER_ALPN
             {
                 slot.link = Some(cluster::Handshake::responder());
+            }
+            // Browsers have no such radio.
+            if slot.link.is_none()
+                && matches!(event, Event::Connected)
+                && slot.peer.radio().is_some()
+            {
+                slot.conn.close(now, 0, "for devices only");
+                break;
             }
             match &mut slot.link {
                 Some(link) => link.on_event(&mut slot.conn, &mut self.shared, event),
@@ -1839,7 +1966,10 @@ impl<A: Address> Device<A> {
         if shared.fleet.is_none() || self.cluster.has_to_send() || shared.sharing.next_due() > ms {
             return;
         }
-        let up = self.cluster.up(now);
+        // Not by radio: a file would take it from everything else.
+        let near = self.cluster.near(now);
+        let mut up = self.cluster.up(now);
+        up.retain(|peer| !near.contains(peer));
         let around = files::Around {
             now: ms,
             wall: shared.wall_millis,
@@ -2043,10 +2173,8 @@ impl<A: Address> Device<A> {
 
     /// When [`Device::handle_timeout`] next needs calling, if at all.
     pub fn poll_timeout(&self) -> Option<Instant> {
-        let cluster = self
-            .shared
-            .reachable
-            .and_then(|_| self.cluster.next_due(&self.shared.state.peers));
+        let connected = self.shared.connected().then_some(());
+        let cluster = connected.and_then(|()| self.cluster.next_due(&self.shared.state.peers));
         self.slots
             .iter()
             .flat_map(|slot| {
@@ -2079,7 +2207,7 @@ impl<A: Address> Device<A> {
                     .map(|ms| Instant::from_micros(ms * 1000)),
             )
             .chain((!self.cluster.nearest.is_empty()).then_some(Instant::from_micros(0)))
-            .chain(self.shared.reachable.map(|_| match &self.election {
+            .chain(connected.map(|()| match &self.election {
                 Some((election, _)) => Instant::from_micros(election.next_due() * 1000),
                 // Not made yet: make it at the next chance.
                 None => Instant::from_micros(0),
@@ -2302,7 +2430,10 @@ impl<A: Address> Device<A> {
     /// Says hello to peers and dials one when it is time to. Only on a
     /// network, and only with a connection free: a browser comes first.
     fn tend_cluster(&mut self, now: Instant) {
+        // The fleet or the owner's wish may have changed since.
+        self.see_ways(now);
         self.shared.peers_up = self.cluster.up(now);
+        self.shared.peers_near = self.cluster.near(now);
         self.tend_election(now);
         self.note_found();
         let matched = core::mem::take(&mut self.cluster.matched);
@@ -2319,7 +2450,7 @@ impl<A: Address> Device<A> {
         self.tidy_store();
         self.tend_updates(now);
         self.tend_holding(now);
-        if self.shared.reachable.is_none() {
+        if !self.shared.connected() {
             return;
         }
         let free = self.slots.len() < self.max_connections;
@@ -2331,6 +2462,10 @@ impl<A: Address> Device<A> {
             self.cluster.dial_failed(&dial.peer, now);
             return;
         }
+        let within = match dial.to.radio() {
+            Some(_) => cluster::NEAR_DIAL_FOR,
+            None => AUTHENTICATION_DEADLINE_MICROS,
+        };
         self.slots.push(Slot {
             peer: dial.to,
             conn,
@@ -2338,7 +2473,7 @@ impl<A: Address> Device<A> {
             link: Some(cluster::Handshake::dialler(dial.peer)),
             upload: None,
             setup: false,
-            deadline: Instant::from_micros(now.as_micros() + AUTHENTICATION_DEADLINE_MICROS),
+            deadline: now.add_us(within),
         });
     }
 
@@ -2361,6 +2496,8 @@ impl<A: Address> Device<A> {
                 .iter_mut()
                 .find(|known| known.identity == peer.identity)
             {
+                // Said while it was on no network: what is known stands.
+                Some(known) if peer.address.is_none() && known.transport == peer.transport => {}
                 Some(known) => {
                     if known.transport != peer.transport || known.address != peer.address {
                         *known = peer;
@@ -2391,7 +2528,7 @@ impl<A: Address> Device<A> {
     fn tend_election(&mut self, now: Instant) {
         use hs_cluster::election::{Election, Timing};
 
-        if self.shared.reachable.is_none() {
+        if !self.shared.connected() {
             return;
         }
         let millis = now.as_micros() / 1000;

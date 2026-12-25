@@ -6,10 +6,11 @@ use embassy_net::{IpAddress, Stack, dns::DnsQueryType};
 use embassy_time::{Duration, with_timeout};
 use esp_hal::peripherals::WIFI;
 use esp_radio::wifi::ap::AccessPointConfig;
+use esp_radio::wifi::scan::ScanConfig;
 use esp_radio::wifi::sta::StationConfig;
 use esp_radio::wifi::{
     AuthenticationMethodConfig, Config, ConnectionError, ControllerConfig, DisconnectReason,
-    Interface, WifiController,
+    Interface, SecondaryChannel, WifiController,
 };
 use hs_device::{Network, ProvisionStatus, sntp};
 
@@ -81,6 +82,39 @@ impl Radio {
 
     pub fn is_connected(&self) -> bool {
         self.controller.is_connected()
+    }
+
+    /// The radio, for sending to other devices with no network between.
+    #[cfg(feature = "esp-now")]
+    pub fn esp_now(&self) -> esp_radio::esp_now::EspNow {
+        self.controller.esp_now()
+    }
+
+    /// The channel the radio is on.
+    pub fn channel(&self) -> Option<u8> {
+        self.controller.channel().ok().map(|(channel, _)| channel)
+    }
+
+    /// Goes to another channel. Not while on a network, or joining one.
+    pub fn tune(&mut self, channel: u8) {
+        if self.channel() != Some(channel) {
+            let _ = self.controller.set_channel(channel, SecondaryChannel::None);
+        }
+    }
+
+    /// Whether a network is there, on the channel the radio is on: a tenth of
+    /// a second, where joining one that is not there takes the radio through
+    /// all channels for seconds.
+    pub async fn hears(&mut self, network: &Network) -> bool {
+        let (Some(channel), Ok(ssid)) = (self.channel(), network.ssid.as_bytes().try_into()) else {
+            return false;
+        };
+        let config = ScanConfig::default()
+            .with_ssid(ssid)
+            .with_channel(channel)
+            .with_max(1);
+        let scan = self.controller.scan_async(&config);
+        matches!(with_timeout(Duration::from_secs(2), scan).await, Ok(Ok(found)) if !found.is_empty())
     }
 
     /// Joins a network and waits for an address. On failure, says why in
