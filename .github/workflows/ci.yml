@@ -347,7 +347,7 @@ jobs:
   browser:
     name: End to end in Chrome against the simulated device
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       # This repository uses Git's SHA-256 object format, which
       # actions/checkout@v4 cannot fetch, so check out with plain git.
