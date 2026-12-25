@@ -37,3 +37,13 @@ enabled = false
 [[kv_namespaces]]
 binding = "RECORDS"
 id = "put-the-namespace-id-here"
+
+# Where a new browser and one that has the vault meet for a few minutes
+# (docs/protocols/join.md). Made by the deployment itself.
+[[durable_objects.bindings]]
+name = "JOINS"
+class_name = "Join"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Join"]

@@ -155,6 +155,8 @@ try {
   await b.page.click("#fromAccount");
   const [popup] = await Promise.all([b.context.waitForEvent("page"), b.page.click("#with-dev")]);
   await popup.waitForEvent("close", { timeout: 10000 }).catch(() => {});
+  // It offers to be let in by scanning first (join.mjs).
+  await b.page.click("#useCode");
   await b.page.waitForSelector("#code");
   await b.page.fill("#code", "AAAA-BBBB");
   await b.page.click("#join");

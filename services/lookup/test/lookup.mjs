@@ -175,6 +175,39 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       check((await as(carol, { method: "DELETE" })).status === 204 && (await as(carol)).status === 404, "and deleted when asked");
     }
     step("an account keeps one encrypted vault, which only it can read or change");
+
+    // 9. A meeting place: made by someone signed in, each part written
+    // once, and heard by whoever is waiting as soon as it is there.
+    {
+      const erin = await signIn(base, "erin");
+      const frank = await signIn(base, "frank");
+      const at = (id) => `${base}/joins/${id.toString(16).padStart(32, "0")}`;
+      const as = (session, where, method = "GET", body) => fetch(where, { method, body, headers: { ...(session ? { Authorization: `Bearer ${session}` } : {}), Origin: ORIGIN, "Content-Type": "application/json" } });
+      check((await as(null, at(1), "POST", '{"kind":"code"}')).status === 401, "not made without signing in");
+      check((await as(erin, at(1), "POST", '{"kind":"party"}')).status === 400, "only of a known kind");
+      check((await as(erin, at(1))).status === 404, "none yet");
+      check((await as(erin, at(1), "POST", '{"kind":"code"}')).status === 201, "made");
+      check((await as(erin, at(1), "POST", '{"kind":"code"}')).status === 409, "and not twice");
+      for (const [who, method, where] of [[frank, "GET", at(1)], [null, "GET", at(1)], [frank, "PUT", `${at(1)}/ask`], [null, "PUT", `${at(1)}/answer`], [frank, "DELETE", at(1)]]) {
+        check((await as(who, where, method, method === "PUT" ? "x" : undefined)).status === 403, `${method} is for the same account only`);
+      }
+      const from = Date.now();
+      const heard = as(erin, at(1)).then((r) => r.json()).then((said) => ({ said, after: Date.now() - from }));
+      await new Promise((r) => setTimeout(r, 300));
+      check((await as(erin, `${at(1)}/ask`, "PUT", "let me in")).status === 204, "asked");
+      const { said, after } = await heard;
+      check(said.ask === "let me in" && said.kind === "code" && after >= 250 && after < 5000, `whoever waits hears at once (${after} ms)`);
+      check((await as(erin, `${at(1)}/ask`, "PUT", "let me in instead")).status === 409, "what was said cannot be changed");
+      check((await as(erin, `${at(1)}/answer`, "PUT", "y".repeat(80_000))).status === 413, "nor can it be very long");
+      // An invitation: whoever holds the id may ask, and no more.
+      check((await as(erin, at(2), "POST", '{"kind":"invite"}')).status === 201, "an invitation");
+      check((await as(null, `${at(2)}/ask`, "PUT", "hello")).status === 204, "a guest may ask");
+      check((await as(null, `${at(2)}/nonce`, "PUT", "n")).status === 403 && (await as(null, `${at(2)}/answer`, "PUT", "yes")).status === 403, "but not answer");
+      check((await as(erin, `${at(2)}/answer`, "PUT", "yes")).status === 204, "the host answers");
+      check((await as(null, `${at(2)}?have=1`).then((r) => r.json())).answer === "yes", "and the guest hears it");
+      check((await as(erin, at(2), "DELETE")).status === 204 && (await as(null, at(2))).status === 404, "and it is gone when done");
+    }
+    step("two browsers can meet to let one in: each part said once, by whom it is for");
   } catch (error) {
     failed = true;
     console.error(`\nFAILED after ${steps.length} steps: ${error.message}\n${server.log().slice(-2000)}`);
