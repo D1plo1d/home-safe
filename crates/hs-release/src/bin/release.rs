@@ -3,11 +3,13 @@
 //! ```text
 //! hs-release keygen <seed file>         make a release key; prints its public half
 //! hs-release public <seed file>         print the public half (for HS_RELEASE_KEY)
-//! hs-release sign <seed file | --development> <chip> <channel> <version> <image> <record>
+//! hs-release sign <seed file | --development> <chip> <product> <channel> <version> <image> <record>
 //! hs-release check <public hex | --development> <record> <image>
 //! ```
 //!
-//! `chip` is `c5`, `s31` or `simulator`; `channel` is `stable` or `beta`.
+//! `chip` is `c5`, `s31`, `esp32` or `simulator`; `channel` is `stable` or
+//! `beta`. `product` is what the firmware was built as, `home-secure` for the
+//! one here: devices take releases of their own product only.
 //! The image is the app image as espflash writes it
 //! (`espflash save-image --chip esp32c5 <elf> <image>`). The seed file
 //! holds the 32 bytes that make the key: keep it offline, and back it up;
@@ -18,7 +20,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
 use hs_release::{
-    Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, ReleasePublic, block_hashes, blocks_hash,
+    Channel, Chip, DEVELOPMENT_SEED, Product, Release, ReleaseKey, ReleasePublic, block_hashes,
+    blocks_hash,
 };
 
 /// The cluster protocol versions this source tree speaks.
@@ -75,7 +78,7 @@ fn main() {
             "{}",
             hex(ReleaseKey::from_seed(&seed(path)).public().as_bytes())
         ),
-        ["sign", path, chip, channel, version, image, record] => {
+        ["sign", path, chip, product, channel, version, image, record] => {
             let key = ReleaseKey::from_seed(&seed(path));
             let chip = match *chip {
                 "c5" => Chip::C5,
@@ -84,6 +87,8 @@ fn main() {
                 "simulator" => Chip::Simulator,
                 _ => fail("chip: c5, s31, esp32 or simulator"),
             };
+            let product = Product::named(product)
+                .unwrap_or_else(|| fail("product: 1 to 16 lowercase letters, digits and hyphens"));
             let channel = match *channel {
                 "stable" => Channel::Stable,
                 "beta" => Channel::Beta,
@@ -95,6 +100,7 @@ fn main() {
             let image = fs::read(image).unwrap_or_else(|e| fail(&format!("{image}: {e}")));
             let release = Release {
                 chip,
+                product,
                 channel,
                 version,
                 size: image.len() as u32,
@@ -111,7 +117,8 @@ fn main() {
             fs::write(record, key.sign(&release))
                 .unwrap_or_else(|e| fail(&format!("{record}: {e}")));
             println!(
-                "release {} of {} bytes, id {}",
+                "{} release {} of {} bytes, id {}",
+                release.product.as_str(),
                 release.version,
                 release.size,
                 hex(&release.id())
@@ -137,7 +144,7 @@ fn main() {
         }
         _ => fail(
             "usage: hs-release keygen <seed> | public <seed> | \
-             sign <seed|--development> <chip> <channel> <version> <image> <record> | \
+             sign <seed|--development> <chip> <product> <channel> <version> <image> <record> | \
              check <public hex|--development> <record> <image>",
         ),
     }

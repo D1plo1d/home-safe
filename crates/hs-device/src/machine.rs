@@ -251,6 +251,13 @@ pub trait Machine {
     fn busy(&self) -> bool {
         false
     }
+
+    /// Whether it does something now that has to be on time. Writing to flash stops
+    /// whatever runs from there for some tens of milliseconds at a time, so the device
+    /// puts off fetching new firmware until this is no longer so.
+    fn keeps_time(&self) -> bool {
+        false
+    }
 }
 
 /// The machine of a device that has none.

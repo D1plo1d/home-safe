@@ -75,6 +75,8 @@ use hs_device::{
     AUDIO_RATE, Action, DEFAULT_PORT, Device, Firmware, Instant, Light, Machine, Onboarding,
     Showing, mdns,
 };
+/// A product's name, as its releases say it.
+pub use hs_device::Product as ProductName;
 use static_cell::StaticCell;
 
 use network::Radio;
@@ -280,6 +282,9 @@ pub struct CardHolder {
 
 /// What makes a device a product.
 pub struct Product<F> {
+    /// What it is called in its releases: the device takes updates of this product
+    /// only, so it has to be another for each firmware there is, and to stay.
+    pub name: ProductName,
     /// The web app it serves to browsers.
     pub app: &'static [u8],
     /// The ways it can be set up, which its QR code carries.
@@ -379,6 +384,7 @@ where
     // whether this boot is a new image on trial.
     device.set_firmware(Firmware {
         chip: board::CHIP,
+        product: product.name,
         version: env!("HS_FIRMWARE_VERSION").parse().unwrap_or(0),
         release_key: RELEASE_KEY,
     });
