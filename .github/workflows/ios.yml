@@ -47,6 +47,20 @@ jobs:
           xcodebuild -version
           xcrun simctl list devices available | grep -E "^--|iPhone 17 \(" || true
           IOS_RESULT="$PWD/result.xcresult" ios/test.sh 2>&1 | tee xcode.log | grep -E "error:|Test Case|PICTURE|TEST|device-sim" | cut -c1-16000
+      - name: Why the app stopped, if it did
+        if: failure()
+        run: |
+          python3 - <<'END'
+          import glob, json, os
+          for path in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/HomeSecure*.ips")):
+              head, _, body = open(path).read().partition("\n")
+              report = json.loads(body)
+              print(path, json.dumps(report.get("exception")), json.dumps(report.get("termination")), json.dumps(report.get("asi")))
+              images = report["usedImages"]
+              thread = report["threads"][report.get("faultingThread", 0)]
+              for frame in (report.get("lastExceptionBacktrace") or [])[:30] + thread["frames"][:40]:
+                  print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
+          END
       # Pictures of each screen.
       - name: Take the pictures out
         if: always()
