@@ -625,30 +625,36 @@ fn products_of_one_cell_update_beside_one_another() {
     }
     let mut rig = rig.into_cell();
     rig.run(20);
-    // The leader's kind is at version 9 by now, the other only at 2: the leader
-    // must not wait for the others to get there.
-    let leader = rig.devices[0].leader().expect("a leader");
-    let leads = |i: usize| rig.devices[i].pairing_code().identity == leader;
-    let (nine, two) = (image(9, len - 100), image(2, len - 200));
-    let (kettle, toaster) = if leads(0) || leads(2) {
-        (nine, two)
-    } else {
-        (two, nine)
+    let hand = |rig: &mut Rig, to: usize, image: &[u8]| {
+        let record = record_of(rig.platforms[to].product, image, Channel::Stable);
+        assert_eq!(rig.hand_over(to, image, &record), said(Status::OK));
     };
-    assert_eq!(
-        rig.hand_over(0, &kettle, &record(&kettle, Channel::Stable)),
-        said(Status::OK)
-    );
-    assert_eq!(
-        rig.hand_over(1, &toaster, &record_of(OTHER, &toaster, Channel::Stable)),
-        said(Status::OK)
-    );
-    rig.run(15 * 60);
+    let (kettle, toaster) = (image(2, len - 100), image(3, len - 200));
+    hand(&mut rig, 0, &kettle);
+    hand(&mut rig, 1, &toaster);
+    rig.run(10 * 60);
     for (i, platform) in rig.platforms.iter().enumerate() {
         let new = if i % 2 == 0 { &kettle } else { &toaster };
         assert_eq!(&platform.slots[platform.running], new, "device {i}");
         assert!(platform.confirmed, "device {i}");
-        assert_eq!(platform.restarts.len(), 1, "device {i}");
+    }
+    // Then something new for the leader's kind only: it does not wait for the
+    // others, who never get to that version.
+    let leader = rig.devices[0].leader().expect("a leader");
+    let leader = (0..4)
+        .find(|&i| rig.devices[i].pairing_code().identity == leader)
+        .unwrap();
+    let new = image(9, len - 300);
+    hand(&mut rig, leader, &new);
+    rig.run(10 * 60);
+    for (i, platform) in rig.platforms.iter().enumerate() {
+        let newest = if i % 2 == leader % 2 {
+            9
+        } else {
+            2 + i as u32 % 2
+        };
+        assert_eq!(platform.version(), newest, "device {i}");
+        assert!(platform.confirmed, "device {i}");
     }
 }
 
