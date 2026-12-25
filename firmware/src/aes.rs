@@ -17,7 +17,7 @@ pub struct AesParts {
     /// The hardware.
     pub aes: esp_hal::peripherals::AES<'static>,
     /// The channel that moves the bytes.
-    pub dma: esp_hal::peripherals::DMA_AXI_CH1<'static>,
+    pub dma: esp_hal::peripherals::DMA_AXI_CH2<'static>,
 }
 
 static HARDWARE: GcmHardware = GcmHardware {

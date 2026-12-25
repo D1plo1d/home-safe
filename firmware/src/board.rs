@@ -221,7 +221,7 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
         adc1: p.ADC1,
         aes: Some(crate::aes::AesParts {
             aes: p.AES,
-            dma: p.DMA_AXI_CH1,
+            dma: p.DMA_AXI_CH2,
         }),
         #[cfg(feature = "psram")]
         psram: p.PSRAM,
