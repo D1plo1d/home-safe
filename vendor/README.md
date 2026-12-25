@@ -1,5 +1,23 @@
 # Vendored code
 
+## embassy-usb-synopsys-otg
+
+`embassy-usb-synopsys-otg` 0.5.0 from crates.io (https://github.com/embassy-rs/embassy,
+MIT OR Apache-2.0), which `esp-hal` uses. Added for USB cameras, in host mode only:
+
+- `Channel::stream` and `Stream` in `host.rs`, and `ring.rs`: an isochronous IN endpoint is
+  read in every microframe by the interrupt handler, which puts the packets where a task
+  finds them later. Upstream wakes a task for every packet, 8000 a second.
+- Up to three packets in a microframe for such an endpoint (`alloc_pipe`), which some
+  cameras need. Upstream refuses.
+- While a stream runs, the interrupt at the start of every microframe is off.
+- The memory in the controller is split differently, with more of it for what comes in.
+
+`cargo test --features host --lib` tests the ring, and how the channel is asked again, on
+memory in place of registers. It has not run on a chip.
+
+To update: put `ring.rs` back, and what `git diff` shows of `host.rs`.
+
 ## ml-dsa
 
 `ml-dsa` 0.1.3 from crates.io (https://github.com/RustCrypto/signatures, MIT

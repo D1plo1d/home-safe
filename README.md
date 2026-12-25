@@ -155,6 +155,7 @@ cargo run --release -p hs-sim --example song -- piece.wav
 | [`crates/hs-cluster`](crates/hs-cluster) | For clusters: data that merges without conflict, leader election, and finding and keeping things across a fleet |
 | [`crates/hs-shelf`](crates/hs-shelf) | A sealed store on an SD card, for what a device keeps for others ([spec](docs/protocols/card.md)) |
 | [`crates/hs-film`](crates/hs-film) | What a camera makes, for watching live and as recordings: H.264 or JPEG ([spec](docs/protocols/pictures.md)). [`web/film`](web/film) is the app's half |
+| [`crates/hs-uvc`](crates/hs-uvc) | USB webcams that make H.264 or JPEGs, on the ESP32-S31 ([guide](docs/usb-camera.md)) |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: the data is the hi-hat of a song, with Reed-Solomon |

@@ -33,6 +33,11 @@ mod resolve;
 mod storage;
 #[cfg(feature = "tailscale")]
 mod tailnet;
+#[cfg(feature = "usb-camera")]
+pub mod usb_camera;
+
+#[cfg(all(feature = "usb-camera", not(feature = "esp32s31")))]
+compile_error!("only the ESP32-S31 has a USB port that is quick enough for a camera");
 
 #[cfg(all(feature = "programs", feature = "flash-4mb"))]
 compile_error!(

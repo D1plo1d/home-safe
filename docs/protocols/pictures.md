@@ -15,7 +15,7 @@ A film is made in one of two ways, and the device says with every picture which 
   other.
 
 Who makes them depends on the product: the ESP32-P4 has hardware for H.264. The ESP32-S31
-has some for JPEG only, and can pass on what a USB camera makes.
+has some for JPEG only, and can pass on what a USB camera makes ([guide](../usb-camera.md)).
 
 From that follows the rest:
 

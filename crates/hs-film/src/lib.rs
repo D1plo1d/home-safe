@@ -142,6 +142,17 @@ impl Reel {
         self.frames.back()
     }
 
+    /// Asks for a key frame, for somebody who wants one picture that needs no other.
+    pub const fn want_key(&mut self) {
+        self.wanted = true;
+    }
+
+    /// The first picture after this one that needs no other.
+    pub fn whole_after(&self, number: u32) -> Option<&Frame> {
+        let mut whole = self.frames.iter().filter(|frame| frame.kind.is_whole());
+        whole.find(|frame| frame.number > number)
+    }
+
     /// Whether the camera should make a key frame as soon as it can. Says so once.
     pub fn wants_key(&mut self) -> bool {
         core::mem::take(&mut self.wanted)
@@ -283,6 +294,10 @@ mod tests {
         assert_eq!(shown(&mut reel, Some(2)).first(), Some(&(3, Kind::Follows)));
         assert_eq!(shown(&mut reel, Some(7)), []);
         assert!(!reel.wants_key());
+        assert_eq!(reel.whole_after(1).map(|f| f.number), Some(4));
+        assert!(reel.whole_after(4).is_none());
+        reel.want_key();
+        assert!(reel.wants_key());
     }
 
     #[test]

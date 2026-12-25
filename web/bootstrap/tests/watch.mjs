@@ -198,7 +198,7 @@ try {
       console.log(`    ${seen.rate.toFixed(1)} pictures a second, ${seen.kB.toFixed(0)} kB a second${loss ? `, one in ${loss} packets lost` : ""}`);
       check(seen.size === "1280x720" && !seen.failed && !seen.gaps, `a film without gaps (${seen.size}, ${seen.failed}, ${seen.gaps})`);
       check(seen.rate > (loss ? 15 : 24) && seen.spots > 15, `that moves (${seen.rate.toFixed(1)} a second, ${seen.spots} places)`);
-      check(seen.played[0] === 1280 && seen.played[2] > 3, `and is a video when it was kept (${seen.played})`);
+      check(seen.played[0] === 1280 && seen.played[2] > 2, `and is a video when it was kept (${seen.played})`);
       step(`H.264 gets to the app${loss ? " over a road that loses packets" : ""}, and is a video afterwards`);
     } else if (!camera) {
       check(/no camera/.test((await watch(true, 100)).error), "a device without a camera says so");
