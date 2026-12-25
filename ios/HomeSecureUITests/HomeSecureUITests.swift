@@ -1,0 +1,95 @@
+import XCTest
+
+/// The whole way, against the simulated device (tools/device-sim) on the same Mac: set
+/// up by sound through its pretend room, its screen, the list, and back in after a
+/// restart. `ios/test.sh` starts the device and says where it is.
+final class HomeSecureUITests: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUp() { continueAfterFailure = false }
+
+    private func keep(_ name: String) {
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+
+    /// Everything on screen, for when something is not.
+    private func see(_ element: XCUIElement, _ what: String, seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
+        if element.waitForExistence(timeout: seconds) { return }
+        keep("missing")
+        XCTFail("never saw \(what). There is:\n\(app.debugDescription.prefix(6000))", file: file, line: line)
+    }
+
+    func testFromACodeToADeviceAndBack() throws {
+        let given = ProcessInfo.processInfo.environment
+        let query = try XCTUnwrap(given["HS_QUERY"], "run this with ios/test.sh")
+        let link = try XCTUnwrap(given["HS_LINK"])
+        app.launchEnvironment = ["HS_RESET": "1", "HS_QUERY": query, "HS_LINK": link]
+        app.launch()
+
+        let page = app.webViews.firstMatch
+        let lock = page.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Lock with'")).firstMatch
+        see(lock, "the first screen", seconds: 60)
+        keep("1 lock")
+        lock.tap()
+
+        let saved = page.switches.firstMatch
+        see(saved, "the backup code")
+        keep("2 backup code")
+        XCTAssertFalse(app.buttons["close"].exists, "no leaving before the code is written down")
+        saved.tap()
+        page.buttons["Continue"].tap()
+
+        // Its name, and the network it is to join.
+        see(page.textFields.firstMatch, "the device's form")
+        let fill = { (field: XCUIElement, text: String) in field.tap(); field.typeText(text) }
+        fill(page.textFields.element(boundBy: 0), "Any Network")
+        fill(page.secureTextFields.firstMatch, "any password")
+        fill(page.textFields.element(boundBy: 1), "desk-lamp")
+        keep("3 details")
+        // Enter does what the button does.
+        page.textFields.element(boundBy: 1).typeText("\n")
+
+        let back = app.buttons["back"]
+        see(back, "the device's screen", seconds: 90)
+        let light = page.buttons.matching(NSPredicate(format: "label == 'On' OR label == 'Off'")).firstMatch
+        see(light, "the switch of the device's own screen")
+        keep("4 device")
+        let before = light.label
+        light.tap()
+        XCTAssertTrue(page.buttons[before == "On" ? "Off" : "On"].waitForExistence(timeout: 10), "the device answers")
+
+        // The list, and in again.
+        back.tap()
+        let place = app.buttons["place"]
+        see(place, "the list")
+        XCTAssertTrue(place.label.contains("desk-lamp"), place.label)
+        keep("5 list")
+        place.tap()
+        see(back, "the device again")
+        see(light, "its screen again")
+        back.tap()
+        see(place, "the list again")
+
+        // Settings are the page's, with a way back above them.
+        app.buttons["Settings"].tap()
+        see(app.buttons["close"], "a way back")
+        keep("6 settings")
+        app.buttons["close"].tap()
+        see(place, "the list after settings")
+
+        // Started again: open without setting anything up, and by a link.
+        app.terminate()
+        app.launchEnvironment = ["HS_QUERY": query]
+        app.launch()
+        see(place, "the list after a restart", seconds: 60)
+        place.swipeLeft()
+        app.buttons["Remove"].tap()
+        see(app.staticTexts["No devices yet"], "an empty list")
+        keep("7 empty")
+        app.buttons["Undo"].tap()
+        see(place, "the device, had back")
+    }
+}

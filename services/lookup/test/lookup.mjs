@@ -75,7 +75,7 @@ async function signIn(base, who) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = await startServer(port, ORIGIN);
+  const server = await startServer(port, `${ORIGIN},home-secure-app://app`);
   const { base } = server;
   let failed = false;
   try {
@@ -134,6 +134,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     check((await fetch(`${base}/auth/google?origin=${encodeURIComponent(ORIGIN)}`)).status === 404, "a provider without settings is not offered");
     const preflight = await fetch(`${base}/claims`, { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
     check(!preflight.headers.get("Access-Control-Allow-Origin"), "another site may not claim");
+    const inApp = await fetch(`${base}/auth/dev?origin=${encodeURIComponent("home-secure-app://app")}`, { redirect: "manual" });
+    const ended = new URL(inApp.headers.get("Location"));
+    check(inApp.status === 302 && ended.protocol === "home-secure-app:" && ended.searchParams.get("session").startsWith("v1."), "the iPhone app gets it by its own address");
     step("sign-in and claims are for the app's pages only");
 
     // 6. An account cannot claim without limit.
