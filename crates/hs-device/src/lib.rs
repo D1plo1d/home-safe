@@ -87,7 +87,7 @@ pub use files::FileNaming;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_proto as proto;
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
-pub use hs_release::{Channel, Chip};
+pub use hs_release::{Channel, Chip, Product};
 #[cfg(feature = "nearby")]
 pub use introduce::VISIT_MS;
 pub use journal::Flash;
@@ -1056,6 +1056,7 @@ impl<A: Address> Device<A> {
             leading: shared.leader == Some(shared.fingerprint),
             linked,
             busy: shared.machine.as_ref().is_some_and(|m| m.busy()),
+            keeps_time: shared.machine.as_ref().is_some_and(|m| m.keeps_time()),
             turns,
         };
         if let Some(value) = self.shared.updates.tick(&ctx) {

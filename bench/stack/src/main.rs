@@ -36,7 +36,9 @@ use hs_device::{
     FileRef, Files, Firmware, Flash, Instant, Machine, Network, Outcome, Proposal, Room, State,
 };
 use hs_provision::{Hostname, Ssid, WifiSecret};
-use hs_release::{Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_hashes, blocks_hash};
+use hs_release::{
+    Channel, Chip, DEVELOPMENT_SEED, Product, Release, ReleaseKey, block_hashes, blocks_hash,
+};
 
 /// What a device may use here: about 50 kB for the core, and 7 kB for this
 /// program's own thread. The firmware's main task needs 8 kB below the core
@@ -44,6 +46,7 @@ use hs_release::{Channel, Chip, DEVELOPMENT_SEED, Release, ReleaseKey, block_has
 /// (`firmware/check-size.py`, in CI).
 const STACK_KB: usize = 57;
 
+const PRODUCT: Product = Product::new("home-secure");
 const UNIX: u64 = 1_765_000_000;
 
 fn entropy(dest: &mut [u8]) {
@@ -194,6 +197,7 @@ fn boot(number: u8, kept: &Kept) -> Box<Core> {
     }
     device.set_firmware(Firmware {
         chip: Chip::Simulator,
+        product: PRODUCT,
         version: 1,
         release_key: release_public(),
     });
@@ -534,6 +538,7 @@ fn main() {
     let request = ask(Ask::UpdateRecord(
         &ReleaseKey::from_seed(&DEVELOPMENT_SEED).sign(&Release {
             chip: Chip::Simulator,
+            product: PRODUCT,
             channel: Channel::Stable,
             version: 2,
             size: image.len() as u32,

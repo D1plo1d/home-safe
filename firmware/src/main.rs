@@ -3,7 +3,7 @@
 #![no_main]
 
 use embassy_executor::Spawner;
-use hs_firmware::{Product, SWITCH_APP, board, run};
+use hs_firmware::{Product, ProductName, SWITCH_APP, board, run};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -11,6 +11,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(hs_firmware::chip_config());
     let product = Product {
+        name: ProductName::new("home-secure"),
         app: SWITCH_APP,
         onboarding: board::ONBOARDING,
         machine: || None,

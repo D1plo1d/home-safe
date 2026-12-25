@@ -3,11 +3,11 @@
 //!
 //! The project signs each release with its release key (ML-DSA-44), kept
 //! offline; devices have the public half built in. A release says which
-//! chip and channel it is for, its version, and the hashes of its image,
-//! arranged so that every 1 kB piece can be checked as it arrives:
+//! chip, product and channel it is for, its version, and the hashes of its
+//! image, arranged so that every 1 kB piece can be checked as it arrives:
 //!
 //! ```text
-//! record      = 01 ‖ chip[1] ‖ channel[1] ‖ version[4] ‖ size[4] ‖ blocks[32]
+//! record      = 02 ‖ chip[1] ‖ product[16] ‖ channel[1] ‖ version[4] ‖ size[4] ‖ blocks[32]
 //!               ‖ lowest[2] ‖ highest[2] ‖ time[8] ‖ signature[2420]
 //! chunk hash  = SHA-256("home-safe/release/chunk/v1" ‖ index[4] ‖ chunk)
 //! block hash  = SHA-256("home-safe/release/block/v1" ‖ block[4] ‖ chunk hash × up to 32)
@@ -49,14 +49,16 @@ pub const BLOCK: usize = CHUNK * BLOCK_CHUNKS;
 pub const PUBLIC_LEN: usize = 1312;
 /// Bytes in a signature.
 pub const SIGNATURE_LEN: usize = 2420;
+/// Bytes in a product's name.
+pub const PRODUCT_LEN: usize = 16;
 /// Bytes in a record before its signature.
-pub const BODY_LEN: usize = 1 + 1 + 1 + 4 + 4 + 32 + 2 + 2 + 8;
+pub const BODY_LEN: usize = 1 + 1 + PRODUCT_LEN + 1 + 4 + 4 + 32 + 2 + 2 + 8;
 /// Bytes in a record.
 pub const RECORD_LEN: usize = BODY_LEN + SIGNATURE_LEN;
 /// The largest image: 4 MB.
 pub const MAX_SIZE: u32 = 4 << 20;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const CONTEXT: &[u8] = b"home-safe/release/v1";
 
 /// Which chip an image runs on.
@@ -85,6 +87,67 @@ impl Chip {
     }
 }
 
+/// What the firmware makes of the chip: a light, say, or a printer. The same
+/// key signs them all, so without this a light would take a printer's firmware
+/// for its own next version.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Product([u8; PRODUCT_LEN]);
+
+impl Product {
+    /// The product called `name`: 1 to 16 lowercase letters, digits and
+    /// hyphens. It is for good: devices take no other product's releases, so
+    /// one that is renamed gets no more updates.
+    pub const fn named(name: &str) -> Option<Self> {
+        let name = name.as_bytes();
+        if name.is_empty() || name.len() > PRODUCT_LEN {
+            return None;
+        }
+        let mut out = [0; PRODUCT_LEN];
+        let mut i = 0;
+        while i < name.len() {
+            if !matches!(name[i], b'a'..=b'z' | b'0'..=b'9' | b'-') {
+                return None;
+            }
+            out[i] = name[i];
+            i += 1;
+        }
+        Some(Self(out))
+    }
+
+    /// The same, for a name written in the firmware: one that cannot be is
+    /// caught when it is built.
+    pub const fn new(name: &str) -> Self {
+        match Self::named(name) {
+            Some(product) => product,
+            None => panic!("a product's name is 1 to 16 lowercase letters, digits and hyphens"),
+        }
+    }
+
+    /// The product whose name these bytes are, with zeros after it.
+    pub fn from_bytes(bytes: &[u8; PRODUCT_LEN]) -> Option<Self> {
+        let len = bytes.iter().position(|b| *b == 0).unwrap_or(PRODUCT_LEN);
+        let product = Self::named(core::str::from_utf8(&bytes[..len]).ok()?)?;
+        (product.0 == *bytes).then_some(product)
+    }
+
+    /// Its name, with zeros after it.
+    pub const fn as_bytes(&self) -> &[u8; PRODUCT_LEN] {
+        &self.0
+    }
+
+    /// Its name.
+    pub fn as_str(&self) -> &str {
+        let len = self.0.iter().position(|b| *b == 0).unwrap_or(PRODUCT_LEN);
+        core::str::from_utf8(&self.0[..len]).unwrap_or_default()
+    }
+}
+
+impl core::fmt::Debug for Product {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Product({})", self.as_str())
+    }
+}
+
 /// Which channel a release is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Channel {
@@ -99,6 +162,8 @@ pub enum Channel {
 pub struct Release {
     /// The chip it runs on.
     pub chip: Chip,
+    /// The product it is.
+    pub product: Product,
     /// Its channel.
     pub channel: Channel,
     /// Its version; higher is newer.
@@ -144,13 +209,14 @@ impl Release {
         let mut out = [0; BODY_LEN];
         out[0] = VERSION;
         out[1] = self.chip as u8;
-        out[2] = self.channel as u8;
-        out[3..7].copy_from_slice(&self.version.to_be_bytes());
-        out[7..11].copy_from_slice(&self.size.to_be_bytes());
-        out[11..43].copy_from_slice(&self.blocks);
-        out[43..45].copy_from_slice(&self.lowest.to_be_bytes());
-        out[45..47].copy_from_slice(&self.highest.to_be_bytes());
-        out[47..55].copy_from_slice(&self.time.to_be_bytes());
+        out[2..18].copy_from_slice(self.product.as_bytes());
+        out[18] = self.channel as u8;
+        out[19..23].copy_from_slice(&self.version.to_be_bytes());
+        out[23..27].copy_from_slice(&self.size.to_be_bytes());
+        out[27..59].copy_from_slice(&self.blocks);
+        out[59..61].copy_from_slice(&self.lowest.to_be_bytes());
+        out[61..63].copy_from_slice(&self.highest.to_be_bytes());
+        out[63..71].copy_from_slice(&self.time.to_be_bytes());
         out
     }
 
@@ -161,17 +227,18 @@ impl Release {
         }
         let release = Release {
             chip: Chip::from_byte(bytes[1])?,
-            channel: match bytes[2] {
+            product: Product::from_bytes(bytes[2..18].try_into().ok()?)?,
+            channel: match bytes[18] {
                 0 => Channel::Stable,
                 1 => Channel::Beta,
                 _ => return None,
             },
-            version: u32::from_be_bytes(bytes[3..7].try_into().ok()?),
-            size: u32::from_be_bytes(bytes[7..11].try_into().ok()?),
-            blocks: bytes[11..43].try_into().ok()?,
-            lowest: u16::from_be_bytes([bytes[43], bytes[44]]),
-            highest: u16::from_be_bytes([bytes[45], bytes[46]]),
-            time: u64::from_be_bytes(bytes[47..55].try_into().ok()?),
+            version: u32::from_be_bytes(bytes[19..23].try_into().ok()?),
+            size: u32::from_be_bytes(bytes[23..27].try_into().ok()?),
+            blocks: bytes[27..59].try_into().ok()?,
+            lowest: u16::from_be_bytes([bytes[59], bytes[60]]),
+            highest: u16::from_be_bytes([bytes[61], bytes[62]]),
+            time: u64::from_be_bytes(bytes[63..71].try_into().ok()?),
         };
         (release.size > 0 && release.size <= MAX_SIZE).then_some(release)
     }
@@ -316,6 +383,7 @@ mod tests {
     fn release(image: &[u8]) -> Release {
         Release {
             chip: Chip::C5,
+            product: Product::new("kettle"),
             channel: Channel::Beta,
             version: 12,
             size: image.len() as u32,
@@ -336,11 +404,29 @@ mod tests {
         assert_eq!(Release::verify(&record, &key.public()), Some(release));
         let other = ReleaseKey::from_seed(&[4; 32]).public();
         assert_eq!(Release::verify(&record, &other), None);
-        for at in [0, 3, 20, 50, 100, RECORD_LEN - 1] {
+        for at in [0, 1, 2, 9, 19, 40, 70, 100, RECORD_LEN - 1] {
             let mut bent = record.clone();
             bent[at] ^= 1;
             assert_eq!(Release::verify(&bent, &key.public()), None, "byte {at}");
         }
+    }
+
+    #[test]
+    fn a_product_has_one_way_to_be_written() {
+        for name in ["a", "kettle", "sixteen-letters-", "3d-printer"] {
+            let product = Product::named(name).expect("a name");
+            assert_eq!(product.as_str(), name);
+            assert_eq!(Product::from_bytes(product.as_bytes()), Some(product));
+        }
+        for name in ["", "Kettle", "a b", "caf\u{e9}", "a\0", "seventeen-letters"] {
+            assert_eq!(Product::named(name), None, "{name:?}");
+        }
+        // Something after the end is another name, or none.
+        let mut bytes = *Product::new("kettle").as_bytes();
+        bytes[8] = b'x';
+        assert_eq!(Product::from_bytes(&bytes), None);
+        assert_eq!(Product::from_bytes(&[0; PRODUCT_LEN]), None);
+        assert_eq!(Product::from_bytes(&[0xff; PRODUCT_LEN]), None);
     }
 
     #[test]
