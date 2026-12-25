@@ -79,8 +79,10 @@ try {
   };
   // This computer has a camera, a film and Chrome to see to, so it gets a moment for it.
   const runs = async () => { for (let i = 0; i < 6; i += 1) if (await moves(1200) > 5) return true; return false; };
-  await pause(1500);
-  const live = await sees();
+  let live;
+  for (const until = Date.now() + 15000; Date.now() < until && !live?.house; await pause(250)) live = await sees();
+  // What it said while the first picture was on its way is gone then.
+  await pause(500);
   check(await when.textContent() === "Live" && live.house && live.size === "1280x720" && !await said.textContent(), `the house, live (${JSON.stringify(live)})`);
   check(await runs(), "that goes on");
   await shot("live");
