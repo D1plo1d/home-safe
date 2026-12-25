@@ -681,17 +681,14 @@ impl Updates {
             .collect()
     }
 
-    /// The next piece a browser should hand over, as `what[1] ‖ index[4]`;
-    /// empty when the release is complete.
-    pub(crate) fn next_wanted(&self) -> Vec<u8> {
-        match self.wanted().first() {
-            None => Vec::new(),
-            Some((what, index)) => {
-                let mut out = alloc::vec![*what];
-                out.extend_from_slice(&index.to_be_bytes());
-                out
-            }
-        }
+    /// The next piece a browser should hand over; none when the release is
+    /// complete.
+    pub(crate) fn next_wanted(&self) -> Option<hs_proto::app::Wanted> {
+        let wanted = self.wanted();
+        wanted.first().map(|&(what, index)| hs_proto::app::Wanted {
+            what: what.into(),
+            index,
+        })
     }
 
     /// A piece of the staged release, from anyone; `false` if it did not
@@ -1437,35 +1434,30 @@ impl Updates {
         }
     }
 
-    /// What it stands at, for the app:
-    ///
-    /// ```text
-    /// status = running[4] ‖ staged[4] ‖ blocks written[4] ‖ blocks[4] ‖ state[1]
-    ///          ‖ policy serial[8] ‖ channels[1] ‖ hold at[4]
-    /// state  = 0 nothing to do, 1 fetching, 2 waiting its turn, 3 on trial
-    /// ```
-    pub(crate) fn status(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(30);
-        out.extend_from_slice(&self.version().to_be_bytes());
+    /// What it stands at, for the app.
+    pub(crate) fn status(&self) -> hs_proto::app::Updates {
+        use hs_proto::app::{Updates, UpdatesState};
+
         let staged = self.staged.as_ref();
-        out.extend_from_slice(&staged.map_or(0, |s| s.release.version).to_be_bytes());
-        out.extend_from_slice(&staged.map_or(0, |s| s.written).to_be_bytes());
-        out.extend_from_slice(&staged.map_or(0, |s| s.release.block_count()).to_be_bytes());
-        out.push(
-            if self.boot == Some(Boot::OnTrial) && self.installing.is_some() {
-                3
-            } else if staged.is_some_and(Held::complete) {
-                2
-            } else if staged.is_some() {
-                1
-            } else {
-                0
-            },
-        );
         let policy = self.policy();
-        out.extend_from_slice(&policy.serial.to_be_bytes());
-        out.push(u8::from(policy.stable) | u8::from(policy.beta) << 1);
-        out.extend_from_slice(&policy.hold_at.to_be_bytes());
-        out
+        Updates {
+            running: self.version(),
+            staged: staged.map_or(0, |s| s.release.version),
+            blocks_written: staged.map_or(0, |s| s.written),
+            blocks: staged.map_or(0, |s| s.release.block_count()),
+            state: if self.boot == Some(Boot::OnTrial) && self.installing.is_some() {
+                UpdatesState::ON_TRIAL
+            } else if staged.is_some_and(Held::complete) {
+                UpdatesState::WAITING
+            } else if staged.is_some() {
+                UpdatesState::FETCHING
+            } else {
+                UpdatesState::IDLE
+            },
+            policy_serial: policy.serial,
+            stable: policy.stable,
+            beta: policy.beta,
+            hold_at: policy.hold_at,
+        }
     }
 }

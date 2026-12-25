@@ -12,8 +12,9 @@
 //
 // In the vault a device has `fleet` (whose card it was given) and `cell`.
 
+import { StandingState, Status } from "./messages.js";
+
 const OP = { public: 1, card: 2, roster: 3, who: 4, carryOn: 5 };
-const ASK = { addresses: 0x04, fleet: 0x24, roster: 0x27, signer: 0x28, standing: 0x2a, carryOn: 0x2b, first: 0x2c };
 const MOST = 16;
 
 const u16 = (n) => new Uint8Array([n >> 8, n & 255]);
@@ -31,11 +32,11 @@ export async function choose(page) {
   const about = sign(OP.public, seed), fleetKey = about.slice(0, 1312), fleet = hex(about.slice(1312));
   const code = (d) => utf8.encode(d.pairing);
 
-  const ask = async (to, whose, op, ...parts) => {
-    const reply = await to.request(concat(new Uint8Array([op]), ...parts));
-    if (reply[0] === 6) throw new Error(`Only the person who set up ${whose.name} can choose what it works with.`);
-    if (reply[0] !== 0) throw new Error(`${whose.name} did not take that. It may need newer firmware.`);
-    return reply.slice(1);
+  const ask = async (to, whose, request) => {
+    const answer = await to.ask(request);
+    if (answer.status === Status.NOT_OWNER) throw new Error(`Only the person who set up ${whose.name} can choose what it works with.`);
+    if (answer.status !== Status.OK) throw new Error(`${whose.name} did not take that. It may need newer firmware.`);
+    return answer;
   };
   const inGroup = (d) => d.fleet === fleet && d.cell && d.cell === device.cell;
   const group = () => vault.data.devices.filter((d) => d === device || inGroup(d));
@@ -43,12 +44,15 @@ export async function choose(page) {
   // Makes a device part of the group, and tells it of another to start from.
   async function admit(d, to, cell, start) {
     // One that writes nothing of its own has no key to sign with.
-    const signer = await ask(to, d, ASK.signer).catch(() => new Uint8Array(32));
-    const card = sign(OP.card, seed, signer, u16(cell), u64(Date.now()), code(d));
-    await ask(to, d, ASK.fleet, fleetKey, card, ...(start || []));
+    const { signer } = await ask(to, d, { signer: {} }).catch(() => ({}));
+    const card = sign(OP.card, seed, signer?.length ? signer : new Uint8Array(32), u16(cell), u64(Date.now()), code(d));
+    await ask(to, d, { joinFleet: { fleetKey, card, start } });
     Object.assign(d, { fleet, cell });
   }
-  const whereIs = async (d, to) => [sign(OP.who, code(d)), await ask(to, d, ASK.addresses)];
+  const whereIs = async (d, to) => {
+    const who = sign(OP.who, code(d)), { addresses } = await ask(to, d, { addresses: {} });
+    return { identity: who.slice(0, 32), transportKey: who.slice(32), addresses };
+  };
   const roster = () => sign(OP.roster, seed, u16(device.cell), u64(Date.now()),
     ...group().flatMap((d) => [u16(code(d).length), code(d)]));
 
@@ -65,39 +69,39 @@ export async function choose(page) {
       // It tells the rest of the group.
       await admit(device, connection, device.cell, await whereIs(other, there));
       const members = roster();
-      await ask(there, other, ASK.roster, members);
-      await ask(connection, device, ASK.roster, members);
+      await ask(there, other, { roster: members });
+      await ask(connection, device, { roster: members });
     });
   }
 
   async function leave(other) {
     delete other.cell; delete other.fleet;
-    await ask(connection, device, ASK.roster, roster());
+    await ask(connection, device, { roster: roster() });
     // The others know now. That it knows too is better, but it may be off.
-    await page.reach(other, (there) => ask(there, other, ASK.fleet)).catch(() => {});
+    await page.reach(other, (there) => ask(there, other, { leaveFleet: {} })).catch(() => {});
   }
 
   // How the group stands: whether it can agree on anything, and who is missing for
   // that. `null`: there is nothing to agree on, or older firmware.
   async function standing() {
-    const reply = await connection.request(new Uint8Array([ASK.standing]));
-    if (reply[0] !== 0 || !reply[1]) return null;
+    const { standing: now } = await connection.ask({ standing: {} });
+    if (!now || now.state === StandingState.ALONE) return null;
     const names = new Map(vault.data.devices.map((d) => [hex(sign(OP.who, code(d)).slice(0, 8)), d.name]));
-    const out = { decides: reply[1] === 2, count: new DataView(reply.buffer, reply.byteOffset).getUint32(2), after: reply.slice(6, 38), gone: [], alone: true, first: "", members: [] };
-    for (let at = 38; at < reply.length; at += 9) {
-      const flags = reply[at + 8], me = flags & 4;
-      const name = me ? device.name : names.get(hex(reply.slice(at, at + 8))) || "another device";
-      out.members.push({ id: hex(reply.slice(at, at + 8)), name, first: Boolean(flags & 8) });
+    const out = { decides: now.state === StandingState.DECIDES, count: now.count, after: now.name, gone: [], alone: true, first: "", members: [] };
+    for (const one of now.member) {
+      const id = hex(one.device), name = one.here ? device.name : names.get(id) || "another device";
+      out.members.push({ id, name, first: one.goesFirst });
       // The one of two that goes on without the other.
-      if (flags & 8) { out.first = name; out.goes = Boolean(me); }
-      if (me) continue;
-      if (flags & 2) { out.alone = false; out.second = name; }
-      if (!(flags & 1)) out.gone.push(name);
+      if (one.goesFirst) { out.first = name; out.goes = one.here; }
+      if (one.here) continue;
+      if (one.votes) { out.alone = false; out.second = name; }
+      if (!one.linked) out.gone.push(name);
     }
     return out;
   }
-  const goOn = (how) => ask(connection, device, ASK.carryOn,
-    sign(OP.carryOn, seed, u16(device.cell), u32(how.count + 1), how.after, code(device)));
+  const goOn = (how) => ask(connection, device, {
+    carryOn: sign(OP.carryOn, seed, u16(device.cell), u32(how.count + 1), how.after, code(device)),
+  });
   const list = (names) => names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
   // Those that were taken out may have been needed to agree on that.
@@ -152,10 +156,10 @@ export async function choose(page) {
       let right = false;
       try {
         const id = Uint8Array.from(one.id.match(/../g), (byte) => parseInt(byte, 16));
-        const [answer] = await connection.request(concat(new Uint8Array([ASK.first]), id));
-        if (answer === 6) throw new Error(`Only the person who set up ${device.name} can choose that.`);
-        if (answer === 1) throw new Error(`${device.name} needs newer firmware for that.`);
-        for (let i = 0; answer === 0 && !right && i < 20; i += 1) {
+        const { status } = await connection.ask({ goesFirst: id });
+        if (status === Status.NOT_OWNER) throw new Error(`Only the person who set up ${device.name} can choose that.`);
+        if (status === Status.BAD_REQUEST) throw new Error(`${device.name} needs newer firmware for that.`);
+        for (let i = 0; status === Status.OK && !right && i < 20; i += 1) {
           await new Promise((resolve) => setTimeout(resolve, 500));
           right = (await standing())?.members.some((m) => m.id === one.id && m.first);
         }

@@ -1,13 +1,16 @@
 //! Files of a fleet, fetched and kept by its devices, over a network with
 //! delays, losses, and devices with room for few packets, as chips are.
 
+mod asking;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::rc::Rc;
 
+use asking::{Ask, Status, ask, join, said};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{ADDRESS_IPV4, OP_FLEET, OP_ROSTER, STATUS_OK};
+use hs_device::app::STATUS_OK;
 use hs_device::{
     DepotRoom, Device, Fetch, FetchProblem, FileId, FileKey, FileNaming, FileProblem, FileRef,
     Files, Instant, Machine, Member, Network, State,
@@ -239,19 +242,15 @@ impl Rig {
                     cell: cell as u16 + 1,
                     issued: UNIX * 1000,
                 });
-                let mut request = vec![OP_FLEET];
-                request.extend_from_slice(key.public().as_bytes());
-                request.extend_from_slice(&card);
                 let other = if i == 0 { 1 } else { 0 };
-                request.extend_from_slice(&codes[other].0.0);
-                request.extend_from_slice(&codes[other].1);
-                request.push(ADDRESS_IPV4);
-                request.extend_from_slice(&443u16.to_be_bytes());
-                request.extend_from_slice(&[4, 192, 168, 1, 20 + other as u8]);
-                assert_eq!(devices[i].request(&request), [STATUS_OK]);
-                let mut request = vec![OP_ROSTER];
-                request.extend_from_slice(&roster);
-                assert_eq!(devices[i].request(&request), [STATUS_OK]);
+                let mut from = codes[other].0.0.to_vec();
+                from.extend_from_slice(&codes[other].1);
+                from.extend_from_slice(&[192, 168, 1, 20 + other as u8]);
+                from.extend_from_slice(&443u16.to_be_bytes());
+                let request = join(&key, &card, Some(&from));
+                assert_eq!(devices[i].request(&request), said(Status::OK));
+                let request = ask(Ask::Roster(&roster));
+                assert_eq!(devices[i].request(&request), said(Status::OK));
             }
             start += size;
         }

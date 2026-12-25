@@ -1,7 +1,11 @@
 //! What a device says about where it can be reached.
 
+mod asking;
+
+use asking::{Ask, ask, told};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{ADDRESS_IPV4, ADDRESS_NAME, OP_ADDRESSES, STATUS_BAD_REQUEST, STATUS_OK};
+use hs_device::app::STATUS_BAD_REQUEST;
+use hs_device::proto::app::AddressHost;
 use hs_device::{AddressCode, Colour, Device, Instant, Network, Showing, State, TELLING_MS};
 
 use hs_provision::{Hostname, Ssid, WifiSecret};
@@ -27,18 +31,12 @@ fn restarted() -> Device<u8> {
     Device::new(&[3; 32], Some(&stored), b"<p>app</p>", entropy, 2)
 }
 
-/// The entries of a response, as (kind, port, host).
-fn entries(response: &[u8]) -> Vec<(u8, u16, Vec<u8>)> {
-    assert_eq!(response[0], STATUS_OK);
-    let mut rest = &response[1..];
-    let mut out = Vec::new();
-    while let [kind, high, low, length, tail @ ..] = rest {
-        let (host, tail) = tail.split_at(usize::from(*length));
-        out.push((*kind, u16::from_be_bytes([*high, *low]), host.to_vec()));
-        rest = tail;
-    }
-    assert!(rest.is_empty(), "a whole number of entries");
-    out
+/// The addresses in a response, with their ports.
+fn entries(response: &[u8]) -> Vec<(u32, AddressHost<'_>)> {
+    let addresses = told!(Addresses, response).address.iter();
+    addresses
+        .map(|address| (address.port, address.host.expect("a kind there is")))
+        .collect()
 }
 
 #[test]
@@ -46,10 +44,10 @@ fn a_device_reports_its_address_and_its_name() {
     let mut device = restarted();
     device.network_joined(NOW, [192, 168, 1, 23], 443);
     assert_eq!(
-        entries(&device.request(&[OP_ADDRESSES])),
+        entries(&device.request(&ask(Ask::Addresses))),
         [
-            (ADDRESS_IPV4, 443, vec![192, 168, 1, 23]),
-            (ADDRESS_NAME, 443, b"greenhouse-1.local".to_vec()),
+            (443, AddressHost::Ipv4(&[192, 168, 1, 23])),
+            (443, AddressHost::Name("greenhouse-1.local")),
         ]
     );
 }
@@ -62,10 +60,10 @@ fn the_report_follows_the_device_to_a_new_address() {
     // on another port.
     device.network_joined(NOW, [10, 0, 0, 7], 8443);
     assert_eq!(
-        entries(&device.request(&[OP_ADDRESSES])),
+        entries(&device.request(&ask(Ask::Addresses))),
         [
-            (ADDRESS_IPV4, 8443, vec![10, 0, 0, 7]),
-            (ADDRESS_NAME, 8443, b"greenhouse-1.local".to_vec()),
+            (8443, AddressHost::Ipv4(&[10, 0, 0, 7])),
+            (8443, AddressHost::Name("greenhouse-1.local")),
         ]
     );
 }
@@ -73,12 +71,12 @@ fn the_report_follows_the_device_to_a_new_address() {
 #[test]
 fn nothing_is_reported_until_the_address_is_known() {
     // Set up, but the platform has not said where the device is.
-    assert_eq!(restarted().request(&[OP_ADDRESSES]), [STATUS_OK]);
+    assert!(entries(&restarted().request(&ask(Ask::Addresses))).is_empty());
     // New: no network and no name.
     let mut new = Device::<u8>::new(&[3; 32], None, b"<p>app</p>", entropy, 2);
-    assert_eq!(new.request(&[OP_ADDRESSES]), [STATUS_OK]);
+    assert!(entries(&new.request(&ask(Ask::Addresses))).is_empty());
     new.network_joined(NOW, [192, 168, 1, 23], 443);
-    assert_eq!(new.request(&[OP_ADDRESSES]), [STATUS_OK]);
+    assert!(entries(&new.request(&ask(Ask::Addresses))).is_empty());
 }
 
 #[test]
@@ -95,15 +93,26 @@ fn the_longest_name_fits() {
     .to_bytes();
     let mut device = Device::<u8>::new(&[3; 32], Some(&stored), b"", entropy, 1);
     device.network_joined(NOW, [10, 0, 0, 2], 443);
-    let listed = entries(&device.request(&[OP_ADDRESSES]));
-    assert_eq!(listed[1].2, format!("{name}.local").into_bytes());
+    let answer = device.request(&ask(Ask::Addresses));
+    let listed = entries(&answer);
+    assert_eq!(listed[1].1, AddressHost::Name(&format!("{name}.local")));
     assert_eq!(listed.len(), 2);
 }
 
+/// Before there were messages this was asked with the byte 04. That is refused as any
+/// device refuses what it does not know, which is how a page tells one from the
+/// other (web/bootstrap/www/older.js).
 #[test]
-fn the_request_takes_no_arguments() {
+fn what_is_no_message_is_answered_with_one_byte() {
     let mut device = restarted();
-    assert_eq!(device.request(&[OP_ADDRESSES, 0]), [STATUS_BAD_REQUEST]);
+    for request in [&[][..], &[4], &[0x40], &[0x7f, 1]] {
+        assert_eq!(device.request(request), [STATUS_BAD_REQUEST]);
+    }
+    // One that is, but not of anything the device knows, is answered with one.
+    for request in [&[0x80, 1][..], &[0xfa, 0x7f, 0], &[0x82, 1, 9]] {
+        let answer = device.request(request);
+        assert_eq!(asking::status(&answer), asking::Status::BAD_REQUEST);
+    }
 }
 
 #[test]

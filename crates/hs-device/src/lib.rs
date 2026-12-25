@@ -82,6 +82,7 @@ pub use embedded_quic::Instant;
 #[cfg(feature = "files")]
 pub use files::FileNaming;
 pub use hs_lookup::{Host, Lookup};
+pub use hs_proto as proto;
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
 pub use hs_release::{Channel, Chip};
 pub use journal::Flash;
@@ -600,13 +601,19 @@ impl<A: Address> Device<A> {
         self.request_from(owner.as_ref(), request)
     }
 
-    /// The same, for a given user (who must be one the device has let in
+    /// The same, for a request that is not in bytes yet: what a product asks of
+    /// the device it is in. The answer is a [`proto::app::Answer`].
+    pub fn ask(&mut self, ask: proto::app::RequestAsk<'_>) -> Vec<u8> {
+        let request = proto::app::Request { ask: Some(ask) };
+        self.request(&proto::Message::to_bytes(&request))
+    }
+
+    /// The same as [`Device::request`], for a given user (who must be one the device has let in
     /// for the answer to mean anything), or for nobody.
     pub fn request_from(&mut self, user: Option<&Fingerprint>, request: &[u8]) -> Vec<u8> {
         let reply = match app::handle(&mut self.shared, user, request) {
             app::Reply::Bytes(bytes) => bytes,
-            app::Reply::App => {
-                let mut bytes = alloc::vec![app::STATUS_OK];
+            app::Reply::App(mut bytes) => {
                 bytes.extend_from_slice(self.shared.app);
                 bytes
             }
@@ -868,7 +875,7 @@ impl<A: Address> Device<A> {
         self.shared.holding.set_spare(spare);
     }
 
-    /// Writes to the device's own data, as the app does with `70`.
+    /// Writes to the device's own data, as the app does with a request.
     #[cfg(feature = "branches")]
     pub fn write(&mut self, write: Write) -> Result<(), NotWritten> {
         let result = self.shared.holding.write(write, self.shared.fleet.as_ref());
@@ -1266,7 +1273,7 @@ impl<A: Address> Device<A> {
     /// been joined, and again whenever the device joins the network it
     /// already knows: after a restart, after losing the network, and when
     /// its address changes. Browsers that connect are told the latest
-    /// ([`app::OP_ADDRESSES`]), which is how they find the device next
+    /// ([`RequestAsk::Addresses`](hs_proto::app::RequestAsk::Addresses)), which is how they find the device next
     /// time.
     ///
     /// From `now` the light tells a camera the address, until a browser has

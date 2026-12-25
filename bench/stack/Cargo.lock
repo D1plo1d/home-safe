@@ -449,6 +449,7 @@ dependencies = [
  "hs-lookup",
  "hs-modem",
  "hs-proof",
+ "hs-proto",
  "hs-provision",
  "hs-release",
  "hs-session",
@@ -485,6 +486,10 @@ dependencies = [
  "hs-mldsa",
  "sha2",
 ]
+
+[[package]]
+name = "hs-proto"
+version = "0.0.0"
 
 [[package]]
 name = "hs-provision"

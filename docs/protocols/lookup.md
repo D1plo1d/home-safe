@@ -38,7 +38,7 @@ device can read its record, signed in or not.
   lower-case letters, digits, dots and hyphens, at most 64 bytes). About
   35 bytes: around 1.4 seconds more music. See
   [provisioning](provisioning.md#request-browser-to-device).
-- **Over a session**, with the Lookup request (`05`) of the
+- **Over a session**, with the request `set_lookup` of the
   [app protocol](app.md): `05` alone asks for the device's token and server,
   which anyone it has let in may; `05 ‖ token ‖ server` sets them, and `05
   00` clears them, which only its owner may.
@@ -57,8 +57,10 @@ aad     = "home-secure lookup record" ‖ id[16] ‖ counter[8, big endian]
 update  = stored ‖ HMAC-SHA-256(mac, "home-secure lookup update" ‖ id ‖ stored)
 ```
 
-`addresses` is what the device's Addresses request (`04`) answers, without
-its status byte. Every record is the same size (120 bytes stored, 152 sent).
+`addresses` is zero or more of kind[1] ‖ port[2] ‖ length[1] ‖ host[length], the
+same that the request `addresses` of the [app protocol](app.md#addresses) answers
+with. Kind `01` is a name, `02` an IPv4 address[4], `03` an IPv6 address[16].
+A record keeps this form because it is sealed in a fixed size. Every record is the same size (120 bytes stored, 152 sent).
 The counter is the time in milliseconds since 1970, or one more than the
 last if that is not higher: it is the nonce as well as the version, and is
 never used twice with one token.
@@ -102,7 +104,7 @@ The roots come from browsers. The app carries a bundle
 hs-chain --example bundle -- VERSION`: ISRG Root X2, GTS Root R4, the two
 SSL.com ECC roots and DigiCert Global Root G3, which between them cover the
 certificate authorities Cloudflare uses) and gives it to a device with the
-Roots request (`06`, [app protocol](app.md)) when the device has an older
+request `set_roots` ([app protocol](app.md)) when the device has an older
 one. **Only the device's owner may.** Whoever chooses the roots can put in
 one of their own and pose as the lookup server to the device; someone
 else the owner let in would learn nothing they do not have already (any

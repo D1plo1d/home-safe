@@ -65,14 +65,14 @@ pub(crate) struct Claims {
 }
 
 /// What a job's value says.
-struct Job<'a> {
-    state: u8,
-    holder: Fingerprint,
-    lease: u64,
-    data: &'a [u8],
+pub(crate) struct Job<'a> {
+    pub state: u8,
+    pub holder: Fingerprint,
+    pub lease: u64,
+    pub data: &'a [u8],
 }
 
-fn read(value: &[u8]) -> Option<Job<'_>> {
+pub(crate) fn read(value: &[u8]) -> Option<Job<'_>> {
     let (head, data) = value.split_at_checked(HEAD)?;
     Some(Job {
         state: head[0],
@@ -116,10 +116,25 @@ fn decides(shared: &Shared, peer: &Fingerprint) -> bool {
     shared.fleet.as_ref().is_some_and(|f| f.in_cell(peer))
 }
 
-/// Statuses.
+/// What to do with a job.
+#[derive(Clone, Copy)]
+pub(crate) enum What<'a> {
+    /// Post it, with this in it.
+    Post(&'a [u8]),
+    /// Claim it for whoever asks.
+    Claim,
+    /// Renew the lease.
+    Renew,
+    /// It is done.
+    Done,
+    /// Give it back.
+    Release,
+}
+
+/// How it went.
 pub(crate) enum Answer {
-    /// Done, and confirmed: these bytes follow the status.
-    Ok(Vec<u8>),
+    /// Done, and confirmed; and until when the lease is, if there is one.
+    Ok(Option<u64>),
     /// Not this device: ask the leader (if one is known).
     NotLeader,
     /// Someone else has it, or it is done: its value.
@@ -230,7 +245,7 @@ impl Claims {
         key: &[u8],
         desired: &[u8],
         same: impl Fn(&[u8]) -> bool,
-        ok: impl Fn(&[u8]) -> Vec<u8>,
+        ok: impl Fn(&[u8]) -> Option<u64>,
     ) -> Answer {
         let current = shared.stores[CLAIMS]
             .stamped(key)
@@ -279,16 +294,14 @@ impl Claims {
         }
     }
 
-    /// A request about a job. `op` is one of the app's job requests.
+    /// A request about a job.
     pub(crate) fn request(
         &mut self,
         shared: &mut Shared,
         user: &Fingerprint,
-        op: u8,
+        what: What<'_>,
         id: &[u8],
-        data: &[u8],
     ) -> Answer {
-        use crate::app::{OP_CLAIM, OP_DONE, OP_POST, OP_RELEASE, OP_RENEW};
         if !self.leading {
             return Answer::NotLeader;
         }
@@ -301,23 +314,21 @@ impl Claims {
         let current = shared.stores[CLAIMS].get(&key).map(<[u8]>::to_vec);
         let job = current.as_deref().and_then(read);
         let lease = now + LEASE_MILLIS;
-        let lease_of = |value: &[u8]| {
-            read(value).map_or_else(Vec::new, |job| job.lease.to_be_bytes().to_vec())
-        };
-        match (op, job) {
-            (OP_POST, None) => {
+        let lease_of = |value: &[u8]| read(value).map(|job| job.lease);
+        match (what, job) {
+            (What::Post(data), None) => {
                 let open = value(OPEN, &Fingerprint([0; 32]), 0, data);
                 let wanted = open.clone();
-                self.settle(shared, &key, &open, |v| v == wanted, |_| Vec::new())
+                self.settle(shared, &key, &open, |v| v == wanted, |_| None)
             }
-            (OP_POST, Some(job)) if job.state == OPEN && job.data == data => {
+            (What::Post(data), Some(job)) if job.state == OPEN && job.data == data => {
                 let open = current.clone().unwrap_or_default();
                 let wanted = open.clone();
-                self.settle(shared, &key, &open, |v| v == wanted, |_| Vec::new())
+                self.settle(shared, &key, &open, |v| v == wanted, |_| None)
             }
-            (OP_POST, Some(_)) => Answer::Taken(current.unwrap_or_default()),
+            (What::Post(_), Some(_)) => Answer::Taken(current.unwrap_or_default()),
             (_, None) => Answer::NotFound,
-            (OP_CLAIM, Some(job))
+            (What::Claim, Some(job))
                 if job.state == OPEN || (job.state == CLAIMED && job.lease < now) =>
             {
                 let claimed = value(CLAIMED, user, lease, job.data);
@@ -330,7 +341,7 @@ impl Claims {
                     lease_of,
                 )
             }
-            (OP_CLAIM, Some(job)) if job.state == CLAIMED && job.holder == *user => {
+            (What::Claim, Some(job)) if job.state == CLAIMED && job.holder == *user => {
                 let claimed = value(CLAIMED, user, lease, job.data);
                 let me = *user;
                 self.settle(
@@ -341,7 +352,7 @@ impl Claims {
                     lease_of,
                 )
             }
-            (OP_RENEW, Some(job)) if job.state == CLAIMED && job.holder == *user => {
+            (What::Renew, Some(job)) if job.state == CLAIMED && job.holder == *user => {
                 // Renewed within the last half lease: that renewal stands.
                 let me = *user;
                 let fresh = now + LEASE_MILLIS / 2;
@@ -358,17 +369,17 @@ impl Claims {
                     lease_of,
                 )
             }
-            (OP_DONE, Some(job))
+            (What::Done, Some(job))
                 if (job.state == CLAIMED || job.state == DONE) && job.holder == *user =>
             {
                 let done = value(DONE, user, 0, job.data);
                 let wanted = done.clone();
-                self.settle(shared, &key, &done, |v| v == wanted, |_| Vec::new())
+                self.settle(shared, &key, &done, |v| v == wanted, |_| None)
             }
-            (OP_RELEASE, Some(job)) if job.state == CLAIMED && job.holder == *user => {
+            (What::Release, Some(job)) if job.state == CLAIMED && job.holder == *user => {
                 let open = value(OPEN, &Fingerprint([0; 32]), 0, job.data);
                 let wanted = open.clone();
-                self.settle(shared, &key, &open, |v| v == wanted, |_| Vec::new())
+                self.settle(shared, &key, &open, |v| v == wanted, |_| None)
             }
             _ => Answer::Taken(current.unwrap_or_default()),
         }

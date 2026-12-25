@@ -492,33 +492,3 @@ fn read_commit(body: &[u8]) -> Option<Commit> {
     let name = (audience, name.to_vec());
     Some((u64::from_be_bytes(*version), name, changes))
 }
-
-/// A write as a request carries it: `audience[1] ‖ name length[1] ‖ branch ‖ change × n`,
-/// `change = 00 ‖ name length[1] ‖ name | 01 ‖ name length[1] ‖ name ‖
-/// value length[2] ‖ value`.
-pub(crate) fn read_write(bytes: &[u8]) -> Option<Write> {
-    let (&audience, rest) = bytes.split_first()?;
-    let audience = Audience::from_byte(audience)?;
-    let (branch, mut rest) = read_item(rest)?;
-    let mut changes = Vec::new();
-    while let Some((&kind, after)) = rest.split_first() {
-        let (name, after) = read_item(after)?;
-        let (value, after) = match kind {
-            0 => (None, after),
-            1 => {
-                let (len, after) = after.split_first_chunk::<2>()?;
-                let (value, after) =
-                    after.split_at_checked(usize::from(u16::from_be_bytes(*len)))?;
-                (Some(value.to_vec()), after)
-            }
-            _ => return None,
-        };
-        changes.push((name.to_vec(), value));
-        rest = after;
-    }
-    Some(Write {
-        audience,
-        branch: branch.to_vec(),
-        changes,
-    })
-}

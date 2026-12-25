@@ -2,17 +2,17 @@
 //! off, cut off and restarted, and an admin telling what is left to go on.
 #![cfg(feature = "records")]
 
+mod asking;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
 use std::rc::Rc;
 
+use asking::{Ask, Status, ask, join, said, told};
 use hs_card::{CarryOn, FleetKey};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{
-    ADDRESS_IPV4, OP_CARRY_ON, OP_FIRST, OP_FLEET, OP_ROSTER, OP_STANDING, STATUS_BAD_REQUEST,
-    STATUS_NOT_NEWER, STATUS_NOT_YET, STATUS_OK,
-};
+use hs_device::proto::app::StandingState;
 use hs_device::{
     Action, Device, Flash, Instant, Machine, Network, Outcome, Proposal, Room, Standing, State,
     Version,
@@ -253,19 +253,15 @@ impl Rig {
                 cell: 1,
                 issued: UNIX * 1000,
             });
-            let mut request = vec![OP_FLEET];
-            request.extend_from_slice(self.key.public().as_bytes());
-            request.extend_from_slice(&card);
             let other = usize::from(n == 0);
-            request.extend_from_slice(&codes[other].0.0);
-            request.extend_from_slice(&codes[other].1);
-            request.push(ADDRESS_IPV4);
-            request.extend_from_slice(&443u16.to_be_bytes());
-            request.extend_from_slice(&[4, 192, 168, 1, 20 + members[other] as u8]);
-            assert_eq!(self.device(*i).request(&request), [STATUS_OK]);
-            let mut request = vec![OP_ROSTER];
-            request.extend_from_slice(&roster);
-            assert_eq!(self.device(*i).request(&request), [STATUS_OK]);
+            let mut from = codes[other].0.0.to_vec();
+            from.extend_from_slice(&codes[other].1);
+            from.extend_from_slice(&[192, 168, 1, 20 + members[other] as u8]);
+            from.extend_from_slice(&443u16.to_be_bytes());
+            let request = join(&self.key, &card, Some(&from));
+            assert_eq!(self.device(*i).request(&request), said(Status::OK));
+            let request = ask(Ask::Roster(&roster));
+            assert_eq!(self.device(*i).request(&request), said(Status::OK));
         }
     }
 
@@ -370,17 +366,17 @@ impl Rig {
 
     /// What the admin's browser sees and does.
     fn carry_on(&mut self, i: usize) -> Vec<u8> {
-        let standing = self.device(i).request(&[OP_STANDING]);
-        assert_eq!((standing[0], standing[1]), (STATUS_OK, 1), "nobody decides");
+        let standing = self.device(i).request(&ask(Ask::Standing));
+        let standing = told!(Standing, &standing);
+        assert_eq!(standing.state, StandingState::UNDECIDED, "nobody decides");
         let device = self.device(i).pairing_code().identity;
-        let mut request = vec![OP_CARRY_ON];
-        request.extend_from_slice(&self.key.sign_carry_on(&CarryOn {
+        let request = ask(Ask::CarryOn(&self.key.sign_carry_on(&CarryOn {
             cell: 1,
-            count: u32::from_be_bytes(standing[2..6].try_into().unwrap()) + 1,
-            after: standing[6..38].try_into().unwrap(),
+            count: standing.count + 1,
+            after: standing.name.try_into().unwrap(),
             device,
-        }));
-        assert_eq!(self.device(i).request(&request), [STATUS_OK]);
+        })));
+        assert_eq!(self.device(i).request(&request), said(Status::OK));
         request
     }
 }
@@ -492,7 +488,7 @@ fn left_of_two(mut rig: Rig, left: usize, gone: usize) {
     assert!(rig.run(20_000, |rig| rig.printed(left, "wheel, copy 2")));
     assert_eq!(rig.standing(left).unwrap().alone, 1);
     // The same again is of no use, nor is one for the other device.
-    assert_eq!(rig.device(left).request(&request), [STATUS_NOT_NEWER]);
+    assert_eq!(rig.device(left).request(&request), said(Status::NOT_NEWER));
 
     // That lasts, power cut or not.
     rig.stop(left);
@@ -511,7 +507,7 @@ fn left_of_two(mut rig: Rig, left: usize, gone: usize) {
     rig.claim(gone, "wheel, copy 4");
     assert!(rig.run(20_000, |rig| rig.printed(gone, "wheel, copy 4")));
     assert!(!rig.printed(gone, "wheel, copy 3"));
-    assert_eq!(rig.device(gone).request(&request), [STATUS_NOT_NEWER]);
+    assert_eq!(rig.device(gone).request(&request), said(Status::NOT_NEWER));
     // The second vote stays where the owner has put it.
     assert_eq!(rig.first_of_two(), (left, gone));
 }
@@ -521,16 +517,16 @@ fn the_owner_picks_which_of_two_goes_on() {
     let mut rig = Rig::new(2);
     let (first, other) = rig.first_of_two();
     let id = rig.device(other).pairing_code().identity;
-    let request = [&[OP_FIRST][..], &id.0[..8]].concat();
+    let request = ask(Ask::GoesFirst(&id.0[..8]));
     // Said to the one that is not to be it any more.
-    assert_eq!(rig.device(first).request(&request), [STATUS_OK]);
+    assert_eq!(rig.device(first).request(&request), said(Status::OK));
     assert!(rig.run(20_000, |rig| {
         let casting = |i: usize| rig.standing(i).unwrap().casting;
         casting(0) == casting(1) && casting(0).is_some_and(|c| c == id.0[..8])
     }));
     assert_eq!(
-        rig.device(first).request(&[OP_FIRST, 1]),
-        [STATUS_BAD_REQUEST]
+        rig.device(first).request(&ask(Ask::GoesFirst(&[1]))),
+        said(Status::BAD_REQUEST)
     );
 
     rig.cut = vec![(0, 1)];
@@ -541,8 +537,8 @@ fn the_owner_picks_which_of_two_goes_on() {
     // Neither side can change it while they are apart.
     for i in 0..2 {
         let id = rig.device(first).pairing_code().identity;
-        let request = [&[OP_FIRST][..], &id.0[..8]].concat();
-        assert_eq!(rig.device(i).request(&request), [STATUS_NOT_YET]);
+        let request = ask(Ask::GoesFirst(&id.0[..8]));
+        assert_eq!(rig.device(i).request(&request), said(Status::NOT_YET));
     }
 }
 
@@ -595,16 +591,16 @@ fn only_the_admin_can_say_so() {
     let (first, i) = rig.first_of_two();
     rig.stop(first);
     rig.run(20_000, |_| false);
-    let standing = rig.device(i).request(&[OP_STANDING]);
+    let standing = rig.device(i).request(&ask(Ask::Standing));
     let device = rig.device(i).pairing_code().identity;
     let carry_on = CarryOn {
         cell: 1,
         count: 1,
-        after: standing[6..38].try_into().unwrap(),
+        after: told!(Standing, &standing).name.try_into().unwrap(),
         device,
     };
     let ask = move |rig: &mut Rig, key: &FleetKey, carry_on: &CarryOn| {
-        let request = [&[OP_CARRY_ON][..], &key.sign_carry_on(carry_on)].concat();
+        let request = ask(Ask::CarryOn(&key.sign_carry_on(carry_on)));
         rig.device(i).request(&request)
     };
     let other = FleetKey::from_seed(&[43; 32]);
@@ -627,12 +623,12 @@ fn only_the_admin_can_say_so() {
             ..carry_on
         },
     ];
-    assert_ne!(ask(&mut rig, &other, &carry_on), [STATUS_OK]);
+    assert_ne!(ask(&mut rig, &other, &carry_on), said(Status::OK));
     for wrong in &wrong {
-        assert_eq!(ask(&mut rig, &right, wrong), [STATUS_NOT_NEWER]);
+        assert_eq!(ask(&mut rig, &right, wrong), said(Status::NOT_NEWER));
     }
     assert!(!rig.run(10_000, |rig| rig.decides(i)));
-    assert_eq!(ask(&mut rig, &right, &carry_on), [STATUS_OK]);
+    assert_eq!(ask(&mut rig, &right, &carry_on), said(Status::OK));
     assert!(rig.run(20_000, |rig| rig.decides(i)));
 }
 

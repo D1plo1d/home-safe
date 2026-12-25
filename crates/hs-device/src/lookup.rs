@@ -73,27 +73,26 @@ impl Publishing {
     }
 }
 
-/// The device's addresses as its Addresses request lists them, without the
-/// status byte. Empty until the platform has said where the device is.
-pub(crate) fn addresses(shared: &Shared) -> Vec<u8> {
+/// Where a device can be reached.
+pub(crate) enum At {
+    /// Its number.
+    Ipv4([u8; 4]),
+    /// Its name.
+    Name(String),
+}
+
+/// Every address the device knows itself to have, and the port there, the one to try
+/// first first. None until the platform has said where the device is.
+pub(crate) fn reachable_at(shared: &Shared) -> Vec<(At, u16)> {
     let mut out = Vec::new();
-    let mut entry = |kind: u8, port: u16, host: &[&[u8]]| {
-        out.push(kind);
-        out.extend_from_slice(&port.to_be_bytes());
-        out.push(host.iter().map(|part| part.len()).sum::<usize>() as u8);
-        host.iter().for_each(|part| out.extend_from_slice(part));
-    };
     // A name without a port is no use to anyone. The number comes before
     // the name because, while it is current, it works on phones that cannot
     // look a `.local` name up.
     if let (Some((ipv4, port)), Some(network)) = (shared.reachable, &shared.state.network) {
-        entry(crate::app::ADDRESS_IPV4, port, &[&ipv4]);
-        // A hostname is at most 63 bytes, so the length fits.
-        entry(
-            crate::app::ADDRESS_NAME,
-            port,
-            &[network.hostname.as_str().as_bytes(), b".local"],
-        );
+        out.push((At::Ipv4(ipv4), port));
+        let mut name = String::from(network.hostname.as_str());
+        name.push_str(".local");
+        out.push((At::Name(name), port));
     }
     // On a tailnet: its address there, then its name there, at the same
     // port. The app decides when to try them.
@@ -104,10 +103,30 @@ pub(crate) fn addresses(shared: &Shared) -> Vec<u8> {
         let port = shared
             .reachable
             .map_or(crate::DEFAULT_PORT, |(_, port)| port);
-        entry(crate::app::ADDRESS_IPV4, port, &[&ip]);
-        if !name.is_empty() && name.len() <= 255 {
-            entry(crate::app::ADDRESS_NAME, port, &[name]);
+        out.push((At::Ipv4(ip), port));
+        if let Ok(name) = core::str::from_utf8(name)
+            && !name.is_empty()
+            && name.len() <= 255
+        {
+            out.push((At::Name(name.into()), port));
         }
+    }
+    out
+}
+
+/// The same as the lookup server's record has them (`docs/protocols/lookup.md`).
+pub(crate) fn addresses(shared: &Shared) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (at, port) in reachable_at(shared) {
+        let (kind, host) = match &at {
+            At::Ipv4(ip) => (crate::app::ADDRESS_IPV4, &ip[..]),
+            At::Name(name) => (crate::app::ADDRESS_NAME, name.as_bytes()),
+        };
+        out.push(kind);
+        out.extend_from_slice(&port.to_be_bytes());
+        // At most 255 bytes, so the length fits.
+        out.push(host.len() as u8);
+        out.extend_from_slice(host);
     }
     out
 }

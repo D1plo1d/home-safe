@@ -70,8 +70,8 @@ share one, the one with two votes, so nothing is done twice.
 
 - It is the one that led when they became two, and stays it, whoever leads later,
   until the cell has other members or the owner has the [other one go
-  on](#going-on-without-the-others): then it is that one. `Standing::casting` and flag
-  8 of request `2a` say which; the page "Work together" says it in words.
+  on](#going-on-without-the-others): then it is that one. `Standing::casting` and
+  `goes_first` in the answer to `standing` say which; the page "Work together" says it in words.
 - **It is part of who votes, and changes like that: one vote at a time.** When a third
   device joins, it has its vote first, and then the second vote goes; the other way round
   when three become two. In one step it could go wrong: the one with two votes, cut off,
@@ -93,12 +93,12 @@ either: that is [below](#going-on-without-the-others), and moves the second vote
 
 *Which to pick:* the one that is more often on. If it is off, the other one waits.
 
-The owner's request [`2c`](app.md#cluster) to either of them asks for it, and the one that
+The owner's request [`goes_first`](app.md#cluster) to either of them asks for it, and the one that
 leads does it, in two steps of one vote: the second vote is taken from one, and then
 given to the other. In between both are needed. That is a moment, but if they lose touch
 right then, neither goes on by itself until they are in touch again or the owner says so.
 Therefore it is refused (`0d`) unless both are there. Who asked is not told how it came
-out: request `2a` says who has it. A wish that could not be granted within ten seconds is
+out: request `standing` says who has it. A wish that could not be granted within ten seconds is
 forgotten.
 
 **For a cell that is to go on with any one device off there have to be three**, and the
@@ -116,7 +116,7 @@ name      = SHA-256("home-safe/era/v1" ‖ statement without the signature)
 ```
 
 signed with the fleet key like [cards](cluster.md#who-is-in-a-fleet) (context
-`home-safe/carry-on/v1`), request [`2b`](app.md#cluster). `count` goes up by one each
+`home-safe/carry-on/v1`), request [`carry_on`](app.md#cluster). `count` goes up by one each
 time, and `after` is the name of the time before, or zeros: so a statement is only for
 the cell as the owner saw it. From then on that one device alone votes. Whoever it can
 reach joins it and votes again, one by one.
@@ -162,7 +162,7 @@ it. A device sends nothing that rests on something that is not in its flash yet.
   taken over can say that something is decided that is not.
 - It does not know what a machine has done, only what it said. One that prints without
   asking, or before the answer, is on its own.
-- Any user of a device can see how the cell stands (`2a`); only its owner can have it go
+- Any user of a device can see how the cell stands (`standing`); only its owner can have it go
   on.
 
 ## Tested

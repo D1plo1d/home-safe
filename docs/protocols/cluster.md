@@ -11,7 +11,7 @@ the same, and agree on a leader.
 
 Every device of an owner holds the owner's fleet key, a membership card
 signed with it, and its cell's roster, also signed (`crates/hs-card`, app
-requests `24` and `27`). A device links with any device that shows a card
+requests `join_fleet` and `roster`). A device links with any device that shows a card
 of the same fleet for the identity it proves, and with nobody else; a home
 with two devices is a fleet of one cell.
 
@@ -102,7 +102,7 @@ accepts a dialler whose card is signed by its fleet's key, names the
 identity the dialler proves in the session handshake, and is not revoked;
 a dialler checks the card of the device it dialled the same way. A link
 lasts while its card stands: a newer list of revocations (app request
-`25`) cuts it at the next tick.
+`revoke`) cuts it at the next tick.
 
 Only the lower fingerprint dials a device both know, and the other nudges.
 A device found through membership or the DHT may not know this one, and
@@ -323,7 +323,7 @@ that merges cannot do that, since two devices may each write "mine" at the
 same moment and the later write wins after both have started. Jobs are a
 third scope, keys starting `job/`, held by the devices of a cell and
 written only by the cell's leader (`crates/hs-device/src/claims.rs`, app
-requests `34`–`38`).
+requests `post`, `claim`, `renew`, `done` and `release`).
 
 - The leader stamps each write with its term (term × 2²⁴, plus a count), so
   a later leader's writes win over an earlier one's whatever the clocks

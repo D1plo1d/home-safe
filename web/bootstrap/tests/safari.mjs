@@ -113,7 +113,7 @@ try {
         resolve({ error: e.data.error, ms: Math.round(performance.now() - from) });
       };
       addEventListener("message", hear);
-      parent.postMessage({ homeSecure: 1, id, request: new Uint8Array([1]) }, "*");
+      parent.postMessage({ homeSecure: 1, id, request: new Uint8Array([0x82, 1, 0]) }, "*"); // Request.info
       setTimeout(resolve, 20000, { error: "no answer" });
     });
     const base = 1e6 + Math.floor(performance.now()) * 100, out = [];

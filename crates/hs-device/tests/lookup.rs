@@ -2,11 +2,14 @@
 
 mod h3_server;
 
+mod asking;
+
 use std::net::SocketAddr;
 
+use asking::{Ask, Lookup as Told, Status, ask, said, status, told};
 use h3_server::{Got, Server};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{OP_ADDRESSES, OP_LOOKUP, OP_ROOTS, STATUS_NOT_OWNER, STATUS_OK};
+use hs_device::app::{ADDRESS_IPV4, ADDRESS_NAME};
 use hs_device::{Action, Device, Host, Instant, Lookup, Network, State};
 use hs_lookup::{Keys, STORED_LEN, UPDATE_LEN};
 use hs_provision::{Hostname, Ssid, WifiSecret};
@@ -114,9 +117,12 @@ fn a_device_tells_its_server_where_it_is_once() {
     let (got, now) = deliver(&mut device, &mut server, NOW.add_us(1_000_000));
     assert_eq!(got.len(), 1);
     let (counter, addresses) = opened(&got[0]);
-    // What the Addresses request lists, without its status byte; and a
+    // Where it is, in the form that docs/protocols/lookup.md has; and a
     // counter that is the time in milliseconds.
-    assert_eq!(addresses, device.request(&[OP_ADDRESSES])[1..]);
+    let mut expected = vec![ADDRESS_IPV4, 1, 187, 4, 192, 168, 1, 23];
+    expected.extend_from_slice(&[ADDRESS_NAME, 1, 187, 18]);
+    expected.extend_from_slice(b"greenhouse-1.local");
+    assert_eq!(addresses, expected);
     assert_eq!(counter, UNIX * 1000);
     assert_eq!(device.state().published, addresses);
     assert!(std::iter::from_fn(|| device.poll_action()).any(|action| action == Action::Persist));
@@ -231,14 +237,18 @@ fn a_device_with_no_lookup_or_no_clock_sends_nothing() {
 fn the_owner_sets_the_lookup_and_anyone_let_in_may_learn_it() {
     let mut device = device(None);
     device.network_joined(NOW, [192, 168, 1, 23], 443);
-    assert_eq!(device.request(&[OP_LOOKUP]), [STATUS_OK]);
-    let mut set = vec![OP_LOOKUP];
-    set.extend_from_slice(&lookup().to_bytes());
-    assert_eq!(device.request(&set), [STATUS_OK]);
+    let known = device.request(&ask(Ask::Lookup));
+    assert_eq!(told!(Lookup, &known), Told::default());
+    let ours = lookup();
+    let ours = Told {
+        token: &ours.token,
+        server: ours.host.as_str(),
+    };
+    let set = ask(Ask::SetLookup(ours));
+    assert_eq!(device.request(&set), said(Status::OK));
     assert_eq!(device.state().lookup, Some(lookup()));
-    let mut told = vec![STATUS_OK];
-    told.extend_from_slice(&lookup().to_bytes());
-    assert_eq!(device.request(&[OP_LOOKUP]), told);
+    let known = device.request(&ask(Ask::Lookup));
+    assert_eq!(told!(Lookup, &known), ours);
     // Setting it sends at once, and setting it again sends again: how a
     // browser that has just claimed the record has it filled.
     assert_eq!(resolves(&mut device, NOW).len(), 1);
@@ -250,11 +260,15 @@ fn the_owner_sets_the_lookup_and_anyone_let_in_may_learn_it() {
     assert_eq!(got.len(), 1);
     assert!(device.state().published.is_empty());
     assert!(resolves(&mut device, now.add_us(1_000_000)).is_empty());
-    assert_eq!(device.request(&set), [STATUS_OK]);
+    assert_eq!(device.request(&set), said(Status::OK));
     assert_eq!(resolves(&mut device, now.add_us(1_000_000)).len(), 1);
-    // Nonsense is refused, and a zero clears it.
-    assert_ne!(device.request(&[OP_LOOKUP, 1, 2, 3])[0], STATUS_OK);
-    assert_eq!(device.request(&[OP_LOOKUP, 0]), [STATUS_OK]);
+    // Nonsense is refused, and nothing clears it.
+    let (token, server) = (&[1, 2, 3][..], "lookup.test");
+    let nonsense = ask(Ask::SetLookup(Told { token, server }));
+    assert_ne!(status(&device.request(&nonsense)), Status::OK);
+    assert!(device.state().lookup.is_some());
+    let clear = ask(Ask::SetLookup(Told::default()));
+    assert_eq!(device.request(&clear), said(Status::OK));
     assert_eq!(device.state().lookup, None);
 }
 
@@ -274,20 +288,22 @@ fn roots(version: u32, roots: &[&[u8]]) -> Vec<u8> {
     out
 }
 
+/// The answer that the device has roots of this version.
+fn version(version: u32) -> Vec<u8> {
+    let result = Some(asking::AnswerResult::RootsVersion(version));
+    let status = Status::OK;
+    hs_device::proto::Message::to_bytes(&asking::Answer { status, result })
+}
+
 fn give_roots(device: &mut Device<SocketAddr>, bundle: &[u8]) -> Vec<u8> {
-    let mut request = vec![OP_ROOTS];
-    request.extend_from_slice(bundle);
-    device.request(&request)
+    device.request(&ask(Ask::SetRoots(bundle)))
 }
 
 #[test]
 fn a_device_with_roots_sends_only_to_a_server_they_vouch_for() {
     let mut device = device(Some(lookup()));
-    assert_eq!(device.request(&[OP_ROOTS]), [STATUS_OK, 0, 0, 0, 0]);
-    assert_eq!(
-        give_roots(&mut device, &roots(5, &[ROOT])),
-        [STATUS_OK, 0, 0, 0, 5]
-    );
+    assert_eq!(device.request(&ask(Ask::Roots)), version(0));
+    assert_eq!(give_roots(&mut device, &roots(5, &[ROOT])), version(5));
     device.network_joined(NOW, [192, 168, 1, 23], 443);
     assert_eq!(resolves(&mut device, NOW).len(), 1);
     // A server whose certificate another root signed hears nothing.
@@ -321,35 +337,32 @@ fn only_the_owner_gives_roots() {
     // A guest may ask which roots the device has, and may not give any:
     // whoever chooses them can pose as the lookup server.
     assert_eq!(
-        device.request_from(Some(&guest), &[OP_ROOTS]),
-        [STATUS_OK, 0, 0, 0, 0]
+        device.request_from(Some(&guest), &ask(Ask::Roots)),
+        version(0)
     );
-    let mut giving = vec![OP_ROOTS];
-    giving.extend_from_slice(&roots(9, &[STRANGER]));
+    let giving = ask(Ask::SetRoots(&roots(9, &[STRANGER])));
     assert_eq!(
         device.request_from(Some(&guest), &giving),
-        [STATUS_NOT_OWNER]
+        said(Status::NOT_OWNER)
     );
-    assert_eq!(device.request_from(None, &giving), [STATUS_NOT_OWNER]);
+    assert_eq!(device.request_from(None, &giving), said(Status::NOT_OWNER));
     assert!(device.state().roots.is_empty());
     // The owner may.
-    assert_eq!(give_roots(&mut device, &five), [STATUS_OK, 0, 0, 0, 5]);
+    assert_eq!(give_roots(&mut device, &five), version(5));
     assert_eq!(device.state().roots, five);
     assert_eq!(
         device.request_from(Some(&guest), &giving),
-        [STATUS_NOT_OWNER]
+        said(Status::NOT_OWNER)
     );
     assert_eq!(device.state().roots, five);
     // The owner's bundle replaces what the device has, whatever its
     // version, so that no bundle can lock the owner out.
     let four = roots(4, &[STRANGER, ROOT]);
-    assert_eq!(give_roots(&mut device, &four), [STATUS_OK, 0, 0, 0, 4]);
+    assert_eq!(give_roots(&mut device, &four), version(4));
     assert_eq!(device.state().roots, four);
     // Nonsense is refused.
-    assert_ne!(
-        give_roots(&mut device, &[0, 0, 0, 9, 1, 2, 3])[0],
-        STATUS_OK
-    );
+    let answer = give_roots(&mut device, &[0, 0, 0, 9, 1, 2, 3]);
+    assert_eq!(status(&answer), Status::BAD_REQUEST);
     assert_eq!(device.state().roots, four);
     // Kept across a restart.
     let restarted = State::from_bytes(&device.state().to_bytes()).unwrap();

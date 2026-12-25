@@ -1,17 +1,13 @@
 //! Devices of one cluster finding and keeping in touch with one another,
 //! over a simulated network.
 
+mod asking;
+
 use std::cell::Cell;
 use std::net::SocketAddr;
 
+use asking::{AnswerResult, Ask, Item, Post, Status, ask, join, said, status, told};
 use hs_crypto::identity::Fingerprint;
-use hs_device::app::{
-    ADDRESS_IPV4, OP_DELETE, OP_FLEET, OP_GET, OP_LEADER, OP_LIST, OP_PEERS, OP_REVOKE, OP_ROSTER,
-    OP_SET, STATUS_BAD_CARD, STATUS_NOT_FOUND, STATUS_NOT_OWNER, STATUS_OK, STATUS_TOO_LARGE,
-};
-use hs_device::app::{
-    OP_CLAIM, OP_DONE, OP_POST, OP_RENEW, STATUS_NOT_LEADER, STATUS_NOT_YET, STATUS_TAKEN,
-};
 use hs_device::{Action, Device, Instant, Network, State};
 use hs_provision::{Hostname, Ssid, WifiSecret};
 
@@ -89,10 +85,8 @@ fn start(other: &Device<SocketAddr>, at: SocketAddr) -> Vec<u8> {
     let mut request = Vec::new();
     request.extend_from_slice(&code.identity.0);
     request.extend_from_slice(&code.transport.0);
-    request.extend_from_slice(&[ADDRESS_IPV4]);
-    request.extend_from_slice(&v4.port().to_be_bytes());
-    request.push(4);
     request.extend_from_slice(&v4.ip().octets());
+    request.extend_from_slice(&v4.port().to_be_bytes());
     request
 }
 
@@ -213,29 +207,17 @@ fn card_for(device: &Device<SocketAddr>, key: &hs_card::FleetKey, cell: u16) -> 
     })
 }
 
-/// The owner makes a device part of the fleet, optionally naming a device
-/// to start from.
-fn fleet_request(key: &hs_card::FleetKey, card: &[u8], from: Option<&[u8]>) -> Vec<u8> {
-    let mut request = vec![OP_FLEET];
-    request.extend_from_slice(key.public().as_bytes());
-    request.extend_from_slice(card);
-    request.extend_from_slice(from.unwrap_or_default());
-    request
-}
-
 fn roster_request(
     key: &hs_card::FleetKey,
     cell: u16,
     serial: u64,
     members: &[Fingerprint],
 ) -> Vec<u8> {
-    let mut request = vec![OP_ROSTER];
-    request.extend_from_slice(&key.sign_roster(&hs_card::Roster {
+    ask(Ask::Roster(&key.sign_roster(&hs_card::Roster {
         cell,
         serial,
         members: members.to_vec(),
-    }));
-    request
+    })))
 }
 
 /// Devices in cells of the given sizes, numbered on from 0, all of one
@@ -269,16 +251,16 @@ fn cells(sizes: &[u8], told: bool) -> Network2 {
                 vec![]
             };
             assert_eq!(
-                devices[i].1.request(&fleet_request(&key, &card, None)),
-                [STATUS_OK]
+                devices[i].1.request(&join(&key, &card, None)),
+                said(Status::OK)
             );
             for j in starts {
                 let from = start(&devices[j].1, devices[j].0);
-                let request = fleet_request(&key, &card, Some(&from));
-                assert_eq!(devices[i].1.request(&request), [STATUS_OK]);
+                let request = join(&key, &card, Some(&from));
+                assert_eq!(devices[i].1.request(&request), said(Status::OK));
             }
             let roster = roster_request(&key, cell as u16, 1, &members);
-            assert_eq!(devices[i].1.request(&roster), [STATUS_OK]);
+            assert_eq!(devices[i].1.request(&roster), said(Status::OK));
         }
         first += usize::from(size);
     }
@@ -315,12 +297,15 @@ fn cell_members_link_up_and_stay_up() {
 fn the_owner_can_see_who_is_up() {
     let mut network = pair();
     network.run(3);
-    let peers = network.device(0).request(&[OP_PEERS]);
-    assert_eq!(peers[0], STATUS_OK);
-    assert_eq!(peers.len(), 1 + 40);
+    let peers = network.device(0).request(&ask(Ask::Peers));
+    let peers: Vec<_> = told!(Peers, &peers).peer.iter().collect();
     let b = network.devices[1].1.pairing_code().identity;
-    assert_eq!(&peers[1..33], &b.0);
-    assert_eq!(&peers[33..], &[1, 1, 192, 168, 1, 22, 1, 187]);
+    assert_eq!(peers.len(), 1);
+    assert_eq!((peers[0].identity, peers[0].up), (&b.0[..], true));
+    assert_eq!(
+        (peers[0].ipv4, peers[0].port),
+        (&[192, 168, 1, 22][..], 443)
+    );
 }
 
 #[test]
@@ -333,8 +318,8 @@ fn a_device_of_another_fleet_is_refused() {
     let card = card_for(&b, &other, 0);
     let from = start(&network.devices[0].1, addr(21));
     assert_eq!(
-        b.request(&fleet_request(&other, &card, Some(&from))),
-        [STATUS_OK]
+        b.request(&join(&other, &card, Some(&from))),
+        said(Status::OK)
     );
     network.devices.push((addr(30), b));
     network.sent.push(0);
@@ -356,12 +341,12 @@ fn only_the_owner_makes_a_device_part_of_a_fleet() {
     let key = fleet_key();
     let card = card_for(&nobody, &key, 0);
     assert_eq!(
-        nobody.request(&fleet_request(&key, &card, None)),
-        [STATUS_NOT_OWNER]
+        nobody.request(&join(&key, &card, None)),
+        said(Status::NOT_OWNER)
     );
     assert_eq!(
         nobody.request(&roster_request(&key, 0, 1, &[])),
-        [STATUS_NOT_OWNER]
+        said(Status::NOT_OWNER)
     );
     let _ = now;
     assert_eq!(nobody.fleet(), None);
@@ -430,14 +415,14 @@ fn a_device_left_out_of_a_new_roster_leaves_the_cell() {
     // The owner makes a cell of A alone; B keeps the old roster.
     assert_eq!(
         network.device(0).request(&roster_request(&key, 0, 2, &[a])),
-        [STATUS_OK]
+        said(Status::OK)
     );
     // An older roster is not taken.
     assert_eq!(
         network
             .device(0)
             .request(&roster_request(&key, 0, 1, &[a, b])),
-        [STATUS_BAD_CARD]
+        said(Status::BAD_CARD)
     );
     network.run(10);
     assert_eq!(network.device(0).leader(), Some(a), "A leads itself");
@@ -450,20 +435,14 @@ fn a_device_left_out_of_a_new_roster_leaves_the_cell() {
 }
 
 fn set(key: &[u8], value: &[u8]) -> Vec<u8> {
-    let mut request = vec![OP_SET, key.len() as u8];
-    request.extend_from_slice(key);
-    request.extend_from_slice(value);
-    request
+    ask(Ask::Set(Item { key, value }))
 }
 
 fn get(network: &mut Network2, index: usize, key: &[u8]) -> Option<Vec<u8>> {
-    let mut request = vec![OP_GET];
-    request.extend_from_slice(key);
-    let response = network.device(index).request(&request);
-    match response[0] {
-        STATUS_OK => Some(response[1..].to_vec()),
-        STATUS_NOT_FOUND => None,
-        other => panic!("status {other}"),
+    let response = network.device(index).request(&ask(Ask::Get(key)));
+    match status(&response) {
+        Status::NOT_FOUND => None,
+        _ => Some(told!(Value, &response).to_vec()),
     }
 }
 
@@ -475,7 +454,7 @@ fn a_value_set_on_one_device_is_on_the_other_within_a_moment() {
         network
             .device(0)
             .request(&set(b"porch/light", b"on at dusk")),
-        [STATUS_OK]
+        said(Status::OK)
     );
     assert!(
         std::iter::from_fn(|| network.device(0).poll_action())
@@ -488,9 +467,8 @@ fn a_value_set_on_one_device_is_on_the_other_within_a_moment() {
         Some(b"on at dusk".to_vec())
     );
     // And back the other way, and a deletion too.
-    let mut delete = vec![OP_DELETE];
-    delete.extend_from_slice(b"porch/light");
-    assert_eq!(network.device(1).request(&delete), [STATUS_OK]);
+    let delete = ask(Ask::Delete(b"porch/light"));
+    assert_eq!(network.device(1).request(&delete), said(Status::OK));
     network.run(1);
     assert_eq!(get(&mut network, 0, b"porch/light"), None);
 }
@@ -533,7 +511,7 @@ fn changes_missed_while_away_arrive_even_when_a_packet_is_lost() {
             network
                 .device(0)
                 .request(&set(&[b'k', b'0' + i], &[i; 400])),
-            [STATUS_OK]
+            said(Status::OK)
         );
     }
     network.run(5);
@@ -595,36 +573,31 @@ fn the_store_lists_by_prefix_and_refuses_what_does_not_fit() {
     network.device(0).request(&set(b"lights/porch", b"on"));
     network.device(0).request(&set(b"lights/path", b"off"));
     network.device(0).request(&set(b"heating", b"19"));
-    let mut list = vec![OP_LIST];
-    list.extend_from_slice(b"lights/");
+    let list = ask(Ask::List(b"lights/"));
     let response = network.device(0).request(&list);
-    let mut expected = vec![STATUS_OK];
-    for (key, value) in [(&b"lights/path"[..], &b"off"[..]), (b"lights/porch", b"on")] {
-        expected.push(key.len() as u8);
-        expected.extend_from_slice(key);
-        expected.extend_from_slice(&(value.len() as u16).to_be_bytes());
-        expected.extend_from_slice(value);
-    }
-    assert_eq!(response, expected);
+    let items: Vec<_> = told!(Items, &response).item.iter().collect();
+    let item = |key, value| Item { key, value };
+    let expected = [item(b"lights/path", b"off"), item(b"lights/porch", b"on")];
+    assert_eq!(items, expected);
 
     // A key or value over the limits, or more than fits in a sector.
     assert_eq!(
         network.device(0).request(&set(&[b'k'; 65], b"v")),
-        [STATUS_TOO_LARGE]
+        said(Status::TOO_LARGE)
     );
     assert_eq!(
         network.device(0).request(&set(b"k", &[0; 513])),
-        [STATUS_TOO_LARGE]
+        said(Status::TOO_LARGE)
     );
     let mut refused = false;
     for i in 0..20u8 {
-        match network.device(0).request(&set(&[b'f', i], &[0; 500]))[..] {
-            [STATUS_OK] => {}
-            [STATUS_TOO_LARGE] => {
+        match status(&network.device(0).request(&set(&[b'f', i], &[0; 500]))) {
+            Status::OK => {}
+            Status::TOO_LARGE => {
                 refused = true;
                 break;
             }
-            ref other => panic!("{other:?}"),
+            other => panic!("{other:?}"),
         }
     }
     assert!(refused);
@@ -645,15 +618,10 @@ fn leaders(network: &mut Network2) -> Vec<Option<usize>> {
         .collect();
     (0..network.devices.len())
         .map(|i| {
-            let response = network.device(i).request(&[OP_LEADER]);
-            assert_eq!(response[0], STATUS_OK);
-            match response[9] {
-                0 => None,
-                1 => Some(i),
-                _ => identities
-                    .iter()
-                    .position(|id| id.0[..] == response[10..42]),
-            }
+            let response = network.device(i).request(&ask(Ask::Leader));
+            let leader = told!(Leader, &response);
+            assert_eq!(leader.here, leader.identity == identities[i].0);
+            identities.iter().position(|id| id.0 == leader.identity)
         })
         .collect()
 }
@@ -718,36 +686,36 @@ fn only_the_owner_gives_a_card_and_only_this_devices_card_is_taken() {
     let key = fleet_key();
     let theirs = card_for(&b, &key, 0);
     assert_eq!(
-        a.request(&fleet_request(&key, &theirs, None)),
-        [STATUS_BAD_CARD]
+        a.request(&join(&key, &theirs, None)),
+        said(Status::BAD_CARD)
     );
     let other = hs_card::FleetKey::from_seed(&[43; 32]);
     let mine_other_fleet = card_for(&a, &other, 0);
     assert_eq!(
-        a.request(&fleet_request(&key, &mine_other_fleet, None)),
-        [STATUS_BAD_CARD]
+        a.request(&join(&key, &mine_other_fleet, None)),
+        said(Status::BAD_CARD)
     );
     let mine = card_for(&a, &key, 0);
     assert_eq!(
-        a.request_from(
-            Some(&Fingerprint([9; 32])),
-            &fleet_request(&key, &mine, None)
-        ),
-        [STATUS_NOT_OWNER]
+        a.request_from(Some(&Fingerprint([9; 32])), &join(&key, &mine, None)),
+        said(Status::NOT_OWNER)
     );
-    assert_eq!(a.request(&fleet_request(&key, &mine, None)), [STATUS_OK]);
+    assert_eq!(a.request(&join(&key, &mine, None)), said(Status::OK));
     assert_eq!(a.fleet(), Some((key.public().id(), 0)));
     // A roster of another cell, or another fleet's, is refused.
     let me = a.pairing_code().identity;
     assert_eq!(
         a.request(&roster_request(&key, 1, 1, &[me])),
-        [STATUS_BAD_CARD]
+        said(Status::BAD_CARD)
     );
     assert_eq!(
         a.request(&roster_request(&other, 0, 1, &[me])),
-        [STATUS_BAD_CARD]
+        said(Status::BAD_CARD)
     );
-    assert_eq!(a.request(&roster_request(&key, 0, 1, &[me])), [STATUS_OK]);
+    assert_eq!(
+        a.request(&roster_request(&key, 0, 1, &[me])),
+        said(Status::OK)
+    );
 
     // Kept across a restart.
     let kept = a.fleet_bytes();
@@ -777,11 +745,10 @@ fn a_revoked_device_is_cut_off() {
         not_before: 0,
         revoked: vec![a],
     });
-    let mut request = vec![OP_REVOKE];
-    request.extend_from_slice(&list);
-    assert_eq!(network.device(1).request(&request), [STATUS_OK]);
+    let request = ask(Ask::Revoke(&list));
+    assert_eq!(network.device(1).request(&request), said(Status::OK));
     // An older or equal list is not taken.
-    assert_eq!(network.device(1).request(&request), [STATUS_BAD_CARD]);
+    assert_eq!(network.device(1).request(&request), said(Status::BAD_CARD));
     network.run(1);
     network.device(0).request(&set(b"after", b"2"));
     network.run(120);
@@ -879,10 +846,8 @@ fn cells_lead_themselves_and_share_through_the_fleet() {
     let card = card_for(&network.devices[3].1, &key, 1);
     let from = start(&network.devices[0].1, addr(21));
     assert_eq!(
-        network
-            .device(3)
-            .request(&fleet_request(&key, &card, Some(&from))),
-        [STATUS_OK]
+        network.device(3).request(&join(&key, &card, Some(&from))),
+        said(Status::OK)
     );
     let kept = network.device(3).fleet_bytes();
     assert!(kept.len() <= hs_device::FLEET_BYTES);
@@ -946,20 +911,16 @@ fn printer(n: u8) -> Fingerprint {
     Fingerprint([100 + n; 32])
 }
 
-fn job(op: u8, id: &[u8]) -> Vec<u8> {
-    let mut request = vec![op];
-    if op == OP_POST {
-        request.push(id.len() as u8);
-    }
-    request.extend_from_slice(id);
-    request
+/// Posts a job with nothing in it.
+fn post(id: &[u8]) -> Ask<'_> {
+    Ask::Post(Post { id, data: &[] })
 }
 
 /// Asks until the answer is not "not yet", for at most five seconds.
 fn settle(network: &mut Network2, device: usize, who: Fingerprint, request: &[u8]) -> Vec<u8> {
     for _ in 0..50 {
         let answer = network.device(device).request_from(Some(&who), request);
-        if answer[0] != STATUS_NOT_YET {
+        if status(&answer) != Status::NOT_YET {
             return answer;
         }
         network.run_millis(100);
@@ -984,31 +945,48 @@ fn a_job_goes_to_exactly_one_printer() {
     // Another device sends the asker to the leader.
     let answer = network
         .device(other)
-        .request_from(Some(&printer(1)), &job(OP_POST, b"benchy"));
-    assert_eq!(answer[0], STATUS_NOT_LEADER);
-    assert_eq!(
-        answer[2..34],
-        network.devices[leader].1.pairing_code().identity.0
-    );
+        .request_from(Some(&printer(1)), &ask(post(b"benchy")));
+    let leads = network.devices[leader].1.pairing_code().identity;
+    let sent = asking::answer(&answer);
+    assert_eq!(sent.status, Status::NOT_LEADER);
+    let Some(AnswerResult::Leader(sent)) = sent.result else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(sent.identity, leads.0);
 
     assert_eq!(
-        settle(&mut network, leader, printer(1), &job(OP_POST, b"benchy")),
-        [STATUS_OK]
+        settle(&mut network, leader, printer(1), &ask(post(b"benchy"))),
+        said(Status::OK)
     );
     // Two printers ask at once: one gets it, the other is told it is taken.
     let first = network
         .device(leader)
-        .request_from(Some(&printer(1)), &job(OP_CLAIM, b"benchy"));
+        .request_from(Some(&printer(1)), &ask(Ask::Claim(b"benchy")));
     let second = network
         .device(leader)
-        .request_from(Some(&printer(2)), &job(OP_CLAIM, b"benchy"));
-    assert_eq!(first, [STATUS_NOT_YET]);
-    assert_eq!(second[0], STATUS_TAKEN);
-    let mine = settle(&mut network, leader, printer(1), &job(OP_CLAIM, b"benchy"));
-    assert_eq!(mine[0], STATUS_OK);
+        .request_from(Some(&printer(2)), &ask(Ask::Claim(b"benchy")));
+    assert_eq!(first, said(Status::NOT_YET));
+    assert_eq!(status(&second), Status::TAKEN);
+    let Some(AnswerResult::Job(taken)) = asking::answer(&second).result else {
+        panic!("{second:?}");
+    };
+    assert_eq!(taken.holder, printer(1).0);
+    assert!(taken.lease_until > UNIX * 1000);
+    let mine = settle(
+        &mut network,
+        leader,
+        printer(1),
+        &ask(Ask::Claim(b"benchy")),
+    );
+    assert_eq!(status(&mine), Status::OK);
     assert_eq!(
-        settle(&mut network, leader, printer(2), &job(OP_CLAIM, b"benchy"))[0],
-        STATUS_TAKEN
+        status(&settle(
+            &mut network,
+            leader,
+            printer(2),
+            &ask(Ask::Claim(b"benchy"))
+        )),
+        Status::TAKEN
     );
     // Every device of the cell can read who has it.
     network.run(1);
@@ -1019,17 +997,22 @@ fn a_job_goes_to_exactly_one_printer() {
     }
     // Only the holder may finish it.
     assert_eq!(
-        settle(&mut network, leader, printer(2), &job(OP_DONE, b"benchy"))[0],
-        STATUS_TAKEN
+        status(&settle(
+            &mut network,
+            leader,
+            printer(2),
+            &ask(Ask::Done(b"benchy"))
+        )),
+        Status::TAKEN
     );
     assert_eq!(
-        settle(&mut network, leader, printer(1), &job(OP_DONE, b"benchy")),
-        [STATUS_OK]
+        settle(&mut network, leader, printer(1), &ask(Ask::Done(b"benchy"))),
+        said(Status::OK)
     );
     // Jobs are not written as ordinary data.
     assert_eq!(
-        network.device(leader).request(&set(b"job/benchy", b"x"))[0],
-        hs_device::app::STATUS_BAD_REQUEST
+        status(&network.device(leader).request(&set(b"job/benchy", b"x"))),
+        Status::BAD_REQUEST
     );
 }
 
@@ -1039,12 +1022,17 @@ fn a_claim_outlives_its_leader_and_a_lapsed_one_opens_again() {
     network.run(20);
     let leader = leader_of(&mut network);
     assert_eq!(
-        settle(&mut network, leader, printer(1), &job(OP_POST, b"gear")),
-        [STATUS_OK]
+        settle(&mut network, leader, printer(1), &ask(post(b"gear"))),
+        said(Status::OK)
     );
     assert_eq!(
-        settle(&mut network, leader, printer(1), &job(OP_CLAIM, b"gear"))[0],
-        STATUS_OK
+        status(&settle(
+            &mut network,
+            leader,
+            printer(1),
+            &ask(Ask::Claim(b"gear"))
+        )),
+        Status::OK
     );
 
     // The leader drops off; the other two choose another, which knows.
@@ -1058,20 +1046,35 @@ fn a_claim_outlives_its_leader_and_a_lapsed_one_opens_again() {
         "{agreed:?}"
     );
     assert_eq!(
-        settle(&mut network, next, printer(2), &job(OP_CLAIM, b"gear"))[0],
-        STATUS_TAKEN
+        status(&settle(
+            &mut network,
+            next,
+            printer(2),
+            &ask(Ask::Claim(b"gear"))
+        )),
+        Status::TAKEN
     );
     // The holder renews with the new leader.
     assert_eq!(
-        settle(&mut network, next, printer(1), &job(OP_RENEW, b"gear"))[0],
-        STATUS_OK
+        status(&settle(
+            &mut network,
+            next,
+            printer(1),
+            &ask(Ask::Renew(b"gear"))
+        )),
+        Status::OK
     );
 
     // The holder goes quiet: after thirty seconds the job is open again.
     network.run(35);
     assert_eq!(
-        settle(&mut network, next, printer(2), &job(OP_CLAIM, b"gear"))[0],
-        STATUS_OK
+        status(&settle(
+            &mut network,
+            next,
+            printer(2),
+            &ask(Ask::Claim(b"gear"))
+        )),
+        Status::OK
     );
 }
 
@@ -1081,8 +1084,8 @@ fn a_leader_cut_off_from_its_cell_hands_out_nothing() {
     network.run(20);
     let leader = leader_of(&mut network);
     assert_eq!(
-        settle(&mut network, leader, printer(1), &job(OP_POST, b"bracket")),
-        [STATUS_OK]
+        settle(&mut network, leader, printer(1), &ask(post(b"bracket"))),
+        said(Status::OK)
     );
     let others: Vec<SocketAddr> = (0..3)
         .filter(|&i| i != leader)
@@ -1094,8 +1097,8 @@ fn a_leader_cut_off_from_its_cell_hands_out_nothing() {
     for _ in 0..30 {
         let answer = network
             .device(leader)
-            .request_from(Some(&printer(1)), &job(OP_CLAIM, b"bracket"));
-        assert_ne!(answer[0], STATUS_OK);
+            .request_from(Some(&printer(1)), &ask(Ask::Claim(b"bracket")));
+        assert_ne!(status(&answer), Status::OK);
         network.run_millis(200);
     }
 }
@@ -1105,13 +1108,13 @@ fn a_device_alone_hands_out_jobs_at_once() {
     let mut network = mesh(1);
     network.run(10);
     assert_eq!(
-        settle(&mut network, 0, printer(1), &job(OP_POST, b"solo")),
-        [STATUS_OK]
+        settle(&mut network, 0, printer(1), &ask(post(b"solo"))),
+        said(Status::OK)
     );
     let claimed = network
         .device(0)
-        .request_from(Some(&printer(1)), &job(OP_CLAIM, b"solo"));
-    assert_eq!(claimed[0], STATUS_OK);
+        .request_from(Some(&printer(1)), &ask(Ask::Claim(b"solo")));
+    assert_eq!(status(&claimed), Status::OK);
 }
 
 // Hardening: a device cannot win every write by stamping the future, nor
@@ -1151,7 +1154,7 @@ fn a_devices_own_keys_are_written_only_by_it() {
     let temperature = device_key(&mut network, 0, b"temperature");
     assert_eq!(
         network.device(0).request(&set(&temperature, b"38")),
-        [STATUS_OK]
+        said(Status::OK)
     );
     network.run(2);
     for i in 1..3 {
@@ -1163,8 +1166,8 @@ fn a_devices_own_keys_are_written_only_by_it() {
     }
     // Another device will not write it, for anyone.
     assert_eq!(
-        network.device(1).request(&set(&temperature, b"99"))[0],
-        hs_device::app::STATUS_BAD_REQUEST
+        status(&network.device(1).request(&set(&temperature, b"99"))),
+        Status::BAD_REQUEST
     );
     network.run(5);
     for i in 0..3 {
@@ -1189,7 +1192,7 @@ struct Talked {
 
 impl hs_device::Machine for Talker {
     fn request(&mut self, _: bool, _: &[u8]) -> Vec<u8> {
-        vec![STATUS_OK]
+        vec![hs_device::app::STATUS_OK]
     }
     fn cell(&mut self, cell: &hs_device::Cell, _: u64) {
         self.0.borrow_mut().cell = cell.clone();
@@ -1262,9 +1265,9 @@ fn a_new_roster_goes_from_one_device_to_the_rest() {
         count % 3 == 0
     });
     let roster = roster_request(&key, 0, 2, &two);
-    assert_eq!(network.device(0).request(&roster), [STATUS_OK]);
+    assert_eq!(network.device(0).request(&roster), said(Status::OK));
     network.run(180);
     assert_eq!([others(0), others(1), others(2)], [1, 1, 0]);
     // It does not take it again, nor an older one.
-    assert_eq!(network.device(1).request(&roster), [STATUS_BAD_CARD]);
+    assert_eq!(network.device(1).request(&roster), said(Status::BAD_CARD));
 }

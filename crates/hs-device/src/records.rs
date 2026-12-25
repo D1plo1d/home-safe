@@ -496,32 +496,34 @@ impl Records {
         }
     }
 
-    /// For the app: `state[1] ‖ count[4] ‖ name[32] ‖ (device[8] ‖ flags[1]) × n`.
-    /// State: 0, it is in no cell with others; 1, nothing can be decided now; 2, it
-    /// can. Flags: 1, there is a link; 2, it votes; 4, it is this device;
-    /// 8, it has two votes, and decides without the other.
-    pub(crate) fn status(&self, fleet: Option<&Fleet>, up: &[Fingerprint]) -> Vec<u8> {
+    /// For the app: the answer that says how the cell stands.
+    pub(crate) fn told(&self, fleet: Option<&Fleet>, up: &[Fingerprint]) -> Vec<u8> {
+        use hs_proto::app::{AnswerResult, Member as Told, Standing as State, StandingState};
+
         let state = match (self.works, self.ledger.decides()) {
-            (false, _) => 0,
-            (true, false) => 1,
-            (true, true) => 2,
+            (false, _) => StandingState::ALONE,
+            (true, false) => StandingState::UNDECIDED,
+            (true, true) => StandingState::DECIDES,
         };
         let era = self.ledger.era();
-        let mut out = alloc::vec![state];
-        out.extend_from_slice(&era.count.to_be_bytes());
-        out.extend_from_slice(&era.name);
         let me: Member = replica(&self.me).0;
         let members = fleet.and_then(|fleet| fleet.roster.as_ref());
-        for member in members.iter().flat_map(|roster| &roster.members) {
-            let linked = up.iter().any(|peer| replica(peer) == *member);
-            let votes = self.works && self.ledger.voters().contains(member);
-            out.extend_from_slice(&member.0);
-            let casting = self.casting() == Some(*member);
-            let flags = [linked, votes, member.0 == me, casting];
-            let flags = flags.iter().enumerate();
-            out.push(flags.fold(0, |all, (bit, is)| all | u8::from(*is) << bit));
-        }
-        out
+        let members = members.iter().flat_map(|roster| &roster.members);
+        let members: Vec<_> = members
+            .map(|member| Told {
+                device: &member.0,
+                linked: up.iter().any(|peer| replica(peer) == *member),
+                votes: self.works && self.ledger.voters().contains(member),
+                here: member.0 == me,
+                goes_first: self.casting() == Some(*member),
+            })
+            .collect();
+        crate::app::done(AnswerResult::Standing(State {
+            state,
+            count: era.count,
+            name: &era.name,
+            member: hs_proto::Repeated::Of(&members),
+        }))
     }
 
     /// When to call [`Records::tick`] next, at the latest.
