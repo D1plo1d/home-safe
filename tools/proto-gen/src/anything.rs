@@ -1,4 +1,4 @@
-//! Messages with anything in them, made by another library (`prost-reflect`).
+//! For tests: messages with anything in them, made by another library (`prost-reflect`).
 
 use prost_reflect::{Cardinality, DynamicMessage, Kind, MessageDescriptor, Value};
 
@@ -6,6 +6,7 @@ use prost_reflect::{Cardinality, DynamicMessage, Kind, MessageDescriptor, Value}
 pub struct Dice(pub u64);
 
 impl Dice {
+    /// One from zero up to this, which is not one of them.
     pub fn roll(&mut self, below: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
@@ -33,8 +34,14 @@ fn value(kind: &Kind, dice: &mut Dice) -> Value {
         Kind::Uint32 => Value::U32(dice.number(33) as u32),
         Kind::Uint64 => Value::U64(dice.number(53)),
         Kind::Fixed32 => Value::U32(dice.number(33) as u32),
+        Kind::Sint32 => Value::I32(dice.number(33) as i32 * [1, -1][dice.roll(2) as usize]),
+        // One that JSON has exactly.
+        Kind::Float => Value::F32(dice.roll(20_000) as f32 / 8.0 - 100.0),
         Kind::Fixed64 => Value::U64(dice.number(63)),
-        Kind::Enum(of) => Value::EnumNumber(dice.roll(of.values().len() as u64) as i32),
+        Kind::Enum(of) => {
+            // One that nobody has thought of yet, too.
+            Value::EnumNumber(dice.roll(of.values().len() as u64 + 2) as i32)
+        }
         Kind::Bytes => Value::Bytes(dice.bytes().into()),
         Kind::String => {
             let letters = ["a", "7", "-", "é", "灯", "💡"];
@@ -47,6 +54,10 @@ fn value(kind: &Kind, dice: &mut Dice) -> Value {
 }
 
 /// A message with some of its fields.
+///
+/// # Panics
+///
+/// If it has fields that `hs-proto` does not have either.
 pub fn random(of: &MessageDescriptor, dice: &mut Dice) -> DynamicMessage {
     let mut message = DynamicMessage::new(of.clone());
     for field in of.fields() {

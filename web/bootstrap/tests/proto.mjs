@@ -10,9 +10,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { decode, encode } from "../www/proto.js";
-import * as messages from "../www/messages.js";
+import * as home from "../www/messages.js";
+import { Every } from "./every.js";
 import { ask } from "../www/older.js";
 
+const messages = { ...home, Every };
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
 
 // JSON as proto.js has messages: with bytes for base64, and with what is not in
@@ -24,7 +26,7 @@ function filled(type, json) {
     const one = (value) => of === "bytes" ? new Uint8Array(Buffer.from(value, "base64"))
       : typeof of === "object" ? filled(of, value) : value;
     if (name in json) out[name] = list ? json[name].map(one) : one(json[name]);
-    else if (!kept) out[name] = list ? [] : { number: 0, bool: false, text: "", bytes: new Uint8Array() }[of];
+    else if (!kept) out[name] = list ? [] : { number: 0, signed: 0, float: 0, fixed: 0, bool: false, text: "", bytes: new Uint8Array() }[of];
   }
   return out;
 }
@@ -38,7 +40,7 @@ for (const line of readFileSync(process.argv[2], "utf8").trim().split("\n")) {
   assert.equal(hex(encode(type, message)), bytes);
   count += 1;
 }
-assert.ok(count >= 4000);
+assert.ok(count >= 6000);
 console.log(`ok   ${count} messages read and written as another library does`);
 
 const { Request, Answer } = messages;
@@ -48,6 +50,19 @@ assert.throws(() => decode(Answer, new Uint8Array([0x82, 1, 5, 1])));
 assert.throws(() => decode(Answer, new Uint8Array([1])));
 assert.deepEqual(decode(Answer, new Uint8Array()), { status: 0 });
 console.log("ok   what is not a message is refused");
+
+const from = (text) => new Uint8Array(Buffer.from(text.replaceAll(" ", ""), "hex"));
+// Many numbers one by one, all in one, and in several.
+assert.deepEqual(decode(Every, from("a80605 aa060301ac02 a80607 aa0600")).numbers, [5, 1, 300, 7]);
+assert.throws(() => decode(Every, from("aa060180")));
+assert.throws(() => decode(Every, from("aa0605 01")));
+// Of another type than it should be: as if it were not there.
+assert.deepEqual(decode(Every, from("3801 c80601 0a0178")), decode(Every, new Uint8Array()));
+// From a page's own fields, numbers can come as text.
+assert.equal(hex(encode(Every, { number: "150", signed: "-2", flag: 1, long: "9780201379624", perhapsFlag: "0" })), "089601" + "10a8aeb78bd29c02" + "1803" + "3001" + "980200");
+assert.throws(() => encode(Every, { number: -1 }));
+assert.throws(() => encode(Every, { number: "x" }));
+console.log("ok   numbers of all kinds");
 
 // An older device: what it is sent, and what it says to that.
 const older = async (request, sent, reply) => {

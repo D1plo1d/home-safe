@@ -1,0 +1,78 @@
+// Everything that there can be in a message, for the tests: Home Secure's own messages
+// do not have all of it, but those of products do.
+syntax = "proto3";
+package every;
+
+enum Colour {
+  RED = 0;
+  // As grass.
+  GREEN = 1;
+  BLUE = 7;
+}
+
+message Nothing {}
+
+// A few numbers and nothing else.
+message Place {
+  float x = 1;
+  sint32 y = 2;
+}
+
+message Inner {
+  string name = 1;
+  Place place = 2;
+  repeated uint32 numbers = 3;
+}
+
+message Every {
+  uint32 number = 1;
+  uint64 long = 2;
+  // Below zero, too.
+  sint32 signed = 3;
+  float fraction = 4;
+  fixed32 four = 5;
+  bool flag = 6;
+  string text = 7;
+  bytes data = 8;
+  Colour colour = 9;
+  Inner inner = 10;
+
+  oneof one {
+    uint32 one_number = 11;
+    sint32 one_signed = 12;
+    float one_fraction = 13;
+    fixed32 one_four = 14;
+    bool one_flag = 15;
+    string one_text = 16;
+    bytes one_data = 17;
+    Colour one_colour = 18;
+    Inner one_inner = 19;
+    Nothing one_nothing = 20;
+    uint64 one_long = 21;
+  }
+
+  optional uint32 perhaps_number = 31;
+  optional sint32 perhaps_signed = 32;
+  optional float perhaps_fraction = 33;
+  optional fixed32 perhaps_four = 34;
+  optional bool perhaps_flag = 35;
+  optional string perhaps_text = 36;
+  optional bytes perhaps_data = 37;
+  optional Colour perhaps_colour = 38;
+
+  repeated uint32 numbers = 101;
+  repeated uint64 longs = 102;
+  repeated sint32 signeds = 103;
+  repeated float fractions = 104;
+  repeated Inner inners = 105;
+}
+
+// Not in JavaScript, which has no such numbers.
+message Eight {
+  fixed64 eight = 1;
+  optional fixed64 perhaps = 2;
+  oneof one {
+    fixed64 this = 3;
+    uint32 that = 4;
+  }
+}

@@ -9,7 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-protox = { version = "0.10", default-features = false }
+protobuf = "3.7"
+protobuf-parse = "3.7"
 prost-reflect = { version = "0.16", features = ["serde"] }
 
 [dev-dependencies]

@@ -4,16 +4,27 @@
 //! ([`app`], [`cluster`]; `cargo run -p hs-proto-gen` makes them again). This file is all that
 //! they share.
 //!
-//! What is read borrows from the bytes it was read from: nothing is copied and
-//! nothing is allocated, repeated fields included, which are read again each time
-//! they are gone through. The usual libraries make a function of their own for each
+//! A message is one of two kinds of types, and whoever makes them says which:
+//!
+//! - **Borrowed**, as all here are: what is read borrows from the bytes it was read
+//!   from. Nothing is copied and nothing is allocated, repeated fields included, which
+//!   are read again each time they are gone through. For what is looked at and done with.
+//! - **Owned** ([`Owned`]): plain structs with `String` and `Vec` in them. For what is
+//!   kept, changed, or put together from many parts.
+//!
+//! Both are read by [`Fields`] and written by the `put_` functions, are a [`Message`],
+//! and are the same bytes. The usual libraries make a function of their own for each
 //! field of each message; here all messages share the ones below, which is most of
 //! why this takes a fraction of their flash.
 //!
-//! It is the whole proto3 wire format but groups and packed repeated numbers, which
-//! no message here has. Fields that are not known are skipped. An enumeration keeps
-//! a value it does not know. Encoding is always the same for the same message, but
-//! nothing relies on that: what is signed or hashed is bytes of its own.
+//! It is the whole proto3 wire format but groups, which nobody uses any more. Fields
+//! that are not known, or are not of the type that they should be, are skipped
+//! ([`unknown`] finds the first). An enumeration keeps a value it does not know.
+//! Encoding is always the same for the same message, but nothing relies on that: what
+//! is signed or hashed is bytes of its own.
+//!
+//! A product with messages of its own has `hs-proto-gen` make their types too
+//! (`docs/protocols/app.md`, "A product's own messages").
 //!
 //! [Protocol Buffers]: https://protobuf.dev/programming-guides/encoding/
 
@@ -21,6 +32,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+// What is made says `hs_proto`, wherever it is.
+extern crate self as hs_proto;
 
 use alloc::vec::Vec;
 
@@ -28,6 +41,11 @@ use alloc::vec::Vec;
 pub mod app;
 #[rustfmt::skip]
 pub mod cluster;
+mod numbers;
+mod owned;
+
+pub use numbers::{Number, Numbers, all_numbers, signed, unsigned};
+pub use owned::{Owned, To, put_message};
 
 /// A message: something that can be read from bytes and written as bytes.
 pub trait Message<'a>: Sized {
@@ -44,6 +62,23 @@ pub trait Message<'a>: Sized {
         self.encode(&mut out);
         out
     }
+
+    /// Reads a message with its length in front. `None` also if it is cut short, which
+    /// a message on its own does not always show. What is behind it is left alone.
+    fn decode_delimited(bytes: &'a [u8]) -> Option<Self> {
+        let mut fields = Fields::new(bytes);
+        let length = fields.number()?;
+        Self::decode(fields.some(length)?)
+    }
+
+    /// The message with its length in front.
+    fn to_delimited(&self) -> Vec<u8> {
+        let message = self.to_bytes();
+        let mut out = Vec::with_capacity(message.len() + 5);
+        put_number(&mut out, message.len() as u64);
+        out.extend_from_slice(&message);
+        out
+    }
 }
 
 /// The value of a field, as far as its bytes say what it is.
@@ -53,8 +88,22 @@ pub enum Value<'a> {
     Number(u64),
     /// Text, bytes or a message.
     Bytes(&'a [u8]),
-    /// A number of four or eight bytes.
-    Fixed(u64),
+    /// Four bytes: a number, or one with a fraction.
+    Four(u32),
+    /// Eight bytes.
+    Eight(u64),
+}
+
+impl Value<'_> {
+    /// How it is written, which is what stands behind the number of its field.
+    pub const fn wire(&self) -> u32 {
+        match self {
+            Self::Number(_) => 0,
+            Self::Eight(_) => 1,
+            Self::Bytes(_) => 2,
+            Self::Four(_) => 5,
+        }
+    }
 }
 
 /// The fields of a message, one after the other.
@@ -95,6 +144,11 @@ impl<'a> Fields<'a> {
         None
     }
 
+    /// What is left to go through.
+    pub fn rest(&self) -> &'a [u8] {
+        self.rest
+    }
+
     /// The next of the fields with this number that has bytes in it.
     #[inline(never)]
     fn next_bytes(&mut self, wanted: u32) -> Option<&'a [u8]> {
@@ -107,14 +161,14 @@ impl<'a> Fields<'a> {
         }
     }
 
-    fn take(&mut self, count: u64) -> Option<&'a [u8]> {
+    fn some(&mut self, count: u64) -> Option<&'a [u8]> {
         let (taken, rest) = self.rest.split_at_checked(usize::try_from(count).ok()?)?;
         self.rest = rest;
         Some(taken)
     }
 
     fn fixed(&mut self, count: usize) -> Option<u64> {
-        let bytes = self.take(count as u64)?.iter().rev();
+        let bytes = self.some(count as u64)?.iter().rev();
         Some(bytes.fold(0, |number, byte| number << 8 | u64::from(*byte)))
     }
 
@@ -122,12 +176,12 @@ impl<'a> Fields<'a> {
         let tag = u32::try_from(self.number()?).ok()?;
         let value = match tag & 7 {
             0 => Value::Number(self.number()?),
-            1 => Value::Fixed(self.fixed(8)?),
+            1 => Value::Eight(self.fixed(8)?),
             2 => {
                 let length = self.number()?;
-                Value::Bytes(self.take(length)?)
+                Value::Bytes(self.some(length)?)
             }
-            5 => Value::Fixed(self.fixed(4)?),
+            5 => Value::Four(self.fixed(4)? as u32),
             _ => return None,
         };
         (tag >= 8).then_some((tag >> 3, value))
@@ -176,6 +230,12 @@ pub fn some_u64(out: &mut Vec<u8>, field: u32, value: u64) {
     if value != 0 {
         put_u64(out, field, value);
     }
+}
+
+/// Appends a field with a number that may be below zero in it, also if it is zero.
+#[inline(never)]
+pub fn put_i32(out: &mut Vec<u8>, field: u32, value: i32) {
+    put_u64(out, field, unsigned(value));
 }
 
 /// Appends a field with a number of four bytes in it, also if it is zero.
@@ -271,9 +331,14 @@ pub const fn bytes(field_number: u16, oneof: bool) -> u16 {
     field(field_number, 1, oneof)
 }
 
-/// A field with a number of four or eight bytes in it.
-pub const fn fixed(field_number: u16, oneof: bool) -> u16 {
+/// A field with four bytes in it.
+pub const fn four(field_number: u16, oneof: bool) -> u16 {
     field(field_number, 2, oneof)
+}
+
+/// A field with eight bytes in it.
+pub const fn eight(field_number: u16, oneof: bool) -> u16 {
+    field(field_number, 3, oneof)
 }
 
 /// Goes through a message for these fields. Those of its oneof are one: `found` has
@@ -288,7 +353,8 @@ pub fn find<'a>(message: &'a [u8], fields: &[u16], found: &mut [Slot<'a>]) -> Op
         let (kind, number_in, bytes) = match value {
             Value::Number(number) => (0, number, &[][..]),
             Value::Bytes(bytes) => (1, 0, bytes),
-            Value::Fixed(number) => (2, number, &[][..]),
+            Value::Four(number) => (2, number.into(), &[][..]),
+            Value::Eight(number) => (3, number, &[][..]),
         };
         let wanted = |field: &u16| u32::from(field >> 3) == number && field >> 1 & 3 == kind;
         let Some(mut at) = fields.iter().position(wanted) else {
@@ -305,6 +371,23 @@ pub fn find<'a>(message: &'a [u8], fields: &[u16], found: &mut [Slot<'a>]) -> Op
         };
     }
     all.whole().then_some(which)
+}
+
+/// The fields of a message with a higher number than any that is `known`, as they were
+/// written: `hs-proto-gen` gives each owned type its `LAST`. Whoever changes a message that
+/// a newer device has written puts these behind it, so that nothing is lost of what that
+/// one has said. Up to where it makes no sense any more, if it does not.
+pub fn unknown(message: &[u8], known: u32) -> Vec<u8> {
+    let (mut fields, mut out) = (Fields::new(message), Vec::new());
+    loop {
+        let from = fields.rest();
+        let Some((number, _)) = fields.next() else {
+            return out;
+        };
+        if number > known {
+            out.extend_from_slice(&from[..from.len() - fields.rest().len()]);
+        }
+    }
 }
 
 /// Whether each of a repeated field's messages is one.

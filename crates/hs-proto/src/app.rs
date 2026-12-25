@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use crate::{Slot, Message, Repeated, all, begin, bytes, end, find, fixed, number, put_bytes, put_fixed32, put_fixed64, put_length, put_u64, some_bytes, some_u64};
+use hs_proto::{Message, Numbers, Repeated, Slot, all, all_numbers, begin, bytes, eight, end, find, four, number, put_bytes, put_fixed32, put_fixed64, put_i32, put_length, put_u64, signed, some_bytes, some_u64, unsigned};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StandingState(pub u32);
@@ -498,7 +498,7 @@ impl<'a> Message<'a> for Info<'a> {
             output: found[0].number != 0,
             app_length: found[1].number as u32,
             app_hash: found[2].bytes,
-            name: crate::text(found[3].bytes)?,
+            name: hs_proto::text(found[3].bytes)?,
         })
     }
 
@@ -542,7 +542,7 @@ impl<'a> Message<'a> for Address<'a> {
         Some(Self {
             port: found[0].number as u32,
             host: match which {
-                2 => Some(AddressHost::Name(crate::text(found[1].bytes)?)),
+                2 => Some(AddressHost::Name(hs_proto::text(found[1].bytes)?)),
                 3 => Some(AddressHost::Ipv4(found[1].bytes)),
                 4 => Some(AddressHost::Ipv6(found[1].bytes)),
                 _ => None,
@@ -597,7 +597,7 @@ impl<'a> Message<'a> for Lookup<'a> {
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
             token: found[0].bytes,
-            server: crate::text(found[1].bytes)?,
+            server: hs_proto::text(found[1].bytes)?,
         })
     }
 
@@ -1256,10 +1256,10 @@ impl<'a> Message<'a> for TailscaleOn<'a> {
         let mut found = [Slot::default(); 4];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
-            host: crate::text(found[0].bytes)?,
+            host: hs_proto::text(found[0].bytes)?,
             port: found[1].number as u32,
             control_key: found[2].bytes,
-            auth_key: crate::text(found[3].bytes)?,
+            auth_key: hs_proto::text(found[3].bytes)?,
         })
     }
 
@@ -1289,9 +1289,9 @@ impl<'a> Message<'a> for Tailscale<'a> {
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
             state: TailscaleState(found[0].number as u32),
-            sign_in_url: crate::text(found[1].bytes)?,
+            sign_in_url: hs_proto::text(found[1].bytes)?,
             ipv4: found[2].bytes,
-            name: crate::text(found[3].bytes)?,
+            name: hs_proto::text(found[3].bytes)?,
             relay_region: found[4].number as u32,
         })
     }
