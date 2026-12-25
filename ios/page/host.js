@@ -26,7 +26,8 @@
       put: (shelf, name, bytes, most = 24) => ask("put", { shelf, name, data: bytes.toBase64(), most }),
     },
     home: (state) => ask("home", { state }),
-    // `must`: there is no leaving this one, as there is something to write down.
+    // `must`: no way out is to be put above this one. It has its own, or there is something
+    // to write down first.
     screen: (must = false) => ask("screen", { must }),
     device: (name) => ask("device", { name }),
     share: (name, text) => ask("share", { name, text }),

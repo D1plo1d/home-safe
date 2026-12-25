@@ -97,7 +97,8 @@ struct PlacesView: View {
                 Button("Undo") { model.undo() }.fontWeight(.semibold)
             }
             .padding(.horizontal, 18).padding(.vertical, 13)
-            .background(.regularMaterial, in: .capsule)
+            .glassEffect(.regular, in: .capsule)
+            .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
             .padding(.horizontal, 20).padding(.bottom, 8)
             .task {
                 try? await Task.sleep(for: .seconds(6))

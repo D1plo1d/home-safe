@@ -1578,7 +1578,8 @@ const whole = (element, name) => {
 // three steps of setting up it is, if it is one.
 function show(html, handlers = {}, step = 0) {
   atHome = false;
-  HOST?.screen();
+  // The app puts a way out above a screen that has none of its own.
+  HOST?.screen(["back", "done", "others", "cancel", "later", "stopEye"].some((id) => id in handlers));
   // Only the list of devices shows the gear.
   $("settings").hidden = true;
   const screen = document.createElement("section");
@@ -2875,7 +2876,7 @@ function settings() {
   show(`<h1>Settings</h1>${tailscale}${down}${wifi}
     <h2>Your account</h2>
     ${sharing ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}
-    <div id="finding"><p class="note">No account server here: this list stays in this browser.</p></div>
+    <div id="finding"><p class="note">No account server here: this list stays in this ${HOST ? "app" : "browser"}.</p></div>
     <h2>Backup</h2>
     <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. Save a new one after adding devices.</p>
     <button id="download" class="quiet">Save backup file</button>

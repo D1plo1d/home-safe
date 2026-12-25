@@ -83,12 +83,18 @@ final class HomeSecureUITests: XCTestCase {
         back.tap()
         see(place, "the list again")
 
-        // Settings are the page's, with a way back above them.
+        // Settings are the page's, with a way back of their own.
         app.buttons["Settings"].tap()
-        see(app.buttons["close"], "a way back")
+        see(page.buttons["Done"], "settings")
+        XCTAssertFalse(app.buttons["close"].exists, "one way back is enough")
         keep("6 settings")
-        app.buttons["close"].tap()
+        page.buttons["Done"].tap()
         see(place, "the list after settings")
+
+        // A link, here to nothing that is in the list.
+        app.open(URL(string: "home-secure://open/0123456789abcdef")!)
+        see(app.staticTexts["message"], "what came of the link")
+        XCTAssertTrue(app.staticTexts["message"].label.contains("not in your list"))
 
         // Started again: open without setting anything up, and by a link.
         app.terminate()
