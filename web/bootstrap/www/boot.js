@@ -1470,7 +1470,7 @@ async function open(device, transport, connected = async () => {}) {
       }
       // To be shown what the device's camera sees, or no longer (watch.js).
       if ("watch" in e.data) {
-        watching ||= (await import("./watch.js")).watcher(connection, (picture, number) => frame.contentWindow?.postMessage({ homeSecure: 1, shown: picture, number }, "*", [picture]));
+        watching ||= (await import("./watch.js")).watcher(connection, (picture, number, kind) => frame.contentWindow?.postMessage({ homeSecure: 1, shown: picture, number, kind }, "*", [picture]));
         return toApp({ id: e.data.id, response: await watching.watch(!!e.data.watch) });
       }
       toApp({ id: e.data.id, response: await connection.request(new Uint8Array(e.data.request)) });

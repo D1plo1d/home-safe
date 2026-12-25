@@ -26,7 +26,7 @@ compact = []
 files = []
 
 # Pictures of a machine's camera, to browsers that watch (src/pictures.rs).
-pictures = []
+pictures = ["dep:hs-film"]
 
 # Records that the devices of a cell agree on, for their machines (src/records.rs).
 # All of a cell's devices have to have it. They are kept in flash with the branches.
@@ -58,6 +58,7 @@ embedded-quic = { path = "../../vendor/embedded-quic", default-features = false,
 hs-cert = { workspace = true, features = ["device"] }
 hs-crypto.workspace = true
 hs-card.workspace = true
+hs-film = { workspace = true, optional = true }
 hs-release.workspace = true
 sha2.workspace = true
 hs-lookup.workspace = true

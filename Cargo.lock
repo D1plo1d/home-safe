@@ -1506,6 +1506,7 @@ dependencies = [
  "hs-cluster",
  "hs-crypto",
  "hs-device",
+ "hs-film",
  "hs-lookup",
  "hs-modem",
  "hs-programs",
@@ -1525,6 +1526,10 @@ dependencies = [
  "ts_control",
  "wat",
 ]
+
+[[package]]
+name = "hs-film"
+version = "0.0.0"
 
 [[package]]
 name = "hs-fleet"

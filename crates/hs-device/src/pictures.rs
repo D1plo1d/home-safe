@@ -1,10 +1,11 @@
 //! What a machine's camera sees, to browsers that watch: `docs/protocols/pictures.md`.
 //!
-//! A film here is one picture after the other, each whole in itself (JPEG). A browser is sent
-//! the newest there is, and the next once that has gone: what it cannot keep up with is
-//! never made ready, let alone queued, so it is always close behind. Pictures go as datagrams.
-//! They wait for nothing and are held in no buffer of the connection's; pieces that got lost
-//! are asked for again and cut anew from the picture, which is still here.
+//! Of JPEGs a browser is sent the newest there is, and the next once that has gone. Of H.264
+//! it is sent every picture, as each needs the one before; if it cannot keep up it goes on at
+//! a later one that needs none (`hs_film::Reel`). Either way nothing piles up, and it is
+//! always close behind. Pictures go as datagrams. They wait for nothing and are held in no
+//! buffer of the connection's; pieces that got lost are asked for again and cut anew from the
+//! picture, which is still here.
 //!
 //! Everything else goes first. The machine says how many bytes a second pictures may take,
 //! and few go at once, so that the platform's loop comes round.
@@ -15,14 +16,16 @@ use alloc::vec::Vec;
 
 use embedded_quic::Instant;
 
-use crate::machine::{Machine, Picture, Watched};
+use hs_film::{Frame, Kind};
+
+use crate::machine::{Machine, Watched};
 
 /// The first byte of a datagram with a piece of a picture. What the session seals begins
 /// with a count of 64 bits, which never gets this far.
 pub(crate) const PIECE_MARK: u8 = b'P';
 /// Bytes of a sealed picture in each piece but the last.
 const PIECE: usize = 1120;
-/// The mark, the picture, how long it is, which piece.
+/// The mark, the picture, its kind and how long it is, which piece.
 const HEAD: usize = 1 + 4 + 4 + 2;
 /// A picture is encrypted this many bytes at a time, each with a tag.
 const CHUNK: usize = 16 * 1024;
@@ -37,12 +40,18 @@ pub(crate) const AT_ONCE: usize = 8;
 const SILENCE_MICROS: u64 = 5_000_000;
 /// How many bytes pictures may save up, as a part of a second of what they may take.
 const SAVED: u64 = 20;
+/// Pictures that may be under way at once: the one that is going, and those that may still
+/// lack pieces. Of JPEGs an older one is soon of no use. Of H.264 all are needed; this many
+/// last for a second.
+const JPEGS: usize = 2;
+const FRAMES: usize = 30;
 
 /// A picture on its way to one browser.
 struct Going {
     /// Counted for each time somebody watches, as it goes into the nonce.
     number: u32,
-    jpeg: Arc<Vec<u8>>,
+    kind: Kind,
+    bytes: Arc<Vec<u8>>,
     /// The chunk that was sealed last.
     sealed: Option<(usize, Vec<u8>)>,
     /// The next piece.
@@ -52,7 +61,7 @@ struct Going {
 
 impl Going {
     fn len(&self) -> usize {
-        sealed_len(self.jpeg.len())
+        sealed_len(self.bytes.len())
     }
 
     fn pieces(&self) -> usize {
@@ -64,7 +73,7 @@ impl Going {
         let len = self.len();
         out[0] = PIECE_MARK;
         out[1..5].copy_from_slice(&self.number.to_be_bytes());
-        out[5..9].copy_from_slice(&(len as u32).to_be_bytes());
+        out[5..9].copy_from_slice(&with_kind(self.kind, len));
         out[9..11].copy_from_slice(&(index as u16).to_be_bytes());
         let (mut at, end) = (index * PIECE, ((index + 1) * PIECE).min(len));
         let mut to = HEAD;
@@ -86,18 +95,23 @@ impl Going {
             let mut bytes = self.sealed.take().map_or_else(Vec::new, |(_, bytes)| bytes);
             bytes.clear();
             bytes.reserve_exact(CHUNK + TAG);
-            let end = ((index + 1) * CHUNK).min(self.jpeg.len());
-            bytes.extend_from_slice(&self.jpeg[index * CHUNK..end]);
+            let end = ((index + 1) * CHUNK).min(self.bytes.len());
+            bytes.extend_from_slice(&self.bytes[index * CHUNK..end]);
             let mut nonce = [0; 12];
             nonce[..4].copy_from_slice(&self.number.to_be_bytes());
             nonce[4..8].copy_from_slice(&(index as u32).to_be_bytes());
-            let whole = (self.jpeg.len() as u32).to_be_bytes();
+            let whole = with_kind(self.kind, self.bytes.len());
             let tag = embedded_quic::gcm_seal(key, &nonce, &whole, &mut bytes);
             bytes.extend_from_slice(&tag);
             self.sealed = Some((index, bytes));
         }
         self.sealed.as_ref().map_or(&[], |(_, bytes)| bytes)
     }
+}
+
+/// A length, which is always less than 2^24, behind the kind of picture.
+const fn with_kind(kind: Kind, len: usize) -> [u8; 4] {
+    ((kind as u32) << 24 | len as u32).to_be_bytes()
 }
 
 const fn sealed_len(plain: usize) -> usize {
@@ -111,7 +125,7 @@ pub(crate) struct Watcher {
     count: u32,
     /// The machine's number of the picture that was sent last.
     last: Option<u32>,
-    /// The one that is going, and before it the one that may still lack pieces.
+    /// The one that is going, and before it those that may still lack pieces.
     going: VecDeque<Going>,
     /// Pieces to send again: of which picture, from which to before which.
     again: VecDeque<(u32, usize, usize)>,
@@ -141,8 +155,8 @@ impl Watcher {
         self.gets
     }
 
-    /// What the browser says has come: the newest picture that it has whole, and pieces of
-    /// later ones that it misses.
+    /// What the browser says has come: the newest picture that it has whole, with all that
+    /// it needs, and pieces of later ones that it misses.
     pub(crate) fn hear(&mut self, now: Instant, said: &[u8]) {
         let Some((whole, missing)) = said.split_first_chunk::<4>() else {
             return;
@@ -199,21 +213,34 @@ impl Watcher {
             .back()
             .is_none_or(|going| going.next >= going.pieces())
         {
-            let Picture { number, jpeg } = machine.picture(self.last, watched)?;
-            self.last = Some(number);
-            if jpeg.is_empty() || jpeg.len() > MAX_PICTURE {
+            let frame = machine.picture(self.last, watched)?;
+            let Frame { kind, bytes, .. } = frame;
+            // One that needs none and does not come next: the browser was too far behind for
+            // those between, and what it lacks of the ones before is of no use now.
+            let skips = self
+                .last
+                .is_some_and(|last| last.wrapping_add(1) != frame.number);
+            if kind == Kind::Key && skips {
+                self.going.clear();
+                self.again.clear();
+            }
+            if kind != Kind::Jpeg && self.going.len() >= FRAMES {
+                return None;
+            }
+            self.last = Some(frame.number);
+            if bytes.is_empty() || bytes.len() > MAX_PICTURE {
                 return None;
             }
             self.count += 1;
             self.going.push_back(Going {
                 number: self.count,
-                jpeg,
+                kind,
+                bytes,
                 sealed: None,
                 next: 0,
                 began: now,
             });
-            // Two at most are held.
-            while self.going.len() > 2 {
+            while kind == Kind::Jpeg && self.going.len() > JPEGS {
                 self.going.pop_front();
             }
         }
@@ -267,17 +294,22 @@ mod tests {
     use crate::machine::NoMachine;
     use alloc::vec;
 
-    struct Camera(u32, usize);
+    /// The number of its last picture, how large they are, and what.
+    struct Camera(u32, usize, Kind);
     impl Machine for Camera {
         fn request(&mut self, _: bool, _: &[u8]) -> Vec<u8> {
             Vec::new()
         }
-        fn picture(&mut self, after: Option<u32>, _: &Watched) -> Option<Picture> {
+        fn picture(&mut self, after: Option<u32>, _: &Watched) -> Option<Frame> {
             let number = after.map_or(self.0, |after| after.max(self.0) + 1);
             self.0 = number;
-            let jpeg = (0..self.1).map(|i| (i as u32 * 7 + number) as u8).collect();
-            let jpeg = Arc::new(jpeg);
-            Some(Picture { number, jpeg })
+            let bytes = (0..self.1).map(|i| (i as u32 * 7 + number) as u8).collect();
+            Some(Frame {
+                number,
+                kind: self.2,
+                ms: 0,
+                bytes: Arc::new(bytes),
+            })
         }
     }
 
@@ -296,17 +328,17 @@ mod tests {
         let mut out = [0; PIECE_ROOM];
         let n = watcher.next(at(ms), camera, &WATCHED, &mut out).unwrap();
         let word = |at: usize| u32::from_be_bytes(out[at..at + 4].try_into().unwrap());
-        assert_eq!(out[0], PIECE_MARK);
+        assert_eq!((out[0], out[5]), (PIECE_MARK, camera.2 as u8));
         let index = u16::from_be_bytes([out[9], out[10]]);
         (
             word(1),
-            word(5) as usize,
+            word(5) as usize & 0xff_ffff,
             index.into(),
             out[HEAD..n].to_vec(),
         )
     }
 
-    fn open(number: u32, sealed: &[u8]) -> Vec<u8> {
+    fn open(number: u32, kind: Kind, sealed: &[u8]) -> Vec<u8> {
         use aes_gcm::aead::AeadInOut;
         use aes_gcm::{Aes256Gcm, KeyInit};
         let whole = sealed.len() - sealed.len().div_ceil(CHUNK + TAG) * TAG;
@@ -317,7 +349,7 @@ mod tests {
             nonce[..4].copy_from_slice(&number.to_be_bytes());
             nonce[4..8].copy_from_slice(&(i as u32).to_be_bytes());
             let mut chunk = chunk.to_vec();
-            let aad = (whole as u32).to_be_bytes();
+            let aad = with_kind(kind, whole);
             cipher
                 .decrypt_in_place(&nonce.into(), &aad, &mut chunk)
                 .unwrap();
@@ -337,7 +369,7 @@ mod tests {
             3 * CHUNK + 77,
             100_000,
         ] {
-            let mut camera = Camera(5, len);
+            let mut camera = Camera(5, len, Kind::Jpeg);
             let mut watcher = Watcher::new(KEY);
             let (number, whole, index, first) = take(&mut watcher, &mut camera, 1);
             assert_eq!((number, index), (1, 0));
@@ -363,7 +395,7 @@ mod tests {
                 sealed[index * PIECE..][..piece.len()].copy_from_slice(&piece);
             }
             let plain: Vec<u8> = (0..len).map(|i| (i as u32 * 7 + 5) as u8).collect();
-            assert!(open(1, &sealed) == plain, "{len}");
+            assert!(open(1, Kind::Jpeg, &sealed) == plain, "{len}");
             // Then the next, once this one has all gone.
             assert_eq!(take(&mut watcher, &mut camera, 3).0, 2);
         }
@@ -371,7 +403,7 @@ mod tests {
 
     #[test]
     fn it_is_known_what_gets_through() {
-        let mut camera = Camera(0, 50_000);
+        let mut camera = Camera(0, 50_000, Kind::Jpeg);
         let mut watcher = Watcher::new(KEY);
         for number in 1..200u32 {
             let ms = u64::from(number) * 100;
@@ -389,8 +421,47 @@ mod tests {
     }
 
     #[test]
+    fn of_h264_all_is_kept_until_it_has_come() {
+        let mut camera = Camera(1, 2000, Kind::Follows);
+        let mut watcher = Watcher::new(KEY);
+        let mut seen = Vec::new();
+        for number in 1..=FRAMES as u32 {
+            for index in 0..2 {
+                let (of, _, at, piece) = take(&mut watcher, &mut camera, 1);
+                assert_eq!((of, at), (number, index));
+                seen.push(piece);
+            }
+        }
+        // The browser says nothing: no more goes, and none is passed over.
+        let mut out = [0; PIECE_ROOM];
+        let last = watcher.last;
+        assert_eq!(watcher.next(at(2), &mut camera, &WATCHED, &mut out), None);
+        assert_eq!(watcher.last, last);
+        // It lacks the third, and gets it.
+        let mut said = 2u32.to_be_bytes().to_vec();
+        said.extend([0, 0, 0, 3, 0, 0, 0, 2]);
+        watcher.hear(at(3), &said);
+        for index in 0..2 {
+            let (of, _, at, piece) = take(&mut watcher, &mut camera, 3);
+            assert_eq!((of, at), (3, index));
+            assert!(piece == seen[4 + index]);
+        }
+        // Then there is room for two more.
+        assert_eq!(take(&mut watcher, &mut camera, 3).0, FRAMES as u32 + 1);
+        // One that needs none, after others that were passed over, makes room at once.
+        while watcher
+            .next(at(4), &mut camera, &WATCHED, &mut out)
+            .is_some()
+        {}
+        (camera.0, camera.2) = (camera.0 + 100, Kind::Key);
+        let (number, _, index, _) = take(&mut watcher, &mut camera, 4);
+        assert_eq!((number, index), (FRAMES as u32 + 3, 0));
+        assert_eq!(watcher.going.len(), 1);
+    }
+
+    #[test]
     fn nonsense_from_a_browser_does_nothing() {
-        let mut camera = Camera(0, 5000);
+        let mut camera = Camera(0, 5000, Kind::Jpeg);
         let mut watcher = Watcher::new(KEY);
         take(&mut watcher, &mut camera, 1);
         watcher.hear(at(1), &[]);

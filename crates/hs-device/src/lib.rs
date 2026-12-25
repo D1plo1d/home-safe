@@ -88,6 +88,8 @@ pub use depot::DepotRoom;
 pub use embedded_quic::Instant;
 #[cfg(feature = "files")]
 pub use files::FileNaming;
+#[cfg(feature = "pictures")]
+pub use hs_film as film;
 pub use hs_lookup::{Host, Lookup};
 pub use hs_proto as proto;
 pub use hs_provision::{Onboarding, ProvisionStatus, nearby};
@@ -96,13 +98,13 @@ pub use hs_release::{Channel, Chip, Product};
 pub use introduce::VISIT_MS;
 pub use journal::Flash;
 pub use light::{AddressCode, Colour, Light, Showing};
+#[cfg(feature = "pictures")]
+pub use machine::Watched;
 pub use machine::{
     Cell, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files, MAX_MACHINE_EVENT,
     MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome, Proposal, Setup, Standing,
     Version,
 };
-#[cfg(feature = "pictures")]
-pub use machine::{Picture, Watched};
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
