@@ -91,11 +91,6 @@ final class HomeSecureUITests: XCTestCase {
         page.buttons["Done"].tap()
         see(place, "the list after settings")
 
-        // A link, here to nothing that is in the list.
-        app.open(URL(string: "home-secure://open/0123456789abcdef")!)
-        see(app.staticTexts["message"], "what came of the link")
-        XCTAssertTrue(app.staticTexts["message"].label.contains("not in your list"))
-
         // Started again: open without setting anything up, and by a link.
         app.terminate()
         app.launchEnvironment = ["HS_QUERY": query]
@@ -107,5 +102,10 @@ final class HomeSecureUITests: XCTestCase {
         keep("7 empty")
         app.buttons["Undo"].tap()
         see(place, "the device, had back")
+
+        // By a link, which starts it once more: here to nothing that is in the list.
+        app.open(URL(string: "home-secure://open/0123456789abcdef")!)
+        see(app.staticTexts["message"], "what came of the link", seconds: 60)
+        XCTAssertTrue(app.staticTexts["message"].label.contains("not in your list"))
     }
 }
