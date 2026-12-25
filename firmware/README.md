@@ -186,11 +186,11 @@ which gets what is left. In kB, with one browser connected:
 
 | | C5 | C5, no Bluetooth | C5, Tailscale, no Bluetooth | C5, Tailscale and Bluetooth | Classic ESP32 |
 |---|---|---|---|---|---|
-| Stack | 67 | 69 | 63 | 61 | 64 |
-| Heap | 178 | 204 | 194 | 168 | 167 |
+| Stack | 66 | 68 | 62 | 61 | 64 |
+| Heap | 178 | 204 | 194 | 166 | 167 |
 | of it for the device core | 105 | 105 | 134 | 134 | 105 |
-| left for the radio | 73 | 99 | 60 | 34 | 62 |
-| the same, in a fleet | 44 | 70 | 31 | 5 | |
+| left for the radio | 73 | 99 | 60 | 32 | 62 |
+| the same, in a fleet | 44 | 70 | 31 | 3 | |
 
 **What the radio needs is not measured**; 50 to 60 is likely, so Tailscale
 and Bluetooth together on a C5 are doubtful, and so are a fleet and either
