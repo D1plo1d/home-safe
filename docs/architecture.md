@@ -509,6 +509,13 @@ Not built: keeping the record in the user's own Google Drive or iCloud, so
 that a backup file does not have to be saved by hand and does not go stale
 when a device is added. Both need an app registration with the provider.
 
+**In the iPhone app** (`ios/`, the owner, 2026-12-25) the page runs inside an app that
+draws the list itself, as a landing page of clusters and devices. The vault is the same,
+with a lock of another kind: random bytes in the phone's keychain, given out for Face ID or
+the passcode, in place of a passkey. A passkey would tie the app to the website's domain,
+which is not chosen yet. What the app gives the page, and to nothing else in it, is in
+`ios/page/host.js`.
+
 ### 9. WebTransport is the browser transport — Decided
 
 Browser-to-device traffic runs over WebTransport and nothing else. WebRTC
