@@ -49,7 +49,9 @@ pub mod wired;
 compile_error!("of the chips with a radio, only the ESP32-S31 can have a network cable as well");
 
 #[cfg(all(feature = "ethernet", not(feature = "psram")))]
-compile_error!("beside Wi-Fi, a cable's 37 kB leave too little RAM: it needs external RAM (feature `psram`)");
+compile_error!(
+    "beside Wi-Fi, a cable's 37 kB leave too little RAM: it needs external RAM (feature `psram`)"
+);
 
 #[cfg(all(feature = "sensor-camera", not(feature = "esp32p4")))]
 compile_error!("only the ESP32-P4 has a camera port and an encoder");
