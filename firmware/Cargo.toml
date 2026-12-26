@@ -111,6 +111,10 @@ sensor-camera = ["pictures", "dep:hs-film", "dep:esp32p4-camera"]
 # ESP32-S31 with `usb-camera`, or any computer.
 webcam = ["sensor-camera", "dep:hs-uvc", "hs-uvc/webcam"]
 
+# A network cable beside Wi-Fi on the ESP32-S31 (src/wired.rs), which has the chip's half of
+# it: used whenever it leads to a network, and Wi-Fi if not. 37 kB of RAM, so with `psram`.
+ethernet = []
+
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with

@@ -1668,6 +1668,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-lane"
+version = "0.0.0"
+dependencies = [
+ "hs-crypto",
+]
+
+[[package]]
 name = "hs-look"
 version = "0.0.0"
 dependencies = [

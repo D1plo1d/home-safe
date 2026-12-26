@@ -598,6 +598,19 @@ const setup = {
     this.hasNeighbours = Boolean(told[0] & NEIGHBOUR);
     const called = { [SOUND]: "sound", [WIFI]: "wifi", [BLUETOOTH]: "bluetooth", [CABLE]: "cable" };
     this.routes = (await this.nearby.routes(told[0])).map((route) => called[route]);
+    // It has a socket for a cable, and may or may not have one in: that shows, so nobody is asked.
+    if (this.routes[0] === "cable" && this.routes.length > 1 && !(await this.isOnACable(pairing))) this.routes.push(this.routes.shift());
+  },
+  async isOnACable(pairing) {
+    const transport = dial({ pairing }, this.placeOnACable());
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(reject, 2500); });
+    try { await Promise.race([transport.ready, late]); return true; } catch { return false; } finally { clearTimeout(timer); try { transport.close(); } catch {} }
+  },
+  // At the name it has until it gets one.
+  placeOnACable() {
+    const { ipv4, port } = whereabouts();
+    return { host: ipv4 ?? `${this.name.toLowerCase().replaceAll(" ", "-")}.local`, port };
   },
   // It hears of its owner's network through another device near it. Known only
   // once the vault is open: whoever has none yet has nothing to ask.
@@ -2077,8 +2090,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
   const byCable = async () => {
     air("sending", 4);
     details.lookup ||= await newLookup();
-    const { ipv4, port } = whereabouts();
-    const transport = dial({ pairing }, { host: ipv4 ?? `${setup.name.toLowerCase().replaceAll(" ", "-")}.local`, port });
+    const transport = dial({ pairing }, setup.placeOnACable());
     try {
       await transport.ready;
     } catch {

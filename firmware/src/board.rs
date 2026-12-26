@@ -151,6 +151,11 @@ pub const ONBOARDING: hs_device::Onboarding = hs_device::Onboarding::CABLE;
 pub const ONBOARDING: hs_device::Onboarding = {
     use hs_device::Onboarding;
     let ways = Onboarding::SOUND.and(Onboarding::WIFI);
+    let ways = if cfg!(feature = "ethernet") {
+        ways.and(Onboarding::CABLE)
+    } else {
+        ways
+    };
     let ways = if cfg!(feature = "esp-now") {
         ways.and(Onboarding::NEIGHBOUR)
     } else {
@@ -235,27 +240,76 @@ pub struct Eye {
 /// See [`parts`] and [`Eye`].
 #[cfg(feature = "esp32s31")]
 pub fn parts_and_eye(p: esp_hal::peripherals::Peripherals) -> (crate::Parts, Eye) {
+    // With a socket for a network cable, the pins are those of Espressif's
+    // ESP32-S31-Function-CoreBoard-1: the cable has 5 to 19, and all else is on its header.
+    #[cfg(feature = "ethernet")]
+    let cable = crate::wired::Port {
+        ethernet: p.ETH,
+        wires: crate::wired::Wires::Rgmii {
+            rx_clock: p.GPIO14,
+            rx_control: p.GPIO15,
+            rx: (p.GPIO19, p.GPIO18, p.GPIO17, p.GPIO16),
+            tx_clock: p.GPIO13,
+            tx_control: p.GPIO12,
+            tx: (p.GPIO8, p.GPIO9, p.GPIO10, p.GPIO11),
+        },
+        control: (p.GPIO5.into(), p.GPIO6.into()),
+        reset: p.GPIO7.into(),
+        by_product: false,
+    };
+    #[cfg(feature = "ethernet")]
+    let (output, button, light, microphone, speaker) = (
+        p.GPIO42.into(),
+        p.GPIO61.into(),
+        [p.GPIO43.into(), p.GPIO44.into(), p.GPIO45.into()],
+        [p.GPIO46.into(), p.GPIO47.into(), p.GPIO48.into()],
+        [p.GPIO38.into(), p.GPIO39.into(), p.GPIO40.into()],
+    );
+    #[cfg(not(feature = "ethernet"))]
+    let (output, button, light, microphone, speaker) = (
+        p.GPIO10.into(),
+        p.GPIO9.into(),
+        [p.GPIO11.into(), p.GPIO12.into(), p.GPIO13.into()],
+        [p.GPIO2.into(), p.GPIO3.into(), p.GPIO4.into()],
+        [p.GPIO5.into(), p.GPIO6.into(), p.GPIO7.into()],
+    );
+    #[cfg(all(feature = "sd-card", feature = "ethernet"))]
+    let (clock, to, from, select) = (
+        p.GPIO20.into(),
+        p.GPIO21.into(),
+        p.GPIO22.into(),
+        p.GPIO23.into(),
+    );
+    #[cfg(all(feature = "sd-card", not(feature = "ethernet")))]
+    let (clock, to, from, select) = (
+        p.GPIO14.into(),
+        p.GPIO15.into(),
+        p.GPIO16.into(),
+        p.GPIO17.into(),
+    );
     let parts = crate::Parts {
-        output: p.GPIO10.into(),
-        button: p.GPIO9.into(),
-        light: [p.GPIO11.into(), p.GPIO12.into(), p.GPIO13.into()],
+        output,
+        button,
+        light,
         sound: Some(crate::Sound {
             i2s: p.I2S0,
             dma: p.DMA_CH0,
-            microphone: [p.GPIO2.into(), p.GPIO3.into(), p.GPIO4.into()],
-            speaker: [p.GPIO5.into(), p.GPIO6.into(), p.GPIO7.into()],
+            microphone,
+            speaker,
         }),
         #[cfg(feature = "sd-card")]
         card: Some(crate::CardHolder {
             spi: p.SPI2,
-            clock: p.GPIO14.into(),
-            to: p.GPIO15.into(),
-            from: p.GPIO16.into(),
-            select: p.GPIO17.into(),
+            clock,
+            to,
+            from,
+            select,
         }),
         flash: p.FLASH,
         timer: p.TIMG0,
         wifi: p.WIFI,
+        #[cfg(feature = "ethernet")]
+        cable: Some(cable),
         #[cfg(feature = "bluetooth")]
         bluetooth: p.BT,
         rng: p.RNG,

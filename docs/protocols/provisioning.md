@@ -272,6 +272,11 @@ device's own Wi-Fi](#over-the-devices-own-wi-fi). In place of a Wi-Fi network th
 The device takes the date from the network, as always, for a certificate of this week. Without
 a way to the internet it does not know it, and cannot be set up this way.
 
+A device that has Wi-Fi as well lists both. Whether its cable is in shows when the app looks for
+it on the network, for two and a half seconds at most, before it asks for anything. If it is
+not there, the next way is taken. One that was set up like this knows no Wi-Fi network, and is
+gone from the network when the cable is.
+
 A phone that does not find such names (Android before 12) cannot either. The device's light
 could tell it where to look, as it does [later](#the-light-tells-a-camera-the-address-device-to-browser); that is not there yet.
 

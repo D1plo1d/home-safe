@@ -92,7 +92,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-shelf -p hs-film -p hs-uvc -p hs-camera -p hs-look
+              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-lane -p hs-shelf -p hs-film -p hs-uvc -p hs-camera -p hs-look
           done
 
   stack:
@@ -249,6 +249,10 @@ jobs:
       - name: Build for the ESP32-S31 with an SD card
         run: |
           HS_FEATURES="--features sd-card --features files --features records --features pictures" firmware/build.sh s31
+          firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
+      - name: Build for the ESP32-S31 with a network cable
+        run: |
+          HS_FEATURES="--features ethernet --features sd-card --features psram" firmware/build.sh s31
           firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       - name: Build for the ESP32-S31 with a USB camera
         run: |
