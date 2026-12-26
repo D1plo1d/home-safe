@@ -48,7 +48,7 @@ pub const HEAP_BYTES: usize = 92 * 1024;
 /// The camera's encoder needs 160 kB of it for pictures of 1920 dots across. There is no
 /// radio that would.
 #[cfg(feature = "esp32p4")]
-pub const HEAP_BYTES: usize = 232 * 1024;
+pub const HEAP_BYTES: usize = 224 * 1024;
 #[cfg(feature = "esp32")]
 pub const HEAP_BYTES: usize = 71 * 1024;
 
