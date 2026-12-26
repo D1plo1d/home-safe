@@ -11,6 +11,7 @@ use embassy_usb_driver::{
 };
 
 use crate::offer::{Camera, Setting, Want, Way, read, setting, ways};
+use crate::{Film, Got};
 
 /// Why there is no picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,3 +259,63 @@ pub fn source(setting: &Setting) -> EndpointInfo {
 
 /// The most that is taken for one transfer from a bulk endpoint.
 pub const BULK: usize = 16 * 1024;
+
+/// How to read a camera that sends whenever there is room on the bus.
+///
+/// What it sends at a time (a payload, with a head) ends with a packet that is not full, or
+/// when it is as long as was agreed. Those that agree on little, one packet say, would have
+/// somebody woken for each: where payloads are made of whole packets, as many are taken in
+/// one transfer as there is room for.
+#[derive(Debug)]
+pub struct Reading {
+    /// The longest payload.
+    payload: usize,
+    /// How much of a payload has come in earlier transfers.
+    come: usize,
+    asked: usize,
+    packet: usize,
+}
+
+impl Reading {
+    /// What was agreed with the camera.
+    pub fn new(agreed: &Agreed) -> Self {
+        Self {
+            payload: match agreed.payload {
+                0..=12 => usize::MAX,
+                payload => payload as usize,
+            },
+            come: 0,
+            asked: 0,
+            packet: usize::from(agreed.setting.packet).clamp(1, BULK),
+        }
+    }
+
+    /// How many bytes to ask for in the next transfer, [`BULK`] at most.
+    pub fn ask(&mut self) -> usize {
+        let whole = |bytes: usize| bytes.next_multiple_of(self.packet);
+        self.asked = if self.payload > BULK {
+            whole((self.payload - self.come).min(BULK)).min(BULK / self.packet * self.packet)
+        } else if self.payload.is_multiple_of(self.packet) {
+            BULK / self.payload * self.payload
+        } else {
+            whole(self.payload)
+        };
+        self.asked
+    }
+
+    /// Gives what came of it to `film`, and hands on what that makes of it.
+    pub fn take(&mut self, bytes: &[u8], film: &mut Film, mut got: impl FnMut(Got)) {
+        if self.come > 0 {
+            got(film.take(bytes, false));
+        } else {
+            for payload in bytes.chunks(self.payload) {
+                got(film.take(payload, true));
+            }
+        }
+        self.come += bytes.len();
+        if bytes.len() < self.asked || self.come >= self.payload {
+            self.come = 0;
+            got(film.rest());
+        }
+    }
+}

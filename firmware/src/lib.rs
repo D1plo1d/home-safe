@@ -42,6 +42,8 @@ mod storage;
 mod tailnet;
 #[cfg(feature = "usb-camera")]
 pub mod usb_camera;
+#[cfg(feature = "webcam")]
+mod webcam;
 
 #[cfg(all(feature = "sensor-camera", not(feature = "esp32p4")))]
 compile_error!("only the ESP32-P4 has a camera port and an encoder");
@@ -83,7 +85,7 @@ use embassy_net::{IpAddress, IpEndpoint, StackResources};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::TrySendError;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant as Clock, Timer};
+use embassy_time::{Duration, Instant as Clock, Timer, with_timeout};
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{AnyPin, Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_hal::i2s::master::{Channels, DataFormat, I2s, TdmConfig};
@@ -122,6 +124,9 @@ const TICK: Duration = Duration::from_millis(20);
 /// The same while somebody watches the machine's pictures, of which few go at once.
 #[cfg(feature = "pictures")]
 const WATCHED_TICK: Duration = Duration::from_millis(2);
+
+/// How long to wait for room for a packet before something else has its turn.
+const FULL: Duration = Duration::from_millis(5);
 
 /// Where what a machine keeps goes: two copies of 16 kB.
 const KEPT: [Slot; 2] = [product_slot(0, 4), product_slot(4, 4)];
@@ -627,6 +632,7 @@ where
         );
     }
     spawner.spawn(resolve::run(stack).expect("room for the lookup task"));
+    spawner.spawn(clock::run(stack).expect("room for the clock's task"));
 
     // One socket for browsers, one for the local name service.
     let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 8], [PacketMetadata::EMPTY; 8]);
@@ -722,7 +728,7 @@ where
                 if let Some(ipv4) = address
                     && let Some(reply) = mdns::answer(&question[..n], name, ipv4)
                 {
-                    let _ = names.send_to(&reply, group).await;
+                    let _ = with_timeout(FULL, names.send_to(&reply, group)).await;
                 }
             }
             _ => {}
@@ -948,9 +954,8 @@ where
         {
             address = Some(ipv4);
             let _ = stack.join_multicast_group(IpAddress::v4(224, 0, 0, 251));
-            let _ = names
-                .send_to(&mdns::announcement(first_name, ipv4), group)
-                .await;
+            let hello = mdns::announcement(first_name, ipv4);
+            let _ = with_timeout(FULL, names.send_to(&hello, group)).await;
             next_time_check = Clock::now();
         }
 
@@ -997,9 +1002,8 @@ where
                 Ok(ipv4) => {
                     address = Some(ipv4);
                     let _ = stack.join_multicast_group(IpAddress::v4(224, 0, 0, 251));
-                    let _ = names
-                        .send_to(&mdns::announcement(network.hostname.as_str(), ipv4), group)
-                        .await;
+                    let hello = mdns::announcement(network.hostname.as_str(), ipv4);
+                    let _ = with_timeout(FULL, names.send_to(&hello, group)).await;
                     device.network_joined(now(), ipv4, DEFAULT_PORT);
                     next_time_check = Clock::now();
                 }
@@ -1017,11 +1021,12 @@ where
         // The time of day, from the network when there is one.
         if address.is_some() && Clock::now() >= next_time_check {
             next_time_check = Clock::now() + Duration::from_secs(3600);
-            if let Some(unix) = clock::time_of_day(stack, entropy).await {
-                device.set_unix_time(now(), unix);
-            } else {
-                next_time_check = Clock::now() + Duration::from_secs(60);
-            }
+            clock::ASK.signal(());
+        }
+        match clock::HEARD.try_take() {
+            Some(Some(unix)) => device.set_unix_time(now(), unix),
+            Some(None) => next_time_check = Clock::now() + Duration::from_secs(60),
+            None => {}
         }
         // Remember it across power cuts, without wearing the flash out.
         if Clock::now() >= last_saved_time + Duration::from_secs(6 * 3600)
@@ -1031,8 +1036,16 @@ where
             storage.save(device.state(), device.unix_time(now()));
         }
 
-        // Send what the device core has to send.
-        while let Some((n, to)) = device.poll_udp(now(), &mut packet) {
+        // Send what the device core has to send. If packets do not get away, because the
+        // network is slow or gone and nobody has noticed yet, the rest goes on without.
+        loop {
+            if with_timeout(FULL, socket.wait_send_ready()).await.is_err() {
+                device.tend_machine(now());
+                break;
+            }
+            let Some((n, to)) = device.poll_udp(now(), &mut packet) else {
+                break;
+            };
             if send_nearby(&packet[..n], to) {
                 continue;
             }
@@ -1045,11 +1058,9 @@ where
             if address.is_none() {
                 continue;
             }
-            if socket
-                .send_to(&packet[..n], IpEndpoint::from(to))
-                .await
-                .is_err()
-            {
+            // One that there is no room for is as good as lost on its way.
+            let send = socket.send_to(&packet[..n], IpEndpoint::from(to));
+            if !matches!(with_timeout(FULL, send).await, Ok(Ok(()))) {
                 break;
             }
         }

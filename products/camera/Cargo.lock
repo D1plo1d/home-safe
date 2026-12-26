@@ -700,6 +700,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "524eb3c489760508f71360112bca70f6e53173e6fe48fc5f0efd0f5ab217751d"
 
 [[package]]
+name = "embassy-net-driver-channel"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ffddaae579de56c144873a31fb8425261d121aff6c7b7a8e94d2ae5201bd330"
+dependencies = [
+ "embassy-sync 0.9.0",
+ "xarxa-driver",
+]
+
+[[package]]
 name = "embassy-sync"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -759,6 +769,25 @@ checksum = "168297bf80aaf114b3c9ad589bf38b01b3009b9af7f97cd18086c5bbf96f5693"
 dependencies = [
  "embassy-executor-timer-queue",
  "heapless",
+]
+
+[[package]]
+name = "embassy-usb"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14dc878959dadda5217b9694da5cf9d8aae9cb135684984abaef499f50db5a2b"
+dependencies = [
+ "aligned",
+ "bitflags 2.13.2",
+ "block-device-driver",
+ "document-features",
+ "embassy-futures",
+ "embassy-net-driver-channel",
+ "embassy-sync 0.9.0",
+ "embassy-usb-driver",
+ "embedded-io-async 0.7.0",
+ "heapless",
+ "portable-atomic",
 ]
 
 [[package]]
@@ -1788,6 +1817,8 @@ version = "0.0.0"
 name = "hs-uvc"
 version = "0.0.0"
 dependencies = [
+ "embassy-futures",
+ "embassy-usb",
  "embassy-usb-driver",
  "hs-film",
 ]

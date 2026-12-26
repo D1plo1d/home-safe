@@ -18,6 +18,10 @@ makes one of these itself:
 
 On Linux, `v4l2-ctl --list-formats-ext` says what a camera has.
 
+**Or an ESP32-P4 with a sensor.** Home Secure's own [camera](camera.md) is such a webcam too, on
+its high-speed USB port: 1080p in H.264, and a key frame whenever it is asked for one, which not
+every webcam can. There is nothing to choose; it is one as soon as it is plugged in.
+
 A product says what it wants (`hs_uvc::offer::Want`), and the camera is asked for the best
 that it has: H.264 before JPEGs, then the largest, then as many a second as wanted. If a
 camera says that it needs more of the bus than there is, it is asked for the next best.
@@ -45,6 +49,10 @@ gone. So the packets are taken by the interrupt handler, not by a task that woul
 woken each time: a small addition to the driver ([`vendor/README.md`](../vendor/README.md)).
 A task looks every millisecond at what has come. All of it is on the core that does the
 networking. The camera sends only while somebody watches or records.
+
+Some cameras send over a bulk endpoint instead, as Home Secure's own does. They are asked twice
+a millisecond while they have nothing, and nothing of what they send gets lost: about a
+thousand packets a second for 1080p, in place of 8000.
 
 If the handler comes too late, a packet is lost, and with it the picture; of H.264 all
 until the next key frame. The camera is asked for one if it can be.

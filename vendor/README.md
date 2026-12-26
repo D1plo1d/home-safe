@@ -18,6 +18,8 @@ MIT OR Apache-2.0), which `esp-hal` uses. Added for USB cameras, in host mode on
 - Up to three packets in a microframe for such an endpoint (`alloc_pipe`), which some
   cameras need. Upstream refuses.
 - While a stream runs, the interrupt at the start of every microframe is off.
+- A bulk endpoint that has nothing to send is asked again after half a millisecond. Upstream
+  asks at once, so that a camera with a picture every 33 ms keeps the core busy in between.
 - The memory in the controller is split differently, with more of it for what comes in.
 
 `cargo test --features host --lib` tests the ring, and how the channel is asked again, on

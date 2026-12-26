@@ -2241,12 +2241,18 @@ impl<A: Address> Device<A> {
         }
     }
 
-    /// The next UDP packet to send, and to whom.
-    pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+    /// Lets the machine go on with what it does, without anything being sent. For when packets
+    /// do not get away: [`Device::poll_udp`] does this too, and is then not called.
+    pub fn tend_machine(&mut self, now: Instant) {
         self.tell_machine_of_setup(now);
         self.tell_machine_of_clock(now);
         self.announce_machine();
         self.carry_machine(now);
+    }
+
+    /// The next UDP packet to send, and to whom.
+    pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        self.tend_machine(now);
         #[cfg(feature = "files")]
         self.carry_files(now);
         #[cfg(feature = "records")]

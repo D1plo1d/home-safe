@@ -11,7 +11,9 @@ use embassy_executor::{SpawnError, Spawner};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::Blocking;
 use esp_hal::delay::Delay;
+use esp_hal::gpio::AnyPin;
 use esp_hal::i2c::master::{Config, Error, I2c};
+use esp_hal::peripherals::I2C0;
 use esp_hal::time::Rate;
 pub use esp32p4_camera::ov5647::Mode;
 use esp32p4_camera::{csi, h264, ov5647};
@@ -44,6 +46,8 @@ struct Seen {
     /// See [`SensorCamera::turn`].
     gets: u32,
     records: bool,
+    /// See [`SensorCamera::allow`].
+    sees: bool,
 }
 
 /// The camera, as the product's machine has it. Every copy is the same one.
@@ -78,8 +82,12 @@ impl SensorCamera {
             needed: None,
             gets: 0,
             records: false,
+            sees: false,
         })));
-        spawner.spawn(run(parts, camera.clone(), mode)?);
+        #[cfg(feature = "webcam")]
+        spawner.spawn(crate::webcam::run(parts.usb, camera.clone(), mode)?);
+        let wires = (parts.i2c, parts.data, parts.clock);
+        spawner.spawn(run(wires, camera.clone(), mode)?);
         Ok(camera)
     }
 
@@ -102,6 +110,18 @@ impl SensorCamera {
         (seen.gets, seen.records) = (gets, records);
     }
 
+    /// Whether the owner lets it see. Until this says so nothing goes out over USB.
+    pub fn allow(&self, sees: bool) {
+        self.0.borrow_mut().sees = sees;
+    }
+
+    /// Its last pictures, if the owner lets it see: for whoever is on the cable.
+    #[cfg(feature = "webcam")]
+    pub(crate) fn film_if_allowed(&self) -> Option<RefMut<'_, Reel>> {
+        let sees = self.0.borrow().sees;
+        sees.then(|| self.film())
+    }
+
     fn is_needed(&self) -> bool {
         let needed = self.0.borrow().needed;
         needed.is_some_and(|at| at.elapsed() < LINGER)
@@ -115,6 +135,9 @@ impl SensorCamera {
         }
     }
 }
+
+/// What the sensor is told things by: the unit, and its data and clock.
+type Wires = (I2C0<'static>, AnyPin<'static>, AnyPin<'static>);
 
 /// The sensor's registers.
 struct Wire(I2c<'static, Blocking>);
@@ -140,10 +163,11 @@ impl ov5647::Bus for Wire {
 }
 
 #[embassy_executor::task]
-async fn run(parts: Eye, camera: SensorCamera, mode: Mode) -> ! {
+async fn run(wires: Wires, camera: SensorCamera, mode: Mode) -> ! {
+    let (i2c, data, clock) = wires;
     let config = Config::default().with_frequency(Rate::from_khz(400));
-    let i2c = I2c::new(parts.i2c, config).expect("a valid speed");
-    let mut wire = Wire(i2c.with_sda(parts.data).with_scl(parts.clock));
+    let i2c = I2c::new(i2c, config).expect("a valid speed");
+    let mut wire = Wire(i2c.with_sda(data).with_scl(clock));
     let made = csi::Camera::new(mode).ok().zip(
         // As many bits as bytes it may make, times eight.
         h264::Encoder::new(mode.size(), mode.a_second(), most(mode) * 8).ok(),

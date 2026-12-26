@@ -107,6 +107,10 @@ usb-camera = ["pictures", "dep:hs-uvc", "dep:hs-film", "dep:embassy-usb-driver",
 # external RAM.
 sensor-camera = ["pictures", "dep:hs-film", "dep:esp32p4-camera"]
 
+# That camera as a webcam too (src/webcam.rs), on the ESP32-P4's high-speed USB port: for an
+# ESP32-S31 with `usb-camera`, or any computer.
+webcam = ["sensor-camera", "dep:hs-uvc", "hs-uvc/webcam"]
+
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with
