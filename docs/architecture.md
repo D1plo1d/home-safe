@@ -72,7 +72,8 @@ Consequences that shape the design:
 |---|---|---|
 | `crates/hs-crypto` | Identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305, entropy trait | Built |
 | `crates/hs-provision` | Pairing code, sealed Wi-Fi request and status reply | Built |
-| `crates/hs-softap` | The device's own Wi-Fi network, for setting it up: ARP, DHCP, UDP on Ethernet frames | Built, tested against Linux and Chrome, never on a chip |
+| `crates/hs-softap` | The device's own Wi-Fi network, for setting it up: ARP, DHCP, UDP on Ethernet frames. And whether a network cable leads to a network | Built, tested against Linux and Chrome, never on a chip |
+| `crates/hs-lane` | Sealed frames straight from one device to another on a cable, for what cannot wait a millisecond ([spec](protocols/lane.md)) | Built, tested on a computer, never on a chip |
 | `crates/hs-modem` | Data-over-sound modem | Built, simulated only |
 | `crates/hs-session` | End-to-end session: ML-KEM handshake, records, wire format | Built |
 | `crates/hs-cert` | Weekly transport certificates a paired browser can compute | Built |

@@ -330,6 +330,35 @@ try {
     wifi.stop();
   }
 
+  // A device with a socket for a network cable, and Wi-Fi: whichever it is on.
+  {
+    const wired = await device("cable,sound,bluetooth");
+    let context = await phone(wired, { radios: [wired], query: `&at=127.0.0.1:${wired.udp_port}` });
+    await page.click("#passkey");
+    await page.waitForSelector("#backupCode");
+    await page.check("#savedCode");
+    await page.click("#saved");
+    await page.waitForSelector("#name");
+    check(await route() === "cable", `its cable is in: found on the network (${await route()})`);
+    check(!(await page.isVisible("#network")), "and nobody is asked for a Wi-Fi network");
+    await page.fill("#name", "greenhouse-1");
+    await page.click("#send");
+    await opened();
+    check((await wired.state()).owned, "it is set up");
+    step("a device with a socket for a cable, and one in it: set up over the network, with no Wi-Fi asked for");
+    await context.close();
+    wired.stop();
+
+    const loose = await device("cable,sound,bluetooth");
+    // Nobody is where it would be.
+    context = await phone(loose, { radios: [loose], query: "&at=127.0.0.1:9" });
+    await newVault();
+    check(await route() === "bluetooth", `no cable is in it: the next way (${await route()})`);
+    step("the same with no cable in it: Bluetooth, without being asked");
+    await context.close();
+    loose.stop();
+  }
+
   // 5. Bluetooth is the only way, and the browser has none.
   {
     const only = await device("bluetooth");

@@ -31,6 +31,7 @@ hs-look = { path = "crates/hs-look" }
 hs-chain = { path = "crates/hs-chain" }
 hs-card = { path = "crates/hs-card" }
 hs-mldsa = { path = "crates/hs-mldsa" }
+hs-lane = { path = "crates/hs-lane" }
 hs-proof = { path = "crates/hs-proof" }
 hs-proto = { path = "crates/hs-proto" }
 hs-release = { path = "crates/hs-release" }

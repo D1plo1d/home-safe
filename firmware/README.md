@@ -17,6 +17,7 @@ Expect the first hours on a board to go into this crate.
 | `src/main.rs` | Start-up and the one loop that moves packets, sound, button presses and time between the hardware and the device core |
 | `src/network.rs` | Joining Wi-Fi and reporting why not |
 | `src/cable.rs` | The same for the ESP32-P4, which has no radio: a network cable |
+| `src/wired.rs` | A network cable beside Wi-Fi on the ESP32-S31 (feature `ethernet`), and [the lane](../docs/protocols/lane.md) on it |
 | `src/clock.rs` | Asking the time |
 | `src/own_wifi.rs` | The network the device makes to be set up over, or to be reached over while the owner's is gone (the frames are `crates/hs-softap`) |
 | `src/near.rs` | Reaching other devices with no network between, over ESP-NOW (feature `esp-now`, off in every build; [how, and why](../docs/protocols/nearby.md)) |
@@ -61,6 +62,21 @@ Tailscale's relay. The owner turns it on from the app. About 103 kB of
 flash and 17 kB of fixed RAM on the C5, and 29 kB of heap while it is on.
 See
 [`docs/tailscale-on-device.md`](../docs/tailscale-on-device.md).
+
+### A network cable beside Wi-Fi (optional)
+
+`--features ethernet --features psram` for the ESP32-S31. The device uses the cable whenever it
+leads to a network, and goes to Wi-Fi when it does not. What decides is whether somebody gives
+out addresses at its other end, and not whether it is plugged in. On the cable, Wi-Fi is off
+and the air is left to Bluetooth.
+
+The chip has half of what a cable needs; the board has to have the rest. The pins in `board.rs`
+are those of Espressif's ESP32-S31-Function-CoreBoard-1 (a gigabit YT8531). It runs at
+100 Mbit/s: external RAM and gigabit want different clocks from the same source. A smaller
+chip for 100 Mbit/s, such as an IP101 or LAN8720, needs fewer pins (`wired::Wires::Rmii`). If none
+answers, the device does without a cable.
+
+It takes 37 kB of RAM, which is why external RAM has to have the rest.
 
 ### Data of the device's own (on by default)
 
@@ -252,7 +268,10 @@ If a board restarts when a browser connects, one of the two has run out:
    120 ms and come back.
 7. **The backup Wi-Fi.** Whether a phone joins it and stays, whether
    looking for the owner's network leaves the phone be, and how fast a large file goes over it.
-8. **The time.** Without a time server and after a power cut longer than
+8. **The cable beside Wi-Fi** (`ethernet`). Whether the chip for it answers, whether the device
+   leaves Wi-Fi for the cable and comes back when it is pulled out, and that it stays on
+   Wi-Fi when the cable leads to another device and nowhere else.
+9. **The time.** Without a time server and after a power cut longer than
    three days, the device cannot present a certificate browsers accept.
 
 ## Before it is a product
@@ -267,5 +286,5 @@ If a board restarts when a browser connects, one of the two has run out:
   about 600 kB of flash, and a running program needs at least 64 kB of
   heap, twice that while one replaces another. That needs the heap in
   external RAM first. Programs are also not yet kept across a restart.
-- IPv6, Ethernet on the S31, Wi-Fi beside the ESP32-P4, and updating the firmware over the air are not
+- IPv6, Wi-Fi beside the ESP32-P4, and updating the firmware over the air are not
   done.
