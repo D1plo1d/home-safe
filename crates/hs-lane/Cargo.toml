@@ -1,0 +1,15 @@
+[package]
+name = "hs-lane"
+description = "Sealed frames between two Home Secure devices on one cable, for what cannot wait for the rest."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-crypto.workspace = true
+
+[lints]
+workspace = true

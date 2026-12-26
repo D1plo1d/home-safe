@@ -42,6 +42,16 @@ mod storage;
 mod tailnet;
 #[cfg(feature = "usb-camera")]
 pub mod usb_camera;
+#[cfg(feature = "ethernet")]
+pub mod wired;
+
+#[cfg(all(feature = "ethernet", not(feature = "esp32s31")))]
+compile_error!("of the chips with a radio, only the ESP32-S31 can have a network cable as well");
+
+#[cfg(all(feature = "ethernet", not(feature = "psram")))]
+compile_error!(
+    "beside Wi-Fi, a cable's 37 kB leave too little RAM: it needs external RAM (feature `psram`)"
+);
 
 #[cfg(all(feature = "sensor-camera", not(feature = "esp32p4")))]
 compile_error!("only the ESP32-P4 has a camera port and an encoder");
@@ -327,6 +337,12 @@ async fn run_network(mut runner: embassy_net::Runner<'static, network::Interface
     runner.run().await
 }
 
+#[cfg(feature = "ethernet")]
+#[embassy_executor::task]
+async fn run_cable() -> ! {
+    wired::carry().await
+}
+
 /// What of the chip the Home Secure part uses. See [`board::parts`].
 pub struct Parts {
     /// Drives whatever the device switches.
@@ -351,6 +367,9 @@ pub struct Parts {
     /// What the network's cable is on.
     #[cfg(feature = "esp32p4")]
     pub cable: network::Port,
+    /// A network cable beside the radio, if the board has a socket for one.
+    #[cfg(feature = "ethernet")]
+    pub cable: Option<wired::Port>,
     /// The radio's other half.
     #[cfg(feature = "bluetooth")]
     pub bluetooth: esp_hal::peripherals::BT<'static>,
@@ -596,6 +615,13 @@ where
     #[cfg(feature = "esp32p4")]
     let port = parts.cable;
     let (mut radio, interface) = Radio::new(port);
+    #[cfg(feature = "ethernet")]
+    if let Some(port) = parts.cable {
+        let by_product = port.by_product;
+        if wired::start(port) && !by_product {
+            spawner.spawn(run_cable().expect("room for the cable's task"));
+        }
+    }
     let (stack, runner) = embassy_net::new(
         interface,
         embassy_net::Config::dhcpv4(Default::default()),
@@ -612,7 +638,7 @@ where
     {
         device.set_hosting(true);
         // The ways to be set up over the air, for when the device offers them.
-        let interface = network::Interface::access_point();
+        let interface = esp_radio::wifi::Interface::access_point();
         spawner.spawn(own_wifi::run(interface).expect("room for the setup task"));
     }
     #[cfg(feature = "bluetooth")]
@@ -825,6 +851,11 @@ where
         // Off its network, whoever's fault that is.
         if address.is_some() && !radio.is_connected(stack) {
             address = None;
+            // To the other one at once, if it has a cable and Wi-Fi.
+            #[cfg(feature = "ethernet")]
+            {
+                next_join = Clock::now();
+            }
             device.network_lost(now());
         }
         // A network may move to another channel, and take the device along.

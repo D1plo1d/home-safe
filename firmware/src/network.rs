@@ -1,5 +1,7 @@
 //! Wi-Fi. `cable.rs` is the same for a chip that has none.
 
+#[cfg(feature = "ethernet")]
+use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
 use embassy_time::{Duration, with_timeout};
 use esp_hal::peripherals::WIFI;
@@ -11,9 +13,19 @@ use esp_radio::wifi::{
 };
 use hs_device::{Network, ProvisionStatus};
 
+#[cfg(feature = "ethernet")]
+pub use crate::wired::Interface;
+#[cfg(not(feature = "ethernet"))]
 pub use esp_radio::wifi::Interface;
 /// What of the chip is for the network.
 pub type Port = WIFI<'static>;
+
+/// The cable's address on it, as the network stack writes it.
+#[cfg(feature = "ethernet")]
+fn by_cable_address() -> Option<embassy_net::HardwareAddress> {
+    let address = embassy_net::EthernetAddress(crate::wired::address()?);
+    Some(embassy_net::HardwareAddress::Ethernet(address))
+}
 
 unsafe extern "C" {
     /// Espressif's driver. Changing the mode this way leaves the station's
@@ -28,6 +40,9 @@ pub struct Radio {
     controller: WifiController<'static>,
     /// The device's own network, while it has one.
     own: Option<AccessPointConfig>,
+    /// It is on its network by the cable, and not by radio.
+    #[cfg(feature = "ethernet")]
+    on_cable: bool,
 }
 
 impl Radio {
@@ -47,8 +62,13 @@ impl Radio {
         let radio = Self {
             controller,
             own: None,
+            #[cfg(feature = "ethernet")]
+            on_cable: false,
         };
-        (radio, Interface::station())
+        let interface = esp_radio::wifi::Interface::station();
+        #[cfg(feature = "ethernet")]
+        let interface = Interface::new(interface);
+        (radio, interface)
     }
 
     /// Makes the device a network of its own to be set up over, with no
@@ -97,13 +117,50 @@ impl Radio {
         }
     }
 
-    pub fn is_connected(&self, _stack: Stack<'static>) -> bool {
+    #[cfg_attr(not(feature = "ethernet"), allow(unused_variables))]
+    pub fn is_connected(&self, stack: Stack<'static>) -> bool {
+        // On the other one now, it is not on the network that it was on.
+        #[cfg(feature = "ethernet")]
+        if self.on_cable || crate::wired::leads() {
+            return self.on_cable && self.by_cable(stack).is_some();
+        }
         self.controller.is_connected()
     }
 
-    /// The address on a network that nobody has to choose. There is none.
+    /// The address on a network that nobody has to choose: the one that a cable leads to.
+    #[cfg(feature = "ethernet")]
+    pub fn address(&mut self, stack: Stack<'static>) -> Option<[u8; 4]> {
+        let address = self.by_cable(stack);
+        self.on_cable |= address.is_some();
+        address
+    }
+    /// The same without a cable: there is none.
+    #[cfg(not(feature = "ethernet"))]
     pub fn address(&self, _stack: Stack<'static>) -> Option<[u8; 4]> {
         None
+    }
+
+    #[cfg(feature = "ethernet")]
+    fn by_cable(&self, stack: Stack<'static>) -> Option<[u8; 4]> {
+        let config = stack.config_v4().filter(|_| crate::wired::leads())?;
+        // Not one that is left over from Wi-Fi.
+        let ours = stack.hardware_address() == by_cable_address()?;
+        (ours && stack.is_link_up()).then(|| config.address.address().octets())
+    }
+
+    /// Goes over to the cable. Fails if nobody there gives the device an address.
+    #[cfg(feature = "ethernet")]
+    async fn join_by_cable(&mut self, stack: Stack<'static>) -> Result<[u8; 4], ProvisionStatus> {
+        // The radio has the air to itself then, for Bluetooth, say.
+        let _ = with_timeout(Duration::from_secs(1), self.controller.disconnect_async()).await;
+        for _ in 0..75 {
+            if let Some(address) = self.address(stack) {
+                return Ok(address);
+            }
+            embassy_time::Timer::after_millis(200).await;
+        }
+        crate::wired::doubt();
+        Err(ProvisionStatus::NoAddress)
     }
 
     /// The radio, for sending to other devices with no network between.
@@ -146,6 +203,33 @@ impl Radio {
     /// Joins a network and waits for an address. On failure, says why in
     /// the terms the device reports to the browser.
     pub async fn join(
+        &mut self,
+        network: &Network,
+        stack: Stack<'static>,
+    ) -> Result<[u8; 4], ProvisionStatus> {
+        #[cfg(feature = "ethernet")]
+        {
+            self.on_cable = false;
+            if crate::wired::leads() {
+                return self.join_by_cable(stack).await;
+            }
+            // It was set up over a cable, and knows no other network.
+            if network.ssid.as_bytes() == hs_device::nearby::CABLE.as_bytes() {
+                return Err(ProvisionStatus::NetworkNotFound);
+            }
+            // Somebody plugs a cable in meanwhile: that is better.
+            let joining = self.join_wifi(network, stack);
+            let joined = select(joining, crate::wired::changes_from(false)).await;
+            return match joined {
+                Either::First(joined) => joined,
+                Either::Second(()) => self.join_by_cable(stack).await,
+            };
+        }
+        #[cfg(not(feature = "ethernet"))]
+        self.join_wifi(network, stack).await
+    }
+
+    async fn join_wifi(
         &mut self,
         network: &Network,
         stack: Stack<'static>,

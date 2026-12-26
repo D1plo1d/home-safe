@@ -19,6 +19,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod cable;
+
 /// An IPv4 address and a UDP port.
 pub type Endpoint = ([u8; 4], u16);
 
