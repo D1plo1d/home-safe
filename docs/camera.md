@@ -48,6 +48,27 @@ drivers](../vendor/esp32p4-camera/README.md).
 Exposure and white balance are the sensor's own. Not used yet of the ESP32-P4: its second
 core, its hardware for AES, and the faster ways to read a card.
 
+## On a USB cable
+
+The ESP32-P4's camera is a webcam as well, for what its **high-speed USB port** is plugged
+into: an ESP32-S31 with [`usb-camera`](usb-camera.md), as a printer has, or any computer. It
+makes one size of H.264 (UVC 1.5, "frame based", over a bulk endpoint), and a key frame when it
+is asked for one. No network is needed for that, nor any setting up, and all else goes on beside
+it.
+
+- **The port.** On Waveshare's ESP32-P4-ETH it is the small connector with 4 pins, not the USB-C
+  one, which is for power and for flashing. Whether it takes power from there too is not
+  known: until it is, give the board its own, and connect only ground and the two data wires.
+- **Who sees it.** Whoever can plug a cable into it, live and nothing that was recorded. If the
+  owner has switched the camera off, nothing comes out here either.
+- **A computer** shows it if its program takes H.264 from a webcam: on Linux
+  `ffplay -f v4l2 -input_format h264 /dev/video0`.
+- **Its numbers** on the bus (1209:0001) are for trying things out. Whoever sells one needs
+  their own.
+
+`crates/hs-uvc/src/webcam.rs` is tested against what reads webcams on the ESP32-S31, over a
+pretend bus (`crates/hs-uvc/tests/webcam.rs`). Neither has been on a real one.
+
 ## Recording
 
 It records all the time, unless its owner says that it is only to be watched, or is off. Off

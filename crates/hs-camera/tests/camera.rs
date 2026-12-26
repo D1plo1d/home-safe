@@ -145,6 +145,8 @@ struct Noise {
     /// How many bytes most frames have.
     size: u32,
     asked: bool,
+    /// Whether it may show what it sees to others.
+    sees: bool,
     /// How wide its pictures are, more or less.
     wide: u8,
 }
@@ -164,6 +166,7 @@ impl Noise {
             jpegs: false,
             size,
             asked: false,
+            sees: false,
             wide: 80,
         }
     }
@@ -214,6 +217,9 @@ impl Eye for Noise {
     fn with_reel(&mut self, look: &mut dyn FnMut(&mut Reel)) {
         self.asked = true;
         look(&mut self.reel);
+    }
+    fn allow(&mut self, sees: bool) {
+        self.sees = sees;
     }
 }
 
@@ -440,10 +446,12 @@ fn the_owner_says_what_is_kept() {
     }
     assert_eq!(camera.request(true, b"\xff\xff"), [1]);
 
+    assert!(camera.eye().sees);
     ask(&mut camera, true, RequestAsk::Set(off));
     camera.eye().asked = false;
     run(&mut camera, 100);
     assert!(!camera.eye().asked, "nobody looks");
+    assert!(!camera.eye().sees, "nor on a cable of its own");
     assert_eq!(camera.picture_room(), Some(0));
     let watched = hs_device::Watched::default();
     assert!(camera.picture(None, &watched).is_none());

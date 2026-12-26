@@ -48,7 +48,7 @@ pub const HEAP_BYTES: usize = 92 * 1024;
 /// The camera's encoder needs 160 kB of it for pictures of 1920 dots across. There is no
 /// radio that would.
 #[cfg(feature = "esp32p4")]
-pub const HEAP_BYTES: usize = 232 * 1024;
+pub const HEAP_BYTES: usize = 224 * 1024;
 #[cfg(feature = "esp32")]
 pub const HEAP_BYTES: usize = 71 * 1024;
 
@@ -227,13 +227,14 @@ pub fn parts(p: esp_hal::peripherals::Peripherals) -> crate::Parts {
 /// What a camera is on: the USB port, which has pins of its own.
 #[cfg(feature = "esp32s31")]
 pub type Eye = esp_hal::peripherals::USB_HS<'static>;
-/// What a camera is on: the wires that its sensor is told things by. The camera port has pins
-/// of its own.
+/// What a camera is on: the wires that its sensor is told things by, and the USB port that it
+/// can be a webcam on. That one and the camera port have pins of their own.
 #[cfg(feature = "esp32p4")]
 pub struct Eye {
     pub i2c: esp_hal::peripherals::I2C0<'static>,
     pub data: esp_hal::gpio::AnyPin<'static>,
     pub clock: esp_hal::gpio::AnyPin<'static>,
+    pub usb: esp_hal::peripherals::USB_HS<'static>,
 }
 
 /// See [`parts`] and [`Eye`].
@@ -336,6 +337,7 @@ pub fn parts_and_eye(p: esp_hal::peripherals::Peripherals) -> (crate::Parts, Eye
         i2c: p.I2C0,
         data: p.GPIO7.into(),
         clock: p.GPIO8.into(),
+        usb: p.USB_HS,
     };
     let parts = crate::Parts {
         output: p.GPIO4.into(),

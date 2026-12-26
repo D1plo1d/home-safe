@@ -28,7 +28,7 @@ use esp_hal::usb::otg::Usb;
 use esp_hal::usb::otg::embassy_usb_host::Driver;
 use hs_film::Reel;
 use hs_uvc::offer::Want;
-use hs_uvc::talk::{ADDRESS, Agreed, BULK, Fault, Link, greet, source};
+use hs_uvc::talk::{ADDRESS, Agreed, BULK, Fault, Link, Reading, greet, source};
 use hs_uvc::{Film, Got};
 
 /// How the camera stands.
@@ -241,21 +241,15 @@ async fn read<'d, M: SharedRawMutex + 'd>(
     if !agreed.setting.isochronous {
         let mut pipe = allocator.alloc_pipe::<Bulk, In>(ADDRESS, &endpoint, None)?;
         let mut buffer = vec![0; BULK];
-        // How much of a payload has come. It ends with a transfer that is not full, or
-        // when it is as long as was agreed.
-        let mut come = 0;
+        let mut reading = Reading::new(agreed);
         while camera.is_needed() {
-            let transfer = pipe.request_in(&mut buffer);
+            let asked = reading.ask();
+            let transfer = pipe.request_in(&mut buffer[..asked]);
             let len = match with_timeout(SILENCE, transfer).await {
                 Ok(result) => result?,
                 Err(_) => return Err(Fault::Usb),
             };
-            camera.take(film.take(&buffer[..len], come == 0));
-            come += len;
-            if len < buffer.len() || come >= agreed.payload as usize {
-                come = 0;
-                camera.take(film.rest());
-            }
+            reading.take(&buffer[..len], &mut film, |got| camera.take(got));
             let wants = camera.0.borrow_mut().reel.wants_key();
             ask(wants).await;
         }

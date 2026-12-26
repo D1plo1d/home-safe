@@ -747,6 +747,10 @@ fn a_machine_can_show_the_qr_code_until_the_device_has_an_owner() {
     device.set_listening(true);
     at(&mut device, 500_000);
     assert_eq!(news(), [(None, Showing::Waiting)]);
+    // It goes on while packets do not get away.
+    device.set_listening(false);
+    device.tend_machine(Instant::from_micros(500_020_000));
+    assert_eq!(news().len(), 1);
 }
 
 #[test]

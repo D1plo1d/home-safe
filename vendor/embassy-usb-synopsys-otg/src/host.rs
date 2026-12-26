@@ -1703,7 +1703,12 @@ where
                     if let Err(e) = self.halt_channel().await {
                         break Err(e);
                     }
-                    yield_now().await;
+                    if ep_type == EndpointType::Bulk && matches!(ev, ChannelEvent::Nak) {
+                        // It has nothing yet. Asked again at once it would be asked all the time.
+                        embassy_time::Timer::after(BULK_PAUSE).await;
+                    } else {
+                        yield_now().await;
+                    }
                     if self.is_removed() {
                         break Err(PipeError::Disconnected);
                     }
@@ -2034,6 +2039,9 @@ async fn with_timeout<R>(
 /// Transaction errors in a row after which a transfer fails (USB 2.0 §5.8.5, the host retries a
 /// transaction up to three times).
 const MAX_XACT_ERRORS: u8 = 3;
+
+/// How long a bulk endpoint that has nothing to send is left alone.
+const BULK_PAUSE: embassy_time::Duration = embassy_time::Duration::from_micros(500);
 
 /// Frame numbers wrap around at this (HFNUM.FRNUM).
 const FRAME_MASK: u16 = 0x3fff;

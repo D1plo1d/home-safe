@@ -107,6 +107,10 @@ usb-camera = ["pictures", "dep:hs-uvc", "dep:hs-film", "dep:embassy-usb-driver",
 # external RAM.
 sensor-camera = ["pictures", "dep:hs-film", "dep:esp32p4-camera"]
 
+# That camera as a webcam too (src/webcam.rs), on the ESP32-P4's high-speed USB port: for an
+# ESP32-S31 with `usb-camera`, or any computer.
+webcam = ["sensor-camera", "dep:hs-uvc", "hs-uvc/webcam"]
+
 # A network cable beside Wi-Fi on the ESP32-S31 (src/wired.rs), which has the chip's half of
 # it: used whenever it leads to a network, and Wi-Fi if not. 37 kB of RAM, so with `psram`.
 ethernet = []

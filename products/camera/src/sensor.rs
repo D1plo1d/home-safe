@@ -47,4 +47,8 @@ impl Eye for Port {
     fn turn(&mut self, gets: u32, records: bool) {
         self.0.turn(gets, records);
     }
+
+    fn allow(&mut self, sees: bool) {
+        self.0.allow(sees);
+    }
 }

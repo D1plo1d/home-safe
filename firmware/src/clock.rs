@@ -2,15 +2,32 @@
 
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpAddress, Stack, dns::DnsQueryType};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, with_timeout};
 use hs_device::sntp;
 
 /// Where to ask the time. Any public time server will do.
 const TIME_SERVER: &str = "pool.ntp.org";
 
+/// Has the task ask.
+pub static ASK: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// What it heard: seconds since 1970, or nothing.
+pub static HEARD: Signal<CriticalSectionRawMutex, Option<u64>> = Signal::new();
+
+/// Asks in a task of its own. On a network with no way out it takes eight seconds to find that
+/// out, and the main loop has a machine to look after.
+#[embassy_executor::task]
+pub async fn run(stack: Stack<'static>) -> ! {
+    loop {
+        ASK.wait().await;
+        HEARD.signal(time_of_day(stack).await);
+    }
+}
+
 /// Asks a time server what time it is. `None` if there is no answer, as on
 /// a network with no way out.
-pub async fn time_of_day(stack: Stack<'static>, entropy: fn(&mut [u8])) -> Option<u64> {
+async fn time_of_day(stack: Stack<'static>) -> Option<u64> {
     let server = with_timeout(
         Duration::from_secs(5),
         stack.dns_query(TIME_SERVER, DnsQueryType::A),
@@ -28,7 +45,7 @@ pub async fn time_of_day(stack: Stack<'static>, entropy: fn(&mut [u8])) -> Optio
     socket.bind(0).ok()?;
 
     let mut nonce = [0u8; 8];
-    entropy(&mut nonce);
+    crate::entropy(&mut nonce);
     socket
         .send_to(&sntp::request(nonce), (server, sntp::PORT))
         .await

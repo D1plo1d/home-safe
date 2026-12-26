@@ -8,6 +8,8 @@
 //! program in it. Nothing it sends can make this read or write where it should not, take
 //! more memory than it is given, or not come to an end.
 //!
+//! The feature `webcam` is the other side: a chip with a camera of its own that is plugged in as one.
+//!
 //! Not here: pictures that are not compressed, which no small chip could send on, and
 //! cameras behind a hub.
 
@@ -20,6 +22,8 @@ pub mod jpeg;
 pub mod offer;
 mod packets;
 pub mod talk;
+#[cfg(feature = "webcam")]
+pub mod webcam;
 
 pub use packets::{Assembler, Taken};
 

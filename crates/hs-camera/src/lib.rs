@@ -79,6 +79,11 @@ pub trait Eye {
     /// more than gets through; while it is recorded, no less than what the recording is
     /// good for.
     fn turn(&mut self, _gets: u32, _records: bool) {}
+
+    /// Told often: whether the owner lets it see. Nothing here asks for its pictures while
+    /// they do not. An eye that shows them to somebody else as well, over a cable, has to
+    /// stop that too, and may only begin once it was told that it may.
+    fn allow(&mut self, _sees: bool) {}
 }
 
 /// A camera, as a device's machine.
@@ -133,6 +138,7 @@ impl<E: Eye> Camera<E> {
     fn tend(&mut self) {
         let records = !self.settings.off && !self.settings.live_only && self.recorder.can();
         let now = self.eye.now();
+        self.eye.allow(!self.settings.off);
         self.recorder.keep_for(self.settings.days);
         if records {
             let recorder = &mut self.recorder;
