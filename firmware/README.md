@@ -25,6 +25,8 @@ Expect the first hours on a board to go into this crate.
 | `src/storage.rs` | The root secret and the device's state in flash |
 | `src/card.rs` | An SD card (feature `sd-card`) |
 | `src/usb_camera.rs` | A webcam on the S31 (feature `usb-camera`; [guide](../docs/usb-camera.md)) |
+| `src/usb_cable.rs` | The S31's USB port as a network adapter for some other machine (feature `usb-cable`; [guide](../docs/usb-cable.md)) |
+| `src/links.rs` | TCP connections for a product's machine (feature `links`) |
 | `src/sensor.rs` | A sensor on the P4's camera port, and its H.264 encoder (feature `sensor-camera`; [guide](../docs/camera.md)) |
 | `src/board.rs` | Memory sizes and pins |
 

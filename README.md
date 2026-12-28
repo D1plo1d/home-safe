@@ -159,6 +159,7 @@ cargo run --release -p hs-sim --example song -- piece.wav
 | [`crates/hs-camera`](crates/hs-camera) | A camera of Home Secure's own: live, recorded to a card, and found again ([guide](docs/camera.md)). [`web/camera-app`](web/camera-app) is its app |
 | [`crates/hs-look`](crates/hs-look) | Single pictures from a camera to another device, at the moment that the other chooses ([spec](docs/protocols/look.md)) |
 | [`crates/hs-uvc`](crates/hs-uvc) | USB webcams that make H.264 or JPEGs, on the ESP32-S31 ([guide](docs/usb-camera.md)) |
+| [`crates/hs-usbnet`](crates/hs-usbnet) | Being a USB network adapter, so that a machine is reached through the device alone ([guide](docs/usb-cable.md)) |
 | [`crates/hs-crypto`](crates/hs-crypto) | Post-quantum identity (ML-KEM-768), X25519, HKDF, ChaCha20-Poly1305 |
 | [`crates/hs-provision`](crates/hs-provision) | QR pairing code, sealed Wi-Fi request and status reply ([spec](docs/protocols/provisioning.md)) |
 | [`crates/hs-modem`](crates/hs-modem) | Data-over-sound modem: the data is the hi-hat of a song, with Reed-Solomon |
