@@ -50,6 +50,9 @@ message PeerMessage {
     // Setting up a new device that may be near the receiver. Within a cell.
     Introduce introduce = 17;
     Introduced introduced = 18;
+    // From the sender's machine to the receiver's, of another cell or passed on in the
+    // receiver's own.
+    bytes far = 19;
   }
 }
 

@@ -240,8 +240,9 @@ impl Records {
         // Who only helps knows nothing of what the others agree on.
         let deciders = fleet.roster.iter().flat_map(|roster| roster.deciders());
         let mut group: Vec<Replica> = deciders.copied().collect();
-        let began = self.ledger.state().voters.len() > 1;
-        self.works = group.contains(&me) && (group.len() > 1 || began);
+        // One that is alone in its cell agrees with itself, so that others can join it, and
+        // other cells can rely on what it says.
+        self.works = group.contains(&me);
         if !self.works {
             self.unlink(|_| false);
             return;

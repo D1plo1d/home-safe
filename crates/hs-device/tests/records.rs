@@ -151,6 +151,25 @@ impl Rig {
 
     /// `keys`: which leads first follows from them.
     fn with_keys(count: usize, keys: u8) -> Self {
+        let mut rig = Self::switched_on(count, keys);
+        rig.join(&(0..count).collect::<Vec<_>>(), 1);
+        rig.run(60_000, |rig| {
+            (0..count).all(|i| {
+                let settled =
+                    |s: Standing| s.voters.len() == count && s.casting.is_some() == (count == 2);
+                rig.decides(i) && rig.standing(i).is_some_and(settled)
+            })
+        });
+        assert!((0..count).all(|i| rig.decides(i)));
+        rig
+    }
+
+    /// Devices that are not in a cell yet.
+    fn apart(count: usize) -> Self {
+        Self::switched_on(count, 1)
+    }
+
+    fn switched_on(count: usize, keys: u8) -> Self {
         let state = State {
             network: Some(Network {
                 ssid: Ssid::new(b"Attic").unwrap(),
@@ -179,15 +198,6 @@ impl Rig {
         for i in 0..count {
             rig.start(i);
         }
-        rig.join(&(0..count).collect::<Vec<_>>(), 1);
-        rig.run(60_000, |rig| {
-            (0..count).all(|i| {
-                let settled =
-                    |s: Standing| s.voters.len() == count && s.casting.is_some() == (count == 2);
-                rig.decides(i) && rig.standing(i).is_some_and(settled)
-            })
-        });
-        assert!((0..count).all(|i| rig.decides(i)));
         rig
     }
 
@@ -232,6 +242,11 @@ impl Rig {
 
     /// Makes some of them a cell.
     fn join(&mut self, members: &[usize], serial: u64) {
+        self.tell(members, serial, members);
+    }
+
+    /// The same, but only `told` hear of it from the admin.
+    fn tell(&mut self, members: &[usize], serial: u64, told: &[usize]) {
         let codes: Vec<_> = members
             .iter()
             .map(|i| {
@@ -246,7 +261,7 @@ impl Rig {
             members: codes.iter().map(|code| code.0).collect(),
             helpers: Vec::new(),
         });
-        for (n, i) in members.iter().enumerate() {
+        for (n, i) in members.iter().enumerate().filter(|(_, i)| told.contains(i)) {
             let card = self.key.sign_card(&hs_card::Card {
                 identity: codes[n].0,
                 transport: codes[n].1,
@@ -254,7 +269,8 @@ impl Rig {
                 cell: 1,
                 issued: UNIX * 1000,
             });
-            let other = usize::from(n == 0);
+            // One that is alone starts from itself, which does no harm.
+            let other = usize::from(n == 0 && members.len() > 1);
             let mut from = codes[other].0.0.to_vec();
             from.extend_from_slice(&codes[other].1);
             from.extend_from_slice(&[192, 168, 1, 20 + members[other] as u8]);
@@ -642,5 +658,37 @@ fn one_that_was_off_for_a_moment_joins_in_again_though_nobody_has_anything_to_sa
         rig.run(8_000, |_| false);
         rig.start(i);
         assert!(rig.run(45_000, |rig| rig.decides(i)), "{i}");
+    }
+}
+
+/// With more devices than one cell takes the next one begins a cell of its own.
+#[test]
+fn one_alone_in_its_cell_decides_and_others_join_it() {
+    let mut rig = Rig::apart(3);
+    let decides = |rig: &Rig, i: usize, count: usize| {
+        let standing = rig.standing(i);
+        standing.is_some_and(|s| s.decides && s.voters.len() == count)
+    };
+    rig.join(&[0], 1);
+    rig.claim(0, "mine");
+    assert!(
+        rig.run(30_000, |rig| decides(rig, 0, 1) && rig.printed(0, "mine")),
+        "it decides alone: {:?}",
+        rig.standing(0)
+    );
+    for (serial, members) in [(2, &[0, 1][..]), (3, &[0, 1, 2])] {
+        rig.run(20_000, |_| false);
+        // The others hear of it from the new one.
+        rig.tell(members, serial, &members[members.len() - 1..]);
+        let count = members.len();
+        let all = |rig: &Rig| members.iter().all(|i| decides(rig, *i, count));
+        assert!(
+            rig.run(60_000, all),
+            "{:?} {:?}",
+            rig.standing(0),
+            rig.standing(count - 1)
+        );
+        let known = |rig: &Rig| rig.known(count - 1, "mine").is_some();
+        assert!(rig.run(10_000, known), "and tells what it had");
     }
 }

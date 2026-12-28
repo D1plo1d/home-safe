@@ -443,6 +443,11 @@ jobs:
         run: |
           node web/bootstrap/tests/groups.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # More of them than one cell takes.
+      - name: Devices in several cells that work together
+        run: |
+          timeout 390 node web/bootstrap/tests/teams.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       # A camera's pictures: pieces lost, late and forged, then in Chrome.
       - name: Watch a device's camera
         run: |

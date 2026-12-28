@@ -101,9 +101,9 @@ pub use light::{AddressCode, Colour, Light, Showing};
 #[cfg(feature = "pictures")]
 pub use machine::Watched;
 pub use machine::{
-    Cell, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files, MAX_MACHINE_EVENT,
-    MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome, Proposal, Setup, Standing,
-    Version,
+    Cell, Far, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files,
+    MAX_MACHINE_EVENT, MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome,
+    Proposal, Setup, Standing, Version,
 };
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
 #[cfg(feature = "pictures")]
@@ -1685,6 +1685,12 @@ impl<A: Address> Device<A> {
                 let from = peer.0[..8].try_into().expect("eight bytes");
                 machine.hear(from, &message);
             }
+            if let Some((peer, message)) = received.far
+                && let Some(machine) = &mut self.shared.machine
+            {
+                let from = peer.0[..8].try_into().expect("eight bytes");
+                machine.hear_far(from, &message);
+            }
             #[cfg(feature = "records")]
             if let Some((peer, packet)) = received.records {
                 let shared = &mut self.shared;
@@ -1983,7 +1989,10 @@ impl<A: Address> Device<A> {
     fn roster_changed(&mut self, now: Instant) {
         if let Some(fleet) = &self.shared.fleet {
             self.cluster.pass_roster_on(fleet);
+            self.cluster
+                .members_changed(&self.shared.state.peers, fleet);
         }
+        self.note_found();
         self.tell_machine_of_cell(now, true);
     }
 
@@ -2021,6 +2030,9 @@ impl<A: Address> Device<A> {
             me,
             others: others(false),
             helpers: others(true),
+            number: members
+                .and(shared.fleet.as_ref())
+                .map(|fleet| fleet.card.cell),
         };
         if shared.cell.as_ref() == Some(&cell) {
             return;
@@ -2050,11 +2062,19 @@ impl<A: Address> Device<A> {
         // A bound, in case it never runs out.
         for _ in 0..4 {
             let Some((to, message)) = machine.say() else {
-                return;
+                break;
             };
             if message.len() <= MAX_MACHINE_MESSAGE {
                 self.cluster.say(to, &message, fleet);
             }
+        }
+        if let Some((to, message)) = machine.say_far()
+            && message.len() <= MAX_MACHINE_MESSAGE
+        {
+            let mut random = [0; 4];
+            (shared.entropy)(&mut random);
+            let random = u32::from_be_bytes(random) as usize;
+            self.cluster.say_far(now, to, message, fleet, random);
         }
     }
 
@@ -2066,6 +2086,11 @@ impl<A: Address> Device<A> {
         for (tag, nodes) in core::mem::take(&mut self.cluster.nearest_files) {
             let me = self.shared.fingerprint;
             self.shared.sharing.found(ms, &me, tag, nodes);
+        }
+        if let Some(cell) = self.shared.sharing.waits_for_cell()
+            && let Some(there) = self.cluster.cell_found(cell)
+        {
+            self.shared.sharing.found_cell(there.to_vec());
         }
         let shared = &mut self.shared;
         if shared.fleet.is_none() || self.cluster.has_to_send() || shared.sharing.next_due() > ms {
@@ -2089,6 +2114,11 @@ impl<A: Address> Device<A> {
                 files::Out::Send(to, message) => self.cluster.send(&to, &message),
                 files::Out::Reach(to, message) => self.cluster.send_to(now, &to, message),
                 files::Out::Find(id, tag) => self.cluster.dht_find_file(now, id, tag),
+                files::Out::FindCell(cell) => {
+                    if let Some(fleet) = &shared.fleet {
+                        self.cluster.look_for_cell(now, cell, fleet);
+                    }
+                }
             }
         }
     }

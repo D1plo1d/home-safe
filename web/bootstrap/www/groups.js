@@ -19,7 +19,11 @@
 import { StandingState, Status } from "./messages.js";
 
 const OP = { public: 1, card: 2, roster: 3, who: 4, carryOn: 5 };
-const MOST = 16;
+// A cell has at most so many members, and takes printers and the like only up to FULL, so
+// that there is room for cameras. The next ones begin another cell of the same team: cells
+// whose numbers have the same upper six bits share their work (docs/protocols/cluster.md).
+const MOST = 16, FULL = 12, TEAM = 10;
+const teamOf = (cell) => cell >> TEAM;
 
 const u16 = (n) => new Uint8Array([n >> 8, n & 255]);
 const u32 = (n) => new Uint8Array([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
@@ -42,8 +46,33 @@ async function grouping(page) {
     if (answer.status !== Status.OK) throw new Error(`${whose.name} did not take that. It may need newer firmware.`);
     return answer;
   };
+  const devices = () => vault.data.devices.filter((d) => d.fleet === fleet && d.cell);
   const inGroup = (d) => d.fleet === fleet && d.cell && d.cell === device.cell;
+  const inTeam = (d) => Boolean(d.fleet === fleet && d.cell && device.cell && teamOf(d.cell) === teamOf(device.cell));
+  const members = (cell) => devices().filter((d) => d.cell === cell);
   const group = () => vault.data.devices.filter((d) => d === device || inGroup(d));
+
+  // The number of a new cell: of a team of its own, or of this one.
+  function newCell(team) {
+    const taken = new Set(devices().map((d) => (team === undefined ? teamOf(d.cell) : d.cell)));
+    const from = team === undefined ? 0 : team << TEAM, count = 1 << (team === undefined ? 16 - TEAM : TEAM);
+    const start = new DataView(page.random(4).buffer).getUint32(0);
+    for (let i = 0; i < count; i += 1) {
+      const number = from + (start + i) % count;
+      if (taken.has(number)) continue;
+      if (team !== undefined && number) return number;
+      if (team === undefined) return (number << TEAM) + 1 + start % ((1 << TEAM) - 1);
+    }
+    throw new Error("No more devices can work together.");
+  }
+  // Where the next one goes: here, or where there is the most room, or into a cell of its own.
+  function cellFor() {
+    if (members(device.cell).length < FULL) return device.cell;
+    const counts = new Map();
+    for (const d of devices().filter(inTeam)) counts.set(d.cell, (counts.get(d.cell) || 0) + 1);
+    const [[cell, count]] = [...counts].sort((a, b) => a[1] - b[1]);
+    return count < FULL ? cell : newCell(teamOf(device.cell));
+  }
 
   // Makes a device part of the group, and tells it of another to start from.
   async function admit(d, to, cell, start) {
@@ -58,38 +87,76 @@ async function grouping(page) {
     return { identity: who.slice(0, 32), transportKey: who.slice(32), addresses };
   };
   // The highest bit of a length says that this one only helps.
-  const roster = () => sign(OP.roster, seed, u16(device.cell), u64(Date.now()),
-    ...group().flatMap((d) => [u16(code(d).length + (d.helps ? 0x8000 : 0)), code(d)]));
+  const roster = (cell = device.cell) => sign(OP.roster, seed, u16(cell), u64(Date.now()),
+    ...members(cell).flatMap((d) => [u16(code(d).length + (d.helps ? 0x8000 : 0)), code(d)]));
 
   // `helps`: the kind of device that is to help this one, and not to be one like it.
   async function join(other, helps = "") {
-    if (!inGroup(other) && group().length >= MOST) throw new Error(`At most ${MOST} devices work together.`);
+    if (helps && !inGroup(other) && group().length >= MOST) throw new Error(`${device.name} already works with as many devices as it can.`);
     await page.reach(other, async (there, itsKind) => {
       other.kind = itsKind || "none";
       if (helps && itsKind !== helps) throw new Error(`${other.name} is no ${helps}.`);
       if (!helps && itsKind !== kind) throw new Error(`${other.name} is another kind of device. It cannot share this one's work.`);
       const here = await whereIs(device, connection);
       if (device.fleet !== fleet || !device.cell) {
-        await admit(device, connection, 1 + new DataView(page.random(4).buffer).getUint32(0) % 65535);
+        await admit(device, connection, newCell());
       }
-      await admit(other, there, device.cell, here);
+      const cell = helps ? device.cell : inTeam(other) ? other.cell : cellFor();
+      if (cell !== device.cell) {
+        // It tells the others of its cell, which it finds by itself.
+        await admit(other, there, cell, here);
+        delete other.helps;
+        return void await ask(there, other, { roster: roster(cell) });
+      }
+      await admit(other, there, cell, here);
       if (helps) other.helps = hex(sign(OP.who, code(other)).slice(0, 8)); else delete other.helps;
       // It tells the rest of the group.
       await admit(device, connection, device.cell, await whereIs(other, there));
-      const members = roster();
-      await ask(there, other, { roster: members });
-      await ask(connection, device, { roster: members });
+      const signed = roster();
+      await ask(there, other, { roster: signed });
+      await ask(connection, device, { roster: signed });
     });
   }
 
+  const carryOn = (d, to, count, after) => ask(to, d, {
+    carryOn: sign(OP.carryOn, seed, u16(d.cell), u32(count + 1), after, code(d)),
+  });
+  // Those that were taken out may have been needed to agree on that.
+  async function settle(d, to) {
+    for (let i = 0; i < 6; i += 1) {
+      const now = (await to.ask({ standing: {} }).catch(() => ({}))).standing;
+      if (!now || now.state !== StandingState.UNDECIDED || now.member.some((one) => !one.here && !one.linked)) return;
+      if (i > 3) return void await carryOn(d, to, now.count, now.name);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  }
+
   async function leave(other) {
+    const { cell } = other;
     delete other.cell; delete other.fleet; delete other.helps;
-    await ask(connection, device, { roster: roster() });
+    if (cell === device.cell) {
+      await ask(connection, device, { roster: roster() });
+      await settle(device, connection);
+    } else {
+      // Any one of its cell can tell the others.
+      let told = !members(cell).length;
+      for (const one of members(cell)) {
+        if (told) break;
+        await page.reach(one, async (there) => {
+          await ask(there, one, { roster: roster(cell) });
+          await settle(one, there);
+        }).then(() => { told = true; }, () => {});
+      }
+      if (!told) {
+        Object.assign(other, { cell, fleet });
+        throw new Error(`None of those that ${other.name} agrees with could be reached. Switch one of them on, and try again.`);
+      }
+    }
     // The others know now. That it knows too is better, but it may be off.
     await page.reach(other, (there) => ask(there, other, { leaveFleet: {} })).catch(() => {});
   }
 
-  return { sign, seed, code, ask, group, inGroup, join, leave };
+  return { sign, code, ask, carryOn, group, inGroup, inTeam, join, leave };
 }
 
 // Has the owner choose the camera that looks at what the open device does: `of`, in words.
@@ -158,7 +225,7 @@ export async function camera(page, { of, now }) {
 
 export async function choose(page) {
   const { device, connection, kind, vault, concat, utf8, base64, hex, $, show, say } = page;
-  const { sign, seed, code, ask, inGroup, join, leave } = await grouping(page);
+  const { sign, code, carryOn, inTeam, join, leave } = await grouping(page);
 
   // How the group stands: whether it can agree on anything, and who is missing for
   // that. `null`: there is nothing to agree on, or older firmware.
@@ -178,20 +245,8 @@ export async function choose(page) {
     }
     return out;
   }
-  const goOn = (how) => ask(connection, device, {
-    carryOn: sign(OP.carryOn, seed, u16(device.cell), u32(how.count + 1), how.after, code(device)),
-  });
+  const goOn = (how) => carryOn(device, connection, how.count, how.after);
   const list = (names) => names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
-  // Those that were taken out may have been needed to agree on that.
-  async function settle() {
-    for (let i = 0; i < 6; i += 1) {
-      const how = await standing().catch(() => null);
-      if (!how || how.decides || how.gone.length) return;
-      if (i > 3) return goOn(how);
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-    }
-  }
 
   return new Promise((done, failed) => {
     page.lost.catch(() => {}).finally(() => failed(new Error("The connection was lost")));
@@ -200,6 +255,7 @@ export async function choose(page) {
     show(`<h1>Work together</h1>
       <p>Devices that work together share what there is to do. Whoever may use one of them can then use them all.</p>
       <div class="notice" id="standing" role="status" hidden></div>
+      <button class="quiet" id="all" hidden></button>
       ${others.length ? `<ul class="switches" id="switches"></ul>` : `<p class="note">There is no other device like this one in your list. Set the next one up first: scan the QR code on it with this phone's camera.</p>`}
       <p class="note" id="two" hidden></p>
       <details class="advanced" id="advanced" hidden><summary>Advanced</summary>
@@ -304,26 +360,51 @@ export async function choose(page) {
       toggle.setAttribute("aria-label", `Work together with ${other.name}`);
       const stand = () => {
         li.hidden = Boolean(other.kind) && other.kind !== kind;
-        li.querySelector("small").textContent = inGroup(other) ? "Works together with this one" : "On its own";
-        toggle.checked = inGroup(other);
+        li.querySelector("small").textContent = inTeam(other) ? "Works together with this one" : "On its own";
+        toggle.checked = inTeam(other);
       };
       toggle.addEventListener("change", async () => {
         const all = [$("done"), ...rows.map((row) => row.toggle)];
         for (const one of all) one.disabled = true;
         say(`Telling ${other.name}…`);
         try {
-          await (toggle.checked ? join(other) : leave(other).then(settle));
-          say(inGroup(other) ? `${other.name} and ${device.name} work together now.` : `${other.name} is on its own again.`);
+          await (toggle.checked ? join(other) : leave(other));
+          say(inTeam(other) ? `${other.name} and ${device.name} work together now.` : `${other.name} is on its own again.`);
         } catch (error) {
           say(error.unreachable ? `Could not reach ${other.name}. Switch it on, and try again.` : String(error.message || error), true);
         }
         await vault.save().catch(() => {});
         for (const row of rows) row.stand();
         for (const one of all) one.disabled = false;
+        offerAll();
       });
       stand();
       $("switches").append(li);
       return { toggle, stand };
     });
+
+    // One switch after the other is tedious with many.
+    const alone = () => others.filter((other) => other.kind === kind && !inTeam(other));
+    function offerAll() {
+      const count = alone().length;
+      $("all").hidden = count < 3;
+      $("all").textContent = `Add all ${count}`;
+    }
+    $("all").addEventListener("click", async () => {
+      const all = [$("done"), $("all"), ...rows.map((row) => row.toggle)], which = alone(), missed = [];
+      for (const one of all) one.disabled = true;
+      for (const [i, other] of which.entries()) {
+        say(`Telling ${other.name}, ${i + 1} of ${which.length}…`);
+        await join(other).catch(() => missed.push(other.name));
+        // What is done so far is kept, whatever becomes of the rest.
+        await vault.save().catch(() => {});
+        for (const row of rows) row.stand();
+      }
+      const some = missed.length > 3 ? `${missed.length} of them` : missed.length ? list(missed) : "";
+      say(some ? `Could not reach ${some}. Switch them on, and try again.` : "They all work together now.", Boolean(some));
+      for (const one of all) one.disabled = false;
+      offerAll();
+    });
+    offerAll();
   });
 }
