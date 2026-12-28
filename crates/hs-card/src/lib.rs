@@ -30,6 +30,9 @@
 //! whether one is there or not. Bit `i` of `helpers` stands for the member at `i`; a roster
 //! without any is of version 1.
 //!
+//! Not the fleet's but a vault's are the entries of its log ([`vault`]), which a person's
+//! browsers leave with their devices for each other.
+//!
 //! If too few of a cell's members are left to agree on anything, a [`CarryOn`],
 //! signed too, says that one of them decides alone from then on
 //! (`hs_cluster::ledger`).
@@ -56,6 +59,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+
+pub mod vault;
 
 use alloc::vec::Vec;
 

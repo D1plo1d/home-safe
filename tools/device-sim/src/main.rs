@@ -6,6 +6,8 @@
 //! it works together with others of that kind. `HS_CAMERA`, such as `1280x720x30`, gives it
 //! a camera with pictures so wide and high, and so many a second: a square that goes about
 //! on something like cloth. They are JPEGs, or a film with `1280x720x30xh264`.
+//! `HS_CARD` is a file that is its SD card, for the logs of people's vaults; one is made if
+//! there is none.
 
 use device_sim::camera::{Camera, Sees, jpeg, test_picture};
 use hs_device::film::Frame;
@@ -81,6 +83,10 @@ fn main() {
                 })
                 .collect(),
         }));
+    }
+    if let Ok(card) = std::env::var("HS_CARD") {
+        let card = device_sim::card::Card::open_vaults(card.as_ref(), 64).expect("a card");
+        product.vaults = Some(Box::new(card));
     }
     device_sim::run(product)
 }

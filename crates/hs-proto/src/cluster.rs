@@ -70,6 +70,8 @@ pub enum PeerMessageSay<'a> {
     /// From the sender's machine to the receiver's, of another cell or passed on in the
     /// receiver's own.
     Far(&'a [u8]),
+    /// Logs of people's vaults, kept for them.
+    Vault(&'a [u8]),
 }
 
 impl PeerMessageSay<'_> {
@@ -92,6 +94,7 @@ impl PeerMessageSay<'_> {
     pub const INTRODUCE: u32 = 17;
     pub const INTRODUCED: u32 = 18;
     pub const FAR: u32 = 19;
+    pub const VAULT: u32 = 20;
 }
 
 /// Everything but a hello, which is `01 ‖ lowest[1] ‖ highest[1]` and then a Hello.
@@ -105,7 +108,7 @@ pub struct PeerMessage<'a> {
 
 impl<'a> Message<'a> for PeerMessage<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true), bytes(19, true)];
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true), bytes(19, true), bytes(20, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -129,6 +132,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
                 17 => Some(PeerMessageSay::Introduce(Introduce::decode(found[0].bytes)?)),
                 18 => Some(PeerMessageSay::Introduced(Introduced::decode(found[0].bytes)?)),
                 19 => Some(PeerMessageSay::Far(found[0].bytes)),
+                20 => Some(PeerMessageSay::Vault(found[0].bytes)),
                 _ => None,
             },
         })
@@ -156,6 +160,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
             Some(PeerMessageSay::Introduce(v)) => { let at = begin(out, 17); v.encode(out); end(out, at); }
             Some(PeerMessageSay::Introduced(v)) => { let at = begin(out, 18); v.encode(out); end(out, at); }
             Some(PeerMessageSay::Far(v)) => { put_bytes(out, 19, v); }
+            Some(PeerMessageSay::Vault(v)) => { put_bytes(out, 20, v); }
         }
     }
 }
@@ -2507,5 +2512,153 @@ impl<'a> Message<'a> for Introduced<'a> {
     fn encode(&self, out: &mut Vec<u8>) {
         some_bytes(out, 1, self.id);
         some_bytes(out, 2, self.answer);
+    }
+}
+
+/// What `Vault::say` is one of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VaultSay<'a> {
+    Has(VaultHas<'a>),
+    Want(VaultWant<'a>),
+    Part(VaultPart<'a>),
+}
+
+impl VaultSay<'_> {
+    pub const HAS: u32 = 1;
+    pub const WANT: u32 = 2;
+    pub const PART: u32 = 3;
+}
+
+/// docs/protocols/vault.md. A `log` is 32 bytes, an `entry` 16.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vault<'a> {
+    /// `None`: nothing, or something that is not known.
+    pub say: Option<VaultSay<'a>>,
+}
+
+impl<'a> Message<'a> for Vault<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true)];
+        let mut found = [Slot::default(); 1];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            say: match which {
+                1 => Some(VaultSay::Has(VaultHas::decode(found[0].bytes)?)),
+                2 => Some(VaultSay::Want(VaultWant::decode(found[0].bytes)?)),
+                3 => Some(VaultSay::Part(VaultPart::decode(found[0].bytes)?)),
+                _ => None,
+            },
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self.say {
+            None => {}
+            Some(VaultSay::Has(v)) => { let at = begin(out, 1); v.encode(out); end(out, at); }
+            Some(VaultSay::Want(v)) => { let at = begin(out, 2); v.encode(out); end(out, at); }
+            Some(VaultSay::Part(v)) => { let at = begin(out, 3); v.encode(out); end(out, at); }
+        }
+    }
+}
+
+/// "This is what I have of it. And you?"
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VaultHas<'a> {
+    pub log: &'a [u8],
+    /// Ids, one after the other.
+    pub entries: &'a [u8],
+    /// The sender has a card.
+    pub card: bool,
+    /// And room on it, if it has nothing of the log.
+    pub room: bool,
+    /// "Please keep it too."
+    pub keep: bool,
+    /// This is an answer, and wants none.
+    pub answer: bool,
+    /// A browser has just asked for it.
+    pub used: bool,
+}
+
+impl<'a> Message<'a> for VaultHas<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), number(3, false), number(4, false), number(5, false), number(6, false), number(7, false)];
+        let mut found = [Slot::default(); 7];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            log: found[0].bytes,
+            entries: found[1].bytes,
+            card: found[2].number != 0,
+            room: found[3].number != 0,
+            keep: found[4].number != 0,
+            answer: found[5].number != 0,
+            used: found[6].number != 0,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.log);
+        some_bytes(out, 2, self.entries);
+        some_u64(out, 3, u64::from(self.card));
+        some_u64(out, 4, u64::from(self.room));
+        some_u64(out, 5, u64::from(self.keep));
+        some_u64(out, 6, u64::from(self.answer));
+        some_u64(out, 7, u64::from(self.used));
+    }
+}
+
+/// "The kilobyte with this number of that entry, please."
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VaultWant<'a> {
+    pub log: &'a [u8],
+    pub entry: &'a [u8],
+    pub part: u32,
+}
+
+impl<'a> Message<'a> for VaultWant<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), number(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            log: found[0].bytes,
+            entry: found[1].bytes,
+            part: found[2].number as u32,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.log);
+        some_bytes(out, 2, self.entry);
+        some_u64(out, 3, u64::from(self.part));
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VaultPart<'a> {
+    pub entry: &'a [u8],
+    pub part: u32,
+    /// Of the whole entry. Zero: "I do not have that".
+    pub length: u32,
+    pub content: &'a [u8],
+}
+
+impl<'a> Message<'a> for VaultPart<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), number(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            entry: found[0].bytes,
+            part: found[1].number as u32,
+            length: found[2].number as u32,
+            content: found[3].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.entry);
+        some_u64(out, 2, u64::from(self.part));
+        some_u64(out, 3, u64::from(self.length));
+        some_bytes(out, 4, self.content);
     }
 }

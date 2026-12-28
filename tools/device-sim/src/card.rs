@@ -9,12 +9,12 @@ use std::path::Path;
 use hs_device::FileProblem;
 use hs_shelf::card::embedded_sdmmc::{Block, BlockCount, BlockDevice, BlockIdx};
 use hs_shelf::card::{Problem, Volume};
-use hs_shelf::files::{Files, MACHINE, SymmetricKey};
+use hs_shelf::files::{Files, MACHINE, Place, SymmetricKey, VAULTS};
 
 /// Where the partition begins, in sectors.
 const START: u64 = 2048;
 
-/// What a machine keeps on it.
+/// What a machine, or the device, keeps on it.
 pub struct Card(Files<Image>);
 
 impl Card {
@@ -22,6 +22,15 @@ impl Card {
     /// so many megabytes, which takes no more of the disk than what is written to it. FAT32
     /// begins at about 40.
     pub fn open(path: &Path, megabytes: u64) -> io::Result<Self> {
+        Self::open_in(MACHINE, path, megabytes)
+    }
+
+    /// The same for the logs of people's vaults. The card is to be used for nothing else.
+    pub fn open_vaults(path: &Path, megabytes: u64) -> io::Result<Self> {
+        Self::open_in(VAULTS, path, megabytes)
+    }
+
+    fn open_in(place: Place, path: &Path, megabytes: u64) -> io::Result<Self> {
         if !path.exists() {
             format(path, megabytes << 20)?;
         }
@@ -30,7 +39,7 @@ impl Card {
         let secret = SymmetricKey::from_bytes([7; 32]);
         let random = |out: &mut [u8]| getrandom::fill(out).expect("OS randomness");
         Volume::open(Image(RefCell::new(file)))
-            .and_then(|volume| Files::open(volume, MACHINE, secret, random))
+            .and_then(|volume| Files::open(volume, place, secret, random))
             .map(Self)
             .map_err(|problem| io::Error::other(format!("{problem:?}")))
     }

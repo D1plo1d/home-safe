@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use hs_crypto::kdf::SymmetricKey;
 use hs_shelf::card::{Card, Problem, Volume};
-use hs_shelf::files::{Files, KEPT, MACHINE, footprint};
+use hs_shelf::files::{Files, KEPT, MACHINE, VAULTS, footprint};
 use pretend::{Blocks, START, card, look, random};
 
 mod pretend;
@@ -356,18 +356,24 @@ fn what_the_machine_has_and_what_is_kept_for_others_do_not_mix() {
     for start in 0..3 {
         let volume = Volume::open(blocks.clone()).unwrap();
         let mut own = Files::open(volume.clone(), MACHINE, secret(1), random).unwrap();
-        let mut kept = Files::open(volume, KEPT, secret(2), random).unwrap();
+        let mut kept = Files::open(volume.clone(), KEPT, secret(2), random).unwrap();
+        let mut vaults = Files::open(volume, VAULTS, secret(3), random).unwrap();
         for id in 1..9 {
             // The same numbers, other lengths.
             let (one, two) = (10_000 * id, 7_000 * id + 3);
             if start == 0 {
                 put(&mut own, id, one, 900).unwrap();
                 put(&mut kept, id, two, 1100).unwrap();
+                put(&mut vaults, id, 800 * id, 8000).unwrap();
             }
+            check(&mut vaults, id, 800 * id, &mut dice);
             check(&mut own, id, one, &mut dice);
             check(&mut kept, id, two, &mut dice);
         }
         assert_eq!((own.list().count(), kept.list().count()), (8, 8));
+        assert_eq!(vaults.list().count(), 8);
+        // And there is a way to somebody else's still.
+        assert_eq!(own.read_beside("NOTHERE", "X.TXT", 0, &mut [0; 8]), Ok(0));
     }
 }
 

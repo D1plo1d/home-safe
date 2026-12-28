@@ -10,7 +10,7 @@
 //! here each device lives on a thread with no more stack than the firmware
 //! promises it, and is taken through what goes deepest: starting up,
 //! joining a fleet, both ends of a handshake, writing and signing data of
-//! its own, checking another's, keeping and fetching a file, agreeing on something, and checking
+//! its own, checking another's, keeping and fetching a file, keeping what a browser leaves, agreeing on something, and checking
 //! revocations, a policy and a release. What the owner's browser signs is signed outside. A device that needs more aborts the program with "has
 //! overflowed its stack"; the last line before says during what.
 //!
@@ -30,10 +30,11 @@ use std::thread;
 use asking::{Ask, For, Item, Read, Status, ask, join, said, status, told};
 use hs_card::{Card, CarryOn, FleetKey, Revocations, Roster, UpdatePolicy};
 use hs_crypto::identity::Fingerprint;
-use hs_device::proto::app::StandingState;
+use hs_device::proto::app::{StandingState, VaultEntry};
 use hs_device::{
     Action, DepotRoom, Device, Fetch, FetchProblem, FileId, FileKey, FileNaming, FileProblem,
     FileRef, Files, Firmware, Flash, Instant, Machine, Network, Outcome, Proposal, Room, State,
+    VaultRoom,
 };
 use hs_provision::{Hostname, Ssid, WifiSecret};
 use hs_release::{
@@ -492,6 +493,38 @@ fn main() {
             break;
         }
         assert!(left > 0, "kept {kept:?}, fetched {fetched}");
+    }
+
+    // The first has a browser's entry and no card, and the second has one: the first checks
+    // it, the second fetches and checks it, and the first fetches it back.
+    let mut body = vec![1];
+    body.extend_from_slice(&[7; 8]);
+    body.extend_from_slice(&[0, 0, 0, 1, 0, 0]);
+    body.extend_from_slice(&[9; 4000]);
+    let entry = hs_card::vault::sign(&[6; 32], &body).expect("an entry");
+    let of = hs_card::vault::Entry::read(&entry).expect("an entry");
+    devices[1].call("getting room for people's logs", |device| {
+        let (logs, entries) = (8, 96);
+        device.set_vaults(Box::new(Pieces::default()), VaultRoom { logs, entries });
+    });
+    for request in [
+        ask(Ask::VaultLog(&of.log)),
+        ask(Ask::VaultAdd(&entry)),
+        ask(Ask::VaultEntry(VaultEntry {
+            log: &of.log,
+            entry: &of.id,
+        })),
+    ] {
+        for left in (0..60).rev() {
+            let again = request.clone();
+            let said = devices[0].call("asking for a vault's log", move |d| d.request(&again));
+            if status(&said) != Status::NOT_YET {
+                assert_eq!(status(&said), Status::OK);
+                break;
+            }
+            assert!(left > 0, "it takes too long");
+            now = run(&both, now, 1);
+        }
     }
 
     // They agree on something, and the owner tells one of them to go on by itself: the
