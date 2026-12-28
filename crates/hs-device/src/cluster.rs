@@ -89,8 +89,10 @@ use hs_session::{
     DatagramOpener, DatagramSealer, DeviceHandshake, Session, client_start, device_accept,
 };
 
+#[cfg(feature = "far")]
+use crate::Far;
+use crate::Shared;
 use crate::transport::Conn;
-use crate::{Far, Shared};
 
 /// The QUIC application protocol two devices speak.
 pub const PEER_ALPN: &[u8] = b"hs-peer";
@@ -161,8 +163,11 @@ const LOOK_UP_EVERY: u64 = 3_600_000;
 const LOOK_UP_SOON: u64 = 15_000;
 /// How long it is remembered where the devices of another cell are, how long it is looked for
 /// at most, and of how many cells.
+#[cfg(feature = "far")]
 const CELL_FOR: u64 = 600 * SECOND;
+#[cfg(feature = "far")]
 const CELL_WITHIN: u64 = 30 * SECOND;
+#[cfg(feature = "far")]
 const CELLS: usize = 8;
 /// Messages kept for devices not linked with yet, at most.
 const MAX_WAITING: usize = 16;
@@ -300,6 +305,7 @@ pub struct Peer {
 
 impl Peer {
     /// Whether it is the one that machines know by this name.
+    #[cfg(feature = "far")]
     fn is(&self, name: crate::Member) -> bool {
         self.identity.0[..8] == name
     }
@@ -653,6 +659,7 @@ pub(crate) struct Cluster<A> {
     /// Links with members of this device's cell.
     cell_links: Vec<Fingerprint>,
     /// Other cells that there was something to say to.
+    #[cfg(feature = "far")]
     cells: Vec<Elsewhere>,
     /// Cell peers whose jobs were found the same as this device's, since
     /// last asked.
@@ -728,6 +735,7 @@ impl<A: Address> Cluster<A> {
             membership: None,
             broadcast: core::array::from_fn(|_| Broadcast::new(BROADCAST)),
             fleet_peers: Vec::new(),
+            #[cfg(feature = "far")]
             cells: Vec::new(),
             waiting: VecDeque::new(),
             matched: Vec::new(),
@@ -881,6 +889,7 @@ impl<A: Address> Cluster<A> {
         self.finding.clear();
         self.nearest.clear();
         self.fleet_peers.clear();
+        #[cfg(feature = "far")]
         self.cells.clear();
         self.waiting.clear();
     }
@@ -1183,6 +1192,7 @@ impl<A: Address> Cluster<A> {
                     }
                 }
                 // Whoever is linked with has shown a card of the fleet.
+                #[cfg(feature = "far")]
                 Some(Say::Far(message)) => received.far = Some((peer, message.to_vec())),
                 #[cfg(feature = "nearby")]
                 Some(Say::Introduce(asked)) => {
@@ -1670,6 +1680,7 @@ impl<A: Address> Cluster<A> {
             }
         }
         if let Some(table) = &mut self.dht {
+            #[cfg(feature = "far")]
             let mut elsewhere = Vec::new();
             let mut out = Vec::new();
             while let Some(next) = table.poll() {
@@ -1678,6 +1689,7 @@ impl<A: Address> Cluster<A> {
             let mut entries = Vec::new();
             while let Some(event) = table.poll_event() {
                 match event {
+                    #[cfg(feature = "far")]
                     dht::Event::Entries {
                         lookup,
                         entries: found,
@@ -1714,6 +1726,7 @@ impl<A: Address> Cluster<A> {
                 self.send_to(now, &to, tell_dht(&message));
             }
             self.found.extend(entries.iter().filter_map(told_by));
+            #[cfg(feature = "far")]
             for (lookup, entries) in elsewhere {
                 let there = self.cells.iter_mut().find(|known| known.lookup == lookup);
                 let Some(there) = there else { continue };
@@ -2114,6 +2127,7 @@ impl<A: Address> Cluster<A> {
     }
 
     /// Says something to machines of other cells. `random`: another number each time.
+    #[cfg(feature = "far")]
     pub(crate) fn say_far(
         &mut self,
         now: Instant,
@@ -2178,6 +2192,7 @@ impl<A: Address> Cluster<A> {
     }
 
     /// Finds out where the devices of another cell are, unless that is known.
+    #[cfg(feature = "far")]
     pub(crate) fn look_for_cell(&mut self, now: Instant, cell: u16, fleet: &crate::fleet::Fleet) {
         let us = now.as_micros();
         self.cells.retain(|known| {
@@ -2540,6 +2555,7 @@ pub(crate) struct Received {
     /// What its machine said to this one's.
     pub(crate) machine: Option<(Fingerprint, Vec<u8>)>,
     /// The same, not only for the cell.
+    #[cfg(feature = "far")]
     pub(crate) far: Option<(Fingerprint, Vec<u8>)>,
     /// A roster it passed on, not looked at yet.
     pub(crate) roster: Option<Vec<u8>>,
@@ -3212,6 +3228,7 @@ fn told_by(entry: &dht::Entry) -> Option<Peer> {
 }
 
 /// Another cell of the fleet.
+#[cfg(feature = "far")]
 struct Elsewhere {
     cell: u16,
     /// When it was looked for, and the lookup.

@@ -242,7 +242,7 @@ pub trait Machine {
     /// Something to say to machines of other cells of the fleet, if anything, in at most
     /// [`MAX_MACHINE_MESSAGE`] bytes. Asked often. It is encrypted on the way. It can be lost,
     /// and is if there is no such device, and it can take seconds, as a link may have to be
-    /// made first.
+    /// made first. Only with the feature `far`, as `files` and `records` have.
     fn say_far(&mut self) -> Option<(Far, Vec<u8>)> {
         None
     }

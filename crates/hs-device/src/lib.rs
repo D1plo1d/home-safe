@@ -1685,6 +1685,7 @@ impl<A: Address> Device<A> {
                 let from = peer.0[..8].try_into().expect("eight bytes");
                 machine.hear(from, &message);
             }
+            #[cfg(feature = "far")]
             if let Some((peer, message)) = received.far
                 && let Some(machine) = &mut self.shared.machine
             {
@@ -2068,6 +2069,7 @@ impl<A: Address> Device<A> {
                 self.cluster.say(to, &message, fleet);
             }
         }
+        #[cfg(feature = "far")]
         if let Some((to, message)) = machine.say_far()
             && message.len() <= MAX_MACHINE_MESSAGE
         {

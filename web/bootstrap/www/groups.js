@@ -100,6 +100,8 @@ async function grouping(page) {
       const here = await whereIs(device, connection);
       if (device.fleet !== fleet || !device.cell) {
         await admit(device, connection, newCell());
+        // The other may go to another cell, and then this one is alone in its own.
+        await ask(connection, device, { roster: roster() });
       }
       const cell = helps ? device.cell : inTeam(other) ? other.cell : cellFor();
       if (cell !== device.cell) {
