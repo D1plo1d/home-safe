@@ -1532,6 +1532,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f558a64ac9af88b5ba400d99b579451af0d39c6d360980045b91aac966d705e2"
 
 [[package]]
+name = "hs-access"
+version = "0.0.0"
+dependencies = [
+ "hs-access",
+ "hs-card",
+ "hs-crypto",
+ "hs-mldsa",
+ "hs-proto",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "hs-bootstrap"
 version = "0.0.0"
 dependencies = [

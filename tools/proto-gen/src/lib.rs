@@ -727,6 +727,7 @@ fn has(message: &MessageDescriptor, of: &EnumDescriptor) -> bool {
 pub fn made() -> Vec<(PathBuf, String)> {
     let by = "cargo run -p hs-proto-gen";
     let (app, cluster) = (read("app.proto"), read("cluster.proto"));
+    let access = read("access.proto");
     let camera = read("camera.proto");
     let look = read("look.proto");
     // One with everything in it that there can be, for the tests.
@@ -736,6 +737,7 @@ pub fn made() -> Vec<(PathBuf, String)> {
     vec![
         (to("crates/hs-proto/src/app.rs"), borrowed(&app)),
         (to("crates/hs-proto/src/cluster.rs"), borrowed(&cluster)),
+        (to("crates/hs-proto/src/access.rs"), borrowed(&access)),
         (
             to("crates/hs-camera/src/messages.rs"),
             rust(&camera, Shape::Owned, by),
@@ -751,6 +753,10 @@ pub fn made() -> Vec<(PathBuf, String)> {
         (
             to("web/bootstrap/www/messages.js"),
             javascript(&app, &[], by),
+        ),
+        (
+            to("web/bootstrap/www/access-messages.js"),
+            javascript(&access, &["Signed", "Admins", "Access", "Pass"], by),
         ),
         (
             to("tools/proto-gen/tests/every/borrowed.rs"),

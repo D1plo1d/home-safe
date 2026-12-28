@@ -29,6 +29,7 @@ hs-uvc = { path = "crates/hs-uvc" }
 hs-film = { path = "crates/hs-film" }
 hs-look = { path = "crates/hs-look" }
 hs-chain = { path = "crates/hs-chain" }
+hs-access = { path = "crates/hs-access" }
 hs-card = { path = "crates/hs-card" }
 hs-mldsa = { path = "crates/hs-mldsa" }
 hs-proof = { path = "crates/hs-proof" }
