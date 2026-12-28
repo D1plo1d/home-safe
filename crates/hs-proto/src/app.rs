@@ -208,6 +208,15 @@ pub enum RequestAsk<'a> {
     /// Be sent the pictures of the machine's camera on this connection, or no longer
     /// (docs/protocols/pictures.md): Answer.watching.
     Watch(bool),
+    /// The log of a person's vault (docs/protocols/vault.md), which their browsers leave
+    /// with their devices for each other: what there is of it, by its 32-byte name:
+    /// Answer.vault_log. NOT_YET: the others are being asked.
+    VaultLog(&'a [u8]),
+    /// One of its entries: Answer.vault_entry. NOT_YET: it is on its way here.
+    VaultEntry(VaultEntry<'a>),
+    /// Adds one (crates/hs-card/src/vault.rs). OK: a device has it on its card. NOT_YET: ask
+    /// again with the same.
+    VaultAdd(&'a [u8]),
 }
 
 impl RequestAsk<'_> {
@@ -259,6 +268,9 @@ impl RequestAsk<'_> {
     pub const OWN_WIFI: u32 = 91;
     pub const SET_OWN_WIFI: u32 = 92;
     pub const WATCH: u32 = 96;
+    pub const VAULT_LOG: u32 = 100;
+    pub const VAULT_ENTRY: u32 = 101;
+    pub const VAULT_ADD: u32 = 102;
 }
 
 /// One request, on a stream of its own.
@@ -270,7 +282,7 @@ pub struct Request<'a> {
 
 impl<'a> Message<'a> for Request<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true)];
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -323,6 +335,9 @@ impl<'a> Message<'a> for Request<'a> {
                 91 => Some(RequestAsk::OwnWifi),
                 92 => Some(RequestAsk::SetOwnWifi(found[0].number != 0)),
                 96 => Some(RequestAsk::Watch(found[0].number != 0)),
+                100 => Some(RequestAsk::VaultLog(found[0].bytes)),
+                101 => Some(RequestAsk::VaultEntry(VaultEntry::decode(found[0].bytes)?)),
+                102 => Some(RequestAsk::VaultAdd(found[0].bytes)),
                 _ => None,
             },
         })
@@ -379,6 +394,9 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::OwnWifi) => put_length(out, 91, 0),
             Some(RequestAsk::SetOwnWifi(v)) => { put_u64(out, 92, u64::from(v)); }
             Some(RequestAsk::Watch(v)) => { put_u64(out, 96, u64::from(v)); }
+            Some(RequestAsk::VaultLog(v)) => { put_bytes(out, 100, v); }
+            Some(RequestAsk::VaultEntry(v)) => { let at = begin(out, 101); v.encode(out); end(out, at); }
+            Some(RequestAsk::VaultAdd(v)) => { put_bytes(out, 102, v); }
         }
     }
 }
@@ -420,6 +438,8 @@ pub enum AnswerResult<'a> {
     OwnWifi(OwnWifi<'a>),
     /// The key they are encrypted with, 32 bytes, or none: it is not sent any.
     Watching(&'a [u8]),
+    VaultLog(VaultLog<'a>),
+    VaultEntry(&'a [u8]),
 }
 
 impl AnswerResult<'_> {
@@ -448,6 +468,8 @@ impl AnswerResult<'_> {
     pub const INTRODUCTION: u32 = 90;
     pub const OWN_WIFI: u32 = 91;
     pub const WATCHING: u32 = 96;
+    pub const VAULT_LOG: u32 = 100;
+    pub const VAULT_ENTRY: u32 = 101;
 }
 
 /// The answer to a request. An empty one says that it was done.
@@ -462,7 +484,7 @@ pub struct Answer<'a> {
 
 impl<'a> Message<'a> for Answer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true)];
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -493,6 +515,8 @@ impl<'a> Message<'a> for Answer<'a> {
                 90 => Some(AnswerResult::Introduction(Introduction::decode(found[1].bytes)?)),
                 91 => Some(AnswerResult::OwnWifi(OwnWifi::decode(found[1].bytes)?)),
                 96 => Some(AnswerResult::Watching(found[1].bytes)),
+                100 => Some(AnswerResult::VaultLog(VaultLog::decode(found[1].bytes)?)),
+                101 => Some(AnswerResult::VaultEntry(found[1].bytes)),
                 _ => None,
             },
         })
@@ -527,6 +551,8 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Introduction(v)) => { let at = begin(out, 90); v.encode(out); end(out, at); }
             Some(AnswerResult::OwnWifi(v)) => { let at = begin(out, 91); v.encode(out); end(out, at); }
             Some(AnswerResult::Watching(v)) => { put_bytes(out, 96, v); }
+            Some(AnswerResult::VaultLog(v)) => { let at = begin(out, 100); v.encode(out); end(out, at); }
+            Some(AnswerResult::VaultEntry(v)) => { put_bytes(out, 101, v); }
         }
     }
 }
@@ -1460,5 +1486,56 @@ impl<'a> Message<'a> for Tailscale<'a> {
         some_bytes(out, 3, self.ipv4);
         some_bytes(out, 4, self.name.as_bytes());
         some_u64(out, 5, u64::from(self.relay_region));
+    }
+}
+
+/// Which entry of which log.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VaultEntry<'a> {
+    pub log: &'a [u8],
+    /// 16 bytes.
+    pub entry: &'a [u8],
+}
+
+impl<'a> Message<'a> for VaultEntry<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            log: found[0].bytes,
+            entry: found[1].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.log);
+        some_bytes(out, 2, self.entry);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VaultLog<'a> {
+    /// Devices that have the log on a card, or a card with room for it. None: there is
+    /// nowhere to keep it.
+    pub keepers: u32,
+    /// Of the entries that any of them has, the ids one after the other, 16 bytes each.
+    pub entries: &'a [u8],
+}
+
+impl<'a> Message<'a> for VaultLog<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            keepers: found[0].number as u32,
+            entries: found[1].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, u64::from(self.keepers));
+        some_bytes(out, 2, self.entries);
     }
 }

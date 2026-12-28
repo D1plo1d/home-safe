@@ -418,6 +418,9 @@ devices and networks:
   after its copies; devices are asked what they have, and there is no list of it.
   Tested with up to twenty whole devices on a network that loses packets.
 
+- **Logs of people's vaults** ([vault](protocols/vault.md)): what a person's browsers
+  leave for each other, on three devices with an SD card. Below, section 8.
+
 - **Updates over the air** ([updates](protocols/updates.md)). Releases
   signed by the project's release key; each fleet's admins choose
   channels in a policy signed with the fleet key. Devices announce what
@@ -452,8 +455,10 @@ encrypted record in the browser's storage: the vault.
 - The stored record can be saved as a **backup file**. It is exactly as
   encrypted as it is in the browser. The file and the code together set up
   a new phone with the same identity and devices, so no device has to be
-  reset. Recovering issues a new vault key, a new lock and a new backup
-  code.
+  reset. The new phone keeps the vault's key and the code, so that both go
+  on sharing what they change. Somebody who lost the other one says so, and
+  gets a new vault key, a new lock and a new backup code, as does somebody
+  who gets back into the vault stored in a browser with the code.
 
 - **The list of devices is kept as changes that merge in any order**
   (`web/bootstrap/www/changes.js`): a device added or removed, placed in
@@ -480,6 +485,12 @@ encrypted record in the browser's storage: the vault.
   (another setup, another identity): it is left alone and the page says
   so. The app's own files are kept by a service worker (`www/sw.js`,
   network first), so it opens with no internet.
+- **Shared through the devices, with no server** (the owner, 2026-12-28;
+  [vault.md](protocols/vault.md)). The vault's changes go into a log of sealed,
+  signed entries that are never altered. A browser that opens a device takes those that
+  its cluster has and it lacks, and leaves those that the cluster lacks. Three devices
+  with an SD card keep them, and can neither read nor add any. On by itself
+  where there is a card, and not there where there is none.
 - **A second browser joins** by being let in from one that has the vault,
   with a QR code between the two ([join.md](protocols/join.md)), or by
   signing in to the same account and entering the backup code. It takes

@@ -346,6 +346,13 @@ impl Holding {
         Prk::extract(b"home-safe/files/v1", &[self.root.expose()]).key(b"kept")
     }
 
+    /// What seals the logs of vaults that it keeps (feature `vaults`), which are
+    /// ciphertext already too.
+    #[cfg(feature = "vaults")]
+    pub(crate) fn vaults_key(&self) -> SymmetricKey {
+        Prk::extract(b"home-safe/files/v1", &[self.root.expose()]).key(b"vaults")
+    }
+
     /// Its part in the fleet's data, while it is in one.
     pub(crate) fn shards(&mut self) -> Option<&mut Shards> {
         self.fleet.is_some().then_some(&mut self.shards)

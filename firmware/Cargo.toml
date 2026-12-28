@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [features]
-default = ["bluetooth", "data"]
+default = ["bluetooth", "data", "vaults"]
 
 # Being set up over Bluetooth (src/bluetooth.rs), beside sound and the
 # device's own Wi-Fi. About 330 kB of flash, so not with `flash-4mb`: build
@@ -95,6 +95,10 @@ records = ["data", "hs-device/records"]
 # Files that a product's machine fetches from those of other devices, and gives
 # them (docs/protocols/files.md).
 files = ["hs-device/files"]
+
+# The logs of people's vaults (docs/protocols/vault.md): kept on an SD card (`sd-card`), and
+# passed on by devices without one, so that a person's phones have the same.
+vaults = ["hs-device/vaults"]
 
 # Pictures of a product's camera, to browsers that watch (docs/protocols/pictures.md).
 pictures = ["hs-device/pictures"]

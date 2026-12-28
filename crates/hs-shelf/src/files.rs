@@ -2,7 +2,8 @@
 //! anywhere: what a printer is to print, say.
 //!
 //! They are in a directory of their own, `HOMESAFE` for those of the device's
-//! machine and `HOMEKEPT` for those it keeps for others, on the same file system as
+//! machine, `HOMEKEPT` for those it keeps for others and `HOMEVALT` for the logs of
+//! people's vaults, on the same file system as
 //! the shelf (`card.rs`) and whatever else is on the card. Like the shelf's
 //! records they are sealed: in another device they show nothing but how many
 //! there are and how long, and one that has been changed cannot be read.
@@ -43,8 +44,10 @@ use crate::card::{Manager, Problem, Volume};
 pub const MACHINE: Place = Place("HOMESAFE", 6);
 /// The one for what the device keeps for others.
 pub const KEPT: Place = Place("HOMEKEPT", 3);
+/// The one for the logs of people's vaults: one after the other.
+pub const VAULTS: Place = Place("HOMEVALT", 1);
 /// Files open at once in all.
-pub(crate) const OPEN: usize = MACHINE.1 + KEPT.1;
+pub(crate) const OPEN: usize = MACHINE.1 + KEPT.1 + VAULTS.1;
 /// The most files.
 const FILES: usize = 512;
 /// A block on the card, and what is in it.

@@ -269,6 +269,8 @@ try {
   // The right code, typed the way people type: lower case, with spaces.
   await phone.fill("#code", backupCode.toLowerCase().replaceAll("-", " "));
   await phone.click("#recover");
+  // Somebody who still has the other phone keeps the code (locally.mjs).
+  await phone.click("#lost");
   await phone.click("#passkey");
   await phone.waitForSelector("#backupCode");
   const newCode = await phone.textContent("#backupCode");

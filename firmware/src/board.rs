@@ -134,6 +134,23 @@ pub const DEPOT: hs_device::DepotRoom = hs_device::DepotRoom {
     files: 256,
 };
 
+/// The logs of people's vaults on the card (feature `vaults`; `docs/protocols/vault.md`).
+/// An entry takes about 120 bytes of memory, and a log is some ten of them.
+#[cfg(all(feature = "sd-card", feature = "vaults", feature = "esp32c5"))]
+pub const VAULTS: hs_device::VaultRoom = hs_device::VaultRoom {
+    logs: 8,
+    entries: 96,
+};
+#[cfg(all(
+    feature = "sd-card",
+    feature = "vaults",
+    any(feature = "esp32s31", feature = "esp32p4")
+))]
+pub const VAULTS: hs_device::VaultRoom = hs_device::VaultRoom {
+    logs: 32,
+    entries: 384,
+};
+
 /// Whether the board has an amplifier and speaker. Most products will not:
 /// the device then answers a request with its light alone, and the browser
 /// finds it on the network. With one, it also says how joining went.

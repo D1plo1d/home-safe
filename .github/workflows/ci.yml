@@ -471,12 +471,19 @@ jobs:
       - name: The list of devices
         run: |
           node web/bootstrap/tests/changes.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          node web/bootstrap/tests/log.mjs | tee -a "$GITHUB_STEP_SUMMARY"
           node web/bootstrap/tests/devices.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # Which devices work together: the fleet's key, cards and rosters.
       - name: Devices that work together
         run: |
           node web/bootstrap/tests/groups.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # Two phones with one vault and no server: what one changes reaches the other
+      # through devices, one of which has an SD card.
+      - name: Phones that share a vault through their devices
+        run: |
+          timeout 290 node web/bootstrap/tests/locally.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # More of them than one cell takes.
       - name: Devices in several cells that work together

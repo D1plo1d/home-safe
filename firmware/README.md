@@ -103,6 +103,13 @@ pins are below. The card has to be formatted as FAT16 or FAT32 (cards over
 fleet. It fits a 4 MB C5 too:
 `HS_FEATURES="--no-default-features --features flash-4mb --features data --features sd-card"`.
 
+### Logs of people's vaults
+
+What a person's phones leave for each other ([how](../docs/protocols/vault.md)): kept
+on an SD card, and passed on by devices without one. The feature `vaults`, part of the default
+features, about 30 kB of flash; a build with `--no-default-features` has to name it. It
+does not fit a 4 MB C5 with a card.
+
 ## Flash
 
 With [`espflash`](https://github.com/esp-rs/espflash) and the board on USB:

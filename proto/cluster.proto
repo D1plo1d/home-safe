@@ -53,6 +53,8 @@ message PeerMessage {
     // From the sender's machine to the receiver's, of another cell or passed on in the
     // receiver's own.
     bytes far = 19;
+    // Logs of people's vaults, kept for them.
+    Vault vault = 20 [lazy = true];
   }
 }
 
@@ -679,4 +681,45 @@ message Introduced {
   bytes id = 1;
   // Its sealed answer. None: it has not answered yet.
   bytes answer = 2;
+}
+
+// docs/protocols/vault.md. A `log` is 32 bytes, an `entry` 16.
+message Vault {
+  oneof say {
+    VaultHas has = 1;
+    VaultWant want = 2;
+    VaultPart part = 3;
+  }
+}
+
+// "This is what I have of it. And you?"
+message VaultHas {
+  bytes log = 1;
+  // Ids, one after the other.
+  bytes entries = 2;
+  // The sender has a card.
+  bool card = 3;
+  // And room on it, if it has nothing of the log.
+  bool room = 4;
+  // "Please keep it too."
+  bool keep = 5;
+  // This is an answer, and wants none.
+  bool answer = 6;
+  // A browser has just asked for it.
+  bool used = 7;
+}
+
+// "The kilobyte with this number of that entry, please."
+message VaultWant {
+  bytes log = 1;
+  bytes entry = 2;
+  uint32 part = 3;
+}
+
+message VaultPart {
+  bytes entry = 1;
+  uint32 part = 2;
+  // Of the whole entry. Zero: "I do not have that".
+  uint32 length = 3;
+  bytes content = 4;
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the single-page app into web/bootstrap/dist: the page, its script,
 # the roots it gives devices, and the WebAssembly module, and two more scripts that are fetched only when
-# needed: to read a device's address from its light, to set a device up
+# needed: to share the vault through devices, to read a device's address from its light, to set a device up
 # over Bluetooth or its own Wi-Fi, to have devices work together, and to let
 # another phone or computer in (each of these two with a WebAssembly module of its own,
 # web/fleet and web/join). Static files; host them
@@ -20,7 +20,7 @@ else
 fi
 rm -rf web/bootstrap/dist
 mkdir -p web/bootstrap/dist
-cp web/bootstrap/www/index.html web/bootstrap/www/boot.js web/bootstrap/www/roots.js web/bootstrap/www/changes.js web/bootstrap/www/rows.js web/bootstrap/www/tailscale.js web/bootstrap/www/sw.js web/bootstrap/www/blink.js web/bootstrap/www/nearby.js web/bootstrap/www/groups.js web/bootstrap/www/lend.js web/bootstrap/www/watch.js web/bootstrap/www/join.js web/bootstrap/www/names.js web/bootstrap/www/places.js web/bootstrap/www/proto.js web/bootstrap/www/messages.js web/bootstrap/www/older.js \
+cp web/bootstrap/www/index.html web/bootstrap/www/boot.js web/bootstrap/www/roots.js web/bootstrap/www/changes.js web/bootstrap/www/rows.js web/bootstrap/www/tailscale.js web/bootstrap/www/sw.js web/bootstrap/www/blink.js web/bootstrap/www/nearby.js web/bootstrap/www/groups.js web/bootstrap/www/lend.js web/bootstrap/www/watch.js web/bootstrap/www/join.js web/bootstrap/www/names.js web/bootstrap/www/log.js web/bootstrap/www/places.js web/bootstrap/www/proto.js web/bootstrap/www/messages.js web/bootstrap/www/older.js \
   web/bootstrap/dist/
 cp target/wasm32-unknown-unknown/release/hs_bootstrap.wasm target/wasm32-unknown-unknown/release/hs_fleet.wasm target/wasm32-unknown-unknown/release/hs_join.wasm web/bootstrap/dist/
 ls -l web/bootstrap/dist
