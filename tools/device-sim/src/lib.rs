@@ -104,7 +104,7 @@ use std::time::{Duration, Instant as StdInstant, SystemTime, UNIX_EPOCH};
 
 use hs_device::{
     AUDIO_RATE, Action, Address, AddressCode, DepotRoom, Device, Files, Instant, Machine,
-    Onboarding, ProvisionStatus, Showing, nearby,
+    Onboarding, ProvisionStatus, Showing, VaultRoom, nearby,
 };
 use hs_programs::Channel as ProgramChannel;
 use hs_sim::channel::Channel;
@@ -619,6 +619,7 @@ impl Sim {
             "/lend.js" => ("lend.js", "text/javascript"),
             "/watch.js" => ("watch.js", "text/javascript"),
             "/join.js" => ("join.js", "text/javascript"),
+            "/log.js" => ("log.js", "text/javascript"),
             "/names.js" => ("names.js", "text/javascript"),
             "/hs_join.wasm" => ("hs_join.wasm", "application/wasm"),
             "/proto.js" => ("proto.js", "text/javascript"),
@@ -860,6 +861,8 @@ pub struct Product {
     pub machine: Option<Box<dyn Machine>>,
     /// Where it keeps pieces of its fleet's files, if it has something like a card.
     pub depot: Option<(Box<dyn Files>, DepotRoom)>,
+    /// Where it keeps the logs of people's vaults, if it has something like a card.
+    pub vaults: Option<Box<dyn Files>>,
     /// Further pages on the control port, for looking at the machine's side of
     /// the physical world: from the path to a content type and the page.
     pub page: Option<Page>,
@@ -875,6 +878,7 @@ impl Default for Product {
             app: WEB_APP,
             machine: None,
             depot: None,
+            vaults: None,
             page: None,
         }
     }
@@ -918,6 +922,10 @@ pub fn run(product: Product) -> ! {
     device.restore_data(&mut own);
     if let Some((files, room)) = product.depot {
         device.set_depot(files, room);
+    }
+    if let Some(files) = product.vaults {
+        let (logs, entries) = (32, 384);
+        device.set_vaults(files, VaultRoom { logs, entries });
     }
     if let Some(machine) = product.machine {
         device.set_machine(machine);

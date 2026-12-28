@@ -126,6 +126,16 @@ message Request {
     // Be sent the pictures of the machine's camera on this connection, or no longer
     // (docs/protocols/pictures.md): Answer.watching.
     bool watch = 96;
+
+    // The log of a person's vault (docs/protocols/vault.md), which their browsers leave
+    // with their devices for each other: what there is of it, by its 32-byte name:
+    // Answer.vault_log. NOT_YET: the others are being asked.
+    bytes vault_log = 100;
+    // One of its entries: Answer.vault_entry. NOT_YET: it is on its way here.
+    VaultEntry vault_entry = 101;
+    // Adds one (crates/hs-card/src/vault.rs). OK: a device has it on its card. NOT_YET: ask
+    // again with the same.
+    bytes vault_add = 102;
   }
 }
 
@@ -170,6 +180,8 @@ message Answer {
     OwnWifi own_wifi = 91;
     // The key they are encrypted with, 32 bytes, or none: it is not sent any.
     bytes watching = 96;
+    VaultLog vault_log = 100;
+    bytes vault_entry = 101;
   }
 }
 
@@ -491,4 +503,19 @@ message Tailscale {
   bytes ipv4 = 3;
   string name = 4;
   uint32 relay_region = 5;
+}
+
+// Which entry of which log.
+message VaultEntry {
+  bytes log = 1;
+  // 16 bytes.
+  bytes entry = 2;
+}
+
+message VaultLog {
+  // Devices that have the log on a card, or a card with room for it. None: there is
+  // nowhere to keep it.
+  uint32 keepers = 1;
+  // Of the entries that any of them has, the ids one after the other, 16 bytes each.
+  bytes entries = 2;
 }

@@ -515,6 +515,12 @@ where
         device.set_depot(kept, board::DEPOT);
     }
 
+    // What people's browsers leave for each other.
+    #[cfg(all(feature = "sd-card", feature = "vaults"))]
+    if let Some(logs) = card.files(hs_shelf::files::VAULTS, device.vaults_key(), entropy) {
+        device.set_vaults(logs, board::VAULTS);
+    }
+
     if let Some(mut machine) = (product.machine)() {
         if machine.wants_files() {
             #[cfg(feature = "sd-card")]

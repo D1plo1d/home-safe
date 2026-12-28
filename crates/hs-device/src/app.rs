@@ -75,9 +75,13 @@ pub(crate) enum Reply {
 pub(crate) fn max_request_len(start: [Option<u8>; 2]) -> usize {
     /// How a message begins that has a program to install in it.
     const INSTALL: [Option<u8>; 2] = [Some(0xca), Some(0x01)];
+    /// And one that has an entry of a vault's log in it.
+    const VAULT_ADD: [Option<u8>; 2] = [Some(0xb2), Some(0x06)];
     if cfg!(feature = "programs") && start == INSTALL {
         // And what is around the program.
         MAX_PROGRAM_LEN + 16
+    } else if cfg!(feature = "vaults") && start == VAULT_ADD {
+        hs_card::vault::MAX_ENTRY_LEN + 16
     } else if start[0] == Some(OP_MACHINE) {
         crate::MAX_MACHINE_REQUEST + 1
     } else {
@@ -602,6 +606,51 @@ fn own(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) -> 
     }
 }
 
+/// The logs of people's vaults, for their browsers (`docs/protocols/vault.md`). Whoever the
+/// device has let in may ask for any and add to any that they have the key of.
+#[cfg(feature = "vaults")]
+#[inline(never)]
+fn vaults(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) -> Option<Vec<u8>> {
+    use hs_proto::app::VaultLog;
+
+    use crate::vaults::{Added, Told};
+
+    let (now, wall, alone) = (shared.now_ms, shared.wall_millis, shared.fleet.is_none());
+    let vaults = &mut shared.vaults;
+    match ask {
+        RequestAsk::VaultLog(_) | RequestAsk::VaultEntry(_) | RequestAsk::VaultAdd(_)
+            if user.is_none() =>
+        {
+            Some(status(Status::NOT_OWNER))
+        }
+        RequestAsk::VaultLog(log) => {
+            Some(match vaults.log(now, wall, alone, log.try_into().ok()?) {
+                Told::Yes((keepers, entries)) => done(AnswerResult::VaultLog(VaultLog {
+                    keepers: keepers as u32,
+                    entries: &entries,
+                })),
+                _ => status(Status::NOT_YET),
+            })
+        }
+        RequestAsk::VaultEntry(wanted) => {
+            let (log, id) = (wanted.log.try_into().ok()?, wanted.entry.try_into().ok()?);
+            Some(match vaults.entry(now, log, id) {
+                Told::Yes(entry) => done(AnswerResult::VaultEntry(&entry)),
+                Told::NotYet => status(Status::NOT_YET),
+                Told::No => status(Status::NOT_FOUND),
+            })
+        }
+        RequestAsk::VaultAdd(entry) => Some(status(match vaults.add(now, wall, alone, entry) {
+            Added::Kept => Status::OK,
+            Added::NotYet => Status::NOT_YET,
+            Added::Wrong => Status::BAD_CARD,
+            Added::Full => Status::TOO_MANY,
+            Added::Nowhere => Status::NOT_KEPT,
+        })),
+        _ => None,
+    }
+}
+
 /// Answers one request from an authenticated browser.
 ///
 /// The groups of requests are functions of their own that are never merged
@@ -634,6 +683,8 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
         let reply = reply.or_else(|| store(shared, ask));
         #[cfg(feature = "branches")]
         let reply = reply.or_else(|| own(shared, user, ask));
+        #[cfg(feature = "vaults")]
+        let reply = reply.or_else(|| vaults(shared, user, ask));
         #[cfg(feature = "programs")]
         let reply = reply.or_else(|| programs(shared, ask));
         #[cfg(feature = "tailscale")]

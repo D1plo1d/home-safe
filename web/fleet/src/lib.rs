@@ -1,5 +1,6 @@
 //! What an owner's browser signs with their fleet key: membership cards, cells'
 //! rosters, and that a device goes on without the rest of its cell (`crates/hs-card`, `docs/protocols/cluster.md`).
+//! And with their vault's key, what their browsers leave with devices for each other.
 //!
 //! A module of its own, because most people never need it and the app has to
 //! open fast. The page (`web/bootstrap/www/groups.js`) fetches it when somebody
@@ -12,6 +13,8 @@
 //! | 2 | seed\[32\] ‖ signer\[32\] ‖ cell\[2\] ‖ issued\[8\] ‖ pairing code | card |
 //! | 3 | seed\[32\] ‖ cell\[2\] ‖ serial\[8\] ‖ (length\[2\] ‖ pairing code) × n | roster; the length's highest bit: this one only helps |
 //! | 5 | seed\[32\] ‖ cell\[2\] ‖ count\[4\] ‖ after\[32\] ‖ pairing code | statement |
+//! | 6 | seed\[32\] of a vault's log | its name\[32\] |
+//! | 7 | seed\[32\] ‖ body | an entry of that log (`docs/protocols/vault.md`) |
 //! | 4 | pairing code | identity\[32\] ‖ transport key\[64\] |
 
 #![cfg_attr(target_arch = "wasm32", no_std)]
@@ -20,7 +23,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use hs_card::{Card, CarryOn, FleetKey, MAX_MEMBERS, Roster};
+use hs_card::{Card, CarryOn, FleetKey, MAX_MEMBERS, Roster, vault};
 use hs_provision::PairingCode;
 
 fn pairing(text: &[u8]) -> Option<PairingCode> {
@@ -34,6 +37,11 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
         return Some([&code.identity.0[..], &code.transport.0].concat());
     }
     let (seed, rest) = input.split_first_chunk::<32>()?;
+    match op {
+        6 => return Some(vault::log_from_seed(seed).to_vec()),
+        7 => return vault::sign(seed, rest),
+        _ => {}
+    }
     let key = FleetKey::from_seed(seed);
     match op {
         1 => {
