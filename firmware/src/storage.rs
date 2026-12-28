@@ -13,7 +13,7 @@
 //! | 13–20 | updates over the air: releases held and fetched, the policy, boots of a new image (16 kB a copy) | 2 |
 //! | 21–84 | data of the device's own ([`Storage::own_data`]) | 2 |
 //! | 85–255 | kept for held shards and programs | |
-//! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them | as it likes |
+//! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them, and what a product's own table gives | as it likes |
 //!
 //! Each kind is written to its copies in turn, each with a counter and a
 //! checksum, so a power cut during a write spoils at most the copy being
@@ -224,7 +224,8 @@ impl Storage {
         padded.extend_from_slice(bytes);
         padded.resize(bytes.len().next_multiple_of(BLOCK), 0xff);
         let at = slot.first * SECTOR;
-        let end = at + slot.sectors * SECTOR;
+        // What was behind a longer one stays, and nobody reads it.
+        let end = at + (padded.len() as u32).next_multiple_of(SECTOR);
         self.with_partition(|partition| {
             partition.erase(at, end).is_ok() && partition.write(at, &padded).is_ok()
         })
@@ -390,6 +391,17 @@ impl Storage {
             revocations,
             None,
         );
+    }
+
+    /// How many sectors a product has for itself, from the first of
+    /// [`product_slot`] on: some hundreds with this firmware's own table. None
+    /// without an `hs` partition.
+    pub fn product_sectors(&mut self) -> u32 {
+        if !self.own {
+            return 0;
+        }
+        let size = self.with_partition(|partition| partition.capacity() as u32);
+        (size.unwrap_or(0) / SECTOR).saturating_sub(PRODUCT_FIRST)
     }
 
     /// Reads back what a product stored in a pair of slots (from

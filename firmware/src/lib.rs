@@ -157,8 +157,18 @@ const WATCHED_TICK: Duration = Duration::from_millis(2);
 /// How long to wait for room for a packet before something else has its turn.
 const FULL: Duration = Duration::from_millis(5);
 
-/// Where what a machine keeps goes: two copies of 16 kB.
-const KEPT: [Slot; 2] = [product_slot(0, 4), product_slot(4, 4)];
+/// Where what a machine keeps goes: two copies of 64 kB, or of 16 kB where the partition table has
+/// no room for more.
+const KEPT: [Slot; 2] = [product_slot(16, 16), product_slot(32, 16)];
+const KEPT_SMALL: [Slot; 2] = [product_slot(0, 4), product_slot(4, 4)];
+
+fn kept(storage: &mut Storage) -> [Slot; 2] {
+    match storage.product_sectors() {
+        48.. => KEPT,
+        _ => KEPT_SMALL,
+    }
+}
+
 /// How often it may be written, as flash wears.
 const KEEP_EVERY: Duration = Duration::from_secs(5);
 
@@ -545,7 +555,10 @@ where
             let files = None;
             machine.files(files);
         }
-        if let Some(kept) = storage.load_product(KEPT) {
+        // What was kept before there was room for more is in the small ones.
+        let slots = kept(&mut storage);
+        let kept = storage.load_product(slots);
+        if let Some(kept) = kept.or_else(|| storage.load_product(KEPT_SMALL)) {
             machine.restore(&kept);
         }
         device.set_machine(machine);
@@ -747,7 +760,8 @@ where
         if next_keep <= Clock::now() {
             next_keep = Clock::now() + KEEP_EVERY;
             if let Some(kept) = device.machine_keeps() {
-                storage.save_product(KEPT, &kept);
+                let slots = self::kept(&mut storage);
+                storage.save_product(slots, &kept);
             }
         }
 
