@@ -80,7 +80,7 @@ pub(crate) fn max_request_len(start: [Option<u8>; 2]) -> usize {
     if cfg!(feature = "programs") && start == INSTALL {
         // And what is around the program.
         MAX_PROGRAM_LEN + 16
-    } else if cfg!(feature = "vaults") && start == VAULT_ADD {
+    } else if cfg!(vaults) && start == VAULT_ADD {
         hs_card::vault::MAX_ENTRY_LEN + 16
     } else if start[0] == Some(OP_MACHINE) {
         crate::MAX_MACHINE_REQUEST + 1
@@ -608,7 +608,7 @@ fn own(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) -> 
 
 /// The logs of people's vaults, for their browsers (`docs/protocols/vault.md`). Whoever the
 /// device has let in may ask for any and add to any that they have the key of.
-#[cfg(feature = "vaults")]
+#[cfg(vaults)]
 #[inline(never)]
 fn vaults(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) -> Option<Vec<u8>> {
     use hs_proto::app::VaultLog;
@@ -683,7 +683,7 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
         let reply = reply.or_else(|| store(shared, ask));
         #[cfg(feature = "branches")]
         let reply = reply.or_else(|| own(shared, user, ask));
-        #[cfg(feature = "vaults")]
+        #[cfg(vaults)]
         let reply = reply.or_else(|| vaults(shared, user, ask));
         #[cfg(feature = "programs")]
         let reply = reply.or_else(|| programs(shared, ask));

@@ -104,9 +104,10 @@ fleet. It fits a 4 MB C5 too:
 ### Logs of people's vaults
 
 What a person's phones leave for each other ([how](../docs/protocols/vault.md)): kept
-on an SD card, and passed on by devices without one. The feature `vaults`, part of the default
-features, about 30 kB of flash; a build with `--no-default-features` has to name it. It
-does not fit a 4 MB C5 with a card.
+on an SD card, and passed on by devices without one. In every build without being
+named, about 30 kB of flash, with two exceptions that follow from the other features: 4 MB
+of flash together with an SD card, where there is no room, and the classic ESP32, which
+cannot be in a fleet (`crates/hs-device/build.rs`).
 
 ## Flash
 

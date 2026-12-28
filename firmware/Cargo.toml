@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [features]
-default = ["bluetooth", "data", "vaults"]
+default = ["bluetooth", "data"]
 
 # Being set up over Bluetooth (src/bluetooth.rs), beside sound and the
 # device's own Wi-Fi. About 330 kB of flash, so not with `flash-4mb`: build
@@ -52,6 +52,7 @@ esp32 = [
     "esp-alloc/esp32",
     "esp-bootloader-esp-idf/esp32",
     "hs-device/compact",
+    "hs-device/no-fleet",
 ]
 
 # The ESP32-P4, silicon v3.0 or later (the ones called ESP32-P4NRW16X or NRW32X). It has
@@ -75,7 +76,7 @@ programs = ["hs-device/programs"]
 
 # Built for 4 MB of flash (partitions/4mb.csv, 1.5 MB app slots): refuses
 # programs and Bluetooth, which need the 8 MB table's 2.5 MB slots.
-flash-4mb = []
+flash-4mb = ["hs-device/flash-4mb"]
 
 # Tailscale: the device on its owner's tailnet, turned on from the app
 # (src/tailnet.rs and docs/tailscale-on-device.md). About 60 kB of flash
@@ -95,10 +96,6 @@ records = ["data", "hs-device/records"]
 # Files that a product's machine fetches from those of other devices, and gives
 # them (docs/protocols/files.md).
 files = ["hs-device/files"]
-
-# The logs of people's vaults (docs/protocols/vault.md): kept on an SD card (`sd-card`), and
-# passed on by devices without one, so that a person's phones have the same.
-vaults = ["hs-device/vaults"]
 
 # Pictures of a product's camera, to browsers that watch (docs/protocols/pictures.md).
 pictures = ["hs-device/pictures"]
@@ -123,7 +120,7 @@ ethernet = []
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with
 # this works without a card too.
-sd-card = ["dep:hs-shelf", "dep:embedded-hal-bus"]
+sd-card = ["dep:hs-shelf", "dep:embedded-hal-bus", "hs-device/sd-card"]
 
 [dependencies]
 # Every chip checks the lookup server's certificate chain against roots from

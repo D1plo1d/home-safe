@@ -526,7 +526,7 @@ where
     }
 
     // What people's browsers leave for each other.
-    #[cfg(all(feature = "sd-card", feature = "vaults"))]
+    #[cfg(all(feature = "sd-card", not(feature = "flash-4mb")))]
     if let Some(logs) = card.files(hs_shelf::files::VAULTS, device.vaults_key(), entropy) {
         device.set_vaults(logs, board::VAULTS);
     }

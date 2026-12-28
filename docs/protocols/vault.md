@@ -115,8 +115,8 @@ Any user that a device has let in may make them ([app protocol](app.md)).
 `NOT_YET` means that the device is still asking others, or passing the entry on: the
 browser asks again with the same, twice a second. `vault_add` is `OK` once the entry is
 on a card. `BAD_CARD`: it is not signed with the log's key. `TOO_MANY`: there is no
-room. `NOT_KEPT`: there is no card. A device without the feature `vaults` answers
-`BAD_REQUEST`.
+room. `NOT_KEPT`: there is no card. One of the few devices that have
+none of this ([below](#which-devices)) answers `BAD_REQUEST`.
 
 ## Between devices
 
@@ -195,8 +195,12 @@ code, as it always did before.
   without a card. A visit takes about a second.
 - `bench/stack`: checking entries within a small chip's stack.
 
-About 30 kB of flash on the C5. **The 4 MB builds go without it** (feature `vaults`), as
-the one with a card has no room left.
+## Which devices
+
+All of them, without a product having to ask for it: about 30 kB of flash on the C5. Two are
+left out by themselves (`crates/hs-device/build.rs`): one with 4 MB of flash **and** an SD
+card, where it is 42 kB too much, and the classic ESP32, which can be in no fleet. One with 4 MB
+and no card passes entries on like any other.
 
 ## Not built
 

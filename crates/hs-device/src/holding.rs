@@ -348,7 +348,7 @@ impl Holding {
 
     /// What seals the logs of vaults that it keeps (feature `vaults`), which are
     /// ciphertext already too.
-    #[cfg(feature = "vaults")]
+    #[cfg(vaults)]
     pub(crate) fn vaults_key(&self) -> SymmetricKey {
         Prk::extract(b"home-safe/files/v1", &[self.root.expose()]).key(b"vaults")
     }
