@@ -514,7 +514,7 @@ messages:
 | app | `{homeSecure: 1, id, watch}` | be shown what the device's camera sees, or no longer: [pictures](pictures.md) |
 
 **Keeping files.** For what is large and seldom changes, so that an app has to get it
-from its device only once. The page keeps six files of up to 32 MB, for all apps
+from its device only once. The page keeps twelve files of up to 32 MB, for all apps
 together, and the browser may drop them at any time. They are named by what is in them
 and checked again when they are given back, so no app can leave something for another
 that is not what it asked for. An app can find out whether another has kept a file that

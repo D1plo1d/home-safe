@@ -394,6 +394,20 @@ pub trait Files {
         false
     }
 
+    /// Reads from `at` on of a file that somebody else has put on the card, as it is there:
+    /// `name` in a directory of the card's root, both as FAT's short names (`NAME.EXT`), such
+    /// as what a computer copied there. How many bytes: none if there is no such file, or no
+    /// card. Nobody vouches for what is in it.
+    fn read_beside(
+        &mut self,
+        _directory: &str,
+        _name: &str,
+        _at: u32,
+        _out: &mut [u8],
+    ) -> Result<usize, FileProblem> {
+        Ok(0)
+    }
+
     /// Forgets a file, whole or not, and gives its room back.
     fn remove(&mut self, id: u32) -> Result<(), FileProblem>;
 }
