@@ -4,7 +4,7 @@
 // to put a picture on paper or into a file. docs/protocols/app.md, "The
 // device's app". Fetched when an app first asks for one of them.
 
-const SHELF = "home-secure-kept", MOST = 6, LARGEST = 32 << 20;
+const SHELF = "home-secure-kept", MOST = 12, LARGEST = 32 << 20;
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 const nameOf = async (bytes) => hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
 

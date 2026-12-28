@@ -22,7 +22,7 @@ on a chip.**
 One file, `HOMESAFE.DAT`, and if the machine has files, a directory
 `HOMESAFE`, and `HOMEKEPT` for pieces of files kept for others, beside whatever
 else is on the card. The device
-touches nothing else, and never formats a card. It has to have a partition
+changes nothing else, and never formats a card. It has to have a partition
 table (MBR) and FAT16 or FAT32 on its first partition, as cards up to 32 GB
 are sold; larger ones come as exFAT and have to be formatted as FAT32
 first. A card the device cannot read is left as it is, and the device goes
@@ -154,6 +154,12 @@ is left of its room is lost to the card until it is repaired or formatted.
 `hs-shelf`'s tests write many times what a card holds, look at it with
 another implementation of FAT, and cut the power between any two sectors
 over a thousand times: every file that was there is still there.
+
+**What others have put there.** A machine can also read a file that was copied to the card on a
+computer, in a directory of the card's root (`Files::read_beside`): a printer finds its slicers that
+way, so that it needs no internet for them. Nothing of that is sealed, and whoever had the card in
+hand may have written it, so the machine has to check it, such as by a signature. The device never
+changes such files.
 
 A card taken out and put back is not seen again until the device restarts.
 

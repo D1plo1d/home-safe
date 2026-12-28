@@ -166,8 +166,8 @@ try {
   // Somebody has changed what is there.
   await page.evaluate(async (name) => (await caches.open("home-secure-kept")).put(`/kept/${name}`, new Response("no")), named);
   check(await lend({ kept: named }) === null, "and only if it is what it should be");
-  for (let i = 0; i < 8; i += 1) await lend({ keep: [i, 1, 2] });
-  check(await page.evaluate(async () => (await (await caches.open("home-secure-kept")).keys()).length) === 6, "the oldest make room");
+  for (let i = 0; i < 14; i += 1) await lend({ keep: [i, 1, 2] });
+  check(await page.evaluate(async () => (await (await caches.open("home-secure-kept")).keys()).length) === 12, "the oldest make room");
   const png = [...Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==", "base64")];
   await page.evaluate(() => { window.printed = 0; window.print = () => { window.printed += 1; }; });
   const label = { picture: png, name: "Roll K7QM/../x", width: 62, height: 29 };

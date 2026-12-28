@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Write};
 use std::rc::Rc;
 
 use hs_crypto::kdf::SymmetricKey;
@@ -448,4 +448,56 @@ fn a_recording_outlasts_a_power_cut() {
     let mut files = files(&blocks, 1);
     files.retain(|_| false).unwrap();
     assert_eq!(files.cut().count() + files.list().count(), 0);
+}
+
+#[test]
+fn what_a_computer_has_put_there_can_be_read() {
+    for kind in [fatfs::FatType::Fat16, fatfs::FatType::Fat32] {
+        let blocks = card(40, 10, kind);
+        let long: Vec<u8> = (0..300_001).map(|at| byte(5, at)).collect();
+        {
+            let mut card = blocks.0.borrow_mut();
+            let disk = Cursor::new(&mut card.0[START..]);
+            let fs = fatfs::FileSystem::new(disk, fatfs::FsOptions::new()).unwrap();
+            let tools = fs.root_dir().create_dir("TOOLS").unwrap();
+            tools
+                .create_file("LONG.BIN")
+                .unwrap()
+                .write_all(&long)
+                .unwrap();
+            tools.create_file("EMPTY.BIN").unwrap();
+            tools.create_dir("INNER.BIN").unwrap();
+        }
+        // With all the files of its own open that there may be.
+        let volume = Volume::open(blocks.clone()).unwrap();
+        let _kept = Files::open(volume.clone(), KEPT, secret(2), random).unwrap();
+        let mut files = Files::open(volume, MACHINE, secret(1), random).unwrap();
+        for id in 1..12 {
+            put(&mut files, id, 9000, 5000).unwrap();
+            files.read(id, 0, &mut [0; 9]).unwrap();
+        }
+        let mut out = vec![0; 5000];
+        for at in (0..long.len()).step_by(4999) {
+            let count = files.read_beside("TOOLS", "LONG.BIN", at as u32, &mut out);
+            assert_eq!(count, Ok(5000.min(long.len() - at)));
+            assert_eq!(out[..count.unwrap()], long[at..at + count.unwrap()]);
+        }
+        for (directory, name, at) in [
+            ("TOOLS", "LONG.BIN", long.len() as u32),
+            ("TOOLS", "LONG.BIN", u32::MAX),
+            ("TOOLS", "EMPTY.BIN", 0),
+            ("TOOLS", "INNER.BIN", 0),
+            ("TOOLS", "NONE.BIN", 0),
+            ("NOTHING", "LONG.BIN", 0),
+            ("HOMESAFE.DAT", "LONG.BIN", 0),
+        ] {
+            let count = files.read_beside(directory, name, at, &mut out);
+            assert_eq!(count, Ok(0), "{directory}/{name} {at}");
+        }
+        assert!(!files.is_lost());
+        check(&mut files, 3, 9000, &mut Dice(3));
+        blocks.0.borrow_mut().1 = false;
+        let gone = files.read_beside("TOOLS", "LONG.BIN", 0, &mut out);
+        assert_eq!((gone, files.is_lost()), (Err(Problem::Gone), true));
+    }
 }
