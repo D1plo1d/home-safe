@@ -42,6 +42,9 @@ still check every piece of it, and never keeps or passes on a wrong one.
 `FileNaming` makes the reference while the file arrives; `Machine::random` gives the
 machine its source of keys.
 
+A machine that has a reference from another cell can say which (`Fetch::cell`): that cell's
+devices are looked up and asked too, so a file that nobody keeps for others is found as well.
+
 A device that leaves the cell keeps the references it had, and could have copied
 the files; it gets none of those made later.
 

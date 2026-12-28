@@ -396,6 +396,7 @@ impl Rig {
         let mut shelf = self.printers[i].0.borrow_mut();
         shelf.over = None;
         shelf.fetch = Some(Fetch {
+            cell: None,
             file: file.clone(),
             from,
         });
@@ -500,6 +501,7 @@ fn a_source_that_goes_silent_or_lies_is_left_for_another() {
     // It goes off in the middle: the rest comes from another, not all of it.
     let from = vec![rig.member(0)];
     rig.printers[3].0.borrow_mut().fetch = Some(Fetch {
+        cell: None,
         file: file.clone(),
         from,
     });
@@ -731,4 +733,22 @@ fn in_a_large_fleet_a_file_is_found_through_the_table() {
     println!("found and fetched in {took} ms");
     assert_eq!(over, Some(Ok(())));
     assert!(rig.has(reader, &file, &bytes));
+}
+
+/// The devices of another cell have it, and none keeps it for others: they are found by the
+/// cell's number.
+#[test]
+fn a_file_of_another_cell_comes_from_there() {
+    let mut rig = Rig::new(&[2, 3, 4]);
+    let file = rig.put(7, &gcode(200_000));
+    // Not until it is known whom to ask.
+    rig.printers[0].0.borrow_mut().fetch = Some(Fetch {
+        file: file.clone(),
+        from: Vec::new(),
+        cell: Some(3),
+    });
+    let took = rig.run(60_000, |rig| rig.printers[0].0.borrow().over.is_some());
+    assert!(took < 20_000, "{took} ms");
+    let shelf = rig.printers[0].0.borrow();
+    assert_eq!(shelf.over, Some(Ok(())));
 }

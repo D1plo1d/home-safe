@@ -1188,6 +1188,8 @@ struct Talker(std::rc::Rc<std::cell::RefCell<Talked>>);
 struct Talked {
     to_say: Vec<(hs_device::Member, Vec<u8>)>,
     heard: Vec<(hs_device::Member, Vec<u8>)>,
+    say_far: Vec<(hs_device::Far, Vec<u8>)>,
+    heard_far: Vec<(hs_device::Member, Vec<u8>)>,
     cell: hs_device::Cell,
 }
 
@@ -1204,6 +1206,76 @@ impl hs_device::Machine for Talker {
     fn hear(&mut self, from: hs_device::Member, message: &[u8]) {
         self.0.borrow_mut().heard.push((from, message.to_vec()));
     }
+    fn say_far(&mut self) -> Option<(hs_device::Far, Vec<u8>)> {
+        self.0.borrow_mut().say_far.pop()
+    }
+    fn hear_far(&mut self, from: hs_device::Member, message: &[u8]) {
+        self.0.borrow_mut().heard_far.push((from, message.to_vec()));
+    }
+}
+
+#[test]
+fn machines_of_different_cells_can_find_each_other() {
+    use hs_device::Far;
+    // Twelve devices, each told only of the one before it.
+    let mut network = cells(&[4, 4, 3, 1], false);
+    let talkers: Vec<Talker> = (0..12).map(|_| Talker::default()).collect();
+    for (i, talker) in talkers.iter().enumerate() {
+        network.device(i).set_machine(Box::new(talker.clone()));
+    }
+    let name = |network: &Network2, i: usize| -> hs_device::Member {
+        let code = network.devices[i].1.pairing_code();
+        code.identity.0[..8].try_into().unwrap()
+    };
+    network.run(120);
+    let number = |i: usize| talkers[i].0.borrow().cell.number;
+    assert_eq!([0, 4, 8, 11].map(number), [0, 1, 2, 3].map(Some));
+    let heard = |i: usize, what: &[u8]| {
+        let talked = talkers[i].0.borrow();
+        talked.heard_far.iter().filter(|(_, m)| m == what).count()
+    };
+    let say = |i: usize, to: Far, what: &[u8]| {
+        talkers[i].0.borrow_mut().say_far.push((to, what.to_vec()));
+    };
+
+    // To another cell, which has to be found first; and to one that is all of its own.
+    say(1, Far::Cell(2), b"two");
+    say(1, Far::Cell(3), b"three");
+    say(1, Far::Cell(9), b"nobody");
+    network.run(20);
+    assert_eq!((8..11).map(|i| heard(i, b"two")).sum::<usize>(), 1);
+    assert_eq!(heard(11, b"three"), 1);
+    assert_eq!((0..12).map(|i| heard(i, b"nobody")).sum::<usize>(), 0);
+    // Whoever heard it can answer.
+    let from = talkers[11].0.borrow().heard_far[0].0;
+    assert_eq!(from, name(&network, 1));
+    say(11, Far::Device(from), b"yes");
+    network.run(2);
+    assert_eq!(heard(1, b"yes"), 1);
+    // It is different ones each time.
+    for _ in 0..12 {
+        say(1, Far::Cell(2), b"again");
+        network.run(3);
+    }
+    assert_eq!((8..11).map(|i| heard(i, b"again")).sum::<usize>(), 12);
+    assert!((8..11).filter(|i| heard(*i, b"again") > 0).count() > 1);
+
+    // Anyone is never one of the own cell, and not always the same.
+    for _ in 0..30 {
+        say(5, Far::Anyone, b"anyone");
+        network.run(3);
+    }
+    let got: Vec<usize> = (0..12).map(|i| heard(i, b"anyone")).collect();
+    assert_eq!(got[4..8], [0; 4]);
+    assert_eq!(got.iter().sum::<usize>(), 30, "{got:?}");
+    assert!(
+        got.iter().filter(|count| **count > 0).count() > 3,
+        "{got:?}"
+    );
+    say(5, Far::Near, b"near");
+    network.run(3);
+    let near: usize = (0..12).map(|i| heard(i, b"near")).sum();
+    assert!(near > 0 && (4..8).all(|i| heard(i, b"near") == 0));
 }
 
 #[test]
@@ -1328,4 +1400,29 @@ fn a_new_roster_goes_from_one_device_to_the_rest() {
     assert_eq!([others(0), others(1), others(2)], [1, 1, 0]);
     // It does not take it again, nor an older one.
     assert_eq!(network.device(1).request(&roster), said(Status::BAD_CARD));
+}
+
+/// The next device goes into another cell, and only it is told: the one that is there already
+/// hears of it from the newcomer, which has to find it first.
+#[test]
+fn a_cell_grows_when_only_the_new_one_is_told() {
+    let mut network = cells(&[2, 1, 1], false);
+    let talkers: Vec<Talker> = (0..4).map(|_| Talker::default()).collect();
+    for (i, talker) in talkers.iter().enumerate() {
+        network.device(i).set_machine(Box::new(talker.clone()));
+    }
+    network.run(60);
+    let key = fleet_key();
+    let members = [2, 3].map(|i: usize| network.devices[i].1.pairing_code().identity);
+    let card = card_for(&network.devices[3].1, &key, 1);
+    let from = start(&network.devices[0].1, addr(21));
+    let request = join(&key, &card, Some(&from));
+    assert_eq!(network.device(3).request(&request), said(Status::OK));
+    let roster = roster_request(&key, 1, 2, &members);
+    assert_eq!(network.device(3).request(&roster), said(Status::OK));
+    network.run(60);
+    for (i, other) in [(2, 1), (3, 0)] {
+        let other = members[other].0[..8].try_into().unwrap();
+        assert_eq!(talkers[i].0.borrow().cell.others, [(other, true)], "{i}");
+    }
 }

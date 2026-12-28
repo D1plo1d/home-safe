@@ -39,6 +39,23 @@ pub struct Cell {
     /// (a camera that looks at a printer): they decide nothing, and share none of the work.
     /// For one of them `others` is whom it helps.
     pub helpers: Vec<(Member, bool)>,
+    /// The cell's number in its fleet, if it is in one: others of the fleet can say something
+    /// to it by that ([`Far::Cell`]).
+    pub number: Option<u16>,
+}
+
+/// Whom a machine says something to that is not only for one device of its own cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Far {
+    /// Any device of another cell, a different one each time.
+    Anyone,
+    /// All devices of other cells that this one is linked with, some five. What each of them
+    /// says to its own gets to all of a fleet.
+    Near,
+    /// Any device of that cell, a different one each time.
+    Cell(u16),
+    /// This one, if there is a link with it: somebody who has said something.
+    Device(Member),
 }
 
 /// What a shared file is known by.
@@ -74,6 +91,8 @@ pub struct Fetch {
     /// Those of the cell that should have it, if that is known. They are asked
     /// before the others.
     pub from: Vec<Member>,
+    /// Another cell whose devices should have it, if that is known.
+    pub cell: Option<u16>,
 }
 
 /// Why a file did not come.
@@ -220,6 +239,18 @@ pub trait Machine {
     /// Something the machine of another device of the cell said.
     fn hear(&mut self, _from: Member, _message: &[u8]) {}
 
+    /// Something to say to machines of other cells of the fleet, if anything, in at most
+    /// [`MAX_MACHINE_MESSAGE`] bytes. Asked often. It is encrypted on the way. It can be lost,
+    /// and is if there is no such device, and it can take seconds, as a link may have to be
+    /// made first. Only with the feature `far`, as `files` and `records` have.
+    fn say_far(&mut self) -> Option<(Far, Vec<u8>)> {
+        None
+    }
+
+    /// Something the machine of another device of the fleet said, that is not only for this
+    /// one's cell.
+    fn hear_far(&mut self, _from: Member, _message: &[u8]) {}
+
     /// Fills a buffer with random bytes, good enough for keys: for a new file's,
     /// say. Given once, when the device takes the machine.
     fn random(&mut self, _random: fn(&mut [u8])) {}
@@ -306,7 +337,7 @@ pub trait Machine {
     }
 
     /// How the cell stands, at first and when that changes; `None`: this device is in
-    /// no cell with others, and has nobody to agree with.
+    /// no cell, and has nobody to agree with.
     fn standing(&mut self, _standing: Option<&Standing>) {}
 
     /// Whether a restart now would do harm. The device puts off restarting into

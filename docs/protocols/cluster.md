@@ -26,6 +26,20 @@ where it is under its cell's key every twenty minutes) and from each other
 (`members`: a member tells a member where the others are), and keeps where they
 are in flash, at most sixteen, about a hundred bytes each.
 
+### Teams
+
+Sixteen is what can agree on something quickly while every member is linked with every other.
+What more devices do together goes over cells: **cells whose numbers have the same upper six
+bits are a team**, and share their work. So a team has up to 1,024 cells, some 12,000 devices as
+the page fills them, and an owner up to 64 teams. Devices do not enforce it: a machine that says
+something to other cells ([below](#what-machines-say-to-each-other)) looks at the number of the
+cell that asks. 3D printers are the first that do (`docs/fleet.md` in `home-secure-cnc`).
+
+In the browser the thirteenth device of a team begins another cell, which leaves room for
+cameras; the next one goes where there is the most room. Only the newcomer is told, and passes
+the roster on to the others of its cell once it has found them. A device that is alone in its
+cell agrees with itself, until others join.
+
 ### Members that only help
 
 Some members can be there only for the others: a camera that looks at a printer, say. The
@@ -526,7 +540,20 @@ A product's machine (`hs_device::Machine`) can say up to 1100 bytes at a time to
 the machine of another device of its cell (`machine`). The device seals it and sees to
 who it is from; whether it arrives, and what it means, is for the machines. A
 machine is told who is in its cell and who was heard from in the last ninety
-seconds, and which of them only help. Between cells nothing is carried.
+seconds, and which of them only help.
+
+Beyond its cell a machine can say as much to (`hs_device::Far`, message `far`):
+
+| | |
+|---|---|
+| `Anyone` | a device of another cell, a different one each time: one that there is a link with, or one of those that membership and the DHT know of |
+| `Near` | all devices of other cells that there is a link with, some five. If each passes on what it has not heard before, it gets to all of the fleet |
+| `Cell` | a device of the cell with that number, a different one each time. Where they are is looked up in the DHT, under the same key as members of the cell do, and remembered for ten minutes |
+| `Device` | one that has said something before |
+
+If there is no link it is made first, which takes some hundred milliseconds of handshakes; so
+this is for a word now and then. It can be lost, like anything between machines. Whoever is told
+something has shown a card of the fleet, and is no less trusted than a member of the cell.
 
 ## Data kept for others
 

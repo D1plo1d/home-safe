@@ -8,7 +8,7 @@ const check = (condition, what) => { if (!condition) throw new Error(`failed: ${
 const step = (name) => console.log(`ok  ${name}`);
 
 const device = (name, cell) => ({ pairing: `code of ${name}`, name, ...(cell ? { fleet: "f", cell } : {}) });
-const list = [device("lamp"), device("printer-1", 1), device("blinds"), device("printer-2", 1), device("tub", 2)];
+const list = [device("lamp"), device("printer-1", 1), device("blinds"), device("printer-2", 1), device("tub", 2 << 10)];
 
 {
   const found = await places(list);
@@ -18,6 +18,11 @@ const list = [device("lamp"), device("printer-1", 1), device("blinds"), device("
   const three = await places([...list, device("printer-3", 1)]);
   check(three[1].name === "printer-1 and 2 others", three[1].name);
   check(three[1].id === found[1].id, "an id stays when a group grows");
+}
+{
+  // Too many for one cell, so they are in two of the same team.
+  const found = await places([device("a", (7 << 10) + 3), device("b", (7 << 10) + 900), device("c", 6 << 10)]);
+  check(found.map((p) => p.name).join() === "a and b,c", found.map((p) => p.name).join());
 }
 step("groups and single devices are places, in the order of the list");
 

@@ -56,7 +56,7 @@ mod wire;
 /// The longest key.
 pub const MAX_KEY: usize = 64;
 /// The longest value.
-pub const MAX_VALUE: usize = 512;
+pub const MAX_VALUE: usize = 2048;
 /// Records deleted are remembered, so that merging knows of them; this many.
 const DELETED: usize = 64;
 /// Changes that others asked for and that wait to count.

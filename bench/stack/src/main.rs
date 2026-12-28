@@ -294,6 +294,7 @@ impl Machine for Works {
     fn fetch(&mut self) -> Option<Fetch> {
         let file = self.file.clone();
         self.has.is_none().then_some(Fetch {
+            cell: None,
             file,
             from: Vec::new(),
         })

@@ -34,12 +34,13 @@ For something that may be done several times, a record for each time: `copy 1`,
 copy stays its own: nobody can know whether it is still printing. Somebody who can
 see it says so, and the record is changed.
 
-Keys are up to 64 bytes, values up to 512, all of a cell's records 8 kB together
+Keys are up to 64 bytes, values up to 2 kB, all of a cell's records 8 kB together
 unless the firmware says otherwise (`Device::set_records_room`). What is larger, or
 is only for some, goes into a [file](files.md), and its name into the record.
 
-A device in no cell with others has nobody to agree with; `standing` says so with
-`None`, and its machine decides for itself.
+A device in no cell has nobody to agree with; `standing` says so with `None`, and its machine
+decides for itself. One that is alone in a cell agrees with itself, so that others can join it
+and find what there is, and other cells can go by what it says.
 
 ## How it is decided
 

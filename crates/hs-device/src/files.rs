@@ -227,6 +227,8 @@ pub(crate) enum Out {
     Reach(Peer, Vec<u8>),
     /// Which devices are nearest this? [`Sharing::found`] is told, with this tag.
     Find(FileId, u32),
+    /// Where are the devices of this cell? [`Sharing::found_cell`] is told.
+    FindCell(u16),
 }
 
 /// What a device has of a file.
@@ -250,6 +252,10 @@ struct Survey {
     tag: u32,
     /// Devices nearest it, once they are known, and since when.
     nearest: Option<(u64, Vec<Peer>)>,
+    /// The cell whose devices should have it, until it is known where they are.
+    cell: Option<u16>,
+    /// Those devices then.
+    there: Vec<Peer>,
     /// Whom it has asked, when, and whether there was a link.
     asked: Vec<(Fingerprint, u64, bool)>,
     have: Vec<Have>,
@@ -261,6 +267,7 @@ impl Survey {
             .nearest
             .iter()
             .flat_map(|(_, nearest)| nearest)
+            .chain(&self.there)
             .filter(|p| !up.contains(&p.identity));
         let all = up
             .iter()
@@ -529,9 +536,24 @@ impl Sharing {
             began: now,
             tag: self.next_tag,
             nearest: None,
+            cell: None,
+            there: Vec::new(),
             asked: Vec::new(),
             have: Vec::new(),
         }
+    }
+
+    /// The cell whose devices are looked for as they should have what the machine wants.
+    pub(crate) fn waits_for_cell(&self) -> Option<u16> {
+        self.coming.as_ref()?.survey.cell
+    }
+
+    /// Where they are.
+    pub(crate) fn found_cell(&mut self, there: Vec<Peer>) {
+        if let Some(coming) = &mut self.coming {
+            (coming.survey.cell, coming.survey.there) = (None, there);
+        }
+        self.due = 0;
     }
 
     fn surveys(&mut self) -> impl Iterator<Item = &mut Survey> {
@@ -1054,8 +1076,10 @@ impl Sharing {
                 self.coming = None;
             }
             // What is being fetched to be kept can wait: its piece begins anew.
-            if let Some(Fetch { file, from }) = wanted {
-                let survey = self.survey(now, file.id, 0);
+            if let Some(Fetch { file, from, cell }) = wanted {
+                let mut survey = self.survey(now, file.id, 0);
+                survey.cell = cell;
+                self.outbox.extend(cell.map(Out::FindCell));
                 let naming = FileNaming::new(file.key, file.len);
                 let goal = Goal::Machine(file.key, naming);
                 self.coming = Some(Coming::new(now, file.id, file.len, goal, from, survey));
@@ -1262,7 +1286,12 @@ impl Sharing {
                     // Whoever has it is not even there; the next time, perhaps.
                     if now >= survey.began + ASK_AGAIN * 4 {
                         let id = coming.id;
-                        let survey = self.survey(now, id, 0);
+                        let mut there = core::mem::take(&mut coming.survey.there);
+                        let cell = coming.survey.cell;
+                        let mut survey = self.survey(now, id, 0);
+                        survey.there.append(&mut there);
+                        survey.cell = cell;
+                        self.outbox.extend(cell.map(Out::FindCell));
                         if let Some(coming) = &mut self.coming {
                             coming.survey = survey;
                         }

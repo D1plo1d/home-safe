@@ -67,6 +67,9 @@ pub enum PeerMessageSay<'a> {
     /// Setting up a new device that may be near the receiver. Within a cell.
     Introduce(Introduce<'a>),
     Introduced(Introduced<'a>),
+    /// From the sender's machine to the receiver's, of another cell or passed on in the
+    /// receiver's own.
+    Far(&'a [u8]),
 }
 
 impl PeerMessageSay<'_> {
@@ -88,6 +91,7 @@ impl PeerMessageSay<'_> {
     pub const RECORDS: u32 = 16;
     pub const INTRODUCE: u32 = 17;
     pub const INTRODUCED: u32 = 18;
+    pub const FAR: u32 = 19;
 }
 
 /// Everything but a hello, which is `01 ‖ lowest[1] ‖ highest[1]` and then a Hello.
@@ -101,7 +105,7 @@ pub struct PeerMessage<'a> {
 
 impl<'a> Message<'a> for PeerMessage<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true)];
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true), bytes(19, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -124,6 +128,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
                 16 => Some(PeerMessageSay::Records(found[0].bytes)),
                 17 => Some(PeerMessageSay::Introduce(Introduce::decode(found[0].bytes)?)),
                 18 => Some(PeerMessageSay::Introduced(Introduced::decode(found[0].bytes)?)),
+                19 => Some(PeerMessageSay::Far(found[0].bytes)),
                 _ => None,
             },
         })
@@ -150,6 +155,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
             Some(PeerMessageSay::Records(v)) => { put_bytes(out, 16, v); }
             Some(PeerMessageSay::Introduce(v)) => { let at = begin(out, 17); v.encode(out); end(out, at); }
             Some(PeerMessageSay::Introduced(v)) => { let at = begin(out, 18); v.encode(out); end(out, at); }
+            Some(PeerMessageSay::Far(v)) => { put_bytes(out, 19, v); }
         }
     }
 }

@@ -23,14 +23,17 @@ compact = []
 
 # Files that machines of a cell fetch from each other (src/files.rs): for a
 # product that has some.
-files = []
+files = ["far"]
+
+# What machines say to machines of other cells (docs/protocols/cluster.md).
+far = []
 
 # Pictures of a machine's camera, to browsers that watch (src/pictures.rs).
 pictures = ["dep:hs-film"]
 
 # Records that the devices of a cell agree on, for their machines (src/records.rs).
 # All of a cell's devices have to have it. They are kept in flash with the branches.
-records = ["branches"]
+records = ["branches", "far"]
 
 # Reaching the other devices of a cell by radio when there is no network
 # between them (src/near.rs), for a platform that can: ESP-NOW on

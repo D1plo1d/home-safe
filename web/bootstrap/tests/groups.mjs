@@ -238,7 +238,10 @@ try {
   devices[at[first]].child.kill();
   await toggle(first).click();
   await page.getByText(`${first} is on its own again.`).waitFor({ timeout: 90000 });
-  await until("nobody is waited for", async () => (await standing()).state === StandingState.ALONE);
+  await until("nobody is waited for", async () => {
+    const { state, member } = await standing();
+    return state === StandingState.DECIDES && member.length === 1;
+  });
   await page.click("#done");
   await sharing;
   step("one of two that is gone for good is taken out, and the other goes on");
