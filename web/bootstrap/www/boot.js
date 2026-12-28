@@ -141,6 +141,8 @@ const NO_KEYS = "That passkey cannot protect stored data. Use the one built into
 
 const vault = {
   key: null,
+  // The same key, for making others from: those of the vault's log (log.js).
+  secret: null,
   data: null,
   header: null,
   // The passkey this browser opened it with, and who was let in elsewhere
@@ -217,6 +219,13 @@ const vault = {
     };
   },
 
+  // Takes the vault's key to work with, and forgets its bytes.
+  async hold(vaultKey) {
+    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    this.secret = await crypto.subtle.importKey("raw", vaultKey, "HKDF", false, ["deriveKey", "deriveBits"]);
+    vaultKey.fill(0);
+  },
+
   // The passkeys that open this vault: one per browser (or per passkey
   // manager) that shares it. A vault from before kept one, in the header.
   locks() {
@@ -236,8 +245,7 @@ const vault = {
       locks: [{ ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }],
       backup: { salt: base64.encode(backupSalt), ...(await this.seal(backupKey, vaultKey, backupAad)) },
     };
-    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
-    vaultKey.fill(0);
+    await this.hold(vaultKey);
     this.data.browsers = {};
     this.nameLock(lock.about.credential);
     await this.save();
@@ -281,8 +289,7 @@ const vault = {
   async openWith(wrappingKey, wrapped, additionalData) {
     const record = this.record();
     const vaultKey = await this.open(wrappingKey, wrapped, additionalData);
-    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
-    vaultKey.fill(0);
+    await this.hold(vaultKey);
     this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
     const { iv, data, ...header } = record;
     this.header = header;
@@ -369,8 +376,7 @@ const vault = {
     this.header = header;
     this.header.locks = [...this.locks(), { ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }];
     delete this.header.kind; delete this.header.credential; delete this.header.salt; delete this.header.wrapped;
-    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
-    vaultKey.fill(0);
+    await this.hold(vaultKey);
     this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
     this.nameLock(lock.about.credential);
     storage.removeItem(REPLACES);
@@ -392,6 +398,8 @@ const vault = {
   // on screen or connected keeps its objects.
   absorb(theirs, theirHeader) {
     const before = JSON.stringify(compact(this.data.changes));
+    const other = () => JSON.stringify([this.data.fleet, this.data.lookup]);
+    const otherBefore = other();
     const changes = merge(this.data.changes, theirs.changes || []);
     changes.forEach((change) => this.clock.seen(change.t));
     const known = new Set(this.locks().map((l) => l.credential));
@@ -409,7 +417,7 @@ const vault = {
     // The Wi-Fi for new devices: whichever was set, or forgotten, last.
     const wifi = (theirs.wifi?.at || 0) > (this.data.wifi?.at || 0);
     if (wifi) this.data.wifi = theirs.wifi;
-    if (JSON.stringify(changes) === before && !added.length && !named && !wifi) return false;
+    if (JSON.stringify(changes) === before && !added.length && !named && !wifi && other() === otherBefore) return false;
     this.data.changes = changes;
     const list = this.data.devices;
     const next = view(changes).map((device) => {
@@ -454,7 +462,7 @@ const vault = {
       this.imported = null;
     };
     this.saving = (this.saving || Promise.resolve()).catch(() => {}).then(store);
-    this.saving.then(() => sync.soon()).catch(() => {});
+    this.saving.then(() => { sync.soon(); locally.soon(); }).catch(() => {});
     return this.saving;
   },
 
@@ -854,9 +862,7 @@ const sync = {
       if (!theirs || theirs.identity !== vault.data.identity) { this.state = "other"; return; }
       if (vault.absorb(theirs, record)) {
         await vault.save();
-        // What is on screen follows: the list, or the list being changed.
-        // Not while a row is held or the list is being edited.
-        if (atHome || document.querySelector("#panel .devices:not(.editing):not(.sorting)")) devices();
+        redraw();
       }
       // The account's copy lacks something of ours.
       const ours = vault.data.changes;
@@ -883,6 +889,67 @@ const sync = {
 };
 addEventListener("online", () => sync.soon(0));
 addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync.soon(0); });
+
+// What is on screen follows what another browser changed: the list, or the list being
+// changed. Not while a row is held or the list is being edited.
+function redraw() {
+  if (atHome || document.querySelector("#panel .devices:not(.editing):not(.sorting)")) devices();
+}
+
+// Sharing the vault through the devices themselves (log.js), which needs no account, no
+// server and no internet: while one is open, its cluster is given what this browser has
+// that it lacks, and the other way round. It is on by itself wherever a device of the
+// cluster has an SD card, and asks nobody anything. `at` is when it last came out even, and stays on
+// this browser.
+const SHARED_AT = "home-secure/shared-at";
+const locally = {
+  timer: null,
+  connection: null,
+  running: null,
+  state: "",
+  get at() { return Number(storage.getItem(SHARED_AT)) || 0; },
+  // A device was opened.
+  with(connection) {
+    this.connection = connection;
+    this.state = "";
+    connection.closed.catch(() => {}).finally(() => { if (this.connection === connection) { this.connection = null; clearTimeout(this.timer); } });
+    this.soon();
+  },
+  soon(delay = 1500) {
+    // Where nobody has a card, not until a device is opened again.
+    if (!this.connection || !vault.key || this.state === "none") return;
+    if (this.running) { this.again = true; return; }
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.run(), delay);
+  },
+  run() {
+    this.running ||= (async () => {
+      const { connection } = this;
+      this.again = false;
+      // One page of this browser at a time: they share its copy.
+      const alone = navigator.locks ? (work) => navigator.locks.request("home-secure-log", work) : (work) => work();
+      this.state = await alone(() => this.once(connection)).catch(() => "lost");
+      if (this.state === "shared") storage.setItem(SHARED_AT, String(Date.now()));
+      counters.locally = (counters.locally || 0) + 1;
+    })().finally(() => {
+      this.running = null;
+      this.soon(this.again ? 1500 : SYNC_EVERY_MS);
+    });
+    return this.running;
+  },
+  async once(connection) {
+    if (!connection || !vault.key) return "lost";
+    const { exchange } = await import("./log.js");
+    return exchange({
+      vault, storage, sign: await loadModule("hs_fleet.wasm"), status: Status, ask: (request) => connection.ask(request),
+      take: async (theirs) => {
+        if (!vault.absorb(theirs, theirs)) return;
+        await vault.save();
+        redraw();
+      },
+    });
+  },
+};
 
 // The account's vault, for a browser that has none: the record, or null.
 async function accountVault(session) {
@@ -1585,6 +1652,7 @@ async function open(device, transport, connected = async () => {}, title = devic
   };
   // Left by the person, in the app, which has a way back above the device's screen.
   opened = { leave: () => { close(""); connection.close(); } };
+  locally.with(connection);
   connection.closed.catch(() => {}).finally(() => close(`Lost the connection to ${device.name}.`));
 }
 
@@ -1845,9 +1913,11 @@ function backup(code, after, step = 0) {
   $("backupCode").replaceChildren(line(groups.slice(0, half)), join, document.createElement("br"), line(groups.slice(half)));
 }
 
-// Getting back in with the backup code: into the vault stored here, or
-// into one from a backup file. Either way the vault then gets a new lock
-// and a new backup code, and the old ones stop working here.
+// Getting back in with the backup code: into the vault stored here, which then gets
+// a new lock and a new backup code; or into one from a backup file. That is a new phone for
+// somebody who has another, more often than for somebody who has none left, so it joins
+// the vault as it is: with the same key, both go on sharing what they change (log.js). If
+// the other is lost, it gets a new key and code instead, which the lost one never learns.
 function recover(after, fromFile, why = "") {
   say("");
   show(`<h1>${fromFile ? "Restore from a backup" : "Use your backup code"}</h1>
@@ -1865,9 +1935,24 @@ function recover(after, fromFile, why = "") {
       }
       await vault.unlockWithBackupCode($("code").value);
       say("");
+      if (fromFile) return joinFromFile(vault.record(), $("code").value, after);
       chooseLock("Choose a new lock", "You will get a new backup code. The old one stops working on this phone.",
         (lock) => vault.lockWith(lock), after, 0);
     },
+  });
+}
+
+function joinFromFile(record, code, after) {
+  show(`<h1>Add a passkey</h1>
+    <p>This one then opens your devices too, and your backup code stays the same. ${LOCK.how}</p>
+    ${stage("still")}
+    <div class="actions"><button id="passkey">${LOCK.make}</button><button id="lost" class="quiet">I lost my other phone</button></div>`, {
+    passkey: async () => {
+      await vault.join(record, code, await vault.newPasskey());
+      after();
+    },
+    lost: () => chooseLock("Start with a new lock", "What you change from now on is not shared with the lost one. You will get a new backup code, and the old one stops working on this phone.",
+      (lock) => vault.lockWith(lock), after, 0),
   });
 }
 
@@ -2949,16 +3034,21 @@ function settings() {
   const wifi = known ? `<h2>Wi-Fi for new devices</h2>
     <div class="row"><span><b id="wifiName"></b><small id="wifiNote"></small></span><button id="forget" class="link" type="button">Forget</button></div>` : "";
   const sharing = signedIn() && sync.state !== "other";
+  // Said once there is something to say: only where a device has an SD card.
+  const { at } = locally;
+  const copies = at ? `<h2>Your other phones and computers</h2>
+    <div class="row"><span><b>In step through your devices</b><small id="inStep"></small></span></div>
+    <p class="note">What you change here reaches the others when they next open one of your devices, with no internet needed. Your devices keep it encrypted and cannot read it.</p>` : "";
   const forgotten = (gone) => {
     $("wifiNote").textContent = gone ? "Forgotten. The next device will ask." : "Filled in when you set up the next one.";
     $("forget").textContent = gone ? "Undo" : "Forget";
   };
-  show(`<h1>Settings</h1>${tailscale}${down}${wifi}
-    <h2>Your account</h2>
+  show(`<h1>Settings</h1>${tailscale}${down}${wifi}${copies}
+    ${at && !LOOKUP ? "" : `<h2>Your account</h2>
     ${sharing ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}
-    <div id="finding"><p class="note">No account server here: this list stays in this ${HOST ? "app" : "browser"}.</p></div>
+    <div id="finding"><p class="note">No account server here: this list stays in this ${HOST ? "app" : "browser"}.</p></div>`}
     <h2>Backup</h2>
-    <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. Save a new one after adding devices.</p>
+    <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. ${at ? "One is enough: your devices tell the new phone what has changed since." : "Save a new one after adding devices."}</p>
     <button id="download" class="quiet">Save backup file</button>
     <div class="actions"><button id="done">Done</button></div>`, {
     download: saveBackupFile,
@@ -2976,6 +3066,7 @@ function settings() {
       forgotten(gone);
     } } : {}),
   });
+  if (at) $("inStep").textContent = `As of ${new Date(at).toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}`;
   if (wifi) { whole($("wifiName"), known.network); forgotten(false); }
   offerSignIn($("finding"), () => settings());
 }
@@ -3067,6 +3158,7 @@ window.homeSecure = {
   wifi: (i = 0) => vault.data?.devices[i]?.wifi,
   homeWifi: () => vault.wifi,
   sync: () => sync.run().then(() => sync.state),
+  locally: () => locally.run().then(() => locally.state),
   signIn: (provider) => signIn(provider),
 };
 boot().catch((error) => say(String(error.message || error), true));

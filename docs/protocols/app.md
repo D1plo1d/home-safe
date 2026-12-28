@@ -263,6 +263,11 @@ as it stands: `NOT_NEWER` if it is not, any more.
 ([records](records.md#choosing-which-one)): `NOT_YET` if not both are there now. That it
 was done says that it was asked for; `standing` says when it is so.
 
+## The vault's log
+
+`vault_log`, `vault_entry` and `vault_add` are how a person's browsers leave changes to
+their vault for each other: [the vault's log](vault.md#requests).
+
 ## Without the network
 
 Devices of a cell can go on [by radio](nearby.md) when there is no network between
