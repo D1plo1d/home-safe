@@ -41,7 +41,7 @@ done
 log=$work/linux.log
 rm -f "$log"
 timeout 240 target/release/usb-cable > "$work/device.log" 2>&1 & device=$!
-timeout 240 qemu-system-x86_64 -m 512 -nographic -no-reboot -accel "${ACCEL:-tcg}" \
+timeout 240 qemu-system-x86_64 -cpu max -m 512 -nographic -no-reboot -accel "${ACCEL:-tcg}" \
   -kernel "$work/$version/boot/vmlinuz-$version" -initrd "$work/root.gz" \
   -append "console=ttyS0 quiet panic=-1 net.ifnames=0" \
   -netdev user,id=n -device virtio-net-pci,netdev=n < /dev/null > "$log" 2>&1 || true
