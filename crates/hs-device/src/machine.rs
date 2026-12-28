@@ -14,8 +14,13 @@ use crate::light::Showing;
 use crate::own::{NotWritten, Write};
 
 /// The longest request a machine is sent, after the operation byte: room for
-/// sending it a file in pieces.
-pub const MAX_MACHINE_REQUEST: usize = 16 * 1024;
+/// sending it a file in pieces, or what somebody has written about it. Small
+/// chips have less.
+pub const MAX_MACHINE_REQUEST: usize = if cfg!(feature = "compact") {
+    16 * 1024
+} else {
+    48 * 1024
+};
 
 /// The most bytes of an event: it has to fit a datagram.
 pub const MAX_MACHINE_EVENT: usize = 1000;
@@ -171,7 +176,8 @@ pub trait Machine {
 
     /// What to keep across restarts, if it has changed since this was last
     /// asked. Asked every few seconds. It has to be all of it: it replaces what
-    /// was kept before. The firmware has room for 16,000 bytes.
+    /// was kept before. The firmware has room for 16,000 bytes,
+    /// and for 65,000 with a partition table that gives `hs` 1.2 MB or more.
     fn keep(&mut self) -> Option<Vec<u8>> {
         None
     }

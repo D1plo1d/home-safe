@@ -401,7 +401,7 @@ other is their own affair; the device carries it.
 
 | Request | Answer |
 |---|---|
-| `60` ‖ the machine's request, up to 16 kB | the machine's answer, whole: its first byte is `00` if it was done, or else a number of `Status` |
+| `60` ‖ the machine's request, up to 48 kB (16 on small chips) | the machine's answer, whole: its first byte is `00` if it was done, or else a number of `Status` |
 
 A device that is no more than a switch answers `01`. Any user may ask; the
 machine is told whether it is the owner. A machine can also write
