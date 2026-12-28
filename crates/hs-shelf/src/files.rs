@@ -36,7 +36,7 @@ use hs_crypto::kdf::Prk;
 pub use hs_crypto::kdf::SymmetricKey;
 
 use crate::SECTOR;
-use crate::card::{Problem, Volume};
+use crate::card::{Manager, Problem, Volume};
 
 /// The directory for what the device's machine keeps, and files open there at once,
 /// each of which takes 4 kB of memory.
@@ -522,6 +522,39 @@ impl<B: BlockDevice> Files<B> {
         Ok(Some(&handle.block))
     }
 
+    /// Reads from `at` on of a file that somebody else has put on the card, as it is there:
+    /// `name` in a directory of the card's root, both as FAT's short names (`NAME.EXT`).
+    /// Returns how many bytes, none if there is no such file. Whoever had the card may have
+    /// written it, so it is up to the caller whether to believe it.
+    pub fn read_beside(
+        &mut self,
+        directory: &str,
+        name: &str,
+        at: u32,
+        out: &mut [u8],
+    ) -> Result<usize, Problem> {
+        if self.lost {
+            return Err(Problem::Gone);
+        }
+        // There is always room for one more file that is only looked at: `card::OPEN`.
+        let files = self.volume.files();
+        let mut look = || {
+            let root = files.open_root_dir(self.volume.raw())?;
+            let inner = files.open_dir(root, directory);
+            files.close_dir(root)?;
+            let inner = match inner {
+                // A file of that name is no directory.
+                Err(FatError::NotFound | FatError::OpenedFileAsDir) => return Ok(0),
+                inner => inner?,
+            };
+            let done = part_of(files, inner, name, at, out);
+            files.close_dir(inner)?;
+            done
+        };
+        let done = look();
+        self.noted(done)
+    }
+
     /// Forgets a file, whole or not, and gives its room back.
     pub fn remove(&mut self, id: u32) -> Result<(), Problem> {
         for state in [State::Whole, State::Part, State::Cut] {
@@ -606,6 +639,39 @@ impl<B: BlockDevice> Files<B> {
 
 fn name(slot: usize) -> String {
     format!("F{slot:07}.DAT")
+}
+
+/// See [`Files::read_beside`].
+fn part_of<B: BlockDevice>(
+    files: &Manager<B>,
+    directory: RawDirectory,
+    name: &str,
+    at: u32,
+    out: &mut [u8],
+) -> Result<usize, Problem> {
+    let file = match files.open_file_in_dir(directory, name, Mode::ReadOnly) {
+        Err(FatError::NotFound | FatError::OpenedDirAsFile) => return Ok(0),
+        file => file?,
+    };
+    let mut count = 0;
+    let mut read = || {
+        if at >= files.file_length(file)? {
+            return Ok(());
+        }
+        files.file_seek_from_start(file, at)?;
+        while count < out.len() {
+            match files.read(file, &mut out[count..]) {
+                Ok(0) | Err(FatError::EndOfFile | FatError::BadCluster) => break,
+                Ok(more) => count += more,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    };
+    let done = read();
+    files.close_file(file)?;
+    done?;
+    Ok(count)
 }
 
 /// Bytes a file of `len` takes on the card.

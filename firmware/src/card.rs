@@ -200,6 +200,16 @@ impl Files for OnCard {
         self.0.read(id, at, out).map_err(problem)
     }
 
+    fn read_beside(
+        &mut self,
+        directory: &str,
+        name: &str,
+        at: u32,
+        out: &mut [u8],
+    ) -> Result<usize, FileProblem> {
+        let done = self.0.read_beside(directory, name, at, out);
+        done.map_err(problem)
+    }
     fn remove(&mut self, id: u32) -> Result<(), FileProblem> {
         self.0.remove(id).map_err(problem)
     }

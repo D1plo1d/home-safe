@@ -70,7 +70,8 @@ const OPEN: usize = 1 + crate::files::OPEN + 1;
 /// of these and its clones: two would undo each other's work.
 pub struct Volume<B: BlockDevice>(Rc<(Manager<B>, RawVolume)>);
 
-pub(crate) type Manager<B> = VolumeManager<B, NoClock, 3, OPEN, 1>;
+// Directories open at once: the two that have files, and two on the way to somebody else's.
+pub(crate) type Manager<B> = VolumeManager<B, NoClock, 4, OPEN, 1>;
 
 impl<B: BlockDevice> Clone for Volume<B> {
     fn clone(&self) -> Self {
