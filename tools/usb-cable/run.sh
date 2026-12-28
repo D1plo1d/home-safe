@@ -26,10 +26,16 @@ cc -static -O1 -o "$root/plug" plug.c
 install -m 755 init.sh "$root/init"
 install -m 755 leased.sh "$root/leased"
 python3 -c 'import sys; sys.stdout.buffer.write(b"".join(bytes([i % 256]) * 512 for i in range(2048)))' > "$root/file"
-for module in net/mii net/usb/usbnet net/usb/cdc_ether net/usb/cdc_ncm usb/usbip/usbip-core usb/usbip/vhci-hcd; do
-  name=$(basename "$module").ko
-  zstd -q -d -c "$work/$version/lib/modules/$version/kernel/drivers/$module.ko.zst" > "$root/modules/$name"
-  echo "$name" >> "$root/modules/order"
+for name in mii usbnet cdc_ether cdc_ncm usbip-core vhci-hcd; do
+  file=$(find "$work/$version" -name "$name.ko*" | head -1)
+  case "$file" in
+    *.zst) zstd -q -d -c "$file" > "$root/modules/$name.ko" ;;
+    *.ko) cp "$file" "$root/modules/$name.ko" ;;
+    # In the kernel itself, as some are in newer ones.
+    *) grep -rqs --include=modules.builtin "/$name.ko" "$work/$version" || { echo "Linux $version has no $name" >&2; exit 1; }
+       continue ;;
+  esac
+  echo "$name.ko" >> "$root/modules/order"
 done
 (cd "$root" && find . | cpio -o -H newc --quiet) | gzip > "$work/root.gz"
 log=$work/linux.log
