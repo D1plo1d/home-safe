@@ -12,7 +12,9 @@ cargo build --release --locked
 version=${KERNEL:-$(apt-cache depends linux-image-generic | sed -n 's/.*Depends: linux-image-\([0-9][^ ]*\)$/\1/p' | head -1)}
 if [ ! -d "$work/$version" ]; then
   mkdir -p "$work/debs"
-  ls "$work"/debs/*"$version"*.deb > /dev/null 2>&1 || (cd "$work/debs" && apt-get download -qq "linux-image-$version" "linux-modules-$version" "linux-modules-extra-$version")
+  ls "$work"/debs/*"$version"*.deb > /dev/null 2>&1 || (cd "$work/debs" && apt-get download -qq "linux-image-$version" "linux-modules-$version" &&
+    # Up to Ubuntu 24.04 some of the drivers are in a package of their own.
+    if apt-cache show "linux-modules-extra-$version" > /dev/null 2>&1; then apt-get download -qq "linux-modules-extra-$version"; fi)
   for deb in "$work"/debs/*"$version"*.deb; do dpkg-deb -x "$deb" "$work/$version.part"; done
   mv "$work/$version.part" "$work/$version"
 fi
