@@ -376,3 +376,59 @@ fn pss_and_pkcs1_signatures_check_against_the_rsa_crate() {
         );
     }
 }
+
+const MAKER: &[u8] = include_bytes!("../../../tools/test-certs/maker-root.der");
+const MACHINE: &[u8] = include_bytes!("../../../tools/test-certs/maker-machine-v3.der");
+const OLD_MACHINE: &[u8] = include_bytes!("../../../tools/test-certs/maker-machine-v1.der");
+
+#[test]
+fn a_machine_is_known_by_the_serial_number_its_maker_signed() {
+    let serial = Name::Common("01P00A000000001");
+    // They were made at the end of that December.
+    let bytes = long_bundle(&[MAKER]);
+    let anchors = Anchors::new(&bytes).unwrap();
+    for machine in [MACHINE, OLD_MACHINE] {
+        assert_eq!(
+            verify(&[machine], &anchors, serial, NOW + 2_592_000),
+            Ok(())
+        );
+        assert_eq!(verify_undated(&[machine, MAKER], &anchors, serial), Ok(()));
+        // To the letter, and only for who asks for that.
+        for other in [
+            Name::Common("01P00A000000002"),
+            Name::Common("01p00a000000001"),
+            Name::Common(""),
+            Name::Dns("01P00A000000001"),
+        ] {
+            assert_eq!(
+                verify(&[machine], &anchors, other, NOW + 2_592_000),
+                Err(Error::WrongName)
+            );
+        }
+        // By somebody else, whoever that says it is.
+        let others = long_bundle(&[STRANGER]);
+        let others = Anchors::new(&others).unwrap();
+        assert_eq!(
+            verify_undated(&[machine, MAKER], &others, serial),
+            Err(Error::UnknownIssuer)
+        );
+        // Its time only counts for who knows the time.
+        assert_eq!(verify(&[machine], &anchors, serial, 0), Err(Error::Expired));
+    }
+    // One without extensions is nobody's CA.
+    assert_eq!(
+        verify_undated(&[MACHINE, OLD_MACHINE], &anchors, Name::Common("Maker CA")),
+        Err(Error::WrongName)
+    );
+}
+
+#[test]
+fn schemes_of_the_older_tls_are_not_for_the_newer() {
+    for code in [0x0401, 0x0501, 0x0601] {
+        assert!(Scheme::from_code(code).is_none());
+        assert!(Scheme::from_code_of_12(code).is_some());
+    }
+    for code in Scheme::CODES {
+        assert_eq!(Scheme::from_code(code), Scheme::from_code_of_12(code));
+    }
+}
