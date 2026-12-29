@@ -1320,7 +1320,7 @@ impl<A: Address> Cluster<A> {
                 Some(Say::Broadcast(message)) => {
                     if let Some(scope) = shared_with(message.scope, cell)
                         && let Some(message) = read_broadcast(&message)
-                        && !self.held.between(me, &peer, scope)
+                        && !self.held.between(&peer, scope)
                     {
                         self.broadcast[scope].receive(millis(now), peer.0, message);
                         while let Some(payload) = self.broadcast[scope].poll_delivered() {
@@ -1367,7 +1367,9 @@ impl<A: Address> Cluster<A> {
                     received.files = Some((peer, message.to_vec()));
                 }
                 Some(Say::Access(message)) => {
-                    received.access = Some((peer, message.to_vec()));
+                    if crate::access::ON {
+                        received.access = Some((peer, message.to_vec()));
+                    }
                 }
                 #[cfg(feature = "vaults")]
                 Some(Say::Vault(message)) => {
@@ -1517,7 +1519,7 @@ impl<A: Address> Cluster<A> {
                 && store.merge(change.clone())
             {
                 // It has told only those it is linked with.
-                if self.held.between(me, &peer, scope) && owner_of(&change.key).is_none() {
+                if self.held.between(&peer, scope) && owner_of(&change.key).is_none() {
                     let payload = tell_change(&change).to_bytes();
                     self.broadcast[scope].broadcast(millis(now), payload);
                 }
@@ -1594,6 +1596,9 @@ impl<A: Address> Cluster<A> {
 
     /// Who may do what with what is shared may have changed.
     pub(crate) fn hold(&mut self, me: &Fingerprint, people: Option<Rc<RefCell<People>>>) {
+        if !crate::access::ON {
+            return;
+        }
         let mut held = Held::default();
         if let Some(people) = &people {
             let people = people.borrow();
@@ -1622,6 +1627,9 @@ impl<A: Address> Cluster<A> {
 
     /// Those that are held to a role are not told of each change: they compare.
     pub(crate) fn greet_held(&mut self, now: Instant) {
+        if !crate::access::ON {
+            return;
+        }
         for link in &mut self.links {
             if self.held.is(&link.peer) {
                 link.next_hello = now;
@@ -2245,6 +2253,9 @@ impl<A: Address> Cluster<A> {
         message: Vec<u8>,
         fleet: &crate::fleet::Fleet,
     ) {
+        if !crate::access::ON {
+            return;
+        }
         let up = self.up(now);
         let any = device == [0; 8];
         if let Some(peer) = up.iter().find(|peer| !any && peer.0[..8] == device) {
@@ -2547,7 +2558,11 @@ impl<A: Address> Cluster<A> {
             })
             .map(|link| link.peer)
             .collect();
-        let held = self.held.clone();
+        let held = if crate::access::ON {
+            self.held.clone()
+        } else {
+            Held::default()
+        };
         let root = |peer: &Fingerprint, scope: usize| {
             let both = held.both(me, peer, scope, &stores[scope]);
             Some(proto::Root {
@@ -3333,21 +3348,17 @@ pub(crate) struct Held {
 
 impl Held {
     fn is(&self, peer: &Fingerprint) -> bool {
-        self.all || self.devices.iter().any(|one| peer.0[..8] == *one)
+        crate::access::ON && (self.all || self.devices.iter().any(|one| peer.0[..8] == *one))
     }
 
-    fn between(&self, me: &Fingerprint, peer: &Fingerprint, scope: usize) -> bool {
-        let _ = me;
+    #[inline(always)]
+    fn between(&self, peer: &Fingerprint, scope: usize) -> bool {
         scope != CLAIMS && self.is(peer)
     }
 
     /// Whether both of two devices may see what is under a key.
     fn shows(&self, me: &Fingerprint, peer: &Fingerprint, scope: usize, key: &[u8]) -> bool {
-        let Some(people) = self
-            .people
-            .as_ref()
-            .filter(|_| self.between(me, peer, scope))
-        else {
+        let Some(people) = self.people.as_ref().filter(|_| self.between(peer, scope)) else {
             return true;
         };
         let people = people.borrow();
@@ -3362,13 +3373,14 @@ impl Held {
         scope: usize,
         store: &Store,
     ) -> Option<Store> {
-        self.between(me, peer, scope)
+        self.between(peer, scope)
             .then(|| store.only(|key| self.shows(me, peer, scope, key)))
     }
 
     /// Whether a change that `from` has sent is to be taken, as far as roles go.
     fn takes(&self, me: &Fingerprint, from: &Fingerprint, scope: usize, change: &Change) -> bool {
-        let Some(people) = self.people.as_ref().filter(|_| scope != CLAIMS) else {
+        let ruled = crate::access::ON && scope != CLAIMS;
+        let Some(people) = self.people.as_ref().filter(|_| ruled) else {
             return true;
         };
         let people = people.borrow();

@@ -859,6 +859,9 @@ impl Holding {
 
     /// Who of the group is not to read what is written for it.
     pub(crate) fn withhold(&mut self, people: Option<&hs_access::People>) {
+        if !crate::access::ON {
+            return;
+        }
         let access = people.and_then(|people| people.access());
         let named = access.iter().flat_map(|access| access.device.iter());
         let blind = named.filter(|one| people.is_some_and(|p| !p.device_reads(one.device, b"")));

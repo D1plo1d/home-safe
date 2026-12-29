@@ -435,7 +435,8 @@ fn store(shared: &mut Shared, ask: RequestAsk<'_>) -> Option<Vec<u8>> {
             return status(Status::BAD_REQUEST);
         }
         // What it may not change, the others would not take from it.
-        if let Some(people) = shared.desk.people()
+        if crate::access::ON
+            && let Some(people) = shared.desk.people()
             && !crate::cluster::may_change(&people.borrow(), &shared.fingerprint.0, key)
         {
             return status(Status::MAY_NOT);

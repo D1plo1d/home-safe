@@ -427,6 +427,19 @@ impl Shared {
     }
 }
 
+/// Puts the members of a group in order. There are sixteen at most, and the library's way is
+/// for many: it takes 20 kB of flash.
+fn sort_few<T: Ord>(all: &mut [T]) {
+    for end in 1..all.len() {
+        for at in (0..end).rev() {
+            if all[at] <= all[at + 1] {
+                break;
+            }
+            all.swap(at, at + 1);
+        }
+    }
+}
+
 struct Slot<A> {
     peer: A,
     conn: Box<Conn>,
@@ -1755,7 +1768,8 @@ impl<A: Address> Device<A> {
                     .sharing
                     .receive(ms, peer, far, wall, &message, machine);
             }
-            if let Some((peer, message)) = received.access
+            if access::ON
+                && let Some((peer, message)) = received.access
                 && let Some(said) = <proto::cluster::Access<'_> as proto::Message>::decode(&message)
                 && let Some(say) = said.say
             {
@@ -2095,7 +2109,7 @@ impl<A: Address> Device<A> {
             let mut others: Vec<(Member, bool)> = others
                 .map(|member| (member, up.contains(&member)))
                 .collect();
-            others.sort_unstable();
+            sort_few(&mut others);
             others
         };
         let cell = Cell {
@@ -2375,6 +2389,15 @@ impl<A: Address> Device<A> {
             machine.clock(unix_ms);
             self.shared.tell_clock = ms + 60_000;
         }
+    }
+
+    fn access_due(&self) -> Option<Instant> {
+        if !access::ON {
+            return None;
+        }
+        let (papers, deeds) = (self.shared.desk.next_due(), self.shared.deeds.next_due());
+        let first = papers.into_iter().chain(deeds).min()?;
+        Some(Instant::from_micros(first * 1000))
     }
 
     /// Has other devices do what follows from what has happened here, and does what they say.
@@ -2668,11 +2691,7 @@ impl<A: Address> Device<A> {
             .chain(self.tailnet_due())
             .chain(self.files_due())
             .chain(self.vaults_due())
-            .chain(
-                (self.shared.desk.next_due().into_iter())
-                    .chain(self.shared.deeds.next_due().filter(|_| access::ON))
-                    .map(|ms| Instant::from_micros(ms * 1000)),
-            )
+            .chain(self.access_due())
             .chain(self.records_due())
             .chain(self.introduction_due())
             .chain(lookup::deadline(
@@ -3038,7 +3057,7 @@ impl<A: Address> Device<A> {
         let (casting, era) = (self.shared.records.casting(), self.shared.records.era());
         #[cfg(not(feature = "records"))]
         let (casting, era) = (None, None);
-        members.sort_unstable();
+        sort_few(&mut members);
         let members = Electorate {
             members,
             casting,

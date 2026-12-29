@@ -437,7 +437,9 @@ impl Keys {
             // One that is not in its own roster is in no group, nor one that only helps.
             group.clear();
         }
-        group.retain(|member| !self.withheld.contains(member));
+        if crate::access::ON {
+            group.retain(|member| !self.withheld.contains(member));
+        }
         let mut newer = false;
         if let Some(fleet) = fleet {
             let list = &fleet.revocations;
@@ -484,7 +486,8 @@ impl Keys {
 
     /// Whether this device reads what that one writes for the group.
     fn writes_for_it(&self, who: &Member) -> bool {
-        self.in_group(who) || !self.group.is_empty() && self.withheld.contains(who)
+        self.in_group(who)
+            || crate::access::ON && !self.group.is_empty() && self.withheld.contains(who)
     }
 
     fn knows(&self) -> Option<Under> {
@@ -587,7 +590,7 @@ impl Keys {
             let missing: Vec<Member> = self
                 .group
                 .iter()
-                .chain(&self.withheld)
+                .chain(self.withheld.iter().filter(|_| crate::access::ON))
                 .filter(|member| {
                     let held = self
                         .grants
