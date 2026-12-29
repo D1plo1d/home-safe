@@ -19,6 +19,20 @@ impl Eye {
     pub const OFF: Self = Self(3);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outcome(pub u32);
+
+impl Outcome {
+    /// It is not there.
+    pub const NOT_THERE: Self = Self(0);
+    /// It is, as `is` says. Or the picture is remembered.
+    pub const THERE: Self = Self(1);
+    /// No picture is remembered: the camera has been off since.
+    pub const FORGOTTEN: Self = Self(2);
+    /// This camera cannot look for things itself.
+    pub const CANNOT: Self = Self(3);
+}
+
 /// What `Said::what` is one of.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SaidWhat {
@@ -35,6 +49,10 @@ pub enum SaidWhat {
     Stands(Stands),
     /// From the camera: a piece of a picture.
     Piece(Piece),
+    /// To the camera: look for this, in a picture that is taken from now on.
+    Seek(Seek),
+    /// From the camera: what came of that.
+    Found(Found),
 }
 
 impl SaidWhat {
@@ -44,6 +62,8 @@ impl SaidWhat {
     pub const ENOUGH: u32 = 4;
     pub const STANDS: u32 = 5;
     pub const PIECE: u32 = 6;
+    pub const SEEK: u32 = 7;
+    pub const FOUND: u32 = 8;
 }
 
 /// Each is a message from one device's machine to the other's, and may get lost.
@@ -55,7 +75,7 @@ pub struct Said {
 
 impl Said {
     /// The highest number of a field, for `hs_proto::unknown`.
-    pub const LAST: u32 = 6;
+    pub const LAST: u32 = 8;
 }
 
 impl Owned for Said {
@@ -91,6 +111,16 @@ impl Owned for Said {
                 let Some(SaidWhat::Piece(v)) = &mut self.what else { return None };
                 To::Message(v)
             }
+            58 => {
+                if !matches!(self.what, Some(SaidWhat::Seek(_))) { self.what = Some(SaidWhat::Seek(Default::default())); }
+                let Some(SaidWhat::Seek(v)) = &mut self.what else { return None };
+                To::Message(v)
+            }
+            66 => {
+                if !matches!(self.what, Some(SaidWhat::Found(_))) { self.what = Some(SaidWhat::Found(Default::default())); }
+                let Some(SaidWhat::Found(v)) = &mut self.what else { return None };
+                To::Message(v)
+            }
             _ => return None,
         })
     }
@@ -104,6 +134,8 @@ impl Owned for Said {
             Some(SaidWhat::Enough(v)) => { put_message(out, 4, v); }
             Some(SaidWhat::Stands(v)) => { put_message(out, 5, v); }
             Some(SaidWhat::Piece(v)) => { put_message(out, 6, v); }
+            Some(SaidWhat::Seek(v)) => { put_message(out, 7, v); }
+            Some(SaidWhat::Found(v)) => { put_message(out, 8, v); }
         }
     }
 }
@@ -253,5 +285,148 @@ impl Owned for Piece {
         some_u64(out, 3, u64::from(self.length));
         some_u64(out, 4, u64::from(self.index));
         some_bytes(out, 5, &self.bytes);
+    }
+}
+
+/// What `Seek::what` is one of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SeekWhat {
+    /// A round mark or a hole that is about so wide.
+    Round(u32),
+    /// What is there that was not in the picture that was remembered, and is no larger than
+    /// this from corner to corner.
+    Thing(u32),
+    /// Nothing: remember this picture, for the next `thing`.
+    Remember,
+}
+
+impl SeekWhat {
+    pub const ROUND: u32 = 2;
+    pub const THING: u32 = 3;
+    pub const REMEMBER: u32 = 4;
+}
+
+/// Dots are those of the camera's pictures (Stands), from the top left, in hundredths.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Seek {
+    /// Which one, counted as for Look, and with it. Never 0.
+    pub number: u32,
+    /// About where it should be, and how far off it may be. Without it, anywhere.
+    pub near: Option<Place>,
+    /// `None`: nothing, or something that is not known.
+    pub what: Option<SeekWhat>,
+}
+
+impl Seek {
+    /// The highest number of a field, for `hs_proto::unknown`.
+    pub const LAST: u32 = 5;
+}
+
+impl Owned for Seek {
+    fn field(&mut self, tag: u32) -> Option<To<'_>> {
+        Some(match tag {
+            8 => To::U32(&mut self.number),
+            42 => To::Message(self.near.get_or_insert_with(Default::default)),
+            16 => {
+                if !matches!(self.what, Some(SeekWhat::Round(_))) { self.what = Some(SeekWhat::Round(Default::default())); }
+                let Some(SeekWhat::Round(v)) = &mut self.what else { return None };
+                To::U32(v)
+            }
+            24 => {
+                if !matches!(self.what, Some(SeekWhat::Thing(_))) { self.what = Some(SeekWhat::Thing(Default::default())); }
+                let Some(SeekWhat::Thing(v)) = &mut self.what else { return None };
+                To::U32(v)
+            }
+            34 => { self.what = Some(SeekWhat::Remember); return None }
+            _ => return None,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, u64::from(self.number));
+        match &self.what {
+            None => {}
+            Some(SeekWhat::Round(v)) => { put_u64(out, 2, u64::from(*v)); }
+            Some(SeekWhat::Thing(v)) => { put_u64(out, 3, u64::from(*v)); }
+            Some(SeekWhat::Remember) => put_length(out, 4, 0),
+        }
+        if let Some(v) = &self.near { put_message(out, 5, v); }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+    pub reach: u32,
+}
+
+impl Place {
+    /// The highest number of a field, for `hs_proto::unknown`.
+    pub const LAST: u32 = 3;
+}
+
+impl Owned for Place {
+    fn field(&mut self, tag: u32) -> Option<To<'_>> {
+        Some(match tag {
+            8 => To::I32(&mut self.x),
+            16 => To::I32(&mut self.y),
+            24 => To::U32(&mut self.reach),
+            _ => return None,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, unsigned(self.x));
+        some_u64(out, 2, unsigned(self.y));
+        some_u64(out, 3, u64::from(self.reach));
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Found {
+    pub number: u32,
+    pub outcome: Outcome,
+    pub x: i32,
+    pub y: i32,
+    /// How long its sides are, or twice how wide it is if it is round.
+    pub across: u32,
+    pub down: u32,
+    /// By how much the first of the sides is turned from the horizontal, with the clock, in
+    /// hundredths of a degree.
+    pub turn: i32,
+    /// How sure that is, of 100.
+    pub sure: u32,
+}
+
+impl Found {
+    /// The highest number of a field, for `hs_proto::unknown`.
+    pub const LAST: u32 = 8;
+}
+
+impl Owned for Found {
+    fn field(&mut self, tag: u32) -> Option<To<'_>> {
+        Some(match tag {
+            8 => To::U32(&mut self.number),
+            16 => To::U32(&mut self.outcome.0),
+            24 => To::I32(&mut self.x),
+            32 => To::I32(&mut self.y),
+            40 => To::U32(&mut self.across),
+            48 => To::U32(&mut self.down),
+            56 => To::I32(&mut self.turn),
+            64 => To::U32(&mut self.sure),
+            _ => return None,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, u64::from(self.number));
+        some_u64(out, 2, u64::from(self.outcome.0));
+        some_u64(out, 3, unsigned(self.x));
+        some_u64(out, 4, unsigned(self.y));
+        some_u64(out, 5, u64::from(self.across));
+        some_u64(out, 6, u64::from(self.down));
+        some_u64(out, 7, unsigned(self.turn));
+        some_u64(out, 8, u64::from(self.sure));
     }
 }

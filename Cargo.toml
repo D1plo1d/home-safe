@@ -28,6 +28,7 @@ hs-lookup = { path = "crates/hs-lookup" }
 hs-uvc = { path = "crates/hs-uvc" }
 hs-film = { path = "crates/hs-film" }
 hs-look = { path = "crates/hs-look" }
+hs-see = { path = "crates/hs-see" }
 hs-chain = { path = "crates/hs-chain" }
 hs-card = { path = "crates/hs-card" }
 hs-mldsa = { path = "crates/hs-mldsa" }

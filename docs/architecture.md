@@ -98,7 +98,8 @@ Consequences that shape the design:
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 | `crates/hs-film`, `web/film` | A camera's film: the last moments of it for those who watch, recordings, and in the browser drawing them and making MP4s | Built, tested in Chrome with a pretend camera |
 | `crates/hs-camera`, `web/camera-app` | A camera as a product: it records to a card without end, the oldest making way for the newest ([guide](camera.md)) | Built, tested in Chrome with a simulated camera and card |
-| `crates/hs-look` | Single pictures from a camera to another device of its group, such as a printer ([spec](protocols/look.md)) | Built, tested with pretend devices |
+| `crates/hs-look` | Single pictures from a camera to another device of its group, such as a printer, or only where something in them is ([spec](protocols/look.md)) | Built, tested with pretend devices |
+| `crates/hs-see` | Finds marks, holes and parts in single pictures, on the camera or on whoever has a webcam | Built, tested on drawn pictures |
 | `crates/hs-uvc` | USB webcams that make H.264 or JPEGs, for the ESP32-S31 ([guide](usb-camera.md)) | Built, tested with pretend cameras, never with a real one |
 | `crates/hs-usbnet` | Being a USB network adapter for a machine that is then reached through the device alone ([guide](usb-cable.md)) | Built, tested with a real Linux in QEMU, never on a chip |
 

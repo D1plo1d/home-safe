@@ -1,7 +1,7 @@
 //! What a camera of Home Secure's own does (`docs/camera.md`): it shows its film live, and
 //! records it to a card, where the oldest makes way for the newest. Other devices of its group
 //! can have single pictures of it (`docs/protocols/look.md`), as a printer does for its time
-//! lapses.
+//! lapses, or have it look for something.
 //!
 //! [`Camera`] is the [`Machine`] of such a device. What sees is an [`Eye`]'s, which the
 //! firmware brings: a webcam on USB, a sensor and the chip's own encoder, or in the
@@ -17,8 +17,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use hs_device::{Files, Machine, Member, Setup, Watched};
-use hs_film::{Frame, Reel};
+use hs_film::{Frame, Kind, Reel};
 use hs_proto::Message;
+use hs_see::Grey;
 
 #[rustfmt::skip]
 pub mod messages;
@@ -84,6 +85,37 @@ pub trait Eye {
     /// they do not. An eye that shows them to somebody else as well, over a cable, has to
     /// stop that too, and may only begin once it was told that it may.
     fn allow(&mut self, _sees: bool) {}
+
+    /// Told often: whether single pictures are wanted that can be looked at here, without a
+    /// decoder for H.264. An eye that can make JPEGs instead makes those meanwhile.
+    fn stills(&mut self, _wanted: bool) {}
+
+    /// How bright each dot of a picture is that was taken after `since` (as [`Self::now`]), for
+    /// an eye that has its pictures before they are encoded. It may be asked for it many times
+    /// before there is one.
+    fn grey(&mut self, _since: u64) -> Option<Grey> {
+        None
+    }
+
+    /// Whether [`Self::grey`] ever has one.
+    fn has_grey(&self) -> bool {
+        false
+    }
+}
+
+/// How long to wait for a picture that something can be looked for in, in milliseconds.
+const PATIENCE: u64 = 5_000;
+/// How long JPEGs are made after the last time that something was looked for.
+const STILLS: u64 = 60_000;
+/// How many dots a picture has at most that something is looked for in: 1920 x 1200.
+const DOTS: usize = 1920 * 1200;
+
+/// Something that is being looked for.
+struct Seeks {
+    which: (Member, u32),
+    since: u64,
+    /// The newest picture there was then.
+    newest: u32,
 }
 
 /// A camera, as a device's machine.
@@ -94,6 +126,9 @@ pub struct Camera<E> {
     recorder: Recorder,
     /// For other devices that look through it.
     shower: hs_look::Shower,
+    seeks: Option<Seeks>,
+    /// Until when JPEGs are wanted.
+    stills: u64,
     /// The settings are not those that were kept last.
     changed: bool,
     /// Counts what the app should look at again.
@@ -110,6 +145,8 @@ impl<E: Eye> Camera<E> {
             settings: m::Settings::default(),
             recorder: Recorder::new(),
             shower: hs_look::Shower::default(),
+            seeks: None,
+            stills: 0,
             changed: false,
             news: false,
             told: None,
@@ -154,6 +191,51 @@ impl<E: Eye> Camera<E> {
         if !self.settings.off && self.shower.is_needed(self.eye.now()) {
             let shower = &mut self.shower;
             self.eye.with_reel(&mut |reel| shower.tend(reel));
+        }
+        self.seek();
+    }
+
+    /// Looks for what another device wants to know the place of, once there is a picture that
+    /// was taken after it said so.
+    fn seek(&mut self) {
+        let now = self.eye.now();
+        let which = self.shower.seeks().filter(|_| !self.settings.off);
+        if which.is_some() {
+            self.stills = now + STILLS;
+        }
+        self.eye.stills(now < self.stills);
+        let Some(which) = which else {
+            self.seeks = None;
+            return;
+        };
+        if self.seeks.as_ref().is_none_or(|seeks| seeks.which != which) {
+            let mut newest = 0;
+            self.eye.with_reel(&mut |reel| {
+                newest = reel.newest().map_or(0, |frame| frame.number);
+            });
+            self.seeks = Some(Seeks {
+                which,
+                since: now,
+                newest,
+            });
+        }
+        let Some(seeks) = &self.seeks else {
+            return;
+        };
+        let picture = if self.eye.has_grey() {
+            self.eye.grey(seeks.since)
+        } else {
+            let mut jpeg = None;
+            // The first one had begun before.
+            self.eye.with_reel(&mut |reel| {
+                let frame = reel.whole_after(seeks.newest + 1);
+                jpeg = frame.filter(|frame| frame.kind == Kind::Jpeg).cloned();
+            });
+            jpeg.and_then(|frame| hs_see::jpeg::grey(&frame.bytes, DOTS).ok())
+        };
+        if picture.is_some() || now.saturating_sub(seeks.since) > PATIENCE {
+            self.shower.look(which, picture);
+            self.seeks = None;
         }
     }
 

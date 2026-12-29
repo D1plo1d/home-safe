@@ -16,6 +16,12 @@ const WANT: Want = Want {
     rate: 30,
 };
 
+/// The same without H.264, which this chip cannot look at.
+const STILLS: Want = Want {
+    film: (0, 0),
+    ..WANT
+};
+
 pub fn start(spawner: Spawner, on: board::Eye, room: usize) -> Option<impl Eye> {
     UsbCamera::start(spawner, on, WANT, room).ok().map(Webcam)
 }
@@ -51,5 +57,9 @@ impl Eye for Webcam {
 
     fn with_reel(&mut self, look: &mut dyn FnMut(&mut Reel)) {
         look(&mut self.0.film());
+    }
+
+    fn stills(&mut self, wanted: bool) {
+        self.0.ask_for(if wanted { STILLS } else { WANT });
     }
 }

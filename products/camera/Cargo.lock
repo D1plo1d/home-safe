@@ -1610,6 +1610,7 @@ dependencies = [
  "hs-film",
  "hs-look",
  "hs-proto",
+ "hs-see",
 ]
 
 [[package]]
@@ -1627,6 +1628,7 @@ dependencies = [
  "hs-device",
  "hs-film",
  "hs-firmware",
+ "hs-see",
  "hs-uvc",
  "qrcodegen-no-heap",
 ]
@@ -1728,6 +1730,7 @@ dependencies = [
  "esp32p4-camera",
  "hs-device",
  "hs-film",
+ "hs-see",
  "hs-shelf",
  "hs-softap",
  "hs-uvc",
@@ -1740,6 +1743,7 @@ version = "0.0.0"
 dependencies = [
  "hs-film",
  "hs-proto",
+ "hs-see",
 ]
 
 [[package]]
@@ -1792,6 +1796,13 @@ version = "0.0.0"
 dependencies = [
  "hs-mldsa",
  "sha2",
+]
+
+[[package]]
+name = "hs-see"
+version = "0.0.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

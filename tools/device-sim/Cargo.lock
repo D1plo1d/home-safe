@@ -448,6 +448,7 @@ dependencies = [
  "hs-camera",
  "hs-device",
  "hs-programs",
+ "hs-see",
  "hs-shelf",
  "hs-sim",
  "image",
@@ -730,6 +731,7 @@ dependencies = [
  "hs-film",
  "hs-look",
  "hs-proto",
+ "hs-see",
 ]
 
 [[package]]
@@ -815,6 +817,7 @@ version = "0.0.0"
 dependencies = [
  "hs-film",
  "hs-proto",
+ "hs-see",
 ]
 
 [[package]]
@@ -875,6 +878,13 @@ version = "0.0.0"
 dependencies = [
  "hs-mldsa",
  "sha2",
+]
+
+[[package]]
+name = "hs-see"
+version = "0.0.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

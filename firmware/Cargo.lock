@@ -1828,6 +1828,7 @@ dependencies = [
  "esp32p4-camera",
  "hs-device",
  "hs-film",
+ "hs-see",
  "hs-shelf",
  "hs-softap",
  "hs-usbnet",
@@ -1894,6 +1895,13 @@ version = "0.0.0"
 dependencies = [
  "hs-mldsa",
  "sha2",
+]
+
+[[package]]
+name = "hs-see"
+version = "0.0.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

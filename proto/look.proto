@@ -1,5 +1,7 @@
 // What a camera and another device of its group say to each other, so that the other gets
-// single pictures of it at the moment it chooses: a printer, for a time lapse.
+// single pictures of it at the moment it chooses: a printer, for a time lapse. Or it asks the
+// camera to look for something itself, and gets only where that is: a machine that puts parts on
+// circuit boards.
 // `docs/protocols/look.md`.
 //
 // crates/hs-look/src/messages.rs is made from this file:
@@ -30,6 +32,10 @@ message Said {
     Stands stands = 5;
     // From the camera: a piece of a picture.
     Piece piece = 6;
+    // To the camera: look for this, in a picture that is taken from now on.
+    Seek seek = 7;
+    // From the camera: what came of that.
+    Found found = 8;
   }
 }
 
@@ -75,4 +81,53 @@ message Piece {
   uint32 length = 3;
   uint32 index = 4;
   bytes bytes = 5;
+}
+
+// Dots are those of the camera's pictures (Stands), from the top left, in hundredths.
+message Seek {
+  // Which one, counted as for Look, and with it. Never 0.
+  uint32 number = 1;
+  oneof what {
+    // A round mark or a hole that is about so wide.
+    uint32 round = 2;
+    // What is there that was not in the picture that was remembered, and is no larger than
+    // this from corner to corner.
+    uint32 thing = 3;
+    // Nothing: remember this picture, for the next `thing`.
+    Nothing remember = 4;
+  }
+  // About where it should be, and how far off it may be. Without it, anywhere.
+  Place near = 5;
+}
+
+message Place {
+  sint32 x = 1;
+  sint32 y = 2;
+  uint32 reach = 3;
+}
+
+enum Outcome {
+  // It is not there.
+  NOT_THERE = 0;
+  // It is, as `is` says. Or the picture is remembered.
+  THERE = 1;
+  // No picture is remembered: the camera has been off since.
+  FORGOTTEN = 2;
+  // This camera cannot look for things itself.
+  CANNOT = 3;
+}
+
+message Found {
+  uint32 number = 1;
+  Outcome outcome = 2;
+  sint32 x = 3;
+  sint32 y = 4;
+  // How long its sides are, or twice how wide it is if it is round.
+  uint32 across = 5;
+  uint32 down = 6;
+  // By how much the first of the sides is turned from the horizontal, with the clock, in
+  // hundredths of a degree.
+  sint32 turn = 7;
+  // How sure that is, of 100.
+  uint32 sure = 8;
 }
