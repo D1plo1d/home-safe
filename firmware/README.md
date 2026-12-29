@@ -111,6 +111,13 @@ named, about 30 kB of flash, with two exceptions that follow from the other feat
 of flash together with an SD card, where there is no room, and the classic ESP32, which
 cannot be in a fleet (`crates/hs-device/build.rs`).
 
+### Other people
+
+Letting others use the device ([who may do what](../docs/protocols/access.md)): the feature
+`access`, part of the default features, about 45 kB of flash; a build with
+`--no-default-features` has to name it. The 4 MB builds go without it, for lack of room: such a
+device has its owner and nobody else.
+
 ## Flash
 
 With [`espflash`](https://github.com/esp-rs/espflash) and the board on USB:

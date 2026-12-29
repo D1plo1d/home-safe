@@ -12,7 +12,8 @@
 //! | 9–12 | the fleet's revocations (8 kB a copy) | 2 |
 //! | 13–20 | updates over the air: releases held and fetched, the policy, boots of a new image (16 kB a copy) | 2 |
 //! | 21–84 | data of the device's own ([`Storage::own_data`]) | 2 |
-//! | 85–255 | kept for held shards and programs | |
+//! | 85–148 | who may do what ([`hs_device::Device::access_bytes`], 128 kB a copy) | 2 |
+//! | 149–255 | kept for held shards and programs | |
 //! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them, and what a product's own table gives | as it likes |
 //!
 //! Each kind is written to its copies in turn, each with a counter and a
@@ -48,6 +49,7 @@ const STORE_MAGIC: [u8; 4] = *b"HSD1";
 const FLEET_MAGIC: [u8; 4] = *b"HSF1";
 const REVOCATIONS_MAGIC: [u8; 4] = *b"HSV1";
 const UPDATES_MAGIC: [u8; 4] = *b"HSU1";
+const ACCESS_MAGIC: [u8; 4] = *b"HSA1";
 const PRODUCT_MAGIC: [u8; 4] = *b"HSP1";
 /// Data of the device's own: the first sector and how many. The most a
 /// chip has of it (`board::ROOM`) fits half of that one and a half times.
@@ -91,6 +93,7 @@ struct Layout {
     /// `None` where there is no room.
     revocations: Option<[Slot; 2]>,
     updates: Option<[Slot; 2]>,
+    access: Option<[Slot; 2]>,
 }
 
 /// In the `hs` partition.
@@ -100,6 +103,7 @@ const OWN: Layout = Layout {
     fleet: [slot(5, 2), slot(7, 2)],
     revocations: Some([slot(9, 2), slot(11, 2)]),
     updates: Some([slot(13, 4), slot(17, 4)]),
+    access: Some([slot(85, 32), slot(117, 32)]),
 };
 
 /// In the default table's `nvs`, which has six sectors.
@@ -109,6 +113,7 @@ const FALLBACK: Layout = Layout {
     fleet: [slot(5, 1), slot(5, 1)],
     revocations: None,
     updates: None,
+    access: None,
 };
 
 /// A record read back from flash.
@@ -131,6 +136,8 @@ pub struct Saved {
     pub revocations: Option<Vec<u8>>,
     /// Where updates stood.
     pub updates: Option<Vec<u8>>,
+    /// Who may do what.
+    pub access: Option<Vec<u8>>,
     /// The time of day when the state was last saved.
     pub last_known_time: Option<u64>,
 }
@@ -146,6 +153,7 @@ pub struct Storage {
     newest_fleet: Option<(u32, Slot)>,
     newest_revocations: Option<(u32, Slot)>,
     newest_updates: Option<(u32, Slot)>,
+    newest_access: Option<(u32, Slot)>,
 }
 
 /// CRC-32 (the common reflected one), a bit at a time: it runs rarely.
@@ -160,6 +168,16 @@ fn checksum(bytes: &[u8]) -> u32 {
     !crc
 }
 
+/// What a record's length counts: bytes, or fours of them for one that can be longer than
+/// two bytes can say. Such a one is a whole number of them.
+const fn unit(magic: [u8; 4]) -> usize {
+    if magic[3] == ACCESS_MAGIC[3] && magic[2] == ACCESS_MAGIC[2] {
+        4
+    } else {
+        1
+    }
+}
+
 impl Storage {
     pub fn new(flash: FLASH<'static>) -> Self {
         Self {
@@ -170,6 +188,7 @@ impl Storage {
             newest_fleet: None,
             newest_revocations: None,
             newest_updates: None,
+            newest_access: None,
         }
     }
 
@@ -269,8 +288,12 @@ impl Storage {
         let updates = layout
             .updates
             .and_then(|slots| self.newest_record(UPDATES_MAGIC, slots));
+        let access = layout
+            .access
+            .and_then(|slots| self.newest_record(ACCESS_MAGIC, slots));
         let place = |record: &Option<Record>| record.as_ref().map(|r| (r.counter, r.slot));
         self.newest_updates = place(&updates);
+        self.newest_access = place(&access);
         self.newest = place(&state);
         self.newest_store = place(&store);
         self.newest_fleet = place(&fleet);
@@ -285,6 +308,7 @@ impl Storage {
             fleet: fleet.map(|record| record.contents),
             revocations: revocations.map(|record| record.contents),
             updates: updates.map(|record| record.contents),
+            access: access.map(|record| record.contents),
         }
     }
 
@@ -301,7 +325,7 @@ impl Storage {
             }
             let counter = u32::from_le_bytes(head[4..8].try_into().expect("four bytes"));
             let time = u64::from_le_bytes(head[8..16].try_into().expect("eight bytes"));
-            let len = usize::from(u16::from_le_bytes([head[16], head[17]]));
+            let len = usize::from(u16::from_le_bytes([head[16], head[17]])) * unit(magic);
             let end = RECORD_HEADER + len;
             if end + 4 > slot.len() {
                 continue;
@@ -347,14 +371,14 @@ impl Storage {
             ),
             None => (1, slots[0]),
         };
-        if contents.len() > usize::from(u16::MAX) {
+        let Ok(length) = u16::try_from(contents.len() / unit(magic)) else {
             return newest;
-        }
+        };
         let mut record = Vec::with_capacity(RECORD_HEADER + contents.len() + 4);
         record.extend_from_slice(&magic);
         record.extend_from_slice(&counter.to_le_bytes());
         record.extend_from_slice(&time.unwrap_or(0).to_le_bytes());
-        record.extend_from_slice(&(contents.len() as u16).to_le_bytes());
+        record.extend_from_slice(&length.to_le_bytes());
         record.extend_from_slice(contents);
         let sum = checksum(&record);
         record.extend_from_slice(&sum.to_le_bytes());
@@ -441,6 +465,17 @@ impl Storage {
         };
         self.newest_updates =
             self.write_record(UPDATES_MAGIC, slots, self.newest_updates, updates, None);
+    }
+
+    /// Stores who may do what, where there is room.
+    pub fn save_access(&mut self, mut access: Vec<u8>) {
+        let Some(slots) = self.layout().access else {
+            return;
+        };
+        // What is behind the last paper is passed over.
+        access.resize(access.len().next_multiple_of(unit(ACCESS_MAGIC)), 0);
+        self.newest_access =
+            self.write_record(ACCESS_MAGIC, slots, self.newest_access, &access, None);
     }
 
     /// Writes `bytes` at `offset` of the app slot not running, erasing

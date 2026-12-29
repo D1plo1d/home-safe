@@ -1,0 +1,29 @@
+[package]
+name = "hs-access"
+description = "Home Secure access: who may do what in a fleet, from what its admins and people have signed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+hs-mldsa.workspace = true
+hs-card.workspace = true
+hs-crypto.workspace = true
+hs-proto.workspace = true
+sha2.workspace = true
+
+[features]
+# Reading papers. Without it there are owners and nobody else.
+papers = []
+# Signing papers: a person's app, never a device.
+sign = []
+
+[dev-dependencies]
+hs-access = { path = ".", features = ["papers", "sign"] }
+hs-card = { workspace = true, features = ["sign"] }
+
+[lints]
+workspace = true

@@ -252,35 +252,79 @@ try {
   check(await names(c.page) === "attic,cellar", `with all there was (${await names(c.page)})`);
   check(await visit(a.page, "attic") === "left", "the lost phone is left out");
   await home(a.page);
-  check((await a.page.textContent("#status")).includes("left out"), "and says so");
+  check((await a.page.textContent("#status")).includes("was removed with your backup code"), `and says so (${await a.page.textContent("#status")})`);
   await picture(a.page, "left-out");
   step("a lost phone: the vault goes on under a new key, and it is left out");
 
-  // 8. The second phone came after that file was saved, so nobody vouched for it: the backup
-  // code brings it back, with what it changed meanwhile.
+  // 8. The second phone came after that file was saved. The backup code had let it in, and not the
+  // lost one, so it comes along by itself, with what it changed meanwhile.
   await b.page.goto(link(shed));
   await b.page.click("#unlock");
   await name(b.page, "shed");
-  check(await visit(b.page, "attic") === "left", "it is left out too");
-  await settings(b.page);
-  await picture(b.page, "settings-left-out");
-  await b.page.click("#left");
-  await b.page.fill("#code", code.slice(0, -1) + (code.endsWith("0") ? "1" : "0"));
-  await b.page.click("#catchUp");
-  await b.page.waitForSelector("#status.error");
-  await b.page.fill("#code", code);
-  await picture(b.page, "catch-up");
-  await b.page.click("#catchUp");
-  await b.page.waitForSelector("#device0");
-  check(await visit(b.page, "attic") === "shared" && await vaultKey(b.page) === await vaultKey(c.page), "it is back in step");
-  check(await visit(c.page, "attic") === "shared", "the third comes by");
+  check(await visit(b.page, "attic") === "shared" && await vaultKey(b.page) === await vaultKey(c.page), "it is in step");
+  check((await visit(c.page, "attic")) === "shared", "the third comes by");
   await home(c.page);
   check(await names(c.page) === "attic,cellar,shed", `and has what the second one set up (${await names(c.page)})`);
-  step("one that was left out comes back with the backup code, and brings what it had changed");
   await visit(a.page, "attic");
   await home(a.page);
   check(await names(a.page) === "attic,cellar", `the lost one never hears of it (${await names(a.page)})`);
-  step("the lost phone hears of nothing that came after");
+  step("the others carry on by themselves, and the lost phone hears of nothing that came after");
+
+  // 9. The lost phone is found, and comes back with the backup code.
+  await settings(a.page);
+  await a.page.click("#left");
+  await picture(a.page, "bring-back");
+  await a.page.fill("#code", code.slice(0, -1) + (code.endsWith("0") ? "1" : "0"));
+  await a.page.click("#catchUp");
+  await a.page.waitForSelector("#status.error");
+  await a.page.fill("#code", code);
+  await a.page.click("#catchUp");
+  await a.page.waitForSelector("#device0");
+  check(await visit(a.page, "attic") === "shared" && await vaultKey(a.page) === await vaultKey(c.page), "it is back in step");
+  await home(a.page);
+  check(await names(a.page) === "attic,cellar,shed", `with all there is (${await names(a.page)})`);
+  for (const { page } of [b, c]) check(await visit(page, "attic") === "shared", "the others hear of it");
+  step("a phone that is found again comes back with the backup code");
+
+  // 10. One phone removes another, in Settings, with nothing but its passkey.
+  const list = async (page) => { await settings(page); await page.click("#others"); await page.waitForSelector("#who .row"); return page.$$eval("#who .row", (rows) => rows.map((row) => row.textContent)); };
+  check((await list(c.page)).length === 3, `all three are listed (${await list(c.page)})`);
+  await picture(c.page, "phones");
+  await c.page.evaluate(() => { window.asked = 0; const get = navigator.credentials.get.bind(navigator.credentials); navigator.credentials.get = (o) => { window.asked += 1; return get(o); }; });
+  const earlier = await vaultKey(c.page);
+  await c.page.locator("#who .link").last().click();
+  check(!(await c.page.isVisible("#code")), "it takes no backup code");
+  await picture(c.page, "remove");
+  await c.page.click("#yes");
+  await c.page.waitForFunction(() => document.querySelectorAll("#who .row").length === 2);
+  check(await c.page.evaluate(() => window.asked) === 1, "but the passkey, given right then");
+  await picture(c.page, "removed");
+  check(await visit(c.page, "attic") === "shared" && await vaultKey(c.page) !== earlier, "the vault has a new key");
+  // Whichever of the two it was: they have the same name here.
+  const states = [await visit(a.page, "attic"), await visit(b.page, "attic")];
+  check([...states].sort().join() === "left,shared", `one of the others is out, the other comes along (${states})`);
+  const [out, still] = states[0] === "left" ? [a, b] : [b, a];
+  check(await vaultKey(still.page) === await vaultKey(c.page), "by itself");
+  await home(out.page);
+  check((await out.page.textContent("#status")).includes("removed this one"), `the one that is out says so (${await out.page.textContent("#status")})`);
+  await home(still.page);
+  step("any phone removes another with its passkey, and the rest go along by themselves");
+
+  // 11. It was somebody else who did that: the backup code outranks the phone.
+  await settings(out.page);
+  await out.page.click("#left");
+  await picture(out.page, "not-me");
+  await out.page.fill("#code", code);
+  await out.page.click("#notMe");
+  await out.page.waitForSelector("#yes");
+  await picture(out.page, "take-back");
+  await out.page.click("#yes");
+  await out.page.waitForSelector("#device0");
+  check(await visit(out.page, "attic") === "shared", "it is in again");
+  check(await visit(c.page, "attic") === "left", "the one that removed it is out");
+  check(await visit(still.page, "attic") === "shared" && await vaultKey(still.page) === await vaultKey(out.page), "and the third goes with the backup code");
+  check((await list(still.page)).length === 2 && (await list(out.page)).length === 2, "two are left on both");
+  step("whoever has the backup code takes the vault back from a phone that removed the others");
 } catch (error) {
   failed = true;
   console.error(error);

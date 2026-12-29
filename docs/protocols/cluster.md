@@ -202,6 +202,7 @@ device ignores what it does not know.
 | `keys` | keys to what members wrote for the cell (below) |
 | `records` | what the cell agrees on ([records](records.md)) |
 | `vault` | logs of people's vaults, kept for them ([vault](vault.md)) |
+| `access` | who may do what, and what devices have each other do ([access](access.md)) |
 | `introduce`, `introduced` | "call this request out for a new device", and what became of it ([provisioning](provisioning.md#through-a-device-near-it)); within a cell |
 
 ```text

@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [features]
-default = ["bluetooth", "data"]
+default = ["access", "bluetooth", "data"]
 
 # Being set up over Bluetooth (src/bluetooth.rs), beside sound and the
 # device's own Wi-Fi. About 330 kB of flash, so not with `flash-4mb`: build
@@ -96,6 +96,10 @@ records = ["data", "hs-device/records"]
 # Files that a product's machine fetches from those of other devices, and gives
 # them (docs/protocols/files.md).
 files = ["hs-device/files"]
+
+# People, roles and permissions (docs/protocols/access.md): about 45 kB. Without it a device has
+# its owner and nobody else.
+access = ["hs-device/access"]
 
 # Pictures of a product's camera, to browsers that watch (docs/protocols/pictures.md).
 pictures = ["hs-device/pictures"]

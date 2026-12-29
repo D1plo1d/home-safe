@@ -291,6 +291,8 @@ struct Stored {
     /// The fleet key and card, and the newest revocations.
     fleet: Option<Vec<u8>>,
     revocations: Option<Vec<u8>>,
+    /// Who may do what.
+    access: Option<Vec<u8>>,
     programs: Vec<(ProgramChannel, Vec<u8>)>,
     /// Data of the device's own.
     own: Option<Vec<u8>>,
@@ -347,6 +349,7 @@ impl Stored {
                 ["store", hex] => stored.store = from_hex(hex),
                 ["fleet", hex] => stored.fleet = from_hex(hex),
                 ["revocations", hex] => stored.revocations = from_hex(hex),
+                ["access", hex] => stored.access = from_hex(hex),
                 ["own", hex] => stored.own = from_hex(hex),
                 ["program", channel, hex] => {
                     let channel = match channel {
@@ -449,6 +452,10 @@ impl Sim {
                 Action::PersistFleet | Action::PersistRevocations => {
                     self.save();
                     say!("device-sim: fleet saved")
+                }
+                Action::PersistAccess => {
+                    self.save();
+                    say!("device-sim: who may do what saved")
                 }
                 Action::SaveData => {
                     let now = self.now();
@@ -587,6 +594,10 @@ impl Sim {
         if !revocations.is_empty() {
             text += &format!("revocations {}\n", to_hex(&revocations));
         }
+        let access = self.device.access_bytes();
+        if !access.is_empty() {
+            text += &format!("access {}\n", to_hex(&access));
+        }
         for (name, channel) in [
             ("stable", ProgramChannel::Stable),
             ("beta", ProgramChannel::Beta),
@@ -605,30 +616,24 @@ impl Sim {
 
     /// The single-page app's files, when asked to serve them.
     fn site_file(&self, path: &str) -> Option<(&'static str, Vec<u8>)> {
-        let (name, kind) = match path {
-            "/" | "/index.html" => ("index.html", "text/html"),
-            "/boot.js" => ("boot.js", "text/javascript"),
-            "/roots.js" => ("roots.js", "text/javascript"),
-            "/changes.js" => ("changes.js", "text/javascript"),
-            "/sw.js" => ("sw.js", "text/javascript"),
-            "/rows.js" => ("rows.js", "text/javascript"),
-            "/tailscale.js" => ("tailscale.js", "text/javascript"),
-            "/nearby.js" => ("nearby.js", "text/javascript"),
-            "/blink.js" => ("blink.js", "text/javascript"),
-            "/groups.js" => ("groups.js", "text/javascript"),
-            "/lend.js" => ("lend.js", "text/javascript"),
-            "/watch.js" => ("watch.js", "text/javascript"),
-            "/join.js" => ("join.js", "text/javascript"),
-            "/log.js" => ("log.js", "text/javascript"),
-            "/names.js" => ("names.js", "text/javascript"),
-            "/hs_join.wasm" => ("hs_join.wasm", "application/wasm"),
-            "/proto.js" => ("proto.js", "text/javascript"),
-            "/messages.js" => ("messages.js", "text/javascript"),
-            "/older.js" => ("older.js", "text/javascript"),
-            "/hs_fleet.wasm" => ("hs_fleet.wasm", "application/wasm"),
-            "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
+        let name = match path.strip_prefix('/')? {
+            "" => "index.html",
+            name => name,
+        };
+        let (stem, ending) = name.rsplit_once('.')?;
+        let kind = match ending {
+            "html" => "text/html",
+            "js" => "text/javascript",
+            "wasm" => "application/wasm",
             _ => return None,
         };
+        // Its files are all in one place.
+        if !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return None;
+        }
         let body = std::fs::read(self.site.as_ref()?.join(name)).ok()?;
         Some((kind, body))
     }
@@ -914,6 +919,7 @@ pub fn run(product: Product) -> ! {
     let control = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], options.http_port)))
         .unwrap_or_else(|e| usage(&format!("cannot listen on port {}: {e}", options.http_port)));
     control.set_nonblocking(true).expect("nonblocking TCP");
+    let mut opened: Vec<(TcpStream, StdInstant)> = Vec::new();
     let udp_port = socket.local_addr().expect("address").port();
     let http_port = control.local_addr().expect("address").port();
 
@@ -962,6 +968,9 @@ pub fn run(product: Product) -> ! {
     }
     if let Some(revocations) = &stored.revocations {
         device.restore_revocations(revocations);
+    }
+    if let Some(access) = &stored.access {
+        device.restore_access(access);
     }
     for (channel, wasm) in &stored.programs {
         device.restore_program(*channel, wasm);
@@ -1295,7 +1304,19 @@ pub fn run(product: Product) -> ! {
                 _ => {}
             }
         }
-        if let Ok((stream, _)) = control.accept() {
+        // A browser opens connections before it has anything to ask. They wait here, so that
+        // the device does not wait for them.
+        if let Ok((stream, _)) = control.accept()
+            && stream.set_nonblocking(true).is_ok()
+        {
+            opened.push((stream, StdInstant::now()));
+        }
+        opened.retain(|(_, since)| since.elapsed().as_secs() < 60);
+        let asks = |(stream, _): &mut (TcpStream, StdInstant)| match stream.peek(&mut [0]) {
+            Err(e) => e.kind() != ErrorKind::WouldBlock,
+            Ok(n) => n > 0,
+        };
+        for (stream, _) in opened.extract_if(.., asks).collect::<Vec<_>>() {
             idle = false;
             if let Err(e) = sim.control(stream) {
                 say!("device-sim: control request failed: {e}");

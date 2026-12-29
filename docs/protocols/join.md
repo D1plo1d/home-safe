@@ -35,21 +35,21 @@ sent to where the page comes from, and the page takes it out of the address at o
 | 1 | kind: 1, the new one shows it; 2, the one that is in shows it |
 | 16 | id of the meeting place, random |
 | 32 | secret, random; it goes nowhere but into the code |
-| 32 | kind 1: SHA-256("home-secure join key" ‖ the new one's public key). Kind 2: SHA-256("home-secure join nonce" ‖ nonce) |
+| 32 | kind 1: SHA-256("home-secure join key" ‖ the new one's public key ‖ its id in the vault). Kind 2: SHA-256("home-secure join nonce" ‖ nonce) |
 
 ## What is said
 
 `K(x)` is HKDF-SHA-256 with the whole code as salt and "home-secure join" ‖ secret ‖
 `x` as key material.
 
-1. **ask**, by the new one: version (1) ‖ a new ML-KEM-768 public key (1,184 bytes) ‖
-   its name (at most 60 bytes, such as "Chrome on Linux") ‖ HMAC-SHA-256 of all that
+1. **ask**, by the new one: version (2) ‖ a new ML-KEM-768 public key (1,184 bytes) ‖
+   what the vault is to know it by (16 bytes, a hash of [its keys](vault.md#who-it-is-for)) ‖ its name (at most 60 bytes, such as "Chrome on Linux") ‖ HMAC-SHA-256 of all that
    with `K("")`, label "request".
 2. **nonce**, kind 2 only, by the one that is in, once it has the ask: the 32 bytes that
    the code is bound to. Both now show the first 64 bits of SHA-256("home-secure join
    digits" ‖ nonce ‖ ask), modulo 10,000.
 3. **answer**, by the one that is in, once its person has agreed and given their
-   passkey: `no`, or the ciphertext (1,088 bytes) ‖ the vault's key sealed with
+   passkey, which also vouches in the vault for the new one: `no`, or the ciphertext (1,088 bytes) ‖ the vault's key sealed with
    ChaCha20-Poly1305 under `K(shared secret)`, label "answer", with SHA-256(ask) as
    associated data; and beside it the vault, encrypted as always.
 
@@ -97,13 +97,17 @@ The vault has a list of the browsers that can open it: by passkey id, what each 
 itself and when it came. It is inside the encryption. It is on the screen "Phones and
 computers".
 
+**Each of them can remove another there**, with its passkey ([who it is for](vault.md#who-it-is-for)). The rest go
+along by themselves, through the devices or the account.
+
 "Lock out all the others" gives the vault a new key, which only this one's passkey and
-a new backup code open, and replaces the account's copy. The others keep what they
+a new backup code open, and replaces the account's copy. It is for when the backup code may be
+known to somebody. The others keep what they
 have, and are told that the account's list has a lock they cannot open; scanning lets
-the ones that the person still has back in. One alone cannot be put out, because the
-new key would have to be wrapped for passkeys that are elsewhere.
+the ones that the person still has back in.
 
 **It does not take anything back.** All of a person's browsers share one identity
 towards devices, so one that was open when it was stolen can still reach them, until
 they are reset. The screen says so. Ending that needs an identity for each browser,
-which the user cards planned for fleets will bring (`docs/protocols/cluster.md`).
+which people now have of their own ([who may do what](access.md)), but not each of their
+browsers.

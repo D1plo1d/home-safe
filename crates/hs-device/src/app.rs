@@ -77,11 +77,15 @@ pub(crate) fn max_request_len(start: [Option<u8>; 2]) -> usize {
     const INSTALL: [Option<u8>; 2] = [Some(0xca), Some(0x01)];
     /// And one that has an entry of a vault's log in it.
     const VAULT_ADD: [Option<u8>; 2] = [Some(0xb2), Some(0x06)];
+    /// And one that has a paper in it.
+    const PAPER: [Option<u8>; 2] = [Some(0xca), Some(0x06)];
     if cfg!(feature = "programs") && start == INSTALL {
         // And what is around the program.
         MAX_PROGRAM_LEN + 16
     } else if cfg!(vaults) && start == VAULT_ADD {
         hs_card::vault::MAX_ENTRY_LEN + 16
+    } else if start == PAPER {
+        hs_access::MAX_PAPER + 16
     } else if start[0] == Some(OP_MACHINE) {
         crate::MAX_MACHINE_REQUEST + 1
     } else {
@@ -193,16 +197,11 @@ fn wanted(shared: &Shared) -> Vec<u8> {
 }
 
 #[inline(never)]
-fn cluster(
-    shared: &mut Shared,
-    user: Option<&Fingerprint>,
-    ask: RequestAsk<'_>,
-) -> Option<Vec<u8>> {
+fn cluster(shared: &mut Shared, owner: bool, ask: RequestAsk<'_>) -> Option<Vec<u8>> {
     use crate::{Action, MAX_PEERS, Peer};
     use hs_cert::TransportPublic;
     use hs_proto::app::{JoinFleet, Leader, Peer as Told, Peers, UpdatePiece};
 
-    let owner = user.is_some() && shared.state.users.first() == user;
     let status = |how: Status| Some(status(how));
     match ask {
         RequestAsk::UpdateRecord(record) => {
@@ -657,11 +656,21 @@ fn vaults(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) 
 /// into this one: some check signatures, which needs most of a small chip's
 /// stack, and should not have the others' variables under them.
 pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &[u8]) -> Reply {
+    use crate::access::{self, Caller};
+
+    // As things are now, not as they were when the session began.
+    let caller = user.and_then(|user| shared.caller(user));
+    if caller.is_none() && shared.is_ruled() {
+        return Reply::Bytes(status(Status::MAY_NOT));
+    }
     if let [OP_MACHINE, request @ ..] = request {
-        // From users only: a machine can do more than a switch can.
-        let owner = user == shared.state.users.first();
-        return Reply::Bytes(match &mut shared.machine {
-            Some(machine) if user.is_some() => machine.request(owner, request),
+        return Reply::Bytes(match caller {
+            Some(Caller::Known(who)) => to_machine(shared, who, request),
+            // Nobody that a session is opened with.
+            None if user.is_some() && shared.machine.is_some() => {
+                alloc::vec![STATUS_NOT_OWNER]
+            }
+            // From users only: a machine can do more than a switch can.
             _ => alloc::vec![STATUS_BAD_REQUEST],
         });
     }
@@ -669,37 +678,98 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
     if request.first().is_none_or(|&first| first < 0x80) {
         return Reply::Bytes(alloc::vec![STATUS_BAD_REQUEST]);
     }
-    let ask = Request::decode(request).and_then(|request| request.ask);
-    if ask == Some(RequestAsk::App) {
+    let Some(ask) = Request::decode(request).and_then(|request| request.ask) else {
+        return Reply::Bytes(status(Status::BAD_REQUEST));
+    };
+    let who = match caller {
+        Some(Caller::New(new)) => return Reply::Bytes(access::from_new(shared, &new, ask)),
+        Some(Caller::Known(who)) => Some(who),
+        None => None,
+    };
+    let mut owner = false;
+    if let Some(who) = who {
+        // Apart from what is asked, as that can change who may do what.
+        let people = shared.desk.people();
+        let people = people.as_ref().map(|people| people.borrow());
+        let Some(asker) = asker(people.as_deref(), who, shared.unix_ms()) else {
+            return Reply::Bytes(status(Status::MAY_NOT));
+        };
+        if let Some(why) = access::refusal(&asker, &ask) {
+            return Reply::Bytes(status(why));
+        }
+        owner = asker.is_admin();
+        if let Some(answer) = access::request(shared, &asker, ask) {
+            return Reply::Bytes(answer);
+        }
+    }
+    #[cfg(feature = "access")]
+    if let RequestAsk::Paper(paper) = ask {
+        return Reply::Bytes(access::paper(shared, paper));
+    }
+    if ask == RequestAsk::App {
         let mut start = Vec::new();
         // It is too long to be put into an answer in memory.
         hs_proto::put_length(&mut start, AnswerResult::APP, shared.app.len());
         return Reply::App(start);
     }
-    let reply = ask.and_then(|ask| {
-        // One after the other, as each knows its own.
-        let reply = cluster(shared, user, ask);
-        let reply = reply.or_else(|| jobs(shared, user, ask));
-        let reply = reply.or_else(|| store(shared, ask));
-        #[cfg(feature = "branches")]
-        let reply = reply.or_else(|| own(shared, user, ask));
-        #[cfg(vaults)]
-        let reply = reply.or_else(|| vaults(shared, user, ask));
-        #[cfg(feature = "programs")]
-        let reply = reply.or_else(|| programs(shared, ask));
-        #[cfg(feature = "tailscale")]
-        let reply = reply.or_else(|| crate::tailnet::request(shared, user, ask));
-        reply.or_else(|| itself(shared, user, ask))
-    });
+    // One after the other, as each knows its own.
+    let reply = cluster(shared, owner, ask);
+    let reply = reply.or_else(|| jobs(shared, user, ask));
+    let reply = reply.or_else(|| store(shared, ask));
+    #[cfg(feature = "branches")]
+    let reply = reply.or_else(|| own(shared, user, ask));
+    #[cfg(vaults)]
+    let reply = reply.or_else(|| vaults(shared, user, ask));
+    #[cfg(feature = "programs")]
+    let reply = reply.or_else(|| programs(shared, ask));
+    #[cfg(feature = "tailscale")]
+    let reply = reply.or_else(|| crate::tailnet::request(shared, owner, ask));
+    let reply = reply.or_else(|| itself(shared, user, owner, ask));
+    // It may be in a fleet now, or in another cell.
+    shared
+        .desk
+        .settle(&shared.fingerprint, shared.fleet.as_ref());
     Reply::Bytes(reply.unwrap_or_else(|| status(Status::BAD_REQUEST)))
+}
+
+/// Who asks, by the papers that are here, if there are any.
+pub(crate) fn asker(
+    people: Option<&hs_access::People>,
+    who: hs_access::Who,
+    unix_ms: Option<u64>,
+) -> Option<hs_access::Asker<'_>> {
+    match people {
+        Some(people) => people.asker(who, unix_ms),
+        None if who == hs_access::Who::Owner => Some(hs_access::Asker::OWNER),
+        None => None,
+    }
+}
+
+#[inline(never)]
+fn to_machine(shared: &mut Shared, who: hs_access::Who, request: &[u8]) -> Vec<u8> {
+    let unix_ms = shared.unix_ms();
+    let people = shared.desk.people();
+    let people = people.as_ref().map(|people| people.borrow());
+    let asker = asker(people.as_deref(), who, unix_ms);
+    match (&mut shared.machine, asker) {
+        (Some(machine), Some(asker)) => machine.request_from(&asker, request),
+        _ => alloc::vec![STATUS_BAD_REQUEST],
+    }
 }
 
 /// What every device answers.
 #[inline(never)]
-fn itself(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) -> Option<Vec<u8>> {
+fn itself(
+    shared: &mut Shared,
+    user: Option<&Fingerprint>,
+    owner: bool,
+    ask: RequestAsk<'_>,
+) -> Option<Vec<u8>> {
     use hs_proto::app::{How, Lookup};
 
-    let owner = user == shared.state.users.first();
+    // Only some of what a device can have has to know.
+    let _ = user;
+
     match ask {
         RequestAsk::Info => {
             let network = shared.state.network.as_ref();
@@ -795,6 +865,9 @@ fn itself(shared: &mut Shared, user: Option<&Fingerprint>, ask: RequestAsk<'_>) 
             let shows = shared.machine.as_ref()?.picture_room().is_some();
             if !shows || user.is_none() {
                 return None;
+            }
+            if on && !shared.hears(user, |machine, asker| machine.may_watch(asker)) {
+                return Some(status(Status::MAY_NOT));
             }
             if !on {
                 shared.watch = Some(None);

@@ -15,12 +15,15 @@
 //! | 5 | seed\[32\] ‖ cell\[2\] ‖ count\[4\] ‖ after\[32\] ‖ pairing code | statement |
 //! | 6 | seed\[32\] of a vault's log | its name\[32\] |
 //! | 7 | seed\[32\] ‖ body | an entry of that log (`docs/protocols/vault.md`) |
-//! | 8 | seed\[32\] of a backup code | the public key\[1312\] it signs new vault keys with |
-//! | 9 | seed\[32\] of a backup code ‖ statement | signature\[2420\] |
-//! | 10 | public key\[1312\] ‖ signature\[2420\] ‖ statement | nothing; refused if it is not good |
-//! | 11 | seed\[64\] of a phone | the public key\[1184\] that a new vault key is sealed to for it |
-//! | 12 | random\[32\] ‖ vault key\[32\] ‖ public key\[1184\] ‖ statement | that key, sealed\[1136\] |
-//! | 13 | seed\[64\] ‖ sealed\[1136\] ‖ statement | the vault key\[32\] |
+//! | 8 | seed\[32\] ‖ kind\[1\] ‖ body | that paper, signed (`docs/protocols/access.md`) |
+//! | 9 | seed\[32\] | what papers call its key\[32\] |
+//! | 10 | fleet public key\[1312\] ‖ (length\[3\] ‖ paper) × n | a byte for each, 1: it is good, and newer than those before it; and the mark\[4\] of what they come to |
+//! | 20 | seed\[32\] of a phone or a backup code | the public key\[1312\] it signs with who a vault is for |
+//! | 21 | seed\[32\] ‖ statement | signature\[2420\] |
+//! | 22 | public key\[1312\] ‖ signature\[2420\] ‖ statement | nothing; refused if it is not good |
+//! | 23 | seed\[64\] of a phone or a backup code | the public key\[1184\] that a new vault key is sealed to for it |
+//! | 24 | random\[32\] ‖ vault key\[32\] ‖ public key\[1184\] ‖ statement | that key, sealed\[1136\] |
+//! | 25 | seed\[64\] ‖ sealed\[1136\] ‖ statement | the vault key\[32\] |
 //! | 4 | pairing code | identity\[32\] ‖ transport key\[64\] |
 
 #![cfg_attr(target_arch = "wasm32", no_std)]
@@ -29,7 +32,8 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use hs_card::{Card, CarryOn, FleetKey, MAX_MEMBERS, Roster, vault};
+use hs_access::{Here, Kind, People, Taken};
+use hs_card::{Card, CarryOn, FLEET_PUBLIC_LEN, FleetKey, FleetPublic, MAX_MEMBERS, Roster, vault};
 use hs_crypto::aead::{TAG_LEN, open, seal};
 use hs_crypto::identity::{CIPHERTEXT_LEN, IdentityPublic, IdentitySecret, PUBLIC_LEN, SEED_LEN};
 use hs_crypto::kdf::{Prk, SymmetricKey};
@@ -39,21 +43,44 @@ fn pairing(text: &[u8]) -> Option<PairingCode> {
     PairingCode::from_text(core::str::from_utf8(text).ok()?).ok()
 }
 
+/// Goes through papers as a device does, so that the app goes by nothing that one made up.
+fn check(input: &[u8]) -> Option<Vec<u8>> {
+    let (key, mut rest) = input.split_at_checked(FLEET_PUBLIC_LEN)?;
+    let mut people = People::new(&FleetPublic::from_bytes(key)?, Here::default(), 0);
+    let mut out = Vec::new();
+    while let Some((length, more)) = rest.split_first_chunk::<3>() {
+        let length = u32::from_be_bytes([0, length[0], length[1], length[2]]);
+        let (paper, more) = more.split_at_checked(length as usize)?;
+        out.push(u8::from(people.take(paper) == Ok(Taken::New)));
+        rest = more;
+    }
+    out.extend_from_slice(&people.mark().to_be_bytes());
+    rest.is_empty().then_some(out)
+}
+
 /// Carries out one operation. `None`: the input makes no sense.
 pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
     if op == 4 {
         let code = pairing(input)?;
         return Some([&code.identity.0[..], &code.transport.0].concat());
     }
-    if op >= 10 {
+    if op == 10 {
+        return check(input);
+    }
+    if op >= 22 {
         return for_a_phone(op, input);
     }
     let (seed, rest) = input.split_first_chunk::<32>()?;
     match op {
         6 => return Some(vault::log_from_seed(seed).to_vec()),
         7 => return vault::sign(seed, rest),
-        8 => return Some(vault::code_public(seed)),
-        9 => return Some(vault::sign_new_key(seed, rest)),
+        8 => {
+            let (kind, body) = rest.split_first()?;
+            return Some(hs_access::sign(Kind((*kind).into()), body, &[*seed]));
+        }
+        9 => return Some(hs_access::key_hash(seed).to_vec()),
+        20 => return Some(vault::member_public(seed)),
+        21 => return Some(vault::sign_statement(seed, rest)),
         _ => {}
     }
     let key = FleetKey::from_seed(seed);
@@ -123,16 +150,16 @@ fn sealed_with(shared: &SymmetricKey, statement: &[u8]) -> SymmetricKey {
 
 fn for_a_phone(op: u32, input: &[u8]) -> Option<Vec<u8>> {
     match op {
-        10 => {
+        22 => {
             let (public, rest) = input.split_at_checked(hs_card::FLEET_PUBLIC_LEN)?;
             let (signature, statement) = rest.split_at_checked(hs_card::SIGNATURE_LEN)?;
-            vault::is_new_key(public, signature, statement).then(Vec::new)
+            vault::is_statement(public, signature, statement).then(Vec::new)
         }
-        11 => {
+        23 => {
             let secret = IdentitySecret::from_seed(input.try_into().ok()?);
             Some(secret.public().to_bytes().to_vec())
         }
-        12 => {
+        24 => {
             let (random, rest) = input.split_first_chunk::<32>()?;
             let (key, rest) = rest.split_first_chunk::<32>()?;
             let (public, statement) = rest.split_first_chunk::<PUBLIC_LEN>()?;
@@ -143,7 +170,7 @@ fn for_a_phone(op: u32, input: &[u8]) -> Option<Vec<u8>> {
             let tag = seal(&sealed_with(&shared, statement), 0, b"", &mut key);
             Some([&to_it[..], &key, &tag].concat())
         }
-        13 => {
+        25 => {
             let (seed, rest) = input.split_first_chunk::<SEED_LEN>()?;
             let (to_it, rest) = rest.split_first_chunk::<CIPHERTEXT_LEN>()?;
             let (key, rest) = rest.split_first_chunk::<32>()?;
@@ -214,7 +241,6 @@ mod wasm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hs_card::{FLEET_PUBLIC_LEN, FleetPublic};
     use hs_provision::DeviceSecrets;
 
     #[test]
@@ -260,20 +286,67 @@ mod tests {
 
     #[test]
     fn a_new_vault_key_is_for_the_phone_it_is_sealed_to() {
-        let public = call(11, &[4; 64]).unwrap();
-        let sealed = call(12, &[&[1; 32][..], &[7; 32], &public, b"log one"].concat()).unwrap();
+        let public = call(23, &[4; 64]).unwrap();
+        let sealed = call(24, &[&[1; 32][..], &[7; 32], &public, b"log one"].concat()).unwrap();
         assert_eq!(sealed.len(), 1136);
         let opened =
-            |seed: u8, sealed: &[u8], of: &[u8]| call(13, &[&[seed; 64][..], sealed, of].concat());
+            |seed: u8, sealed: &[u8], of: &[u8]| call(25, &[&[seed; 64][..], sealed, of].concat());
         assert_eq!(opened(4, &sealed, b"log one").unwrap(), [7; 32]);
         assert_eq!(opened(5, &sealed, b"log one"), None);
         assert_eq!(opened(4, &sealed, b"log two"), None);
 
         let seed = [6; 32];
-        let signature = call(9, &[&seed[..], b"said"].concat()).unwrap();
-        let public = call(8, &seed).unwrap();
-        assert!(call(10, &[&public[..], &signature, b"said"].concat()).is_some());
-        assert!(call(10, &[&public[..], &signature, b"else"].concat()).is_none());
+        let signature = call(21, &[&seed[..], b"said"].concat()).unwrap();
+        let public = call(20, &seed).unwrap();
+        assert!(call(22, &[&public[..], &signature, b"said"].concat()).is_some());
+        assert!(call(22, &[&public[..], &signature, b"else"].concat()).is_none());
+    }
+
+    /// The app takes what an admin has signed, and nothing else.
+    #[test]
+    fn papers_are_checked_as_on_a_device() {
+        use hs_access::make::{self, Somebody, Told};
+
+        let who = |n: u8| Somebody {
+            seed: [n; 32],
+            identity: [n; 32],
+            name: "",
+        };
+        let (ann, eve) = (who(7), who(8));
+        let public = call(1, &ann.seed).unwrap();
+        let told = |serial, by| {
+            let people = [(ann, 0, &[][..]), (eve, 0, &[])];
+            make::access(
+                &Told {
+                    fleet: public[FLEET_PUBLIC_LEN..].try_into().unwrap(),
+                    serial,
+                    people: &people,
+                    ..Told::default()
+                },
+                by,
+            )
+        };
+        let asked = |papers: &[Vec<u8>]| {
+            let mut input = public[..FLEET_PUBLIC_LEN].to_vec();
+            for paper in papers {
+                input.extend_from_slice(&(paper.len() as u32).to_be_bytes()[1..]);
+                input.extend_from_slice(paper);
+            }
+            call(10, &input).unwrap()
+        };
+        let good = asked(&[told(1, &ann)]);
+        assert_eq!(good[0], 1);
+        let forged = asked(&[told(1, &ann), told(2, &eve)]);
+        assert_eq!(forged[..2], [1, 0]);
+        assert_eq!(forged[2..], good[1..], "it changes nothing");
+        // What this module signs is taken too.
+        let ours = told(3, &ann);
+        let body = <hs_access::Signed<'_> as hs_proto::Message>::decode(&ours)
+            .unwrap()
+            .body;
+        let signed = call(8, &[&ann.seed[..], &[2], body].concat()).unwrap();
+        assert_eq!(signed, ours);
+        assert_eq!(asked(&[signed])[0], 1);
     }
 
     fn transport_key(n: u8) -> hs_cert::TransportPublic {

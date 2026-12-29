@@ -578,6 +578,9 @@ where
     if let Some(revocations) = &saved.revocations {
         device.restore_revocations(revocations);
     }
+    if let Some(access) = &saved.access {
+        device.restore_access(access);
+    }
     // Updates over the air: what this firmware is, where updates stood, and
     // whether this boot is a new image on trial.
     device.set_firmware(Firmware {
@@ -953,6 +956,7 @@ where
                 Action::PersistStore => storage.save_store(&device.store_bytes()),
                 Action::PersistFleet => storage.save_fleet(&device.fleet_bytes()),
                 Action::PersistRevocations => storage.save_revocations(&device.revocations_bytes()),
+                Action::PersistAccess => storage.save_access(device.access_bytes()),
                 Action::PersistUpdates => storage.save_updates(&device.updates_bytes()),
                 #[cfg(feature = "data")]
                 Action::SaveData => {

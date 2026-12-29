@@ -94,6 +94,7 @@ Consequences that shape the design:
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
 | `crates/hs-proto`, `proto/`, `tools/proto-gen` | What browsers and devices, and devices among themselves, say to each other, as Protocol Buffers: the descriptions, what is made from it for Rust and JavaScript, and a codec of a few kilobytes, for products' own messages too | Built ([app](protocols/app.md), [cluster](protocols/cluster.md)) |
 | `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices write them, hold copies for others and read them back (`hs-device`) |
+| `crates/hs-access` | Who may do what: people, roles and passes, from papers that admins and people sign ([protocol](protocols/access.md)) | Built, tested with whole simulated devices and in Chrome; never on a chip |
 | `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 | `crates/hs-film`, `web/film` | A camera's film: the last moments of it for those who watch, recordings, and in the browser drawing them and making MP4s | Built, tested in Chrome with a pretend camera |
@@ -480,7 +481,7 @@ encrypted record in the browser's storage: the vault.
   into view, and every five minutes), fetches the account's copy from the
   project's server (`/vault`), merges it in, and puts the result back
   when the account's copy lacks something. The server stores the record
-  exactly as encrypted as a backup file, one per account, at most 64 kB,
+  exactly as encrypted as a backup file, one per account, at most 512 kB,
   and merges nothing. A copy sealed with another key is another vault
   (another setup, another identity): it is left alone and the page says
   so. The app's own files are kept by a service worker (`www/sw.js`,
@@ -496,7 +497,12 @@ encrypted record in the browser's storage: the vault.
   signing in to the same account and entering the backup code. It takes
   the vault as it is (same key, identity and backup code) and adds a
   passkey of its own to the vault's locks, so each browser unlocks with
-  its own passkey. All the others can be locked out again.
+  its own passkey.
+- **Any of a person's phones can remove another** (the owner, 2026-12-29;
+  [who it is for](protocols/vault.md#who-it-is-for)), after its person has given their
+  passkey right then. The vault gets a new key, which the rest go along to by themselves.
+  The backup code outranks the phones, so it can take the vault back from a thief who
+  removed the others.
 - **What it changes about the risks**, as put to the owner: the contents
   are as safe as before (keys from passkeys and backup codes, nothing a
   person chose, so stolen copies cannot be broken offline); the server

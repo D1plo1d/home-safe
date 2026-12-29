@@ -5,8 +5,8 @@ devices: no account, no server, no internet. A browser that reaches a device tak
 its cluster what the person's other browsers have left there, and leaves what it has
 changed itself. The devices keep it on their SD cards and cannot read any of it.
 
-Code: `web/bootstrap/www/log.js` (the browser), `crates/hs-card/src/vault.rs` (an
-entry), `crates/hs-device/src/vaults.rs` (keeping and passing on). **Never run on a
+Code: `web/bootstrap/www/log.js` (the browser), `web/bootstrap/www/phones.js` (who it is for),
+`crates/hs-card/src/vault.rs` (an entry), `crates/hs-device/src/vaults.rs` (keeping and passing on). **Never run on a
 chip, and it needs outside cryptographic review.**
 
 It is there by itself wherever a device of the cluster has an [SD card](card.md), and
@@ -25,6 +25,7 @@ What is in one is whatever its writer's vault said that no entry before it did:
 - changes to the list of devices, each with its stamp (`changes.js`: of two for the
   same detail the later one counts),
 - passkeys that open the vault, and what their browsers are called (all are kept),
+- what was signed about [who it is for](#who-it-is-for) (all of it is kept),
 - the fleet's key (of two, the one made first),
 - the Wi-Fi for the next device (whichever was set, or forgotten, last),
 - the sign-in to the account server, if there is one.
@@ -78,7 +79,7 @@ log    = SHA-256("home-safe/vault/log/v1" ‖ public key)
 id     = SHA-256("home-safe/vault/entry/v1" ‖ log ‖ body)[..16]
 ```
 
-An entry whose `parts` is 255 tells of a [new key](#a-new-key). It lists nothing, and nothing
+An entry whose `parts` is 255 tells whoever is still there of a [new key](#a-new-key). It lists nothing, and nothing
 replaces it.
 
 `writer` is 8 random bytes that a browser makes for each log. `parts` is zero, or of how
@@ -102,59 +103,105 @@ The plaintext is JSON, filled up with spaces to a multiple of 512 bytes, at most
 
 ```text
 { "d": [pairing code, …], "c": [[stamp, index in d, kind, detail, value], …],
-  "locks": […], "browsers": {…}, "fleet": {…}, "wifi": {…}, "lookup": {…} }
+  "locks": […], "facts": […], "browsers": {…}, "fleet": {…}, "wifi": {…}, "lookup": {…} }
 ```
+
+## Who it is for
+
+Any of a person's phones and computers can remove another (the owner, 2026-12-29), and the
+backup code outranks them all. Below, a *phone* is any of these.
+
+Each phone has two keys of its own, made at random with its passkey: one that it is sent
+a new key with (ML-KEM-768), and one that it says with who is in and who is out (ML-DSA-44). Both
+seeds are kept in its lock, each sealed under a key from the passkey's output. The first is open
+as long as the vault is, so that a phone goes along by itself. **The second is opened only right
+after the person has given their passkey**: having found a phone unlocked is not enough. The backup
+code gives both kinds of key as well (HKDF; `home-secure/vault/v1/backup/kem` and `…/sign`), and
+their public halves are in every copy of the vault.
+
+What is known of phones are signed *facts*, never altered and good in any order:
+
+```text
+{ "phone": id, "kem": base64, "sign": base64 }              id = SHA-256("home-secure phone/v1" ‖ kem ‖ sign)[..16]
+{ "vouch": id, "by": id or "code", "at": ms, "signature" }                                   by let it in
+{ "by", "out": [id…], "stay": [id…], "after": [turn…], "at", "commit", "signature" }         a turn
+```
+
+A signature is over the JSON text of a list that begins with `"home-secure vault"` and what is
+meant (`"in"`, `"turn"`), with the context `home-safe/vault/members/v1`.
+
+- **Whoever lets a phone in vouches for it**: the one that scans or shows the code ([join](join.md)), or
+  the backup code. A phone is in if somebody who is in vouches for it, back to the backup code.
+- **A turn** gives the vault a new key and puts out the phones in `out`, for good. Whoever these had let in goes
+  too, but for those in `stay`: the page names them, and the person unticks what is not theirs. One that
+  comes back later does so as another phone, with new keys.
+
+### Which turns count
+
+All of them, but for these rules:
+
+1. **A turn that puts a phone out makes void what that phone signed**, except what is listed in `after`: the
+   turns that whoever made it had gone along with. So one that is out can do nothing any more.
+2. **The backup code's turns always count**, and so does what they list in `after`.
+3. If phones have put each other out, a phone stays with **what it had gone along with first**. One that
+   hears of both at once goes with neither. The page says so, and the backup code settles it.
+
+So a thief who also knows the passcode of a phone can remove the others, if they are first. "I did not
+remove it" and the backup code, on any of the others, then removes the thief and undoes that.
+
+By the first rule somebody can be in again whom the person had removed: on a phone that they then
+removed on another, before that one had heard of it. The page says that too.
 
 ## A new key
 
-Somebody who comes back with their backup code gives the vault a new key (the owner, 2026-12-28).
-It takes the place of the old one for all that is written from then on: the signing key
-follows from it, so there is a new log. The last entries of the old log say where it goes on:
+The key of a vault is what it began with and a random part from each turn that counts, all combined
+with XOR. A phone that was put out by one of them never gets that one's part. So two phones that remove
+two others without knowing of each other need no agreement: both parts go in, whoever knows of both has
+the same key, and neither of the two that were removed has it. The signing key follows from the
+vault's, so with each new key there is a new log.
+
+Whoever goes from one log to the next tells the one they came from, for a month, in entries that nothing
+replaces: the turns that it lacks, who signed them, and of each its part, sealed for each phone that is in
+and for the backup code:
 
 ```text
-{ "sealed": { phone: base64(ML-KEM-768 ciphertext[1088] ‖ sealed key[32] ‖ tag[16]), … } }     two phones in each
-{ "signer": base64(the backup code's public key) }
-{ "newKey": { "to": the new log, "at": milliseconds, "kept": [phone, …], "backup": { salt, iv, data },
-              "signature": base64 } }
+{ "seal": turn, "to": id or "code", "data": base64(ML-KEM-768 ciphertext[1088] ‖ part[32] ‖ tag[16]) }
 ```
 
-- **Each phone that is to come along** gets the new key sealed for it alone. Its ML-KEM key is made
-  from its passkey's output, so there is nothing to keep, and the public half is beside its
-  passkey in the vault (`kem`). `phone` is `SHA-256(the passkey's id)[..4]`. At its next visit to a
-  device it goes over by itself, puts the vault under the new key, and what it had changed
-  goes into the new log.
-- **A lost phone** is not in `kept` and gets none. What it still writes into the old log is read
-  by nobody.
-- **The backup code stays the same**: `backup` is the new key sealed under it. So an old
-  backup file is still good. It leads to the old log, whose end leads on, any number of times.
-- **It takes the backup code to do this.** `signature` is ML-DSA-44, with a key made from the
-  code (HKDF; `home-secure/vault/v1/backup/sign`), over the old log's name and all of `newKey`, context
-  `home-safe/vault/new-key/v1`. The public half has been in every copy of the vault since the
-  code was made. Without that a lost phone, which has the old key, could shut the others out. (A vault
-  made before 2026-12-29 has no such key; there the first one is taken on trust.)
+`commit` in a turn is SHA-256("home-secure vault key part" ‖ part), so anybody who has a part can
+hand it on and nobody can hand out a false one. Whoever made the turn may not have heard of a phone that
+another had just let in. That phone says in the log who it is, and the next that comes by seals the part
+for it. Every phone looks at the logs it came from, in the last month, at every visit.
 
-Who comes along:
+What a phone had changed goes along with it into the new log. What a phone that is out writes into the old
+one is read by nobody.
 
-- **Nobody is lost** (a further phone, or a passkey that is gone): all the phones in the vault. If one
-  of them has not been opened since there is this, and so has no key to seal to, the vault keeps its key:
-  a new one would protect from nobody.
-- **One is lost**: only those that were in the backup file, with the keys that it has for
-  them. The log is no witness here, as the lost phone may have put another one into it. The
-  rest are left out.
-- **Left out** and yours after all: the page says so, and Settings asks for the backup code. With
-  that the phone opens `backup`, goes over, and nothing that it had changed is lost.
+**Two months after a turn** the phones it put out are forgotten, with what was signed about them. Only
+what it came to is kept.
 
-**The code is kept** from the moment that it is entered to the next visit that comes out even, a
-week at most, sealed under the vault's key. By then the phone may have to go through several keys, or
-be cut off.
+### Through the account server
 
-**Two new keys at once**, on two phones that had not heard of each other, would part the vault. So
-for a month each phone looks at the end of its former logs at every visit, tells every cluster of
-it, and if there are two, all go by the one whose `to` is smaller. For that a vault keeps
-its former keys (`former`), eight at most.
+The [account's copy](lookup.md) is sealed with the key of whoever wrote it last. Beside it are the last
+entries of the logs it came from (`last`: by log, their bodies), so a phone with an earlier key goes along
+there in the same way, without any device having a card.
 
-What it does not do: **a lost phone that somebody can unlock still opens the devices.** All of a
-person's phones are one user to them. The page says to reset the devices then. Ending that takes
+### Coming back with the backup code
+
+- **Nobody is lost**: the vault gets a new key and everybody goes along (the owner, 2026-12-28), unless one of
+  the phones has not been opened since phones have keys. Then it keeps the one it has: a new one would
+  protect from nobody.
+- **One is lost**: the code's turn puts it out. Those in the backup file go along, and those that
+  one of them let in since. One that the lost phone let in since then needs the code once.
+- **The backup code stays the same**, and an old backup file stays good. It leads to its log, whose end
+  leads on, any number of times: every part is sealed for the code too.
+- **The code is kept** from the moment that it is entered to the next visit that comes out even, a week at most,
+  sealed under the vault's key.
+
+A vault from before 2026-12-29 knows no keys of phones. Each phone makes its own the next time it is
+unlocked, and the first time somebody is removed that takes the backup code, once on each.
+
+What this does not do: **a phone that was removed still opens the devices** while somebody can unlock it. All
+of a person's phones are one user to them. The page says to reset the devices then. Ending that takes
 an identity for each phone (`docs/architecture.md`, section 8).
 
 ## Requests
@@ -222,8 +269,9 @@ put it together are still taken then.
   logs until they have no room for new ones. It cannot push out one that is in use.
 
 Who has the vault's key can read and write all of it, which is every browser
-that the person has let in. A [new key](#a-new-key) ends that for those that do not get it. They keep
-what they had.
+that the person has let in. A [new key](#a-new-key) ends that for one that is removed. It keeps
+what it had, and as it still has the old key it can fill the old log. It cannot take the place of what the
+others have said there, nor follow them.
 
 ## A second phone without a server
 
@@ -235,17 +283,20 @@ device in it that can still be reached is enough to learn the rest.
 ## Tested
 
 - `web/bootstrap/tests/log.mjs`: random courses of events with up to five browsers and
-  three clusters: visits cut short, browsers put back to an earlier state, and new keys, several at
-  once too. All come out the same, and every cluster has everything (1,600 such courses). By hand: a lost
-  phone, with another that it let in; a new key that is not signed with the backup code. A vault of 64 devices takes 8 entries, and never more than 24 while names change
+  three clusters and an account server: visits cut short, browsers put back to an earlier state, phones that
+  let others in, remove each other and come back with the backup code, several at once too. All come out the
+  same, no phone that is out has the key, and every cluster has everything. In as many more, a thief with a
+  phone and its passkey lets others in and removes whom they like at any time; the backup code puts it right
+  each time (over a thousand of each). A vault of 64 devices takes 8 entries, and never more than 24 while names change
   200 times.
 - `crates/hs-device/tests/vaults.rs`: whole devices on a network with one packet in
   twenty lost. Five entries given to a device without a card are on cards within some
   seconds, on three devices, and are read through another without a card with two
   of those three off.
 - `web/bootstrap/tests/locally.mjs`: two phones in Chrome that only ever open a device
-  without a card. A visit takes about a second, and some seconds when there is a new key. A lost phone is left
-  out, and another comes back with the backup code.
+  without a card. A visit takes less than a second, and up to three when there is a new key. A lost phone is left
+  out and comes back later; one phone removes another; and the backup code takes the vault back from it. The same
+  through the account server is in `web/bootstrap/tests/join.mjs`.
 - `bench/stack`: checking entries within a small chip's stack.
 
 ## Which devices
@@ -262,8 +313,7 @@ and no card passes entries on like any other.
   found through those of its cell. [Files](files.md#not-built) have the same limit.
 - Telling the devices that an old log is of no use any more. It goes after its 180 days, when the
   room is needed.
-- Giving the vault a new key without coming back: from Settings, for a phone just lost.
-- A new key through the account server alone. Where no device has a card, coming back leaves the
-  key as it is; "Lock out all the others" ([join](join.md)) gives a new one there.
+- Who is in is taken from the copy of the vault that a new phone starts with, as all else is. Somebody who has the
+  vault's key and the account could have put in a phone there that the others do not know.
 - Letting a phone in through the devices in place of the account server, and the list of
   those let in without an account.

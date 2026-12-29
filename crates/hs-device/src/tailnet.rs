@@ -313,10 +313,9 @@ pub(crate) fn tend_leaving(shared: &mut crate::Shared, now_ms: u64) {
 #[inline(never)]
 pub(crate) fn request(
     shared: &mut crate::Shared,
-    user: Option<&crate::Fingerprint>,
+    owner: bool,
     ask: RequestAsk<'_>,
 ) -> Option<Vec<u8>> {
-    let owner = user.is_some() && user == shared.state.users.first();
     match ask {
         RequestAsk::Tailscale => {}
         RequestAsk::TailscaleOn(_) | RequestAsk::TailscaleOff if !owner => {

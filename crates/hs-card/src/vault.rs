@@ -184,29 +184,30 @@ pub fn sign(seed: &[u8; 32], body: &[u8]) -> Option<Vec<u8>> {
     (entry.len() <= MAX_ENTRY_LEN).then_some(entry)
 }
 
-/// What a new key for a vault is signed for, with a key made from the backup code.
+/// What phones, and whoever has the backup code, sign about who a vault is for. Browsers
+/// check that, and devices never see it.
 #[cfg(feature = "sign")]
-const NEW_KEY_CONTEXT: &[u8] = b"home-safe/vault/new-key/v1";
+const STATEMENT_CONTEXT: &[u8] = b"home-safe/vault/members/v1";
 
-/// The public half of the key that a backup code makes, from its seed.
+/// The public half of the key that a phone or a backup code signs with, from its seed.
 #[cfg(feature = "sign")]
-pub fn code_public(seed: &[u8; 32]) -> Vec<u8> {
+pub fn member_public(seed: &[u8; 32]) -> Vec<u8> {
     SigningKey::from_seed(seed).1.as_bytes().to_vec()
 }
 
-/// Signs, with the backup code's key, that a vault has a new key.
+/// Signs who let whom in, or that somebody is out and the vault has a new key.
 #[cfg(feature = "sign")]
-pub fn sign_new_key(seed: &[u8; 32], statement: &[u8]) -> Vec<u8> {
+pub fn sign_statement(seed: &[u8; 32], statement: &[u8]) -> Vec<u8> {
     SigningKey::from_seed(seed)
         .0
-        .sign(statement, NEW_KEY_CONTEXT)
+        .sign(statement, STATEMENT_CONTEXT)
 }
 
-/// Whether the backup code's key signed that. Browsers ask; devices need not know.
+/// Whether that key signed this.
 #[cfg(feature = "sign")]
-pub fn is_new_key(public: &[u8], signature: &[u8], statement: &[u8]) -> bool {
+pub fn is_statement(public: &[u8], signature: &[u8], statement: &[u8]) -> bool {
     VerifyingKey::from_bytes(public)
-        .is_some_and(|k| k.verify(statement, NEW_KEY_CONTEXT, signature))
+        .is_some_and(|k| k.verify(statement, STATEMENT_CONTEXT, signature))
 }
 
 #[cfg(all(test, feature = "sign"))]
@@ -255,12 +256,16 @@ mod tests {
     }
 
     #[test]
-    fn only_the_backup_code_gives_a_vault_a_new_key() {
-        let (public, signature) = (code_public(&[8; 32]), sign_new_key(&[8; 32], b"there"));
-        assert!(is_new_key(&public, &signature, b"there"));
-        assert!(!is_new_key(&public, &signature, b"elsewhere"));
-        assert!(!is_new_key(&code_public(&[9; 32]), &signature, b"there"));
-        assert!(!is_new_key(&[], &signature, b"there"));
+    fn a_statement_is_its_signers_and_as_it_was_signed() {
+        let (public, signature) = (member_public(&[8; 32]), sign_statement(&[8; 32], b"there"));
+        assert!(is_statement(&public, &signature, b"there"));
+        assert!(!is_statement(&public, &signature, b"elsewhere"));
+        assert!(!is_statement(
+            &member_public(&[9; 32]),
+            &signature,
+            b"there"
+        ));
+        assert!(!is_statement(&[], &signature, b"there"));
     }
 
     #[test]
