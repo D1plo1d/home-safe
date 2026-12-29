@@ -89,6 +89,8 @@ final class HomeSecureUITests: XCTestCase {
         XCTAssertFalse(app.buttons["close"].exists, "one way back is enough")
         keep("6 settings")
         page.buttons["Done"].tap()
+        // On a busy Mac the page can still be scrolling to it when the tap comes.
+        if !place.waitForExistence(timeout: 5), page.buttons["Done"].exists { page.buttons["Done"].tap() }
         see(place, "the list after settings")
 
         // Started again: open without setting anything up, and by a link.

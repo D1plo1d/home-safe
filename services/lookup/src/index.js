@@ -158,7 +158,7 @@ async function writeRecord(id, request, env) {
 // result back; nothing here reads or merges it. A browser keeps its own
 // copy and works from that, so this is only how a person's browsers share.
 
-const MAX_VAULT_BYTES = 64 * 1024;
+const MAX_VAULT_BYTES = 512 * 1024;
 const MIN_VAULT_WRITE_MS = 1_000;
 
 async function getVault(who, env, headers) {

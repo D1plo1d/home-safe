@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+# Says whether the logs of people's vaults are in it (src/vaults.rs): always, but for the two
+# below that have no room or no use for them.
+build = "build.rs"
 
 [features]
 # Programs installed on the device at run time (WebAssembly). Costs an
@@ -25,9 +28,13 @@ compact = []
 # product that has some.
 files = ["far"]
 
-# Keeping the logs of people's vaults for their browsers, on a card, and passing them on
-# (src/vaults.rs).
-vaults = []
+# The firmware has to fit 4 MB of flash, and has what it takes for an SD card. With both
+# there is no room for the logs of people's vaults (docs/protocols/vault.md), about 30 kB,
+# which every other device keeps or passes on.
+flash-4mb = []
+sd-card = []
+# It can be in no fleet, so it would have nobody to pass such a log on to.
+no-fleet = []
 
 # Letting other people use the device (src/access.rs). Without it, it has an owner and nobody
 # else.
@@ -84,7 +91,7 @@ hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures", "vaults", "access"] }
+hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures", "access"] }
 hs-testcontrol = { path = "../hs-testcontrol" }
 tailscale = "0.5"
 ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }

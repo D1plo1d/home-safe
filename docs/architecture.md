@@ -457,10 +457,10 @@ encrypted record in the browser's storage: the vault.
 - The stored record can be saved as a **backup file**. It is exactly as
   encrypted as it is in the browser. The file and the code together set up
   a new phone with the same identity and devices, so no device has to be
-  reset. The new phone keeps the vault's key and the code, so that both go
-  on sharing what they change. Somebody who lost the other one says so, and
-  gets a new vault key, a new lock and a new backup code, as does somebody
-  who gets back into the vault stored in a browser with the code.
+  reset. Coming back this way gives the vault a new key, which is an entry in
+  its log: the person's other phones get it sealed for each of them, a lost one
+  does not, and the backup code stays the same
+  ([a new key](protocols/vault.md#a-new-key)).
 
 - **The list of devices is kept as changes that merge in any order**
   (`web/bootstrap/www/changes.js`): a device added or removed, placed in
@@ -482,7 +482,7 @@ encrypted record in the browser's storage: the vault.
   into view, and every five minutes), fetches the account's copy from the
   project's server (`/vault`), merges it in, and puts the result back
   when the account's copy lacks something. The server stores the record
-  exactly as encrypted as a backup file, one per account, at most 64 kB,
+  exactly as encrypted as a backup file, one per account, at most 512 kB,
   and merges nothing. A copy sealed with another key is another vault
   (another setup, another identity): it is left alone and the page says
   so. The app's own files are kept by a service worker (`www/sw.js`,
@@ -498,7 +498,12 @@ encrypted record in the browser's storage: the vault.
   signing in to the same account and entering the backup code. It takes
   the vault as it is (same key, identity and backup code) and adds a
   passkey of its own to the vault's locks, so each browser unlocks with
-  its own passkey. All the others can be locked out again.
+  its own passkey.
+- **Any of a person's phones can remove another** (the owner, 2026-12-29;
+  [who it is for](protocols/vault.md#who-it-is-for)), after its person has given their
+  passkey right then. The vault gets a new key, which the rest go along to by themselves.
+  The backup code outranks the phones, so it can take the vault back from a thief who
+  removed the others.
 - **What it changes about the risks**, as put to the owner: the contents
   are as safe as before (keys from passkeys and backup codes, nothing a
   person chose, so stolen copies cannot be broken offline); the server

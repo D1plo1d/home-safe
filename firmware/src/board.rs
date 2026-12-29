@@ -134,16 +134,17 @@ pub const DEPOT: hs_device::DepotRoom = hs_device::DepotRoom {
     files: 256,
 };
 
-/// The logs of people's vaults on the card (feature `vaults`; `docs/protocols/vault.md`).
+/// The logs of people's vaults on the card (`docs/protocols/vault.md`), for which 4 MB of flash
+/// have no room.
 /// An entry takes about 120 bytes of memory, and a log is some ten of them.
-#[cfg(all(feature = "sd-card", feature = "vaults", feature = "esp32c5"))]
+#[cfg(all(feature = "sd-card", not(feature = "flash-4mb"), feature = "esp32c5"))]
 pub const VAULTS: hs_device::VaultRoom = hs_device::VaultRoom {
     logs: 8,
     entries: 96,
 };
 #[cfg(all(
     feature = "sd-card",
-    feature = "vaults",
+    not(feature = "flash-4mb"),
     any(feature = "esp32s31", feature = "esp32p4")
 ))]
 pub const VAULTS: hs_device::VaultRoom = hs_device::VaultRoom {

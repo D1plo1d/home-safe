@@ -18,6 +18,12 @@
 //! | 8 | seed\[32\] ‖ kind\[1\] ‖ body | that paper, signed (`docs/protocols/access.md`) |
 //! | 9 | seed\[32\] | what papers call its key\[32\] |
 //! | 10 | fleet public key\[1312\] ‖ (length\[3\] ‖ paper) × n | a byte for each, 1: it is good, and newer than those before it; and the mark\[4\] of what they come to |
+//! | 20 | seed\[32\] of a phone or a backup code | the public key\[1312\] it signs with who a vault is for |
+//! | 21 | seed\[32\] ‖ statement | signature\[2420\] |
+//! | 22 | public key\[1312\] ‖ signature\[2420\] ‖ statement | nothing; refused if it is not good |
+//! | 23 | seed\[64\] of a phone or a backup code | the public key\[1184\] that a new vault key is sealed to for it |
+//! | 24 | random\[32\] ‖ vault key\[32\] ‖ public key\[1184\] ‖ statement | that key, sealed\[1136\] |
+//! | 25 | seed\[64\] ‖ sealed\[1136\] ‖ statement | the vault key\[32\] |
 //! | 4 | pairing code | identity\[32\] ‖ transport key\[64\] |
 
 #![cfg_attr(target_arch = "wasm32", no_std)]
@@ -28,6 +34,9 @@ use alloc::vec::Vec;
 
 use hs_access::{Here, Kind, People, Taken};
 use hs_card::{Card, CarryOn, FLEET_PUBLIC_LEN, FleetKey, FleetPublic, MAX_MEMBERS, Roster, vault};
+use hs_crypto::aead::{TAG_LEN, open, seal};
+use hs_crypto::identity::{CIPHERTEXT_LEN, IdentityPublic, IdentitySecret, PUBLIC_LEN, SEED_LEN};
+use hs_crypto::kdf::{Prk, SymmetricKey};
 use hs_provision::PairingCode;
 
 fn pairing(text: &[u8]) -> Option<PairingCode> {
@@ -58,6 +67,9 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
     if op == 10 {
         return check(input);
     }
+    if op >= 22 {
+        return for_a_phone(op, input);
+    }
     let (seed, rest) = input.split_first_chunk::<32>()?;
     match op {
         6 => return Some(vault::log_from_seed(seed).to_vec()),
@@ -67,6 +79,8 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
             return Some(hs_access::sign(Kind((*kind).into()), body, &[*seed]));
         }
         9 => return Some(hs_access::key_hash(seed).to_vec()),
+        20 => return Some(vault::member_public(seed)),
+        21 => return Some(vault::sign_statement(seed, rest)),
         _ => {}
     }
     let key = FleetKey::from_seed(seed);
@@ -122,6 +136,49 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
                 after: *after,
                 device: pairing(code)?.identity,
             }))
+        }
+        _ => None,
+    }
+}
+
+/// What a vault's new key is sealed with for one phone. Used once: the KEM's secret is new
+/// each time. `statement` says of which vault, and which key.
+fn sealed_with(shared: &SymmetricKey, statement: &[u8]) -> SymmetricKey {
+    let label = b"home-secure vault key for a phone";
+    Prk::extract(label, &[shared.expose(), statement]).key(b"key")
+}
+
+fn for_a_phone(op: u32, input: &[u8]) -> Option<Vec<u8>> {
+    match op {
+        22 => {
+            let (public, rest) = input.split_at_checked(hs_card::FLEET_PUBLIC_LEN)?;
+            let (signature, statement) = rest.split_at_checked(hs_card::SIGNATURE_LEN)?;
+            vault::is_statement(public, signature, statement).then(Vec::new)
+        }
+        23 => {
+            let secret = IdentitySecret::from_seed(input.try_into().ok()?);
+            Some(secret.public().to_bytes().to_vec())
+        }
+        24 => {
+            let (random, rest) = input.split_first_chunk::<32>()?;
+            let (key, rest) = rest.split_first_chunk::<32>()?;
+            let (public, statement) = rest.split_first_chunk::<PUBLIC_LEN>()?;
+            let public = IdentityPublic::from_bytes(public).ok()?;
+            let mut random = |out: &mut [u8]| out.copy_from_slice(&random[..out.len()]);
+            let (to_it, shared) = public.encapsulate(&mut random);
+            let mut key = *key;
+            let tag = seal(&sealed_with(&shared, statement), 0, b"", &mut key);
+            Some([&to_it[..], &key, &tag].concat())
+        }
+        25 => {
+            let (seed, rest) = input.split_first_chunk::<SEED_LEN>()?;
+            let (to_it, rest) = rest.split_first_chunk::<CIPHERTEXT_LEN>()?;
+            let (key, rest) = rest.split_first_chunk::<32>()?;
+            let (tag, statement) = rest.split_first_chunk::<TAG_LEN>()?;
+            let shared = IdentitySecret::from_seed(*seed).decapsulate(to_it);
+            let mut key = *key;
+            open(&sealed_with(&shared, statement), 0, b"", &mut key, tag).ok()?;
+            Some(key.to_vec())
         }
         _ => None,
     }
@@ -225,6 +282,24 @@ mod tests {
         let who = call(4, &texts[1]).unwrap();
         assert_eq!(who[..32], codes[1].identity.0);
         assert_eq!(who[32..], codes[1].transport.0);
+    }
+
+    #[test]
+    fn a_new_vault_key_is_for_the_phone_it_is_sealed_to() {
+        let public = call(23, &[4; 64]).unwrap();
+        let sealed = call(24, &[&[1; 32][..], &[7; 32], &public, b"log one"].concat()).unwrap();
+        assert_eq!(sealed.len(), 1136);
+        let opened =
+            |seed: u8, sealed: &[u8], of: &[u8]| call(25, &[&[seed; 64][..], sealed, of].concat());
+        assert_eq!(opened(4, &sealed, b"log one").unwrap(), [7; 32]);
+        assert_eq!(opened(5, &sealed, b"log one"), None);
+        assert_eq!(opened(4, &sealed, b"log two"), None);
+
+        let seed = [6; 32];
+        let signature = call(21, &[&seed[..], b"said"].concat()).unwrap();
+        let public = call(20, &seed).unwrap();
+        assert!(call(22, &[&public[..], &signature, b"said"].concat()).is_some());
+        assert!(call(22, &[&public[..], &signature, b"else"].concat()).is_none());
     }
 
     /// The app takes what an admin has signed, and nothing else.

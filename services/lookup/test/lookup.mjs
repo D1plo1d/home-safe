@@ -174,7 +174,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       check((await as(carol, { method: "PUT", body: record })).status === 429, "not written twice in a second");
       await new Promise((r) => setTimeout(r, 1100));
       check((await as(carol, { method: "PUT", body: "{}" })).status === 400, "only what looks like a vault");
-      check((await as(carol, { method: "PUT", body: JSON.stringify({ backup: {}, iv: "x", data: "y".repeat(70_000) }) })).status === 413, "of at most 64 kB");
+      check((await as(carol, { method: "PUT", body: JSON.stringify({ backup: {}, iv: "x", data: "y".repeat(530_000) }) })).status === 413, "of at most 512 kB");
       check((await as(carol, { method: "DELETE" })).status === 204 && (await as(carol)).status === 404, "and deleted when asked");
     }
     step("an account keeps one encrypted vault, which only it can read or change");
@@ -201,7 +201,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       const { said, after } = await heard;
       check(said.ask === "let me in" && said.kind === "code" && after >= 250 && after < 5000, `whoever waits hears at once (${after} ms)`);
       check((await as(erin, `${at(1)}/ask`, "PUT", "let me in instead")).status === 409, "what was said cannot be changed");
-      check((await as(erin, `${at(1)}/answer`, "PUT", "y".repeat(80_000))).status === 413, "nor can it be very long");
+      check((await as(erin, `${at(1)}/answer`, "PUT", "y".repeat(540_000))).status === 413, "nor can it be very long");
       // An invitation: whoever holds the id may ask, and no more.
       check((await as(erin, at(2), "POST", '{"kind":"invite"}')).status === 201, "an invitation");
       check((await as(null, `${at(2)}/ask`, "PUT", "hello")).status === 204, "a guest may ask");

@@ -3,14 +3,14 @@
 // somebody does that. What is said between them, and why each part is there:
 // docs/protocols/join.md. The cryptography is in web/join.
 //
-// Also the list of phones and computers that can open the vault, and locking
-// all the others out.
+// Also the list of phones and computers that can open the vault, removing one of them, and
+// locking all the others out.
 
 import { browserName } from "./names.js";
 
 const OP = { bindKey: 1, bindNonce: 2, request: 3, name: 4, answer: 5, open: 6, digits: 7, qr: 8 };
 const BY_THE_NEW = 1, BY_THE_OTHER = 2;
-const CODE_LEN = 81;
+const CODE_LEN = 81, PHONE_LEN = 16;
 
 const toUrl = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromUrl = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -93,7 +93,7 @@ const gone = (error) => error?.name === "AbortError";
 // ------------------------------------------------------------- being let in
 
 // Once the answer is there: the vault as it is, with a passkey of its own.
-async function letIn(page, call, { code, seed, name }, said, again) {
+async function letIn(page, call, { code, seed, name, phone }, said, again) {
   if (said === "no") {
     page.say("");
     return page.show(`<h1>Not let in</h1><p>The other one said no. If that was a mistake, start again.</p>${page.stage("still")}
@@ -103,13 +103,13 @@ async function letIn(page, call, { code, seed, name }, said, again) {
   const label = page.utf8.encode(name);
   let vaultKey;
   try {
-    vaultKey = call(OP.open, code, seed, new Uint8Array([label.length]), label, fromUrl(sealed));
+    vaultKey = call(OP.open, code, seed, phone.id, new Uint8Array([label.length]), label, fromUrl(sealed));
   } catch { throw new Error("What came back was not from the one that scanned the code. Start again."); }
   page.say("");
   page.show(`<h1>You're in</h1><p>${page.lock.last}</p>${page.stage("done")}
     <div class="actions"><button id="passkey">${page.lock.make}</button></div>`, {
     passkey: async () => {
-      await page.vault.joinWith(record, vaultKey.slice(), await page.vault.newPasskey());
+      await page.vault.joinWith(record, vaultKey.slice(), await page.vault.newPasskey(phone.seeds));
       vaultKey.fill(0);
       page.done();
     },
@@ -120,11 +120,12 @@ async function letIn(page, call, { code, seed, name }, said, again) {
 export async function askWithCode(page, session) {
   const call = await page.module();
   const start = async () => {
-    const seed = page.random(64), name = browserName();
-    const code = page.concat(new Uint8Array([BY_THE_NEW]), page.random(16), page.random(32), call(OP.bindKey, seed));
+    // Its own keys come first, so that the other one can say in the vault whom it let in.
+    const seed = page.random(64), name = browserName(), phone = await page.newPhone();
+    const code = page.concat(new Uint8Array([BY_THE_NEW]), page.random(16), page.random(32), call(OP.bindKey, seed, phone.id));
     const there = place(page, code, session);
     await there.make("code");
-    await there.leave("ask", toUrl(call(OP.request, code, seed, page.utf8.encode(name))));
+    await there.leave("ask", toUrl(call(OP.request, code, seed, phone.id, page.utf8.encode(name))));
     page.say("");
     page.show(`<h1>Scan this with a phone you already use</h1>
       <p>Point its camera here. It asks whether to let this ${thisOne()} in.</p>
@@ -133,7 +134,7 @@ export async function askWithCode(page, session) {
       useCode: () => { page.stop(); there.forget(); page.withBackupCode(); },
       back: () => { page.stop(); there.forget(); page.back(); },
     });
-    there.hear("answer").then((said) => { there.forget(); return letIn(page, call, { code, seed, name }, said, start); })
+    there.hear("answer").then((said) => { there.forget(); return letIn(page, call, { code, seed, name, phone }, said, start); })
       .catch((error) => failed(page, error, start));
   };
   await start();
@@ -151,9 +152,9 @@ function failed(page, error, again) {
 // This one is new and has scanned a code that one already in shows.
 export async function askByScanning(page, { code }) {
   const call = await page.module();
-  const seed = page.random(64), name = browserName();
+  const seed = page.random(64), name = browserName(), phone = await page.newPhone();
   const there = place(page, code);
-  const request = call(OP.request, code, seed, page.utf8.encode(name));
+  const request = call(OP.request, code, seed, phone.id, page.utf8.encode(name));
   page.say("");
   page.show(`<h1>Is this number on your other screen?</h1><p>If it is, say so there.</p>
     <output id="digits" class="digits" aria-live="polite"></output>
@@ -166,7 +167,7 @@ export async function askByScanning(page, { code }) {
     document.getElementById("digits").textContent = page.text.decode(call(OP.digits, code, nonce, request));
     const said = await there.hear("answer");
     there.forget();
-    await letIn(page, call, { code, seed, name }, said, again);
+    await letIn(page, call, { code, seed, name, phone }, said, again);
   } catch (error) {
     failed(page, error, again);
   }
@@ -177,14 +178,17 @@ export async function askByScanning(page, { code }) {
 // Sends the vault's key and the vault. The passkey is asked for: having found
 // the app open is not enough to let somebody in.
 async function allow(page, call, there, code, request) {
-  const vaultKey = await page.vault.rawKey();
+  await page.vault.letIn(page.hex(call(OP.name, code, request).subarray(0, PHONE_LEN)));
   // The new one gets everything as it is now, and what it adds goes to the
   // same account.
   if (await page.sync() !== "shared") throw new Error("Could not reach your account. Try again in a moment.");
+  // After that: the vault may have got another key from there.
+  const vaultKey = await page.vault.raw(), record = JSON.parse(page.vault.exportFile());
   const sealed = toUrl(call(OP.answer, code, page.random(32), vaultKey, request));
   vaultKey.fill(0);
-  await there.leave("answer", JSON.stringify({ sealed, record: JSON.parse(page.vault.exportFile()) }));
+  await there.leave("answer", JSON.stringify({ sealed, record }));
 }
+const nameIn = (page, call, code, request) => page.text.decode(call(OP.name, code, request).subarray(PHONE_LEN));
 
 // This one is in, and has scanned a new one's code.
 export async function letInScanned(page, { code }, session) {
@@ -194,7 +198,7 @@ export async function letInScanned(page, { code }, session) {
   const said = await there.hear("ask");
   try {
     request = fromUrl(said);
-    name = page.text.decode(call(OP.name, code, request));
+    name = nameIn(page, call, code, request);
   } catch { throw new Error("That is not what the code said it would be. Start again on the other one."); }
   page.say("");
   page.show(`<h1>Let <span data-who></span> in?</h1>
@@ -223,7 +227,7 @@ async function invite(page, session) {
   document.querySelector("#panel .note b").textContent = page.address.replace(/^https?:\/\/|\/$/g, "");
   (async () => {
     const request = fromUrl(await there.hear("ask"));
-    const name = page.text.decode(call(OP.name, code, request));
+    const name = nameIn(page, call, code, request);
     // Only now, when the request can no longer be changed.
     await there.leave("nonce", toUrl(nonce));
     const digits = page.text.decode(call(OP.digits, code, nonce, request));
@@ -241,27 +245,76 @@ async function invite(page, session) {
 
 // -------------------------------------------------------- who can open it
 
+// `session` is that of the account server, if there is one: letting another one in takes it.
 export function others(page, session, message = "") {
   page.say(message);
   const list = page.vault.browsers();
   page.show(`<h1>Phones and computers</h1>
-    <p>Each of these opens your devices, with a passkey of its own.</p>
-    <ul class="plain" id="who"></ul>
-    <div class="actions"><button id="add">Add a phone or computer</button>
-      ${list.length > 1 ? `<button id="lockOut" class="quiet">Lock out all the others</button>` : ""}
-      <button id="done" class="quiet">Done</button></div>`, {
-    add: () => invite(page.fresh(), session),
-    ...(list.length > 1 ? { lockOut: () => lockOut(page, session, list) } : {}),
+    <p>Each of these opens your devices, with a ${page.lock.name} of its own.</p>
+    <div id="who"></div>
+    <div class="actions">${session ? `<button id="add">Add a phone or computer</button>` : ""}
+      ${session && list.length > 1 ? `<button id="lockOut" class="quiet">Lock out all the others</button>` : ""}
+      <button id="done" ${session ? `class="quiet"` : ""}>Done</button></div>`, {
+    ...(session ? { add: () => invite(page.fresh(), session) } : {}),
+    ...(session && list.length > 1 ? { lockOut: () => lockOut(page, session, list) } : {}),
     done: page.settings,
   });
-  for (const { name, at, here } of list) {
-    const row = document.createElement("li");
-    const what = Object.assign(document.createElement("b"), { textContent: name || "Another one" });
-    const when = at ? `Since ${new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : "";
-    const note = Object.assign(document.createElement("small"), { textContent: here ? `This ${thisOne()}` : when });
-    row.append(what, note);
+  for (const one of list) {
+    const row = Object.assign(document.createElement("div"), { className: "row" }), about = document.createElement("span");
+    // Of several with the same name, also the time of day tells which is which.
+    const namesake = list.some((other) => other !== one && other.name === one.name);
+    const when = one.at ? `Since ${new Date(one.at).toLocaleString(undefined, { day: "numeric", month: "long", year: "numeric", ...(namesake ? { hour: "numeric", minute: "2-digit" } : {}) })}` : "";
+    about.append(Object.assign(document.createElement("b"), { textContent: one.name }), Object.assign(document.createElement("small"), { textContent: one.here ? `This ${thisOne()}` : when }));
+    row.append(about);
+    if (!one.here) {
+      const button = Object.assign(document.createElement("button"), { className: "link", type: "button", textContent: "Remove" });
+      button.setAttribute("aria-label", `Remove ${one.name}`);
+      button.addEventListener("click", () => remove(page, session, one).catch((error) => page.say(String(error.message || error), true)));
+      row.append(button);
+    }
     document.getElementById("who").append(row);
   }
+}
+
+// Those that one of them had let in, to say of each whether it stays. Returns what is ticked.
+export function letInBy(page, into, phones) {
+  if (!phones.length) return () => [];
+  const box = document.createElement("div");
+  box.append(Object.assign(document.createElement("p"), { textContent: phones.length === 1 ? "It let this one in. Untick it if it is not yours." : "It let these in. Untick any that are not yours." }));
+  for (const phone of phones) {
+    const label = Object.assign(document.createElement("label"), { className: "check" });
+    label.append(Object.assign(document.createElement("input"), { type: "checkbox", checked: true, value: phone }), ` ${page.vault.nameOf(phone)}`);
+    box.append(label);
+  }
+  into.append(box);
+  return () => [...box.querySelectorAll("input:checked")].map((input) => input.value);
+}
+
+async function remove(page, session, one) {
+  page.say("");
+  const [now, { broughtBy }] = await Promise.all([page.vault.standing(), import("./phones.js")]);
+  const me = page.vault.me().phone, more = page.vault.browsers().length > 2;
+  // One from before phones had keys, or that has not been told who is who, has only the backup code to go by.
+  const byCode = !now.trusted.has(me) || !page.vault.header.backup.kem;
+  const its = one.phone ? broughtBy(now, one.phone).filter((phone) => phone !== me && page.vault.has(phone)) : [];
+  let kept;
+  page.show(`<h1>Remove <span data-who></span>?</h1>
+    <p>It gets nothing you change from now on.${more ? " Your others carry on by themselves." : ""}</p>
+    <div id="its"></div>
+    ${byCode ? `<label for="code">Backup code</label><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">` : ""}
+    <p class="note">What it has, it keeps, and while somebody can unlock it, it still opens your devices. If it was stolen, reset them too.</p>
+    <div class="actions"><button id="yes">Remove</button><button id="back" class="quiet">Cancel</button></div>`, {
+    yes: async () => {
+      const everybody = byCode ? page.vault.browsers().map(({ phone }) => phone).filter((phone) => phone && phone !== one.phone && !its.includes(phone)) : [];
+      const stay = kept();
+      const out = [one.phone, ...its.filter((phone) => !stay.includes(phone))].filter(Boolean);
+      await page.vault.putOut(out, [me, ...everybody, ...stay].filter(Boolean), byCode ? document.getElementById("code").value : "");
+      others(page, session, `${one.name} is removed.`);
+    },
+    back: () => others(page, session),
+  });
+  naming(page, one.name);
+  kept = letInBy(page, document.getElementById("its"), its);
 }
 
 function lockOut(page, session, list) {
