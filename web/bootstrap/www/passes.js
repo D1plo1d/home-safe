@@ -215,8 +215,12 @@ async function code(page, about) {
   for (const input of document.querySelectorAll("[name=often]")) input.addEventListener("change", () => { $("some").hidden = input.value !== "some"; });
 }
 
-// An app asks to let somebody watch one thing of its own: a print, say.
+// An app asks to let somebody watch one thing of its own: a print, say. It does not get to see the
+// link.
 export async function giveThing(page, device, { name, thing, may }) {
+  // Whatever the app asks for: only to look, and only at something.
+  may = may.filter((what) => /^[a-z]+\.look$/.test(what) || what === "device.camera");
+  if (!thing.length || !may.length) throw new Error("There is nothing to watch");
   await new Promise((done, failed) => {
     const inApp = { ...page, back: done, over: done };
     askName(inApp, async () => {
