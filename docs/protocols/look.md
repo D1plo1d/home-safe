@@ -43,7 +43,7 @@ things to do would have to look at it. So the camera does it (`crates/hs-see`).
 
 | Who | Says | |
 |---|---|---|
-| looks | `seek` | look for this, in a picture taken from now on. It has a number, counted with those of pictures. Said again every 150 ms until there is an answer |
+| looks | `seek` | look for this, in a picture taken from now on. It has a number, counted with those of pictures. Said again until there is an answer, after 150 ms at first and less and less often |
 | camera | `found` | where it is, how large, how it is turned and how sure that is; or that it is not there. And how large the picture was |
 
 - **`round`**: a round mark or a hole that is about so wide, brighter or darker than what is round it.

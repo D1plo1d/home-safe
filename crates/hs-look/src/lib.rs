@@ -144,8 +144,10 @@ struct Seeking {
     number: u32,
     seek: Seek,
     asked: u64,
-    /// When it was last told.
+    /// When it was last told, and how long until it is told again: longer every time, as a camera
+    /// that is busy would have nothing but the same question in front of it.
     told: Option<u64>,
+    again: u64,
 }
 
 /// A picture that has come.
@@ -253,6 +255,7 @@ impl Looker {
             seek,
             asked: now,
             told: None,
+            again: AGAIN,
         });
     }
 
@@ -367,8 +370,13 @@ impl Looker {
             if now.saturating_sub(seeking.asked) > PATIENCE {
                 self.seeking = None;
                 self.sought = Some((Sought::Late, [0; 2]));
-            } else if seeking.told.is_none_or(|at| now.saturating_sub(at) > AGAIN) {
-                seeking.told = Some(now);
+            } else if seeking
+                .told
+                .is_none_or(|at| now.saturating_sub(at) > seeking.again)
+            {
+                if seeking.told.replace(now).is_some() {
+                    seeking.again = (2 * seeking.again).min(1_200);
+                }
                 let ask = asked(seeking.number, &seeking.seek);
                 return Some(said(m::SaidWhat::Seek(ask)));
             }
