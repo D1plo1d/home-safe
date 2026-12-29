@@ -587,3 +587,96 @@ fn another_device_looks_through_it_unless_it_is_off() {
     let stands = looker.stands(camera.eye().ms).unwrap();
     assert_eq!((stands.width, stands.eye), (0, hs_look::Eye::OFF));
 }
+
+/// Whoever may watch one print, say, sees it while a device that this one looks at is at work on
+/// that, and nothing before, after or beside.
+#[test]
+fn a_guest_sees_only_what_they_were_let_see() {
+    use hs_access::make::{Somebody, Told, access, pass};
+    use hs_access::{Here, Pass, People, Sort};
+    use hs_proto::Repeated;
+    use hs_proto::access::{Grant, Place};
+
+    let one = |n: u8, name| Somebody {
+        seed: [n; 32],
+        identity: [n; 32],
+        name,
+    };
+    let (ann, guest, friend) = (one(1, "Ann"), one(8, "Vase"), one(9, "Friend"));
+    let key = hs_card::FleetKey::from_seed(&ann.seed).public();
+    let here = Here {
+        device: [3; 8],
+        cell: 5,
+    };
+    let mut people = People::new(&key, here, 8);
+    let told = Told {
+        fleet: key.id().0,
+        serial: 1,
+        people: &[(ann, 0, &[])],
+        ..Told::default()
+    };
+    people.take(&access(&told, &ann)).unwrap();
+    for (n, who, thing) in [(1, guest, &b"vase"[..]), (2, friend, b"")] {
+        let grants = [Grant {
+            what: "device.camera",
+            under: &[],
+        }];
+        let place = [Place {
+            device: &[],
+            cell: 5,
+        }];
+        let given = Pass {
+            id: &[n; 16],
+            serial: 1,
+            by: &ann.identity,
+            name: who.name,
+            sort: Sort::GUEST,
+            holder: &who.identity,
+            may: Repeated::Of(&grants),
+            place: Repeated::Of(&place),
+            thing,
+            ..Pass::default()
+        };
+        people.take(&pass(key.id().0, given, &ann)).unwrap();
+    }
+    let asker = |who: Somebody| {
+        let who = people.admits(&who.identity, None).unwrap();
+        people.asker(who, None).unwrap()
+    };
+
+    let mut camera = Camera::new(Noise::new(9_000));
+    let mut looker = hs_look::Looker::new(5);
+    let tell = |camera: &mut Camera<Noise>, looker: &mut hs_look::Looker| {
+        let now = camera.eye().ms;
+        while let Some(message) = looker.say(now) {
+            camera.hear([7; 8], &message);
+        }
+    };
+    let sees = |camera: &Camera<Noise>, who| camera.may_watch(&asker(who));
+    let made = |name: &[u8]| vec![b"ring".to_vec(), name.to_vec()];
+    tell(&mut camera, &mut looker);
+    assert!(!sees(&camera, guest), "nobody makes it");
+    assert!(sees(&camera, friend) && sees(&camera, ann));
+    looker.works_on(made(b"vase"));
+    tell(&mut camera, &mut looker);
+    assert!(sees(&camera, guest));
+    // How the camera is set up, and what it has recorded, is not for them even now.
+    let mut request = Vec::new();
+    let ask = Some(RequestAsk::State);
+    m::Request { ask }.encode(&mut request);
+    let refused = camera.request_from(&asker(guest), &request);
+    assert_eq!(refused.len(), 1);
+    assert!(camera.request_from(&asker(friend), &request).len() > 1);
+    assert!(!camera.may_hear(&asker(guest), &[1]));
+    // Something else is made: at once.
+    looker.works_on(made(b"cup"));
+    tell(&mut camera, &mut looker);
+    assert!(!sees(&camera, guest));
+    // The one that makes it is gone.
+    looker.works_on(made(b"vase"));
+    tell(&mut camera, &mut looker);
+    camera.eye().ms += 9_000;
+    assert!(sees(&camera, guest));
+    camera.eye().ms += 1_000;
+    assert!(!sees(&camera, guest) && sees(&camera, friend));
+}

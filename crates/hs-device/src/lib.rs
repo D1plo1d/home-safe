@@ -2632,7 +2632,12 @@ impl<A: Address> Device<A> {
                 for said in &said {
                     watcher.hear(now, said);
                 }
-                if watcher.is_gone(now) {
+                // What they may watch can be over any moment: a print that is done, say.
+                let user = slot.wt.user.as_ref();
+                let shared = &self.shared;
+                let may = !watcher.is_due(now)
+                    || shared.hears(user, |machine, asker| machine.may_watch(asker));
+                if !may || watcher.is_gone(now) {
                     slot.wt.watcher = None;
                 }
             }

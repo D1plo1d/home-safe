@@ -44,6 +44,8 @@ const PATIENCE: u64 = 6_000;
 const LOOKERS: usize = 8;
 /// How many pictures it remembers, for as many of them. Each takes one or two million bytes.
 const REMEMBERED: usize = 2;
+/// How many things a device can be at work on, for those who may watch one of them.
+const THINGS: usize = 8;
 
 fn said(what: m::SaidWhat) -> Vec<u8> {
     let mut out = Vec::new();
@@ -175,6 +177,7 @@ struct Coming {
 #[derive(Default)]
 pub struct Looker {
     awake: bool,
+    things: Vec<Vec<u8>>,
     stayed: Option<u64>,
     stands: Option<(Stands, u64)>,
     number: u32,
@@ -203,6 +206,15 @@ impl Looker {
             self.stayed = None;
         }
         self.awake = awake;
+    }
+
+    /// What this device is at work on now, as passes call it, eight at most: whoever may watch
+    /// one of these may see the camera while it is.
+    pub fn works_on(&mut self, things: Vec<Vec<u8>>) {
+        if self.things != things {
+            self.things = things;
+            self.stayed = None;
+        }
     }
 
     /// How the camera stands, if it is there.
@@ -384,8 +396,15 @@ impl Looker {
         let due = |at: u64| now.saturating_sub(at) >= STAY_EVERY;
         if self.stayed.is_none_or(due) {
             self.stayed = Some(now);
-            let awake = self.awake;
-            return Some(said(m::SaidWhat::Stay(m::Stay { awake })));
+            let stay = m::Stay {
+                awake: self.awake,
+                thing: self
+                    .things
+                    .iter()
+                    .map(|name| m::Thing { name: name.clone() })
+                    .collect(),
+            };
+            return Some(said(m::SaidWhat::Stay(stay)));
         }
         None
     }
@@ -396,6 +415,8 @@ struct One {
     who: Member,
     heard: u64,
     awake: bool,
+    /// What they are at work on.
+    things: Vec<Vec<u8>>,
     /// Is to be told how the camera stands.
     asks: bool,
     /// The number of the picture that they want, and of the newest there was when they
@@ -438,6 +459,7 @@ impl Shower {
                     who: from,
                     heard: now,
                     awake: false,
+                    things: Vec::new(),
                     asks: true,
                     wants: None,
                     gets: None,
@@ -453,7 +475,11 @@ impl Shower {
         let one = &mut self.all[at];
         one.heard = now;
         match what {
-            m::SaidWhat::Stay(stay) => (one.awake, one.asks) = (stay.awake, true),
+            m::SaidWhat::Stay(stay) => {
+                (one.awake, one.asks) = (stay.awake, true);
+                let things = stay.thing.into_iter().take(THINGS);
+                one.things = things.map(|thing| thing.name).collect();
+            }
             m::SaidWhat::Look(look) => match &one.gets {
                 // It has heard nothing of it yet.
                 Some((number, frame)) if *number == look.number => {
@@ -535,6 +561,15 @@ impl Shower {
         there.any(|one| {
             now.saturating_sub(one.heard) < GONE
                 && (one.awake || one.wants.is_some() || one.seeks.is_some())
+        })
+    }
+
+    /// Whether one of those who look is at work on this now ([`Looker::works_on`]).
+    pub fn is_at(&self, now: u64, thing: &[u8]) -> bool {
+        self.all.iter().any(|one| {
+            now.saturating_sub(one.heard) < GONE
+                && !thing.is_empty()
+                && one.things.iter().any(|it| it == thing)
         })
     }
 

@@ -16,11 +16,20 @@ camera ([cluster](cluster.md#members-that-only-help)). What they say goes from m
 machine, encrypted, and may get lost. Off means off: a camera that its owner has switched
 off takes no pictures for others either, and says so.
 
+**A guest who may watch one thing** ([access](access.md)), a print say, connects to the camera like anybody
+who watches live. The camera cannot know what is being printed, so whoever looks through it says so in
+`stay` (`Looker::works_on`), by the name that passes have for it, and at once when that changes. The camera
+shows itself to a guest only while one of those who look says that it is at work on that guest's thing, and asks
+itself every second whether that still holds. It is over when something else is made, and ten seconds after
+the device was last heard. The guest learns nothing else from the camera: not how it is set up, nor what it has
+recorded. The device can claim to be making something that it is not, but it gets the camera's pictures as it
+is, so that gives it nothing.
+
 ## A picture
 
 | Who | Says | |
 |---|---|---|
-| looks | `stay` | every three seconds: how do you stand? `awake`: pictures are wanted at any moment now |
+| looks | `stay` | every three seconds: how do you stand? `awake`: pictures are wanted at any moment now. `thing`: what it is at work on |
 | camera | `stands` | whether it works, how large its pictures are, and whether they are H.264 |
 | looks | `look` | a picture, please, taken from now on. It has a number |
 | camera | `piece` | 1024 bytes of it. As many as it takes, one after the other |

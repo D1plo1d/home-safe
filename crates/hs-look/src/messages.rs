@@ -140,27 +140,55 @@ impl Owned for Said {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stay {
     /// Pictures are wanted at any moment now, not only later.
     pub awake: bool,
+    /// What it is at work on now, as passes call it (`Pass.thing`). Somebody who may watch one of
+    /// these, and nothing else, may see the camera meanwhile. What is not said again is over.
+    pub thing: Vec<Thing>,
 }
 
 impl Stay {
     /// The highest number of a field, for `hs_proto::unknown`.
-    pub const LAST: u32 = 1;
+    pub const LAST: u32 = 2;
 }
 
 impl Owned for Stay {
     fn field(&mut self, tag: u32) -> Option<To<'_>> {
         Some(match tag {
             8 => To::Bool(&mut self.awake),
+            18 => { self.thing.push(Default::default()); To::Message(self.thing.last_mut()?) }
             _ => return None,
         })
     }
 
     fn write(&self, out: &mut Vec<u8>) {
         some_u64(out, 1, u64::from(self.awake));
+        for v in &self.thing { put_message(out, 2, v); }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Thing {
+    pub name: Vec<u8>,
+}
+
+impl Thing {
+    /// The highest number of a field, for `hs_proto::unknown`.
+    pub const LAST: u32 = 1;
+}
+
+impl Owned for Thing {
+    fn field(&mut self, tag: u32) -> Option<To<'_>> {
+        Some(match tag {
+            10 => To::Bytes(&mut self.name),
+            _ => return None,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, &self.name);
     }
 }
 

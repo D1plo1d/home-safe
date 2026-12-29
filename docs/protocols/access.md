@@ -92,7 +92,10 @@ same if it is asked again because the answer got lost.
 - **Whoever has the link has the pass.** There is nothing to sign in to, and it can be sent on. An admin can end
   anybody's pass, and whoever gave one can end theirs.
 
-The link is `#pass.` ‖ secret ‖ `.` ‖ from whom, what it is called, its sort and where the devices are.
+The link is `#pass.` ‖ secret ‖ `.` ‖ from whom, what it is called, its sort and where the devices are ‖ `.` ‖
+their pairing codes, with a dot between them. A camera that looks at one of them is in it too, marked with a 1,
+if the pass lets its holder see: what it sees comes from the camera itself, which holds a guest to the one
+thing that they may watch ([look](look.md#who-may-look)).
 The holder's identity follows from the secret (HKDF, `home-secure/pass/identity/v1`), so the vault of
 whoever gives it keeps the secret to show the link again. It works where the device can be reached: on its
 network, or over Tailscale. **There is no relay for guests** (left out by the owner, 2026-12-28).

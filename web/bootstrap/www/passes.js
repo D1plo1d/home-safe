@@ -18,20 +18,22 @@ const mine = (page, about) => page.vault.data.devices.filter((d) => (about ? d.f
 
 // ------------------------------------------------------------------ links
 
-// `devices`: those that it is for.
+// `devices`: those that it is for, and the cameras that look at them, marked with a 1. Their
+// pairing codes come last, as they are: written out once more with the rest they would take a
+// third more room, and it has to be scanned.
 function linkTo(page, secret, name, title, sort, devices) {
-  const where = devices.map((d) => [d.name, d.pairing, ...(d.addresses || []).slice(0, devices.length > 1 ? 1 : 2).map(({ host, port }) => [host, port])]);
-  return `pass.${toUrl(secret)}.${toUrl(utf8.encode(JSON.stringify([name, title, sort, ...where])))}`;
+  const where = devices.map((d) => [d.name, "", ...(d.helps ? [1] : []), ...(d.addresses || []).slice(0, devices.length > 1 ? 1 : 2).map(({ host, port }) => [host, port])]);
+  return ["pass", toUrl(secret), toUrl(utf8.encode(JSON.stringify([name, title, sort, ...where]))), ...devices.map((d) => d.pairing)].join(".");
 }
 export function read(link) {
   try {
-    const [, secret, about] = link.split(".");
+    const [, secret, about, ...codes] = link.split(".");
     const [from, title, sort, ...devices] = JSON.parse(text.decode(fromUrl(about)));
     const out = {
       secret: fromUrl(secret), from: String(from), title: String(title), sort: Number(sort),
-      devices: devices.map(([name, pairing, ...addresses]) => ({ name: String(name), pairing: String(pairing), addresses: addresses.map(([host, port]) => ({ host: String(host), port: Number(port) })) })),
+      devices: devices.map(([name, pairing, ...rest]) => ({ name: String(name), pairing: String(pairing || codes.shift() || ""), looks: rest[0] === 1, addresses: rest.filter(Array.isArray).map(([host, port]) => ({ host: String(host), port: Number(port) })) })),
     };
-    return out.secret.length === 32 && out.devices.length && out.devices.every((d) => d.pairing && d.addresses.length) ? out : null;
+    return out.secret.length === 32 && out.devices.some((d) => !d.looks) && out.devices.every((d) => d.pairing && d.addresses.length) ? out : null;
   } catch { return null; }
 }
 
@@ -228,7 +230,8 @@ export async function giveThing(page, device, { name, thing, may }) {
         inApp.say("");
         const about = await ready(inApp, device.fleet ? await papers(inApp, device.fleet) : null, [device]);
         // It may be made by any device of its group.
-        const devices = [device, ...mine(inApp, about).filter((d) => d !== device && d.fleet && d.cell === device.cell && !d.helps)];
+        const group = mine(inApp, about).filter((d) => d !== device && d.fleet && d.cell && d.cell === device.cell);
+        const devices = [device, ...group.filter((d) => !d.helps || may.includes("device.camera"))];
         await give(inApp, about, { sort: Sort.GUEST, name, thing, may: may.map((what) => ({ what })), place: device.cell ? [{ device: new Uint8Array(), cell: device.cell }] : place(inApp, [device]) }, devices);
       } catch (error) { failed(error); }
     }, "Whoever watches sees it.");
@@ -246,9 +249,12 @@ export function about(page, about, pass) {
 
 export async function one(page, papers_, pass) {
   const { $, show, say, vault } = page;
-  const devices = mine(page, papers_).filter((d) => !d.helps && (!pass.place.length || pass.place.some((at) => at.device.length ? same(at.device, idOf(page, d)) : at.cell === d.cell)));
+  const goes = mine(page, papers_).filter((d) => (!pass.place.length || pass.place.some((at) => at.device.length ? same(at.device, idOf(page, d)) : at.cell === d.cell)));
   const secret = pass.secret && fromUrl(pass.secret);
-  const link = secret && linkTo(page, secret, vault.data.me, pass.name, pass.sort, devices.slice(0, 6));
+  // What a camera sees comes from the camera itself. An agent's role may let it see that.
+  const eyes = goes.filter((d) => d.helps && d.addresses?.length && (pass.sort === Sort.AGENT || pass.may.some(({ what }) => what === "device.camera")));
+  const devices = goes.filter((d) => !d.helps);
+  const link = secret && linkTo(page, secret, vault.data.me, pass.name, pass.sort, [...devices.slice(0, 6), ...eyes.slice(0, 4)]);
   // One that is for many devices is too long to scan: it is sent.
   const qr = link && link.length < 700 ? await page.draw(link) : "";
   const url = link && page.link(link);
@@ -265,7 +271,7 @@ export async function one(page, papers_, pass) {
     } } : {}),
     end: async () => {
       const { secret: kept, used, ...says } = pass;
-      const told = await apply(page, papers_, () => papers_.pass({ ...says, ended: true }, kept), devices.length ? devices : undefined);
+      const told = await apply(page, papers_, () => papers_.pass({ ...says, ended: true }, kept), devices.length ? [...devices, ...eyes] : undefined);
       if (page.over) return page.over();
       await people(page);
       if (kept) undoable(page, `${pass.name} is over.`, async () => {
@@ -416,12 +422,15 @@ export async function sharing(page) {
 
 export async function visit(page, pass) {
   const { $, show, say, stage } = page;
+  const eyes = pass.devices.filter((d) => d.looks);
+  pass = { ...pass, devices: pass.devices.filter((d) => !d.looks) };
   const seed = await derive(pass.secret, "home-secure/pass/identity/v1", 64);
   const wrong = (error, device) => new Error(error.unreachable ? `${device.name} could not be reached. Be on the same Wi-Fi as it, and try again.` : `This is over, or was changed. Ask ${pass.from} for another one.`);
   if (pass.sort !== Sort.CODE) {
     const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-    const elsewhere = (id) => { const next = pass.devices.find((d) => hex(idOf(page, d)) === id); return next && (() => open(next).catch((error) => say(error.message, true))); };
-    const open = (device) => page.open(device, { seed, elsewhere }).catch((error) => { throw error.unreachable || /did not let/.test(error.message) ? wrong(error, device) : error; });
+    const known = (all, id) => all.find((d) => hex(idOf(page, d)) === id);
+    const elsewhere = (id) => { const next = known(pass.devices, id); return next && (() => open(next).catch((error) => say(error.message, true))); };
+    const open = (device) => page.open(device, { seed, elsewhere, eye: (id) => known(eyes, id) }).catch((error) => { throw error.unreachable || /did not let/.test(error.message) ? wrong(error, device) : error; });
     // One thing that several devices may be making: any of them knows which.
     if (pass.sort === Sort.GUEST && pass.devices.length > 1) {
       show(`<h1 id="title"></h1><p id="from"></p>${stage("still")}<div class="actions"><button id="open">Watch</button></div>`, { open: async () => {

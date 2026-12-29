@@ -1603,8 +1603,8 @@ async function share(device, connection, html, frame, camera = null) {
 // `connected` runs once the device has let this phone in and before its
 // app takes the screen.
 let opened = null;
-// `guest`: somebody who has a link (passes.js): the `seed` of that identity, and how to go on
-// `elsewhere`, by the start of a device's identity. `after`: what they see then.
+// `guest`: somebody who has a link (passes.js): the `seed` of that identity, how to go on
+// `elsewhere`, and the camera (`eye`) in the link, both by the start of a device's identity. `after`: what they see then.
 async function open(device, transport, connected = async () => {}, title = device.name, guest = null, after = null) {
   say(`Connecting to ${device.name}…`);
   // A frame of its own each time: Chrome draws nothing in one that has been hidden
@@ -1630,11 +1630,11 @@ async function open(device, transport, connected = async () => {}, title = devic
   const unsee = () => { seeing?.then((there) => { there?.watcher.drop(); there?.close(); }).catch(() => {}); seeing = null; };
   async function see(id) {
     if (!id) { unsee(); return true; }
-    const camera = vault.data.devices.find((d) => d.helps === id && d.cell === device.cell);
-    if (!camera) throw new Error("This phone does not know that camera. Open it here once: its owner can let you in");
+    const camera = guest ? guest.eye(id) : vault.data.devices.find((d) => d.helps === id && d.cell === device.cell);
+    if (!camera) throw new Error(guest ? "The camera is not in this link" : "This phone does not know that camera. Open it here once: its owner can let you in");
     unsee();
     const mine = seeing = (async () => {
-      const there = await connect(camera, () => {}, undefined, await loadModule());
+      const there = await connect(camera, () => {}, undefined, await loadModule(), guest?.seed);
       const { watcher } = await import("./watch.js");
       if (seeing !== mine) { there.close(); return null; }
       there.closed.catch(() => {}).finally(() => { if (seeing === mine) { unsee(); toApp({ unseen: true }); } });
@@ -1653,7 +1653,7 @@ async function open(device, transport, connected = async () => {}, title = devic
     if (e.data.saw) (seeing ? seeing.then((there) => there?.watcher.saw()).catch(() => {}) : watching?.saw(e.data.saw));
     if (!e.data.id) return;
     try {
-      if (guest && (e.data.share || e.data.camera || e.data.see || e.data.give)) throw new Error("That is up to whoever let you in");
+      if (guest && (e.data.share || e.data.camera || e.data.give)) throw new Error("That is up to whoever let you in");
       // What somebody may watch goes on, on another device that they were let see.
       if (e.data.go) {
         const next = guest?.elsewhere(String(e.data.go));
