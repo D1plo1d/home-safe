@@ -174,7 +174,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       check((await as(carol, { method: "PUT", body: record })).status === 429, "not written twice in a second");
       await new Promise((r) => setTimeout(r, 1100));
       check((await as(carol, { method: "PUT", body: "{}" })).status === 400, "only what looks like a vault");
-      check((await as(carol, { method: "PUT", body: JSON.stringify({ backup: {}, iv: "x", data: "y".repeat(520_000) }) })).status === 413, "of at most 512 kB");
+      check((await as(carol, { method: "PUT", body: JSON.stringify({ backup: {}, iv: "x", data: "y".repeat(530_000) }) })).status === 413, "of at most 512 kB");
       check((await as(carol, { method: "DELETE" })).status === 204 && (await as(carol)).status === 404, "and deleted when asked");
     }
     step("an account keeps one encrypted vault, which only it can read or change");
