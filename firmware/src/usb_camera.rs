@@ -49,6 +49,11 @@ struct Seen {
     stands: Stands,
     /// When somebody last had a use for its pictures.
     needed: Option<Instant>,
+    /// What is wanted of the camera, and whether that is news to it.
+    want: Want,
+    changed: bool,
+    /// What was wanted at first.
+    first: Want,
 }
 
 /// The camera, as the product's machine has it. Every copy is the same one.
@@ -81,8 +86,11 @@ impl UsbCamera {
             reel: Reel::new(room),
             stands: Stands::None,
             needed: None,
+            want,
+            changed: false,
+            first: want,
         })));
-        spawner.spawn(run(usb, camera.clone(), want)?);
+        spawner.spawn(run(usb, camera.clone())?);
         Ok(camera)
     }
 
@@ -103,9 +111,27 @@ impl UsbCamera {
         Ref::map(self.0.borrow(), |seen| &seen.reel)
     }
 
+    /// Wants something else of the camera from now on: JPEGs, say, which this chip can look at
+    /// itself. That takes a second or two. Nothing happens if it is what was wanted before.
+    pub fn ask_for(&self, want: Want) {
+        let mut seen = self.0.borrow_mut();
+        if seen.want != want {
+            (seen.want, seen.changed) = (want, true);
+        }
+    }
+
+    /// Whether it is to go on as it does.
     fn is_needed(&self) -> bool {
-        let needed = self.0.borrow().needed;
-        needed.is_some_and(|at| at.elapsed() < LINGER)
+        let seen = self.0.borrow();
+        let needed = seen.needed.is_some_and(|at| at.elapsed() < LINGER);
+        needed && !seen.changed
+    }
+
+    /// What is wanted of it. After that it is no news.
+    fn wants(&self) -> Want {
+        let mut seen = self.0.borrow_mut();
+        seen.changed = false;
+        seen.want
     }
 
     fn stand(&self, stands: Stands) {
@@ -129,7 +155,7 @@ impl UsbCamera {
 }
 
 #[embassy_executor::task]
-async fn run(usb: esp_hal::peripherals::USB_HS<'static>, camera: UsbCamera, want: Want) -> ! {
+async fn run(usb: esp_hal::peripherals::USB_HS<'static>, camera: UsbCamera) -> ! {
     let mut driver = Driver::new(Usb::new_hs(usb));
     let allocator = driver.allocator();
     // For as long as the device runs.
@@ -146,7 +172,7 @@ async fn run(usb: esp_hal::peripherals::USB_HS<'static>, camera: UsbCamera, want
         camera.stand(Stands::Begins);
         let gone = Cell::new(false);
         let fault = {
-            let work = tend(&allocator, speed, &camera, &want, &mut memory, &gone);
+            let work = tend(&allocator, speed, &camera, &mut memory, &gone);
             let mut work = core::pin::pin!(work);
             loop {
                 match select(driver.wait_for_device_event(), work.as_mut()).await {
@@ -186,7 +212,6 @@ async fn tend<'d, M: SharedRawMutex + 'd>(
     allocator: &OtgHostAllocator<'d, M>,
     speed: Speed,
     camera: &UsbCamera,
-    want: &Want,
     memory: &mut Option<&'static mut [u32]>,
     gone: &Cell<bool>,
 ) -> Fault {
@@ -195,9 +220,15 @@ async fn tend<'d, M: SharedRawMutex + 'd>(
         Ok(link) => link,
         Err(fault) => return fault,
     };
+    let first = camera.0.borrow().first;
     loop {
         // Even if nobody needs it yet: to know what it can do.
-        let agreed = match link.agree(want).await {
+        let mut agreed = link.agree(&camera.wants()).await;
+        if let Err(Fault::NoWay) = agreed {
+            // Not what it was asked for lately. What it could do before it still can.
+            agreed = link.agree(&first).await;
+        }
+        let agreed = match agreed {
             Ok(agreed) => agreed,
             Err(fault) => return fault,
         };
@@ -211,7 +242,7 @@ async fn tend<'d, M: SharedRawMutex + 'd>(
         if let Err(fault) = reads.await {
             return fault;
         }
-        while !camera.is_needed() {
+        while !camera.is_needed() && !camera.0.borrow().changed {
             Timer::after(Duration::from_millis(50)).await;
             if gone.get() {
                 return Fault::Gone;

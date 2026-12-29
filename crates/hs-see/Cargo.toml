@@ -1,0 +1,18 @@
+[package]
+name = "hs-see"
+description = "Finds things in single pictures, on a small chip: a part on a needle, round marks and holes, and how a camera sees a machine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[lints]
+workspace = true
