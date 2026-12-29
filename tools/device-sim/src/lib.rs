@@ -925,6 +925,7 @@ pub fn run(product: Product) -> ! {
     let control = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], options.http_port)))
         .unwrap_or_else(|e| usage(&format!("cannot listen on port {}: {e}", options.http_port)));
     control.set_nonblocking(true).expect("nonblocking TCP");
+    let mut opened: Vec<(TcpStream, StdInstant)> = Vec::new();
     let udp_port = socket.local_addr().expect("address").port();
     let http_port = control.local_addr().expect("address").port();
 
@@ -1309,7 +1310,19 @@ pub fn run(product: Product) -> ! {
                 _ => {}
             }
         }
-        if let Ok((stream, _)) = control.accept() {
+        // A browser opens connections before it has anything to ask. They wait here, so that
+        // the device does not wait for them.
+        if let Ok((stream, _)) = control.accept()
+            && stream.set_nonblocking(true).is_ok()
+        {
+            opened.push((stream, StdInstant::now()));
+        }
+        opened.retain(|(_, since)| since.elapsed().as_secs() < 60);
+        let asks = |(stream, _): &mut (TcpStream, StdInstant)| match stream.peek(&mut [0]) {
+            Err(e) => e.kind() != ErrorKind::WouldBlock,
+            Ok(n) => n > 0,
+        };
+        for (stream, _) in opened.extract_if(.., asks).collect::<Vec<_>>() {
             idle = false;
             if let Err(e) = sim.control(stream) {
                 say!("device-sim: control request failed: {e}");
