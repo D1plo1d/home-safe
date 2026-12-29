@@ -95,6 +95,8 @@ try {
   await sam.open("porch");
   await sam.app().waitFor({ timeout: 30000 });
   check((await sam.ask({ allowed: {} })).allowed.admin, "Sam is an admin");
+  // Their page has to have heard of it from the device, and kept it, before it is left.
+  await pause(3000);
   await sam.people();
   await sam.said("Ann");
   await sam.page.locator("#roles .row", { hasText: "Members" }).click();
