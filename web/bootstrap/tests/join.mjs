@@ -187,8 +187,8 @@ try {
   await shot(phone, "4-news");
   await phone.page.click("#settings");
   await phone.page.click("#others");
-  await phone.page.waitForSelector("#who li");
-  const list = () => phone.page.$$eval("#who li", (rows) => rows.map((row) => row.textContent));
+  await phone.page.waitForSelector("#who .row");
+  const list = () => phone.page.$$eval("#who .row", (rows) => rows.map((row) => row.textContent));
   check((await list()).length === 2 && (await list())[0] === "Chrome on AndroidThis phone" && (await list())[1].startsWith("Chrome on LinuxSince"), `both are listed (${await list()})`);
   await shot(phone, "5-list");
   step("the phone is told of the new one, and lists both");
@@ -270,6 +270,34 @@ try {
   await home(computer);
   check(await names(computer.page) === "attic", "with its new passkey");
   step("the others can be locked out, and let back in");
+
+  // 7. One that was let in removes the one that let it in, with its passkey. The third, which that
+  // one had let in as well, stays, and goes along to the vault's new key by itself.
+  const laptop = await browserOf("laptop", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15" });
+  await scan(phone, await showCode(laptop));
+  await unlockAt(phone);
+  await phone.page.click("#allow");
+  await laptop.page.click("#passkey");
+  await laptop.page.waitForSelector("#panel .devices");
+  for (const { page } of [laptop, computer, laptop]) check(await share(page) === "shared", "all three share");
+  await laptop.page.click("#settings");
+  await laptop.page.click("#others");
+  await laptop.page.waitForSelector("#who .row");
+  await laptop.page.click('[aria-label="Remove Chrome on Android"]');
+  await laptop.page.waitForSelector("#yes");
+  const itsOwn = await laptop.page.$$eval("#its label", (labels) => labels.map((label) => label.textContent.trim()));
+  check(itsOwn.join() === "Chrome on Linux", `it says whom that one had let in (${itsOwn})`);
+  await shot(laptop, "9-remove");
+  await laptop.page.click("#yes");
+  await laptop.page.waitForFunction(() => document.querySelectorAll("#who .row").length === 2);
+  check(await share(laptop.page) === "shared", "the account has the vault under its new key");
+  check(await share(phone.page) === "left", "the phone is out");
+  await home(phone);
+  check((await status(phone.page)).includes("removed this one"), `and says so (${await status(phone.page)})`);
+  check(await share(computer.page) === "shared", "the computer goes along by itself");
+  await home(computer);
+  check(await names(computer.page) === "attic" && await share(computer.page) === "shared", "and opens with the passkey it had");
+  step("any of them removes another, also the one that let it in, and the rest go along through the account");
 } catch (error) {
   failed = true;
   console.log(`\nFAILED after ${steps.length} steps: ${error.message}`);

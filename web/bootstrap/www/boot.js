@@ -10,7 +10,7 @@
 import { ROOTS } from "./roots.js";
 import { decode, encode } from "./proto.js";
 import { Answer, Request, Status, TailscaleState } from "./messages.js";
-import { capture, compact, merge, stamper, view } from "./changes.js";
+import { capture, compact, merge, stamper, union, view } from "./changes.js";
 import { rows } from "./rows.js";
 import { browserName } from "./names.js";
 import { CONTROL as BUILT_IN_CONTROL } from "./tailscale.js";
@@ -106,8 +106,16 @@ const replica = () => {
 // Set while the account's copy is still under a key that this browser has
 // since replaced: what is there is to be written over, not merged.
 const REPLACES = "home-secure/replaces";
+// Kept, sealed under the vault's key, from the moment that somebody has come back with their
+// backup code until the vault has its new key (log.js), a week at most: the code, and which
+// phones they have lost.
+const BACK = "home-secure/back";
+const WEEK = 7 * 24 * 3600 * 1000;
+// Set while this phone was left out when the vault got a new key: { why, by }, as log.js says.
+const LEFT = "home-secure/left";
 const vaultAad = utf8.encode(VAULT);
 const backupAad = utf8.encode(`${VAULT}/backup`);
+const phoneAad = utf8.encode(`${VAULT}/phone`);
 
 // Backup codes: 160 random bits as 32 characters, in groups of four. The
 // alphabet leaves out the letters that look like digits.
@@ -143,12 +151,21 @@ const vault = {
   key: null,
   // The same key, for making others from: those of the vault's log (log.js).
   secret: null,
+  // What this browser's passkey gives: the key that it wraps the vault's with.
+  lock: null,
+  // Somebody came back with their backup code (log.js): { code, at, lost, known, turn, told }.
+  // `lost` are the phones they have no longer, `known` those that they still have; `turn` is
+  // "always" or "with all", if the vault is to have a new key.
+  back: null,
   data: null,
   header: null,
   // The passkey this browser opened it with, and who was let in elsewhere
   // since the list was last shown.
   mine: null,
   news: [],
+  // And who was put out, or is in again because whoever put them out is out.
+  gone: [],
+  again: [],
   // The save in progress, if any.
   saving: null,
   // A backup file that has been chosen but not yet opened.
@@ -193,11 +210,12 @@ const vault = {
   // key it yields. In the app it is 32 random bytes in the phone's keychain,
   // which gives them out for the person's face or passcode and never to another
   // phone.
-  async newPasskey() {
+  // `seeds`: of this phone's own keys, if they were made before (join.js).
+  async newPasskey(seeds) {
     const salt = random(32);
     if (HOST) {
       const { credential, secret } = await HOST.newLock();
-      return { about: { kind: "keychain", credential, salt: base64.encode(salt) }, key: await this.keyFromSecret(base64.decode(secret), salt) };
+      return this.newLock({ kind: "keychain", credential, salt: base64.encode(salt) }, base64.decode(secret), salt, seeds);
     }
     const created = await navigator.credentials.create({
       publicKey: {
@@ -213,17 +231,113 @@ const vault = {
     if (!prf?.enabled && !prf?.results) throw new Error(NO_KEYS);
     const credential = new Uint8Array(created.rawId);
     const output = prf.results?.first ? new Uint8Array(prf.results.first) : await this.prf(credential, salt);
-    return {
-      about: { kind: "passkey", credential: base64.encode(credential), salt: base64.encode(salt) },
-      key: await this.keyFromSecret(output, salt),
-    };
+    return this.newLock({ kind: "passkey", credential: base64.encode(credential), salt: base64.encode(salt) }, output, salt, seeds);
   },
+  async newLock(about, output, salt, seeds) {
+    const lock = await this.lockFrom(about.credential, output, salt);
+    // If the module for that does not come now, the next time that the passkey is given sees to it.
+    const fact = await this.dress(about, lock, output, seeds).catch(() => null);
+    return { about, lock, key: lock.key, facts: fact ? [fact] : [] };
+  },
+  // Gives a lock keys of this phone's own (phones.js), and says what others are to know of them. Two
+  // seeds, each sealed under what the passkey gives: the one for being sent a new key can be
+  // opened as long as the vault is, the one for saying who is in and who is out only right after
+  // the person gave their passkey.
+  async dress(about, lock, output, seeds) {
+    const [{ keysOf, newSeeds }, sign] = await Promise.all([import("./phones.js"), loadModule("hs_fleet.wasm")]);
+    seeds ||= newSeeds();
+    const fact = await keysOf(seeds, sign);
+    about.keys = { kem: await this.seal(lock.key, seeds.kem, phoneAad), sign: await this.seal(await this.signingKey(output, lock.salt), seeds.sign, phoneAad) };
+    about.phone = fact.phone;
+    return fact;
+  },
+  signingKey(output, salt) { return this.keyFromSecret(output, salt, utf8.encode(`${VAULT}/sign`)); },
 
   // Takes the vault's key to work with, and forgets its bytes.
-  async hold(vaultKey) {
-    this.key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
-    this.secret = await crypto.subtle.importKey("raw", vaultKey, "HKDF", false, ["deriveKey", "deriveBits"]);
+  async hold(vaultKey, header = this.header) {
+    const key = await crypto.subtle.importKey("raw", vaultKey, "AES-GCM", false, ["encrypt", "decrypt"]);
+    const secret = await crypto.subtle.importKey("raw", vaultKey, "HKDF", false, ["deriveKey", "deriveBits"]);
     vaultKey.fill(0);
+    // At once, so that nothing is ever stored under one key and said to be under another.
+    Object.assign(this, { key, secret, header });
+  },
+
+  // A passkey's output, as what `lock` holds.
+  async lockFrom(credential, output, salt) { return { credential, salt, key: await this.keyFromSecret(output, salt) }; },
+  // This phone's own lock, and what it is sent a new key with (log.js).
+  me() { return this.locks().find(({ credential }) => credential === this.mine); },
+  async kemSeed() {
+    const { keys } = this.me();
+    return keys ? this.open(this.lock.key, keys.kem, phoneAad) : null;
+  },
+  // What a backup code can do: open and seal the vault's key, and say who is in and who is out.
+  code(typed) {
+    const bytes = () => backupCode.parse(typed);
+    const seeds = async () => {
+      const raw = await crypto.subtle.importKey("raw", bytes(), "HKDF", false, ["deriveBits"]);
+      const of = async (what, bits) => new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: utf8.encode(`${VAULT}/backup/${what}`) }, raw, bits));
+      return { sign: await of("sign", 256), kem: await of("kem", 512) };
+    };
+    return {
+      seeds,
+      open: async (backup) => {
+        // Sealed by a phone that did not have the code (`turn`), or with it.
+        if (!backup.sealed) return this.open(await this.keyFromSecret(bytes(), base64.decode(backup.salt), backupAad), backup, backupAad);
+        const key = (await import("./phones.js")).openWith((await seeds()).kem, backup.sealed, "backup", await loadModule("hs_fleet.wasm"));
+        if (!key) throw new Error("That is not the code");
+        return key;
+      },
+      // All that is kept of it in the vault.
+      backup: async (vaultKey) => {
+        const [{ codeKeys }, sign] = await Promise.all([import("./phones.js"), loadModule("hs_fleet.wasm")]).catch(() => [{}]);
+        const salt = random(32);
+        return { ...(codeKeys ? codeKeys(await seeds(), sign) : {}), salt: base64.encode(salt), ...(await this.seal(await this.keyFromSecret(bytes(), salt, backupAad), vaultKey, backupAad)) };
+      },
+      // What it says of phones: that they are in.
+      vouch: async (phones) => {
+        const [{ CODE, vouch }, sign] = await Promise.all([import("./phones.js"), loadModule("hs_fleet.wasm")]);
+        const { sign: seed } = await seeds();
+        return phones.filter(Boolean).map((phone) => vouch(phone, CODE, seed, sign));
+      },
+    };
+  },
+  learn(facts) { this.data.facts = union(this.data.facts, facts); },
+  // The vault's key itself, for log.js.
+  async raw() { return this.open(this.lock.key, this.me().wrapped, vaultAad); },
+  // Goes over to another key of the vault (log.js): the same vault, for this phone and those
+  // that are in, which open it here again once they have said so in the new log. `turned` is what
+  // led to that key, and `former` the keys before.
+  async turn(vaultKey, turned, former, trusted) {
+    const { backup } = this.header;
+    const { sealTo } = await import("./phones.js");
+    const sealed = sealTo(vaultKey, backup.kem, "backup", await loadModule("hs_fleet.wasm"));
+    const wrapped = await this.seal(this.lock.key, vaultKey, vaultAad);
+    const stays = (lock) => lock.credential === this.mine || trusted.has(lock.phone);
+    for (const { credential } of this.locks().filter((lock) => !stays(lock))) this.gone.push(this.data.browsers?.[credential]?.name || "Another one");
+    const locks = this.locks().filter(stays).map(({ wrapped: old, ...lock }) => (lock.credential === this.mine ? { ...lock, wrapped } : lock));
+    await this.saving?.catch(() => {});
+    await this.hold(vaultKey, { locks, backup: { signer: backup.signer, kem: backup.kem, sealed } });
+    this.data.browsers = Object.fromEntries(locks.map(({ credential }) => [credential, this.data.browsers?.[credential]]).filter(([, name]) => name));
+    Object.assign(this.data, { turned, former });
+    storage.removeItem(LEFT);
+    await this.save();
+    if (this.back) await this.comeBack(this.back);
+  },
+  // Somebody has come back, and their code is kept until the others know (`back`).
+  async comeBack(back) {
+    this.back = back;
+    storage.setItem(BACK, JSON.stringify(await this.seal(this.key, utf8.encode(JSON.stringify(back)), vaultAad)));
+  },
+  async isBack() {
+    this.back = null;
+    storage.removeItem(BACK);
+  },
+  async wasBack() {
+    try {
+      const back = JSON.parse(text.decode(await this.open(this.key, JSON.parse(storage.getItem(BACK)), vaultAad)));
+      if (Date.now() < back.at + WEEK) { this.back = back; return; }
+    } catch { /* There is nothing, or it is of another key. */ }
+    storage.removeItem(BACK);
   },
 
   // The passkeys that open this vault: one per browser (or per passkey
@@ -238,19 +352,24 @@ const vault = {
   // Returns the backup code. It is not kept anywhere: show it to the user.
   async lockWith(lock) {
     const vaultKey = random(32);
-    const code = random(CODE_BYTES);
-    const backupSalt = random(32);
-    const backupKey = await this.keyFromSecret(code, backupSalt, backupAad);
-    this.header = {
+    const bytes = random(CODE_BYTES);
+    const shown = backupCode.format(bytes);
+    bytes.fill(0);
+    const code = this.code(shown);
+    const header = {
       locks: [{ ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }],
-      backup: { salt: base64.encode(backupSalt), ...(await this.seal(backupKey, vaultKey, backupAad)) },
+      backup: await code.backup(vaultKey),
     };
-    await this.hold(vaultKey);
+    this.lock = lock.lock;
+    await this.hold(vaultKey, header);
+    for (const over of [BACK, LEFT]) storage.removeItem(over);
+    this.back = null;
     this.data.browsers = {};
+    // A key that somebody gave it here and not in its log: that one goes on without this browser.
+    for (const over of ["former", "turned", "facts"]) delete this.data[over];
+    this.learn([...lock.facts, ...(header.backup.signer ? await code.vouch([lock.about.phone]) : [])]);
     this.nameLock(lock.about.credential);
     await this.save();
-    const shown = backupCode.format(code);
-    code.fill(0);
     return shown;
   },
 
@@ -266,9 +385,13 @@ const vault = {
     return true;
   },
   browsers() {
-    return this.locks().map(({ credential }) => ({ ...this.data.browsers?.[credential], here: credential === this.mine }))
+    return this.locks().map(({ credential, phone }) => ({ ...this.data.browsers?.[credential], name: this.data.browsers?.[credential]?.name || "Another one", phone, here: credential === this.mine }))
       .sort((a, b) => Number(b.here) - Number(a.here) || (a.at || 0) - (b.at || 0));
   },
+
+  has(phone) { return this.locks().some((lock) => lock.phone === phone); },
+  nameOf(phone) { return this.browsers().find((one) => one.phone === phone)?.name || "Another one"; },
+  isAgain(phones) { this.again.push(...phones.filter((phone) => this.has(phone)).map((phone) => this.nameOf(phone))); },
 
   // A new vault, with a new identity for the user.
   create(lock) {
@@ -286,24 +409,24 @@ const vault = {
     this.data = { ...data, devices: view(data.changes) };
   },
 
-  async openWith(wrappingKey, wrapped, additionalData) {
+  async openWith(vaultKey) {
     const record = this.record();
-    const vaultKey = await this.open(wrappingKey, wrapped, additionalData);
-    await this.hold(vaultKey);
-    this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
     const { iv, data, ...header } = record;
-    this.header = header;
+    await this.hold(vaultKey, header);
+    this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
+    await this.wasBack();
   },
 
   // Asks for whichever of the vault's passkeys this browser has: which lock
-  // that is, and the key it yields.
+  // that is, the key it yields, and the seed of this phone's own signing key.
   // `fresh`: even if the app has just asked.
   async passkey(fresh = true) {
-    const locks = this.locks();
+    // Not those that have yet to come along to the vault's new key.
+    const locks = this.locks().filter((l) => l.wrapped);
     if (HOST) {
       const { credential, secret } = await HOST.openLock(locks.map((l) => l.credential), fresh);
       const lock = locks.find((l) => l.credential === credential);
-      return { lock, key: await this.keyFromSecret(base64.decode(secret), base64.decode(lock.salt)) };
+      return this.given(lock, base64.decode(secret));
     }
     let lock = locks[0];
     let output;
@@ -325,7 +448,23 @@ const vault = {
       if (!lock || !first) throw new Error(NO_KEYS);
       output = new Uint8Array(first);
     }
-    return { lock, key: await this.keyFromSecret(output, base64.decode(lock.salt)) };
+    return this.given(lock, output);
+  },
+  async given(lock, output) {
+    const salt = base64.decode(lock.salt);
+    this.lock = await this.lockFrom(lock.credential, output, salt);
+    // From before phones had keys.
+    const fact = lock.keys ? null : await this.dress(lock, this.lock, output).catch(() => null);
+    const seed = lock.keys && await this.open(await this.signingKey(output, salt), lock.keys.sign, phoneAad);
+    return { lock, key: this.lock.key, seed, fact, output };
+  },
+  // The person gives their passkey to say who is in and who is out. `anew`: this phone was put out, and
+  // comes back as another.
+  async mayDecide(anew = false) {
+    const { lock, fact, seed, output } = await this.passkey();
+    const made = anew ? await this.dress(lock, this.lock, output) : fact;
+    if (made) { this.learn([made]); await this.save(); }
+    return seed;
   },
 
   // With `keep`, the vault's key itself stays at hand for a few minutes, for
@@ -334,60 +473,120 @@ const vault = {
   async unlock(keep = false) {
     const { iv, data, ...header } = this.record();
     this.header = header;
-    const { lock, key } = await this.passkey(false);
-    await this.openWith(key, lock.wrapped, vaultAad).catch(() => { throw new Error("That did not unlock the vault"); });
-    if (this.nameLock(lock.credential)) await this.save();
+    const { lock, key, seed, fact } = await this.passkey(false);
+    const open = () => this.open(key, lock.wrapped, vaultAad);
+    // `hold` in there takes the header from what is stored, without the keys that the lock was just given.
+    await open().then((raw) => this.openWith(raw)).catch(() => { throw new Error("That did not unlock the vault"); });
+    if (fact) { Object.assign(this.locks().find(({ credential }) => credential === lock.credential), lock); this.learn([fact]); }
+    if (this.nameLock(lock.credential) || fact) await this.save();
     if (!keep) return;
-    this.kept = await this.open(key, lock.wrapped, vaultAad);
-    setTimeout(() => { this.kept?.fill(0); this.kept = null; }, 3 * 60_000);
+    this.kept = { key: await open(), seed };
+    setTimeout(() => { this.kept?.key.fill(0); this.kept = null; }, 3 * 60_000);
   },
 
-  // The vault's key itself, to give to another browser. It is not kept: the
-  // passkey is asked for.
-  async rawKey() {
-    if (this.kept) {
-      const { kept } = this;
-      this.kept = null;
-      return kept;
+  // Lets another browser in, which the vault knows as `phone`: says so in the vault, and returns
+  // the vault's key itself to give to it. It is not kept: the passkey is asked for.
+  async letIn(phone) {
+    const { kept } = this;
+    this.kept = null;
+    const seed = kept ? kept.seed : await this.mayDecide();
+    if (seed && this.me().phone) {
+      const [{ vouch }, sign] = await Promise.all([import("./phones.js"), loadModule("hs_fleet.wasm")]);
+      this.learn([vouch(phone, this.me().phone, seed, sign)]);
+      await this.save();
     }
-    const { lock, key } = await this.passkey();
-    return this.open(key, lock.wrapped, vaultAad);
+    kept?.key.fill(0);
+    return this.raw();
   },
+
+  // Puts a phone out, by the word of this one or, with `typed`, of the backup code; and those that it
+  // had let in, but for `keep`. The others go along by themselves.
+  async putOut(phones, keep, typed) {
+    const [{ putOut }, { CODE }] = await Promise.all([import("./log.js"), import("./phones.js")]);
+    const code = typed && this.code(typed);
+    if (code) try { (await code.open(this.header.backup)).fill(0); } catch (error) { throw /^A backup code/.test(error.message) ? error : new Error("That is not your backup code"); }
+    let seed = await this.mayDecide();
+    const by = code ? CODE : this.me().phone;
+    if (code) {
+      if (!this.header.backup.signer) this.header.backup = await code.backup(await this.raw());
+      // What there is of phones is as this person has just seen it.
+      this.learn(await code.vouch(this.locks().map(({ phone }) => phone).filter((phone) => !phones.includes(phone) && (phone === this.me().phone || keep.includes(phone)))));
+      seed = (await code.seeds()).sign;
+    }
+    await alone(async () => {
+      const page = await logPage();
+      await putOut(page, { by, seed, out: phones, keep });
+    });
+    this.gone = [];
+    sync.soon(0);
+    locally.soon(0);
+  },
+  // This phone was left out, and its person has their backup code: at the next visit it goes along.
+  // `lost`: phones that they do not have, whatever those have said; `known`: those that they do.
+  async bringBack(typed, { lost = [], known = [], turn = "no" } = {}) {
+    const code = this.code(typed);
+    backupCode.parse(typed);
+    let raw;
+    try { raw = await code.open(this.header.backup); } catch { throw new Error("That is not your backup code"); }
+    if (!this.header.backup.signer) this.header.backup = await code.backup(raw);
+    raw.fill(0);
+    const { out, turns } = await this.standing(), me = this.me().phone;
+    // One that is out is out for good: it comes back as another. Not if whoever put it out is out itself.
+    const anew = out.has(me) && !lost.includes(turns.get(out.get(me)).by);
+    if (anew || !me) await this.mayDecide(anew);
+    this.learn(await code.vouch([this.me().phone]));
+    await this.save();
+    await this.comeBack({ code: typed, lost, known, turn, at: Date.now() });
+    storage.removeItem(LEFT);
+    sync.soon(0);
+    locally.soon(0);
+  },
+  // What the vault's facts come to (phones.js).
+  async standing() { return (await import("./log.js")).standing(this, await loadModule("hs_fleet.wasm")); },
 
   // A new key for the vault, which only the passkey used now and a new backup
   // code open. Returns the code.
   async lockOthersOut() {
-    const { lock: { kind, credential, salt }, key } = await this.passkey();
-    return this.lockWith({ about: { kind, credential, salt }, key });
+    await this.mayDecide();
+    const { wrapped, ...about } = this.me();
+    return this.lockWith({ about, lock: this.lock, key: this.lock.key, facts: (this.data.facts || []).filter((fact) => fact.phone === about.phone) });
   },
 
   // Joins a vault kept elsewhere (the person's account), as it is: the same
   // key, identity and backup code, with this browser's passkey added to
   // the ones that open it.
   async join(record, typed, lock) {
-    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), backupAad);
+    const code = this.code(typed);
+    backupCode.parse(typed);
     let vaultKey;
-    try { vaultKey = await this.open(key, record.backup, backupAad); } catch { throw new Error("That is not this vault's backup code"); }
-    return this.joinWith(record, vaultKey, lock);
+    try { vaultKey = await code.open(record.backup); } catch { throw new Error("That is not this vault's backup code"); }
+    // The code vouches for this phone. In a vault from before phones had keys, for all that are in it:
+    // there is nothing else yet that says who is.
+    const first = !record.backup.signer;
+    const backup = first ? await code.backup(vaultKey) : record.backup;
+    const others = first ? (record.locks || []).map(({ phone }) => phone) : [];
+    if (backup.signer) lock.facts.push(...await code.vouch([lock.about.phone, ...others]));
+    return this.joinWith({ ...record, backup }, vaultKey, lock);
   },
   // With the vault's key, from the backup code or from another browser.
   async joinWith(record, vaultKey, lock) {
-    const { iv, data, ...header } = record;
-    this.header = header;
-    this.header.locks = [...this.locks(), { ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }];
-    delete this.header.kind; delete this.header.credential; delete this.header.salt; delete this.header.wrapped;
-    await this.hold(vaultKey);
+    this.header = record;
+    const locks = [...this.locks(), { ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }];
+    this.lock = lock.lock;
+    await this.hold(vaultKey, { locks, backup: record.backup });
     this.adopt(JSON.parse(text.decode(await this.open(this.key, record, vaultAad))));
     this.nameLock(lock.about.credential);
-    storage.removeItem(REPLACES);
+    this.learn(lock.facts);
+    for (const over of [REPLACES, BACK, LEFT]) storage.removeItem(over);
     await this.save();
   },
 
   // What another copy of this vault holds, if it is this vault (sealed
-  // with the same key), or null.
-  async read(record) {
+  // with the same key, or with `raw`), or null.
+  async read(record, raw) {
     try {
-      return JSON.parse(text.decode(await this.open(this.key, record, vaultAad)));
+      const key = raw ? await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]) : this.key;
+      return JSON.parse(text.decode(await this.open(key, record, vaultAad)));
     } catch {
       return null;
     }
@@ -402,9 +601,17 @@ const vault = {
     const otherBefore = other();
     const changes = merge(this.data.changes, theirs.changes || []);
     changes.forEach((change) => this.clock.seen(change.t));
-    const known = new Set(this.locks().map((l) => l.credential));
+    const known = new Map(this.locks().map((l) => [l.credential, l]));
     const added = (theirHeader.locks || []).filter((l) => !known.has(l.credential));
-    if (added.length) this.header.locks = [...this.locks(), ...added];
+    // Of the same passkey, whoever says more of it (log.js has the same rule). Which phone it is
+    // is only said once.
+    const says = (l) => (l.wrapped ? 2 : 0) + (l.phone ? 1 : 0);
+    const better = (theirHeader.locks || []).filter((l) => known.has(l.credential) && l.credential !== this.mine && says(l) > says(known.get(l.credential)));
+    better.forEach((l) => known.set(l.credential, { ...l, ...(known.get(l.credential).phone ? { phone: known.get(l.credential).phone } : {}) }));
+    const facts = union(this.data.facts, theirs.facts);
+    const heard = facts !== this.data.facts && facts.length > 0;
+    if (heard) this.data.facts = facts;
+    if (added.length || better.length) this.header.locks = [...known.values(), ...added];
     const names = { ...theirs.browsers, ...this.data.browsers };
     const named = Object.keys(names).length > Object.keys(this.data.browsers || {}).length;
     this.data.browsers = names;
@@ -417,7 +624,7 @@ const vault = {
     // The Wi-Fi for new devices: whichever was set, or forgotten, last.
     const wifi = (theirs.wifi?.at || 0) > (this.data.wifi?.at || 0);
     if (wifi) this.data.wifi = theirs.wifi;
-    if (JSON.stringify(changes) === before && !added.length && !named && !wifi && other() === otherBefore) return false;
+    if (JSON.stringify(changes) === before && !added.length && !better.length && !heard && !named && !wifi && other() === otherBefore) return false;
     this.data.changes = changes;
     const list = this.data.devices;
     const next = view(changes).map((device) => {
@@ -434,8 +641,8 @@ const vault = {
   async unlockWithBackupCode(typed) {
     const record = this.record();
     if (!record) throw new Error("There is nothing here to unlock");
-    const key = await this.keyFromSecret(backupCode.parse(typed), base64.decode(record.backup.salt), backupAad);
-    await this.openWith(key, record.backup, backupAad).catch(() => { throw new Error("That is not this vault's backup code"); });
+    backupCode.parse(typed);
+    await this.code(typed).open(record.backup).then((raw) => this.openWith(raw)).catch(() => { throw new Error("That is not this vault's backup code"); });
   },
 
   // Takes a backup file. Nothing is stored until it has been opened.
@@ -858,23 +1065,34 @@ const sync = {
     let put = got.status === 404 || replaces;
     if (got.ok && !replaces) {
       const record = await got.json();
-      const theirs = await vault.read(record);
-      if (!theirs || theirs.identity !== vault.data.identity) { this.state = "other"; return; }
-      if (vault.absorb(theirs, record)) {
-        await vault.save();
-        redraw();
+      let theirs = await vault.read(record);
+      if (!theirs) {
+        // The vault may have got a new key, there or here.
+        const page = await logPage();
+        const how = await alone(async () => (await import("./log.js")).hearAccount(page, record));
+        leftOut(page, how);
+        if (how === "left") { this.state = "left"; return; }
+        if (how === "ours") { redraw(); theirs = await vault.read(record); }
+        // One from before the key that the vault has now is written over.
+        put = how === "ours" && !theirs;
       }
-      // The account's copy lacks something of ours.
-      const ours = vault.data.changes;
-      const theirChanges = merge(theirs.changes || [], []);
-      const theirLocks = new Set((record.locks || []).map((l) => l.credential));
-      const unnamed = Object.keys(vault.data.browsers || {}).some((credential) => !theirs.browsers?.[credential]);
-      put = JSON.stringify(theirChanges) !== JSON.stringify(ours) || vault.locks().some((l) => !theirLocks.has(l.credential)) || unnamed
-        || (vault.data.wifi?.at || 0) > (theirs.wifi?.at || 0);
+      if (!put && theirs?.identity !== vault.data.identity) { this.state = "other"; return; }
+      if (theirs) {
+        if (vault.absorb(theirs, record)) {
+          await vault.save();
+          redraw();
+        }
+        put = this.lacks(theirs, record);
+      }
     }
     if (put) {
-      await vault.saving;
-      const sent = await ask({ method: "PUT", body: vault.exportFile() });
+      // With what phones that have an earlier key need to go along.
+      const body = await alone(async () => {
+        const last = vault.data.former?.length || vault.back ? await (await import("./log.js")).forAccount(await logPage()) : {};
+        await vault.saving;
+        return JSON.stringify({ ...JSON.parse(vault.exportFile()), last });
+      });
+      const sent = await ask({ method: "PUT", body });
       // The account's copy was written a moment ago: try again shortly.
       if (sent.status === 429) {
         await new Promise((resolve) => setTimeout(resolve, 1100));
@@ -885,6 +1103,16 @@ const sync = {
       storage.removeItem(REPLACES);
     }
     this.state = "shared";
+  },
+  // Whether the account's copy lacks something of ours.
+  lacks(theirs, record) {
+    const theirLocks = new Set((record.locks || []).map((l) => l.credential));
+    return JSON.stringify(merge(theirs.changes || [], [])) !== JSON.stringify(vault.data.changes)
+      || vault.locks().some((l) => !theirLocks.has(l.credential))
+      || Object.keys(vault.data.browsers || {}).some((credential) => !theirs.browsers?.[credential])
+      || (vault.data.wifi?.at || 0) > (theirs.wifi?.at || 0)
+      || union(theirs.facts, vault.data.facts).length > (theirs.facts || []).length
+      || Boolean(vault.back && !vault.back.told);
   },
 };
 addEventListener("online", () => sync.soon(0));
@@ -926,9 +1154,7 @@ const locally = {
     this.running ||= (async () => {
       const { connection } = this;
       this.again = false;
-      // One page of this browser at a time: they share its copy.
-      const alone = navigator.locks ? (work) => navigator.locks.request("home-secure-log", work) : (work) => work();
-      this.state = await alone(() => this.once(connection)).catch(() => "lost");
+      this.state = await alone(() => this.once(connection)).catch((error) => { counters.why = String(error?.message || error); return "lost"; });
       if (this.state === "shared") storage.setItem(SHARED_AT, String(Date.now()));
       counters.locally = (counters.locally || 0) + 1;
     })().finally(() => {
@@ -940,16 +1166,35 @@ const locally = {
   async once(connection) {
     if (!connection || !vault.key) return "lost";
     const { exchange } = await import("./log.js");
-    return exchange({
-      vault, storage, sign: await loadModule("hs_fleet.wasm"), status: Status, ask: (request) => connection.ask(request),
-      take: async (theirs) => {
-        if (!vault.absorb(theirs, theirs)) return;
-        await vault.save();
-        redraw();
-      },
-    });
+    const page = await logPage((request) => connection.ask(request));
+    const how = await exchange(page);
+    leftOut(page, how);
+    return how;
   },
 };
+// One thing at a time that may give the vault another key, also of other pages of this browser: they
+// share its copy of the log.
+let last = Promise.resolve();
+const alone = (work) => {
+  if (navigator.locks) return navigator.locks.request("home-secure-log", work);
+  const done = last.then(work);
+  last = done.catch(() => {});
+  return done;
+};
+// What log.js works with.
+const logPage = async (ask) => ({
+  vault, storage, sign: await loadModule("hs_fleet.wasm"), status: Status, ask,
+  take: async (theirs) => {
+    if (!vault.absorb(theirs, theirs)) return;
+    await vault.save();
+    redraw();
+  },
+});
+const leftOut = ({ left }, how) => {
+  if (left) storage.setItem(LEFT, JSON.stringify(left));
+  else if (how === "shared" || how === "ours") storage.removeItem(LEFT);
+};
+const wasLeftOut = () => { try { return JSON.parse(storage.getItem(LEFT)); } catch { return null; } };
 
 // The account's vault, for a browser that has none: the record, or null.
 async function accountVault(session) {
@@ -1809,9 +2054,9 @@ function show(html, handlers = {}, step = 0) {
 }
 
 // What the lock is called.
-const LOCK = HOST ? { how: `${HOST.lock[0].toUpperCase()}${HOST.lock.slice(1)} opens them, on this phone only.`, make: `Lock with ${HOST.lock}`, open: `Unlock with ${HOST.lock}`,
+const LOCK = HOST ? { name: "lock", how: `${HOST.lock[0].toUpperCase()}${HOST.lock.slice(1)} opens them, on this phone only.`, make: `Lock with ${HOST.lock}`, open: `Unlock with ${HOST.lock}`,
   last: `One last thing: lock it, so that ${HOST.lock} opens it on this phone.` }
-  : { how: "A passkey locks them with your face, fingerprint or screen lock.", make: "Create a passkey", open: "Unlock with passkey",
+  : { name: "passkey", how: "A passkey locks them with your face, fingerprint or screen lock.", make: "Create a passkey", open: "Unlock with passkey",
     last: "One last thing: a passkey, so that this one opens with your face, fingerprint or screen lock." };
 
 // Making the lock, for a new vault or one just recovered. It is a passkey
@@ -1888,7 +2133,7 @@ async function joinPage(back, done) {
   const join = await import("./join.js");
   let over = new AbortController();
   const page = {
-    api: LOOKUP.api, address: ADDRESS, query: TRIAL ? `?${ASKED}` : "", lock: LOCK, vault, $, show, say, stage, whole, random, concat, hex, utf8, text, backup, back, done,
+    api: LOOKUP?.api, address: ADDRESS, query: TRIAL ? `?${ASKED}` : "", lock: LOCK, vault, $, show, say, stage, whole, random, concat, hex, utf8, text, backup, back, done,
     module: () => loadModule("hs_join.wasm"),
     sync: () => sync.run().then(() => sync.state),
     replace: () => { storage.setItem(REPLACES, "1"); sync.run(); },
@@ -1898,6 +2143,12 @@ async function joinPage(back, done) {
     stop: () => over.abort(),
     // For the next code, once one has been given up.
     fresh: () => { over = new AbortController(); return page; },
+    // The keys of a phone that is about to be let in, and what the vault will know it by.
+    newPhone: async () => {
+      const [{ keysOf, newSeeds }, sign] = await Promise.all([import("./phones.js"), loadModule("hs_fleet.wasm")]);
+      const seeds = newSeeds();
+      return { seeds, id: unhex((await keysOf(seeds, sign)).phone) };
+    },
   };
   return { join, page };
 }
@@ -1985,11 +2236,10 @@ function backup(code, after, step = 0) {
   $("backupCode").replaceChildren(line(groups.slice(0, half)), join, document.createElement("br"), line(groups.slice(half)));
 }
 
-// Getting back in with the backup code: into the vault stored here, which then gets
-// a new lock and a new backup code; or into one from a backup file. That is a new phone for
-// somebody who has another, more often than for somebody who has none left, so it joins
-// the vault as it is: with the same key, both go on sharing what they change (log.js). If
-// the other is lost, it gets a new key and code instead, which the lost one never learns.
+// Getting back in with the backup code: into the vault stored here, or into one from a backup
+// file. This one gets a passkey, and the code stays as it is. The vault gets a new key when this phone
+// next reaches a device: the last entry of its log says so, and the person's other phones
+// come along by themselves, but for the ones that are lost (log.js, "a new key").
 function recover(after, fromFile, why = "") {
   say("");
   show(`<h1>${fromFile ? "Restore from a backup" : "Use your backup code"}</h1>
@@ -2005,27 +2255,130 @@ function recover(after, fromFile, why = "") {
         if (!file) throw new Error("Choose the backup file");
         vault.importFile(await file.text());
       }
-      await vault.unlockWithBackupCode($("code").value);
+      const code = $("code").value;
+      await vault.unlockWithBackupCode(code);
       say("");
-      if (fromFile) return joinFromFile(vault.record(), $("code").value, after);
-      chooseLock("Choose a new lock", "You will get a new backup code. The old one stops working on this phone.",
-        (lock) => vault.lockWith(lock), after, 0);
+      // Into the vault stored here, with one passkey: that was this one's own.
+      comingBack(vault.record(), code, after, [], !fromFile && vault.locks().length === 1);
     },
   });
 }
 
-function joinFromFile(record, code, after) {
+function comingBack(record, code, after, lost = [], alone = false) {
+  const others = vault.locks().map(({ credential, phone }) => ({ credential, phone, name: vault.data.browsers?.[credential]?.name || "Another phone or computer" }));
+  // As they are in what the person came back with: whom somebody let in since may be the lost one's doing.
+  const phones = others.filter(({ phone }) => phone), isLost = ({ credential }) => lost.includes(credential);
   show(`<h1>Add a passkey</h1>
-    <p>This one then opens your devices too, and your backup code stays the same. ${LOCK.how}</p>
+    <p>${lost.length ? "Once you open a device here, the lost one gets nothing you change any more. Your others carry on by themselves." : `This one then opens your devices, and your others stay in step. ${LOCK.how}`} Your backup code stays the same.</p>
+    ${lost.length ? `<p class="note">If somebody could unlock the lost one, reset your devices as well: it still opens them.</p>` : ""}
     ${stage("still")}
-    <div class="actions"><button id="passkey">${LOCK.make}</button><button id="lost" class="quiet">I lost my other phone</button></div>`, {
+    <div class="actions"><button id="passkey">${LOCK.make}</button>${lost.length || alone ? "" : `<button id="lost" class="quiet">I lost ${others.length === 1 ? "my other phone" : "one of the others"}</button>`}</div>`, {
     passkey: async () => {
       await vault.join(record, code, await vault.newPasskey());
+      await vault.comeBack({
+        code, at: Date.now(), turn: lost.length ? "always" : "with all",
+        lost: phones.filter(isLost).map(({ phone }) => phone), known: phones.filter((one) => !isLost(one)).map(({ phone }) => phone),
+        passkeys: { lost, known: others.filter((one) => !isLost(one)).map(({ credential }) => credential) },
+      });
       after();
     },
-    lost: () => chooseLock("Start with a new lock", "What you change from now on is not shared with the lost one. You will get a new backup code, and the old one stops working on this phone.",
-      (lock) => vault.lockWith(lock), after, 0),
+    ...(lost.length || alone ? {} : { lost: () => (others.length === 1 ? comingBack(record, code, after, [others[0].credential]) : whichIsLost(record, code, after, others)) }),
   });
+}
+
+function whichIsLost(record, code, after, others) {
+  show(`<h1>Which do you no longer have?</h1><p>They get nothing you change from now on.</p>
+    <div id="which"></div>
+    <div class="actions"><button id="next">Continue</button><button id="back" class="quiet">Back</button></div>`, {
+    next: () => {
+      const lost = others.filter((_, i) => $(`lost${i}`).checked).map(({ credential }) => credential);
+      if (!lost.length) throw new Error("Tick the ones you no longer have");
+      say("");
+      comingBack(record, code, after, lost);
+    },
+    back: () => { say(""); comingBack(record, code, after); },
+  });
+  for (const [i, { name }] of others.entries()) {
+    const label = Object.assign(document.createElement("label"), { className: "check" });
+    label.append(Object.assign(document.createElement("input"), { type: "checkbox", id: `lost${i}` }), ` ${name}`);
+    $("which").append(label);
+  }
+}
+
+// This phone is not in step with the others any more: another one has removed it, or removed the one that
+// let it in, or two have removed each other. The backup code outranks them all.
+const whyLeftOut = ({ why, by }) => ({
+  out: `${by === "code" ? "This one was removed with your backup code" : `${vault.nameOf(by)} removed this one`}.`,
+  cut: "The one that let this one in was removed.",
+  unknown: "Your others have a new key, and this one needs your backup code once.",
+  wait: "Your others have a new key, and this one has not been given it yet.",
+  open: "Your phones and computers have removed each other.",
+}[why] || "This one was left out.");
+async function catchUp() {
+  const left = wasLeftOut();
+  say("");
+  const byPhone = left.why === "out" && left.by !== "code";
+  const { join, page } = await joinPage(() => settings(), (message) => devices(message));
+  const next = async (how) => {
+    await vault.bringBack($("code").value, how);
+    devices("Open one of your devices, and this one is back in step.");
+  };
+  const code = `<label for="code">Backup code</label>
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false">`;
+  if (left.why === "open") {
+    const others = vault.browsers().filter(({ here, phone }) => phone && !here);
+    show(`<h1>Which are not yours any more?</h1>
+      <p>${whyLeftOut(left)} Tick those you no longer have, or none. Your backup code settles it for all.</p>
+      <div id="which"></div>${code}
+      <div class="actions"><button id="settle">Continue</button><button id="back" class="quiet">Back</button></div>`, {
+      settle: () => {
+        const lost = [...document.querySelectorAll("#which input:checked")].map(({ value }) => value);
+        return next({ lost, known: others.map(({ phone }) => phone).filter((phone) => !lost.includes(phone)), turn: "always" });
+      },
+      back: () => settings(),
+    });
+    for (const { phone, name } of others) {
+      const label = Object.assign(document.createElement("label"), { className: "check" });
+      label.append(Object.assign(document.createElement("input"), { type: "checkbox", value: phone }), ` ${name}`);
+      $("which").append(label);
+    }
+    return;
+  }
+  show(`<h1>Bring this one back?</h1>
+    <p id="why"></p>${left.why === "wait" ? "<p>That happens by itself once you have opened a device on one of them, and then here. Or enter your backup code.</p>" : ""}
+    ${code}
+    <div class="actions"><button id="catchUp">Bring it back</button>${byPhone ? `<button id="notMe" class="quiet">I did not remove it</button>` : ""}<button id="back" class="quiet">Back</button></div>`, {
+    catchUp: () => next(),
+    ...(byPhone ? { notMe: () => takeBack(join, page, left.by, $("code").value) } : {}),
+    back: () => settings(),
+  });
+  $("why").textContent = `${whyLeftOut(left)} ${left.why === "wait" ? "" : "It still opens your devices, but no longer hears what changes on the others."}`;
+}
+
+// Somebody else can unlock the phone that removed this one. With the backup code it is out, and what it
+// did is undone.
+async function takeBack(join, page, by, typed) {
+  backupCode.parse(typed);
+  const [now, { broughtBy }] = await Promise.all([vault.standing(), import("./phones.js")]);
+  const me = vault.me().phone, name = vault.nameOf(by);
+  const its = broughtBy(now, by).filter((phone) => phone !== me && vault.has(phone));
+  let kept;
+  say("");
+  show(`<h1>Take your devices back?</h1>
+    <p id="why"></p>
+    <div id="its"></div>
+    <p class="note">While somebody can unlock it, it still opens your devices. Reset them too.</p>
+    <div class="actions"><button id="yes">Remove it</button><button id="back" class="quiet">Back</button></div>`, {
+    yes: async () => {
+      const stay = kept(), others = vault.browsers().filter(({ here }) => !here).map(({ phone }) => phone);
+      const lost = [by, ...its.filter((phone) => !stay.includes(phone))];
+      await vault.bringBack(typed, { lost, known: others.filter((phone) => phone && !lost.includes(phone)), turn: "always" });
+      devices("Open one of your devices, and it is done.");
+    },
+    back: () => catchUp(),
+  });
+  $("why").textContent = `${name} is removed, and what it changed about your phones and computers is undone.`;
+  kept = join.letInBy(page, $("its"), its);
 }
 
 // A device's light, drawn: the colour and the rhythm it shows for each
@@ -3029,6 +3382,9 @@ const visit = (device) => open(device).catch((error) => {
 // adds it back later. Every change is saved as it is made.
 function devices(message = "", isError = false, lost = false) {
   if (vault.news.length) message ||= `${vault.news.splice(0).join(" and ")} can now open your devices. If that was not you, see Settings.`;
+  if (vault.again.length) message ||= `${vault.again.splice(0).join(" and ")} can open your devices again: whoever removed it was removed too. If it should stay out, see Settings.`;
+  if (vault.gone.length) message ||= `${vault.gone.splice(0).join(" and ")} was removed from your phones and computers.`;
+  if (wasLeftOut()) message ||= `${whyLeftOut(wasLeftOut())} See Settings.`;
   if (HOST) {
     atHome = true;
     say("");
@@ -3115,17 +3471,20 @@ function settings() {
     <div class="row"><span><b id="wifiName"></b><small id="wifiNote"></small></span><button id="forget" class="link" type="button">Forget</button></div>` : "";
   const sharing = signedIn() && sync.state !== "other";
   // Said once there is something to say: only where a device has an SD card.
-  const { at } = locally;
-  const copies = at ? `<h2>Your other phones and computers</h2>
+  const at = wasLeftOut() ? 0 : locally.at;
+  const copies = at ? `
     <div class="row"><span><b>In step through your devices</b><small id="inStep"></small></span></div>
     <p class="note">What you change here reaches the others when they next open one of your devices, with no internet needed. Your devices keep it encrypted and cannot read it.</p>` : "";
   const forgotten = (gone) => {
     $("wifiNote").textContent = gone ? "Forgotten. The next device will ask." : "Filled in when you set up the next one.";
     $("forget").textContent = gone ? "Undo" : "Forget";
   };
-  show(`<h1>Settings</h1>${who}${together}${tailscale}${down}${wifi}${copies}
+  const left = wasLeftOut() ? `<button id="left" class="row" type="button"><span><b>This one is not in step</b><small id="whyLeft"></small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
+  const several = sharing || at || vault.locks().length > 1;
+  const phones = left || several ? `<h2>Your phones and computers</h2>${left}
+    ${several ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}${copies}` : "";
+  show(`<h1>Settings</h1>${left ? phones : ""}${who}${together}${tailscale}${down}${wifi}${left ? "" : phones}
     ${at && !LOOKUP ? "" : `<h2>Your account</h2>
-    ${sharing ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}
     <div id="finding"><p class="note">No account server here: this list stays in this ${HOST ? "app" : "browser"}.</p></div>`}
     <h2>Backup</h2>
     <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. ${at ? "One is enough: your devices tell the new phone what has changed since." : "Save a new one after adding devices."}</p>
@@ -3133,14 +3492,15 @@ function settings() {
     <div class="actions"><button id="done">Done</button></div>`, {
     download: saveBackupFile,
     done: () => devices(),
+    ...(left ? { left: () => catchUp() } : {}),
     ...(tailscale ? { away: () => awayFromHome() } : {}),
     ...(down ? { down: () => backupWifi() } : {}),
     ...(who ? { people: () => people((it, page) => it.people(page)) } : {}),
     ...(together ? { rules: () => passes((it, page) => it.rules(page)) } : {}),
     ...(together && list.length > 1 ? { sharing: () => passes((it, page) => it.sharing(page)) } : {}),
-    ...(sharing ? { others: async () => {
+    ...(several ? { others: async () => {
       const { join, page } = await joinPage(() => settings(), (message) => devices(message));
-      join.others(page, vault.data.lookup.session);
+      join.others(page, sharing ? vault.data.lookup.session : null);
     } } : {}),
     ...(wifi ? { forget: async () => {
       const gone = Boolean(vault.wifi);
@@ -3156,6 +3516,7 @@ function settings() {
       if ($("howMany") && count > 1) $("howMany").textContent = count === 2 ? "You and one other person" : `You and ${count - 1} others`;
     }).catch(() => {});
   }
+  if (left) $("whyLeft").textContent = whyLeftOut(wasLeftOut());
   if (at) $("inStep").textContent = `As of ${new Date(at).toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}`;
   if (wifi) { whole($("wifiName"), known.network); forgotten(false); }
   offerSignIn($("finding"), () => settings());

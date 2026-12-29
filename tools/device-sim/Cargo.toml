@@ -11,7 +11,7 @@ default-run = "device-sim"
 [workspace]
 
 [dependencies]
-hs-device = { path = "../../crates/hs-device", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures", "vaults", "access"] }
+hs-device = { path = "../../crates/hs-device", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures", "access"] }
 hs-camera = { path = "../../crates/hs-camera" }
 hs-see = { path = "../../crates/hs-see" }
 hs-shelf = { path = "../../crates/hs-shelf", features = ["card"] }

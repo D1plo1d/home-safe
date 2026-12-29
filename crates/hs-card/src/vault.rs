@@ -21,6 +21,10 @@
 //! that makes superfluous: of each writer, everything up to that number. Such parts
 //! follow each other, the first right after the number that is listed for their own
 //! writer.
+//!
+//! One whose `parts` is 255 ([`LAST`]) says that the vault has a new key, and so another log.
+//! Nothing replaces it: whoever was left out has the old key still, and could otherwise
+//! hide it from the others.
 
 use alloc::vec::Vec;
 
@@ -37,6 +41,8 @@ pub const MAX_ENTRY_LEN: usize = 8192;
 pub const BODY_AT: usize = PUBLIC_LEN + SIGNATURE_LEN;
 /// The most writers that an entry lists.
 pub const MAX_COVERS: usize = 32;
+/// The `parts` of an entry that tells where the vault's log goes on.
+pub const LAST: u8 = 255;
 /// Bytes of a body before the list.
 const FIXED: usize = 1 + 8 + 4 + 1 + 1;
 
@@ -84,7 +90,8 @@ impl Head {
             covers: covers.map(pair).collect::<Option<_>>()?,
         };
         // One that is not a part has nothing to list.
-        (head.number > 0 && (head.parts > 0 || count == 0)).then_some((head, FIXED + count * 12))
+        let part = head.parts > 0 && head.parts != LAST;
+        (head.number > 0 && (part || count == 0)).then_some((head, FIXED + count * 12))
     }
 
     fn covers(&self, writer: &Writer) -> u32 {
@@ -96,6 +103,7 @@ impl Head {
     fn is_whole<'a>(&self, heads: impl Iterator<Item = &'a Head> + Clone) -> bool {
         let before = self.covers(&self.writer);
         self.parts > 0
+            && self.parts != LAST
             && (1..=u32::from(self.parts)).all(|n| {
                 heads.clone().any(|other| {
                     other.writer == self.writer
@@ -108,9 +116,10 @@ impl Head {
 
     /// Whether what this says is in others of `heads` too, all of which are there.
     pub fn is_covered<'a>(&self, heads: impl Iterator<Item = &'a Head> + Clone) -> bool {
-        heads
-            .clone()
-            .any(|by| by.covers(&self.writer) >= self.number && by.is_whole(heads.clone()))
+        self.parts != LAST
+            && heads
+                .clone()
+                .any(|by| by.covers(&self.writer) >= self.number && by.is_whole(heads.clone()))
     }
 }
 
@@ -175,6 +184,32 @@ pub fn sign(seed: &[u8; 32], body: &[u8]) -> Option<Vec<u8>> {
     (entry.len() <= MAX_ENTRY_LEN).then_some(entry)
 }
 
+/// What phones, and whoever has the backup code, sign about who a vault is for. Browsers
+/// check that, and devices never see it.
+#[cfg(feature = "sign")]
+const STATEMENT_CONTEXT: &[u8] = b"home-safe/vault/members/v1";
+
+/// The public half of the key that a phone or a backup code signs with, from its seed.
+#[cfg(feature = "sign")]
+pub fn member_public(seed: &[u8; 32]) -> Vec<u8> {
+    SigningKey::from_seed(seed).1.as_bytes().to_vec()
+}
+
+/// Signs who let whom in, or that somebody is out and the vault has a new key.
+#[cfg(feature = "sign")]
+pub fn sign_statement(seed: &[u8; 32], statement: &[u8]) -> Vec<u8> {
+    SigningKey::from_seed(seed)
+        .0
+        .sign(statement, STATEMENT_CONTEXT)
+}
+
+/// Whether that key signed this.
+#[cfg(feature = "sign")]
+pub fn is_statement(public: &[u8], signature: &[u8], statement: &[u8]) -> bool {
+    VerifyingKey::from_bytes(public)
+        .is_some_and(|k| k.verify(statement, STATEMENT_CONTEXT, signature))
+}
+
 #[cfg(all(test, feature = "sign"))]
 mod tests {
     use super::*;
@@ -221,6 +256,19 @@ mod tests {
     }
 
     #[test]
+    fn a_statement_is_its_signers_and_as_it_was_signed() {
+        let (public, signature) = (member_public(&[8; 32]), sign_statement(&[8; 32], b"there"));
+        assert!(is_statement(&public, &signature, b"there"));
+        assert!(!is_statement(&public, &signature, b"elsewhere"));
+        assert!(!is_statement(
+            &member_public(&[9; 32]),
+            &signature,
+            b"there"
+        ));
+        assert!(!is_statement(&[], &signature, b"there"));
+    }
+
+    #[test]
     fn nonsense_is_none() {
         let good = body(&head(1, 1, 0, &[]), b"x");
         assert!(sign(&[3; 32], &good).is_some());
@@ -229,6 +277,8 @@ mod tests {
             bad[at] = to;
             assert!(sign(&[3; 32], &bad).is_none(), "{at}");
         }
+        assert!(sign(&[3; 32], &body(&head(1, 1, LAST, &[]), b"x")).is_some());
+        assert!(sign(&[3; 32], &body(&head(1, 1, LAST, &[(1, 1)]), b"x")).is_none());
         assert!(sign(&[3; 32], &good[..FIXED - 1]).is_none());
         let long = body(&head(1, 1, 0, &[]), &[0; MAX_ENTRY_LEN]);
         assert!(sign(&[3; 32], &long).is_none());
@@ -250,8 +300,10 @@ mod tests {
         assert_eq!(covered(&heads), [false; 5]);
         heads.push(second.clone());
         assert_eq!(covered(&heads), [true, true, true, false, false, false]);
-        // And the next one covers both parts.
-        heads.push(head(2, 3, 1, &[(1, 4), (2, 2)]));
-        assert_eq!(covered(&heads), [true, true, true, true, true, true, false]);
+        // And the next one covers both parts, but not that the vault has a new key.
+        heads.push(head(1, 5, LAST, &[]));
+        heads.push(head(2, 3, 1, &[(1, 5), (2, 2)]));
+        let all = [true, true, true, true, true, true, false, false];
+        assert_eq!(covered(&heads), all);
     }
 }

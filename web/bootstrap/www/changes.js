@@ -141,3 +141,11 @@ export function merge(ours, theirs) {
   for (const change of [...ours, ...theirs]) byStamp.set(`${change.t}/${change.p}/${change.k}/${change.f ?? ""}`, change);
   return compact([...byStamp.values()]);
 }
+
+// What was signed about phones (phones.js) is a set: each once. The same list, if there is
+// nothing new.
+export function union(ours = [], theirs = []) {
+  const there = new Set(ours.map((fact) => JSON.stringify(fact)));
+  const more = theirs.filter((fact) => { const one = JSON.stringify(fact); return !there.has(one) && there.add(one); });
+  return more.length ? [...ours, ...more] : ours;
+}

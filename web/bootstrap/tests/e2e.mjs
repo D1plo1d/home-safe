@@ -274,14 +274,9 @@ try {
   // The right code, typed the way people type: lower case, with spaces.
   await phone.fill("#code", backupCode.toLowerCase().replaceAll("-", " "));
   await phone.click("#recover");
-  // Somebody who still has the other phone keeps the code (locally.mjs).
   await phone.click("#lost");
+  check((await phone.textContent("#panel")).includes("Your backup code stays the same"), "the code stays the same");
   await phone.click("#passkey");
-  await phone.waitForSelector("#backupCode");
-  const newCode = await phone.textContent("#backupCode");
-  check(newCode !== backupCode, "recovering gives a new backup code");
-  await phone.check("#savedCode");
-  await phone.click("#saved");
   await phone.click("#device0");
   const restored = phone.frameLocator("#app");
   await restored.locator("#switch", { hasText: "On" }).waitFor({ timeout: 30000 });
@@ -289,16 +284,16 @@ try {
   await restored.locator("#switch", { hasText: "Off" }).waitFor();
   check((await deviceState()).output === false, "the restored phone controls the device");
   check((await deviceState()).users === 1, "the device still has one user: the same identity");
-  // The old code does not open what the new phone stores.
-  const rekeyed = await phone.evaluate(() => localStorage.getItem("home-secure/vault/v1"));
+  // The same code opens what the new phone stores: there is nothing new to write down.
+  const again = await phone.evaluate(() => localStorage.getItem("home-secure/vault/v1"));
+  check(!again.includes(backupCode) && !(await phone.evaluate(() => JSON.stringify(localStorage))).includes(backupCode), "the code is nowhere to be read");
   const third = await (await browser.newContext()).newPage();
   await third.goto(`${origin}/`);
   await third.click("#restore");
-  await third.setInputFiles("#backupFile", asFile(rekeyed));
+  await third.setInputFiles("#backupFile", asFile(again));
   await third.fill("#code", backupCode);
   await third.click("#recover");
-  await third.waitForSelector("#status.error");
-  check((await third.textContent("#status")).includes("not this vault's backup code"), "the old code does not open the re-locked vault");
+  await third.waitForSelector("#passkey");
   step("a lost phone: a backup file and the backup code restore identity and devices on a new one");
 
   // 11. Below the page: what the device does for a connection that has

@@ -15,12 +15,12 @@
 //!
 //! | Operation | Input | Output |
 //! |---|---|---|
-//! | 1 | seed\[64\] | what binds a code of kind 1 to the new browser's key\[32\] |
+//! | 1 | seed\[64\] ‖ phone\[16\] | what binds a code of kind 1 to the new browser's keys\[32\] |
 //! | 2 | nonce\[32\] | what binds a code of kind 2 to the nonce\[32\] |
-//! | 3 | code ‖ seed\[64\] ‖ name | request |
-//! | 4 | code ‖ request | the new browser's name; refused if the request does not go with the code |
+//! | 3 | code ‖ seed\[64\] ‖ phone\[16\] ‖ name | request; `phone` is what the vault is to know the new browser by |
+//! | 4 | code ‖ request | phone\[16\] ‖ the new browser's name; refused if the request does not go with the code |
 //! | 5 | code ‖ random\[32\] ‖ vault key\[32\] ‖ request | answer |
-//! | 6 | code ‖ seed\[64\] ‖ name length\[1\] ‖ name ‖ answer | vault key\[32\] |
+//! | 6 | code ‖ seed\[64\] ‖ phone\[16\] ‖ name length\[1\] ‖ name ‖ answer | vault key\[32\] |
 //! | 7 | code ‖ nonce\[32\] ‖ request | four digits, as text; refused if the nonce does not go with the code |
 //! | 8 | text | the QR code: side\[1\] ‖ a byte for each module, row by row, 1 for dark |
 
@@ -41,7 +41,9 @@ const MAC_LEN: usize = 32;
 const VAULT_KEY_LEN: usize = 32;
 /// The longest name a browser may give itself, in bytes.
 const MAX_NAME: usize = 60;
-const VERSION: u8 = 1;
+/// What the vault knows a browser by: a hash of its keys (`docs/protocols/vault.md`).
+const PHONE_LEN: usize = 16;
+const VERSION: u8 = 2;
 /// The new browser shows the code; it is bound to the new browser's key.
 const SHOWN_BY_THE_NEW: u8 = 1;
 /// A browser that has the vault shows it; it is bound to a nonce, which that
@@ -80,36 +82,42 @@ impl<'a> Code<'a> {
         hmac_sha256(self.keys(&[]).key(b"request").expose(), &[said])
     }
 
-    /// The public key and the name in a request that goes with this code.
+    /// The public key, and the phone and the name, in a request that goes with this code.
     fn read<'r>(&self, request: &'r [u8]) -> Option<(IdentityPublic, &'r [u8])> {
         let (said, mac) = request.split_last_chunk::<MAC_LEN>()?;
         if !ct_eq(&self.mac(said), mac) {
             return None;
         }
         let (version, rest) = said.split_first()?;
-        let (public, name) = rest.split_first_chunk::<PUBLIC_LEN>()?;
+        let (public, about) = rest.split_first_chunk::<PUBLIC_LEN>()?;
+        let (phone, name) = about.split_first_chunk::<PHONE_LEN>()?;
         if *version != VERSION || name.len() > MAX_NAME || core::str::from_utf8(name).is_err() {
             return None;
         }
-        if self.kind == SHOWN_BY_THE_NEW && !ct_eq(&bind_key(public), self.bind) {
+        if self.kind == SHOWN_BY_THE_NEW && !ct_eq(&bind_key(public, phone), self.bind) {
             return None;
         }
-        Some((IdentityPublic::from_bytes(public).ok()?, name))
+        Some((IdentityPublic::from_bytes(public).ok()?, about))
     }
 
-    fn request(&self, secret: &IdentitySecret, name: &[u8]) -> Option<Vec<u8>> {
+    fn request(
+        &self,
+        secret: &IdentitySecret,
+        phone: &[u8; PHONE_LEN],
+        name: &[u8],
+    ) -> Option<Vec<u8>> {
         if name.len() > MAX_NAME {
             return None;
         }
-        let mut request = [&[VERSION][..], &secret.public().to_bytes(), name].concat();
+        let mut request = [&[VERSION][..], &secret.public().to_bytes(), phone, name].concat();
         let mac = self.mac(&request);
         request.extend_from_slice(&mac);
         Some(request)
     }
 }
 
-fn bind_key(public: &[u8; PUBLIC_LEN]) -> [u8; 32] {
-    sha256(&[b"home-secure join key", public])
+fn bind_key(public: &[u8; PUBLIC_LEN], phone: &[u8; PHONE_LEN]) -> [u8; 32] {
+    sha256(&[b"home-secure join key", public, phone])
 }
 
 fn bind_nonce(nonce: &[u8; 32]) -> [u8; 32] {
@@ -126,9 +134,9 @@ fn answer_key(code: &Code<'_>, shared: &SymmetricKey) -> SymmetricKey {
 pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
     match op {
         1 => {
-            let seed: [u8; SEED_LEN] = input.try_into().ok()?;
-            let public = IdentitySecret::from_seed(seed).public().to_bytes();
-            return Some(bind_key(&public).to_vec());
+            let (seed, phone) = input.split_first_chunk::<SEED_LEN>()?;
+            let public = IdentitySecret::from_seed(*seed).public().to_bytes();
+            return Some(bind_key(&public, phone.try_into().ok()?).to_vec());
         }
         2 => return Some(bind_nonce(input.try_into().ok()?).to_vec()),
         8 => return qr(input),
@@ -137,9 +145,10 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
     let (code, rest) = Code::split(input)?;
     match op {
         3 => {
-            let (seed, name) = rest.split_first_chunk::<SEED_LEN>()?;
+            let (seed, rest) = rest.split_first_chunk::<SEED_LEN>()?;
+            let (phone, name) = rest.split_first_chunk::<PHONE_LEN>()?;
             core::str::from_utf8(name).ok()?;
-            code.request(&IdentitySecret::from_seed(*seed), name)
+            code.request(&IdentitySecret::from_seed(*seed), phone, name)
         }
         4 => Some(code.read(rest)?.1.to_vec()),
         5 => {
@@ -160,6 +169,7 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
         }
         6 => {
             let (seed, rest) = rest.split_first_chunk::<SEED_LEN>()?;
+            let (phone, rest) = rest.split_first_chunk::<PHONE_LEN>()?;
             let (len, rest) = rest.split_first()?;
             let (name, answer) = rest.split_at_checked(usize::from(*len))?;
             let (ciphertext, rest) = answer.split_first_chunk::<CIPHERTEXT_LEN>()?;
@@ -168,7 +178,7 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
             let secret = IdentitySecret::from_seed(*seed);
             // The answer is to what this browser asked, not to what somebody may
             // have made of it on the way.
-            let request = code.request(&secret, name)?;
+            let request = code.request(&secret, phone, name)?;
             let mut opened = *vault_key;
             let key = answer_key(&code, &secret.decapsulate(ciphertext));
             open(&key, 0, &sha256(&[&request]), &mut opened, tag).ok()?;
@@ -275,32 +285,39 @@ mod tests {
 
     const SEED: [u8; SEED_LEN] = [5; SEED_LEN];
     const VAULT_KEY: [u8; 32] = [9; 32];
+    const PHONE: [u8; PHONE_LEN] = [8; PHONE_LEN];
     const NAME: &[u8] = b"Chrome on Linux";
 
     fn code(kind: u8, bind: &[u8]) -> Vec<u8> {
         [&[kind][..], &[1; 16], &[2; 32], bind].concat()
     }
     fn by_the_new() -> Vec<u8> {
-        code(1, &call(1, &SEED).unwrap())
+        code(1, &call(1, &[&SEED[..], &PHONE].concat()).unwrap())
     }
     fn by_the_other() -> Vec<u8> {
         code(2, &call(2, &[7; 32]).unwrap())
     }
     fn request(code: &[u8]) -> Vec<u8> {
-        call(3, &[code, &SEED, NAME].concat()).unwrap()
+        call(3, &[code, &SEED, &PHONE, NAME].concat()).unwrap()
     }
     fn answer(code: &[u8], request: &[u8]) -> Option<Vec<u8>> {
         call(5, &[code, &[3; 32], &VAULT_KEY, request].concat())
     }
     fn open(code: &[u8], seed: &[u8], answer: &[u8]) -> Option<Vec<u8>> {
-        call(6, &[code, seed, &[NAME.len() as u8], NAME, answer].concat())
+        call(
+            6,
+            &[code, seed, &PHONE, &[NAME.len() as u8], NAME, answer].concat(),
+        )
     }
 
     #[test]
     fn a_new_browser_gets_the_key() {
         for code in [by_the_new(), by_the_other()] {
             let request = request(&code);
-            assert_eq!(call(4, &[&code[..], &request].concat()).unwrap(), NAME);
+            assert_eq!(
+                call(4, &[&code[..], &request].concat()).unwrap(),
+                [&PHONE[..], NAME].concat()
+            );
             let answer = answer(&code, &request).unwrap();
             assert_eq!(open(&code, &SEED, &answer).unwrap(), VAULT_KEY);
             // Whoever saw the code and the answer but is not the one who asked.
@@ -339,12 +356,15 @@ mod tests {
         // Somebody who photographed the new browser's code can make a request
         // that has the right secret, but not one with a key of their own.
         let code = by_the_new();
-        let theirs = call(3, &[&code[..], &[6; SEED_LEN], NAME].concat()).unwrap();
+        let theirs = call(3, &[&code[..], &[6; SEED_LEN], &PHONE, NAME].concat()).unwrap();
+        assert!(call(4, &[&code[..], &theirs].concat()).is_none());
+        // Nor put another phone's keys in the place of the new one's.
+        let theirs = call(3, &[&code[..], &SEED, &[9; PHONE_LEN], NAME].concat()).unwrap();
         assert!(call(4, &[&code[..], &theirs].concat()).is_none());
         // One who photographed the other's gets as far as being shown, with
         // other digits than the new browser's.
         let code = by_the_other();
-        let theirs = call(3, &[&code[..], &[6; SEED_LEN], NAME].concat()).unwrap();
+        let theirs = call(3, &[&code[..], &[6; SEED_LEN], &PHONE, NAME].concat()).unwrap();
         assert!(call(4, &[&code[..], &theirs].concat()).is_some());
         let digits = |request: &[u8]| call(7, &[&code[..], &[7; 32], request].concat()).unwrap();
         assert_eq!(digits(&request(&code)).len(), 4);
@@ -360,7 +380,7 @@ mod tests {
                 let _ = call(op, &alloc::vec![1; len]);
             }
         }
-        let long = [&by_the_new()[..], &SEED, &[b'x'; 61]].concat();
+        let long = [&by_the_new()[..], &SEED, &PHONE, &[b'x'; 61]].concat();
         assert!(call(3, &long).is_none());
     }
 

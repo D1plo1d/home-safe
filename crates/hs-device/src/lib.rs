@@ -61,7 +61,7 @@ mod state;
 pub mod tailnet;
 mod transport;
 mod update;
-#[cfg(feature = "vaults")]
+#[cfg(vaults)]
 mod vaults;
 
 use alloc::boxed::Box;
@@ -117,7 +117,7 @@ pub use pictures::MAX_PICTURE;
 pub use provision::{AUDIO_RATE, Heard, Hearing};
 pub use state::{Network, State};
 pub use update::{Boot, Firmware, ImageSlot, Refused};
-#[cfg(feature = "vaults")]
+#[cfg(vaults)]
 pub use vaults::VaultRoom;
 
 use cluster::Cluster;
@@ -363,7 +363,7 @@ pub(crate) struct Shared {
     #[cfg(feature = "files")]
     sharing: files::Sharing,
     /// Logs of people's vaults that it keeps for them.
-    #[cfg(feature = "vaults")]
+    #[cfg(vaults)]
     pub(crate) vaults: vaults::Vaults,
     /// What the cell's machines agree on.
     #[cfg(feature = "records")]
@@ -604,7 +604,7 @@ impl<A: Address> Device<A> {
                 cell_look: 0,
                 #[cfg(feature = "files")]
                 sharing: files::Sharing::default(),
-                #[cfg(feature = "vaults")]
+                #[cfg(vaults)]
                 vaults: vaults::Vaults::default(),
                 #[cfg(feature = "records")]
                 records: records::Records::new(fingerprint),
@@ -1788,7 +1788,7 @@ impl<A: Address> Device<A> {
                 }
                 self.carry_access(now);
             }
-            #[cfg(feature = "vaults")]
+            #[cfg(vaults)]
             if let Some((peer, message)) = received.vaults {
                 let (ms, wall) = (now.as_micros() / 1000, self.shared.wall_millis);
                 self.shared.vaults.receive(ms, wall, peer, &message);
@@ -2211,7 +2211,7 @@ impl<A: Address> Device<A> {
     }
 
     /// Sees to people's logs, like files.
-    #[cfg(feature = "vaults")]
+    #[cfg(vaults)]
     fn carry_vaults(&mut self, now: Instant) {
         const LOGS: u32 = 1 << 31;
         let ms = now.as_micros() / 1000;
@@ -2242,7 +2242,7 @@ impl<A: Address> Device<A> {
     }
 
     fn vaults_due(&self) -> Option<Instant> {
-        #[cfg(feature = "vaults")]
+        #[cfg(vaults)]
         if self.shared.fleet.is_some() {
             let due = if self.cluster.nearest_files.is_empty() {
                 self.shared.vaults.next_due()
@@ -2256,19 +2256,19 @@ impl<A: Address> Device<A> {
 
     /// Lets the device keep the logs of people's vaults on a card, for their browsers
     /// (`docs/protocols/vault.md`). `files` has to be for nothing else.
-    #[cfg(feature = "vaults")]
+    #[cfg(vaults)]
     pub fn set_vaults(&mut self, files: Box<dyn Files>, room: VaultRoom) {
         self.shared.vaults.set_shelf(files, room);
     }
 
     /// What seals them there.
-    #[cfg(feature = "vaults")]
+    #[cfg(vaults)]
     pub fn vaults_key(&self) -> hs_crypto::kdf::SymmetricKey {
         self.shared.holding.vaults_key()
     }
 
     /// How many people's logs it keeps, and how many entries of them.
-    #[cfg(feature = "vaults")]
+    #[cfg(vaults)]
     pub fn vaults(&self) -> (usize, usize) {
         self.shared.vaults.keeps()
     }
@@ -2546,7 +2546,7 @@ impl<A: Address> Device<A> {
         self.tend_machine(now);
         #[cfg(feature = "files")]
         self.carry_files(now);
-        #[cfg(feature = "vaults")]
+        #[cfg(vaults)]
         self.carry_vaults(now);
         #[cfg(feature = "records")]
         self.carry_records(now);

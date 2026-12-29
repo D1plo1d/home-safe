@@ -11,11 +11,16 @@
 // When there are many, a browser puts them together: it writes all there is into as few
 // entries as it takes, and says up to where those replace the others.
 //
+// The vault can get a new key, and with it another log: the last entries of the old one say so
+// (below, "a new key"). Which phones go along is worked out in phones.js.
+//
 // Fetched when a device says that its cluster keeps logs, which takes an SD card.
 
-import { compact, merge } from "./changes.js";
+import { compact, merge, union } from "./changes.js";
+import { base64, CODE, idOfTurn, isPartOf, look, makeTurn, openWith, sealTo, witnesses, xor } from "./phones.js";
 
 const LOG = "home-secure/log/v1";
+const FORMER = "home-secure/log/former/v1";
 const SEALED_AT = 1312 + 2420;
 // The most bytes of text in an entry, and what it is filled up to a multiple of, so that
 // its length says little.
@@ -25,11 +30,16 @@ const FILL = 512;
 const LOOSE = 8;
 const MOST_PARTS = 40;
 const MOST_COVERS = 32;
+// The `parts` of an entry that tells of a new key: nothing replaces it.
+const LAST = 255;
+// For how long after its end a log is still looked at.
+const MONTH = 30 * 24 * 3600 * 1000;
+// For how long what was said about a phone that is out is kept, so that it can be checked.
+const LONG_AGO = 2 * MONTH;
 
 const utf8 = new TextEncoder(), text = new TextDecoder();
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 const unhex = (digits) => Uint8Array.from(digits.match(/../g) || [], (pair) => parseInt(pair, 16));
-const base64 = { encode: (bytes) => btoa(String.fromCharCode(...bytes)), decode: (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)) };
 const u32 = (n) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
 const joined = (...parts) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -60,7 +70,7 @@ const sameCovers = (a, b) => Object.keys(a).length === Object.keys(b).length && 
 
 // Whether all the parts that `entry` is one of are there.
 function whole(entry, entries) {
-  if (!entry.parts) return false;
+  if (!entry.parts || entry.parts === LAST) return false;
   const before = entry.covers[entry.writer] || 0;
   for (let n = 1; n <= entry.parts; n += 1) {
     if (!entries.some((e) => e.writer === entry.writer && e.number === before + n && e.parts === entry.parts && sameCovers(e.covers, entry.covers))) return false;
@@ -71,7 +81,7 @@ function whole(entry, entries) {
 // Without those that others replace, all parts of which are there.
 export function prune(entries) {
   const by = entries.filter((entry) => whole(entry, entries));
-  return entries.filter((entry) => !by.some((b) => (b.covers[entry.writer] || 0) >= entry.number));
+  return entries.filter((entry) => entry.parts === LAST || !by.some((b) => (b.covers[entry.writer] || 0) >= entry.number));
 }
 
 // Up to which number everything of each writer is here, or in what replaces it.
@@ -88,16 +98,21 @@ export function known(entries) {
 
 // ------------------------------------------------------- what is in them
 //
-// { changes, locks, browsers, fleet, wifi, lookup }, any of which may be missing. It is
+// { changes, locks, facts, browsers, fleet, wifi, lookup }, any of which may be missing. It is
 // what the vault holds but for the person's identity, which never changes, and devices'
-// identity keys: long, and had again from each device when it is next reached.
+// identity keys: long, and had again from each device when it is next reached. The last entries
+// of a log have among their facts also the parts of a new key, each sealed for one phone.
 
-const NOTHING = { changes: [], locks: [], browsers: {} };
+const NOTHING = { changes: [], locks: [], facts: [], browsers: {} };
+// Of two accounts of the same passkey the one that says more: which phone it is, and that it can
+// open the vault as it is now.
+export const says = (lock) => (lock.wrapped ? 2 : 0) + (lock.phone ? 1 : 0);
 const logged = (change) => !(change.k === "set" && change.f === "key");
 
 export const holds = (vault) => ({
-  changes: vault.data.changes.filter(logged), locks: vault.locks(), browsers: vault.data.browsers || {},
-  fleet: vault.data.fleet, wifi: vault.data.wifi, lookup: vault.data.lookup,
+  // A phone's own seeds, sealed, are of use to nobody else.
+  changes: vault.data.changes.filter(logged), locks: vault.locks().map(({ keys, ...lock }) => lock), browsers: vault.data.browsers || {},
+  facts: vault.data.facts || [], fleet: vault.data.fleet, wifi: vault.data.wifi, lookup: vault.data.lookup,
 });
 
 export function together(docs) {
@@ -106,7 +121,8 @@ export function together(docs) {
   const locks = new Map();
   for (const doc of docs) {
     changes.push(...(doc.changes || []));
-    for (const lock of doc.locks || []) if (!locks.has(lock.credential)) locks.set(lock.credential, lock);
+    out.facts = union(out.facts, (doc.facts || []).filter((fact) => !fact.seal));
+    for (const lock of doc.locks || []) if (!locks.has(lock.credential) || says(lock) > says(locks.get(lock.credential))) locks.set(lock.credential, lock);
     Object.assign(out.browsers, doc.browsers);
     // The same rules as `absorb` has in boot.js.
     if (doc.fleet && !(out.fleet?.made <= doc.fleet.made)) out.fleet = doc.fleet;
@@ -134,14 +150,16 @@ export function missing(ours, theirs) {
     const old = there.get(name(change));
     return !old || (change.t > old.t && (gist(change) === null || gist(change) !== gist(old)));
   });
-  const has = new Set(theirs.locks.map((lock) => lock.credential));
-  const locks = ours.locks.filter((lock) => !has.has(lock.credential));
+  const has = new Map(theirs.locks.map((lock) => [lock.credential, says(lock)]));
+  const locks = ours.locks.filter((lock) => says(lock) > (has.get(lock.credential) ?? -1));
   const browsers = Object.fromEntries(Object.entries(ours.browsers).filter(([credential]) => !theirs.browsers[credential]));
-  const out = { changes, locks, browsers };
+  const said = new Set(theirs.facts.map((fact) => JSON.stringify(fact)));
+  const facts = ours.facts.filter((fact) => !said.has(JSON.stringify(fact)));
+  const out = { changes, locks, facts, browsers };
   if (ours.fleet && !(theirs.fleet?.made <= ours.fleet.made)) out.fleet = ours.fleet;
   if (ours.wifi && ours.wifi.at > (theirs.wifi?.at || 0)) out.wifi = ours.wifi;
   if (ours.lookup && !theirs.lookup) out.lookup = ours.lookup;
-  const nothing = !changes.length && !locks.length && !Object.keys(browsers).length && !out.fleet && !out.wifi && !out.lookup;
+  const nothing = !changes.length && !locks.length && !facts.length && !Object.keys(browsers).length && !out.fleet && !out.wifi && !out.lookup;
   return nothing ? null : out;
 }
 
@@ -161,6 +179,7 @@ export function cut(doc) {
   const bits = [
     ...(doc.changes || []).map((change) => ({ changes: [change] })),
     ...(doc.locks || []).map((lock) => ({ locks: [lock] })),
+    ...(doc.facts || []).map((fact) => ({ facts: [fact] })),
     ...Object.entries(doc.browsers || {}).map(([credential, about]) => ({ browsers: { [credential]: about } })),
     ...["fleet", "wifi", "lookup"].filter((f) => doc[f]).map((f) => ({ [f]: doc[f] })),
   ];
@@ -169,7 +188,7 @@ export function cut(doc) {
   const out = [];
   let now = null;
   const both = (a, b) => ({
-    ...a, ...b, changes: [...(a.changes || []), ...(b.changes || [])], locks: [...(a.locks || []), ...(b.locks || [])], browsers: { ...a.browsers, ...b.browsers },
+    ...a, ...b, changes: [...(a.changes || []), ...(b.changes || [])], locks: [...(a.locks || []), ...(b.locks || [])], facts: [...(a.facts || []), ...(b.facts || [])], browsers: { ...a.browsers, ...b.browsers },
   });
   for (const bit of bits) {
     const more = now ? both(now, bit) : bit;
@@ -186,10 +205,11 @@ export function cut(doc) {
 
 // Everything about the log comes from the vault's key: what its entries are sealed with, and the seed of
 // the key they are signed with, which names the log. `sign` is the module web/fleet.
+const seedOf = async (secret) => new Uint8Array(await crypto.subtle.deriveBits(hkdf("home-secure/vault/log/sign/v1"), secret, 256));
+const hkdf = (info) => ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: utf8.encode(info) });
 export async function open(secret, sign) {
-  const from = (info) => ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: utf8.encode(info) });
-  const key = await crypto.subtle.deriveKey(from("home-secure/vault/log/v1"), secret, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
-  const seed = new Uint8Array(await crypto.subtle.deriveBits(from("home-secure/vault/log/sign/v1"), secret, 256));
+  const key = await crypto.subtle.deriveKey(hkdf("home-secure/vault/log/v1"), secret, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  const seed = await seedOf(secret);
   const id = sign(6, seed);
   const about = (head) => joined(id, head);
   const named = async (body) => {
@@ -237,9 +257,11 @@ const store = (storage, log, { writer, entries }) => storage.setItem(LOG, JSON.s
 // What has to be written for the entries to say all that `ours` does: the new ones.
 // `copy.writer` is another one afterwards if what this one wrote is not what is known of it: the
 // browser was put back to an earlier state.
-export async function append(log, copy, ours) {
+export async function append(log, copy, ours, fresh = () => true) {
   const docs = await Promise.all(copy.entries.map((entry) => log.open(entry)));
   const there = together(docs);
+  // What nobody needs any more goes when the log is put together.
+  there.facts = there.facts.filter(fresh);
   const more = missing(ours, there);
   if (!more) return [];
   const upTo = known(copy.entries);
@@ -248,9 +270,10 @@ export async function append(log, copy, ours) {
   let last = upTo[copy.writer] || 0;
   const all = cut(together([there, more]));
   const pieces = cut(more);
-  const parts = Math.max(0, ...copy.entries.map((entry) => entry.parts));
+  const parts = Math.max(0, ...copy.entries.map((entry) => entry.parts % LAST));
   // Put together when there are many, or when it takes no more room than adding to it.
-  if (copy.entries.length + pieces.length <= LOOSE + parts && all.length > copy.entries.length / 4) {
+  const count = copy.entries.filter((entry) => entry.parts !== LAST).length;
+  if (count + pieces.length <= LOOSE + parts && all.length > count / 4) {
     return Promise.all(pieces.map((doc) => log.seal({ writer: copy.writer, number: ++last, parts: 0, covers: {} }, doc)));
   }
   if (all.length > MOST_PARTS) throw new Error("There is too much in the vault for its log");
@@ -260,46 +283,416 @@ export async function append(log, copy, ours) {
   return Promise.all(all.map((doc) => log.seal({ writer: copy.writer, number: ++last, parts: all.length, covers }, doc)));
 }
 
+// --------------------------------------------------------------- a new key
+//
+// The vault's key is what it began with and a part from each turn that counts (phones.js), all
+// put together (xor). So whoever knows of the same turns has the same key, and with it
+// the same log. A phone that was put out by one of them was not given that one's part.
+//
+// Whoever has gone from one key to the next tells the logs they came from, for a month: the
+// turns that go beyond that log, who signed them, and the part of each, sealed for every
+// phone that is in and for the backup code. Phones look at the logs they came from as well as
+// at their own, so they come to know of the same turns, however they heard of them.
+
+const secretFrom = (key) => crypto.subtle.importKey("raw", key, "HKDF", false, ["deriveKey", "deriveBits"]);
+const accepted = (vault) => vault.data.turned?.accepted || [];
+const settled = (vault) => vault.data.turned?.settled || {};
+const formers = (vault) => (vault.data.former || []).filter((old) => Date.now() < old.at + MONTH);
+
+// What is said about phones that are out for long is dropped, and of the turn that put them out only
+// what it came to is kept. Says which facts are still wanted.
+function settle(vault) {
+  const turned = (vault.data.turned ||= { accepted: [], settled: {} });
+  const old = turned.accepted.filter(({ at }) => Date.now() > at + LONG_AGO);
+  for (const { id, about } of old) turned.settled[id] = about;
+  turned.accepted = turned.accepted.filter((one) => !old.includes(one));
+  const gone = new Set(Object.values(turned.settled).flatMap(({ out }) => out));
+  const commits = new Set(Object.values(turned.settled).map(({ commit }) => commit));
+  const fresh = (fact) => !gone.has(fact.phone) && !gone.has(fact.vouch) && !gone.has(fact.by) && !commits.has(fact.commit);
+  vault.data.facts = (vault.data.facts || []).filter(fresh);
+  return fresh;
+}
+
+// What the vault's facts come to. `back` is what boot.js keeps of somebody who came back with
+// their backup code: until they have said so to the others, the phones they have lost
+// (`lost`) count as out.
+// Whoever has the code says that these are in: what they still have, and what they have at hand.
+const inBy = (vault) => [...vault.back.known, vault.me().phone].filter(Boolean);
+export async function standing(vault, sign) {
+  // A backup file from before phones had keys knows them by their passkeys only.
+  for (const { credential, phone } of vault.back?.passkeys ? vault.locks().filter((lock) => lock.phone) : []) {
+    const list = vault.back.passkeys.lost.includes(credential) ? vault.back.lost : vault.back.passkeys.known.includes(credential) ? vault.back.known : null;
+    if (list && !list.includes(phone)) list.push(phone);
+  }
+  const ids = accepted(vault).map(({ id }) => id);
+  const supposing = vault.back?.lost.length && !vault.back.told ? { by: CODE, out: vault.back.lost, stay: inBy(vault), after: ids } : null;
+  return look({ facts: vault.data.facts, accepted: ids, settled: settled(vault), signer: vault.header.backup?.signer }, sign, supposing);
+}
+
+// A phone was put out by one that another put out, not having heard of that: it is in again, as the word
+// of one that is out counts for nothing. Said once, to the person: they may have meant both.
+function tellOfThoseBack(vault, now) {
+  const noted = (vault.data.turned.noted ||= []);
+  for (const id of now.struck) {
+    const { by, out } = now.turns.get(id);
+    if (noted.includes(id) || now.turns.get(now.out.get(by))?.by === CODE) continue;
+    noted.push(id);
+    vault.isAgain(out.filter((phone) => now.trusted.has(phone)));
+  }
+}
+
+const aboutIt = ({ by, out, stay, after, commit }) => ({ by, out, stay, after, commit });
+
+// Goes along with all turns that count. "turned": the vault has another key now. "left": this
+// phone cannot, and `page.left` says why. "": there is nothing to go along with.
+async function turn(page) {
+  const { vault, sign, seals } = page;
+  const now = page.now = await standing(vault, sign);
+  page.left = null;
+  tellOfThoseBack(vault, now);
+  const had = accepted(vault), have = new Set(had.map(({ id }) => id)), old = settled(vault);
+  const counts = now.counts.filter((id) => !old[id]);
+  const me = vault.me()?.phone;
+  if (counts.length === had.length && counts.every((id) => have.has(id))) {
+    // A vault from before there was anything to check a new key with: the backup code brings it.
+    const unheard = !vault.header.backup?.signer && vault.data.facts.some((fact) => fact.commit);
+    if (now.open.length || unheard) page.left = { why: now.open.length ? "open" : "unknown" };
+    return page.left ? "left" : "";
+  }
+  if (!now.trusted.has(me)) {
+    const by = now.out.has(me) ? now.turns.get(now.out.get(me)).by : null;
+    page.left = by ? { why: "out", by } : { why: now.vouched.has(me) ? "cut" : "unknown" };
+    return "left";
+  }
+  const code = vault.back && vault.code(vault.back.code);
+  const mine = await vault.kemSeed();
+  const added = [];
+  for (const id of counts) {
+    if (have.has(id)) continue;
+    let part = null;
+    for (const [who, seed] of [[me, mine], [CODE, code && (await code.seeds()).kem]]) {
+      for (const sealed of (seed && !part && seals.get(`${id}/${who}`)) || []) {
+        const opened = openWith(seed, sealed, id, sign);
+        if (opened && await isPartOf(now.turns.get(id), opened)) { part = opened; break; }
+      }
+    }
+    // Whoever has it gives it to this phone when they next come by.
+    if (!part) { page.left = { why: "wait" }; return "left"; }
+    added.push({ id, key: base64.encode(part), at: Date.now(), about: aboutIt(now.turns.get(id)) });
+  }
+  const over = had.filter(({ id }) => !counts.includes(id));
+  await goOver(page, now, [...had.filter((one) => !over.includes(one)), ...added], [...over, ...added]);
+  return "turned";
+}
+
+// To the key that `next` comes to; `changed` are the turns that it differs by.
+async function goOver({ vault }, now, next, changed) {
+  const old = await vault.raw();
+  const key = changed.reduce((all, { key: part }) => xor(all, base64.decode(part)), old);
+  const former = [...(vault.data.former || []), { key: base64.encode(old), at: Date.now(), counts: accepted(vault).map(({ id }) => id) }];
+  old.fill(0);
+  const name = base64.encode(key);
+  await vault.turn(key, { ...vault.data.turned, accepted: next }, former.filter((one) => one.key !== name).slice(-8), now.trusted);
+}
+
+// A new turn, by this phone or by the backup code: `seed` is what it is signed with. The phones in
+// `out` are out from here on, and whoever they had let in, but for those in `keep`.
+export async function putOut(page, { by, seed, out, keep }) {
+  const { vault, sign } = page;
+  settle(vault);
+  const now = await standing(vault, sign);
+  const { id, turn: made, part } = await makeTurn(now, { by, seed, out, keep }, sign);
+  vault.data.facts = union(vault.data.facts, [made]);
+  const one = { id, key: base64.encode(part), at: Date.now(), about: aboutIt(made) };
+  const then = await look({ facts: vault.data.facts, accepted: [...now.counts, id], settled: settled(vault), signer: vault.header.backup.signer }, sign);
+  if (!then.counts.includes(id)) throw new Error("This one cannot do that.");
+  page.now = then;
+  await goOver(page, then, [...accepted(vault), one], [one]);
+}
+
+// Somebody came back with their backup code, and this phone has gone along with all there is: says
+// so to the others, and which phones are lost. The vault gets a new key with that. If
+// nobody is lost and one of the others could not go along (it was not opened since phones have
+// keys), it keeps its key: a new one would protect from nobody.
+async function useCode(page) {
+  const { vault } = page, { back } = vault;
+  if (!back || back.told) return false;
+  const others = vault.locks().filter((lock) => lock.credential !== vault.mine);
+  const all = others.length > 0 && others.every(({ phone }) => page.now.trusted.has(phone));
+  const turns = back.turn === "always" || back.lost.length || (back.turn === "with all" && all);
+  if (!turns) { await vault.comeBack({ ...back, told: true }); return false; }
+  // Whom a lost phone had put out, before or after it was lost: this person does not say that
+  // they have those, unless they were in what they came back with.
+  const also = page.now.struck.flatMap((id) => page.now.turns.get(id).out).filter((phone) => !back.known.includes(phone) && phone !== vault.me().phone);
+  const { sign: seed } = await vault.code(back.code).seeds();
+  await putOut(page, { by: CODE, seed, out: [...new Set([...back.lost, ...also])], keep: inBy(vault) });
+  await vault.comeBack({ ...back, told: true });
+  return true;
+}
+
+// What was heard in an entry: facts for the vault, and parts of new keys for now.
+function hear(page, doc) {
+  const { vault, seals, fresh } = page;
+  for (const { seal, to, data } of doc.facts || []) {
+    if (!seal) continue;
+    const name = `${seal}/${to}`;
+    if (!seals.has(name)) seals.set(name, []);
+    if (!seals.get(name).includes(data)) seals.get(name).push(data);
+  }
+  const all = union(vault.data.facts, (doc.facts || []).filter((fact) => !fact.seal && fresh(fact)));
+  if (all !== vault.data.facts) { vault.data.facts = all; page.heard = true; }
+}
+const readyTo = (page) => Object.assign(page, { seals: new Map(), heard: false, fresh: settle(page.vault) });
+const keepHeard = async (page) => { if (page.heard) { page.heard = false; await page.vault.save(); } };
+
+// Of this phone, which whoever put somebody out had not heard of: who it is, and who let it in, so that
+// the next one that comes by gives it its part of the new key.
+async function askFor({ log, copy, there }, facts, asked) {
+  const docs = await Promise.all(copy.entries.filter(({ id }) => there.has(id)).map((entry) => log.open(entry)));
+  const more = missing({ ...NOTHING, facts }, together(docs));
+  if (!more) return;
+  let number = Math.max(0, ...copy.entries.filter(({ writer }) => writer === copy.writer).map((entry) => entry.number));
+  for (const doc of cut(more)) {
+    const entry = await log.seal({ writer: copy.writer, number: number += 1, parts: LAST, covers: {} }, doc);
+    if (!there.has(entry.id)) await asked({ vaultAdd: log.signed(entry) }, 30);
+  }
+}
+
+// The logs this phone came from, beside the vault: { log: { writer, last, seen } }, with their last entries as
+// [id, signed], and which others there were.
+function formerLogs(storage) { try { return JSON.parse(storage.getItem(FORMER)) || {}; } catch { return {}; } }
+
+// Reads one of them. `asked`: also what a cluster has of it.
+async function readFormer(page, old, asked) {
+  const { storage, sign, status } = page;
+  const log = await open(await secretFrom(base64.decode(old.key)), sign);
+  const about = { writer: newWriter(), last: [], seen: [], ...formerLogs(storage)[log.hex] };
+  let there = null;
+  const list = asked && await asked({ vaultLog: log.id }, 40);
+  if (list && list.status === status.OK && list.vaultLog?.keepers) {
+    there = idsIn(list.vaultLog);
+    const here = new Set([...about.last.map(([id]) => id), ...about.seen]);
+    await forEach([...there].filter((id) => !here.has(id)), async (id) => {
+      const entry = await fetchEntry(log, id, asked, status);
+      if (entry?.parts === LAST) about.last.push([id, base64.encode(log.signed(entry))]);
+      else if (entry) { about.seen.push(id); hear(page, await log.open(entry)); }
+    });
+    about.seen = about.seen.filter((id) => there.has(id));
+  }
+  const docs = await Promise.all(about.last.map(async ([, signed]) => log.open(await log.entry(base64.decode(signed).slice(SEALED_AT)))));
+  docs.forEach((doc) => hear(page, doc));
+  return { old, log, about, there, docs };
+}
+
+// The same for the log that this phone has just come from.
+async function asFormer(page, old, { log, copy, there }) {
+  const about = { writer: newWriter(), last: [], seen: [], ...formerLogs(page.storage)[log.hex] };
+  const mine = copy.entries.filter(({ parts }) => parts === LAST);
+  about.last = mine.map((entry) => [entry.id, base64.encode(log.signed(entry))]);
+  about.seen = copy.entries.filter(({ parts }) => parts !== LAST).map(({ id }) => id);
+  return { old, log, about, there, docs: await Promise.all(mine.map((entry) => log.open(entry))) };
+}
+
+// Writes into it what whoever is still there needs to go on, and brings that to the cluster.
+async function tellFormer(page, { old, log, about, there, docs }, asked, more = []) {
+  const { vault, sign, now } = page;
+  const sealed = new Set(docs.flatMap(({ facts = [] }) => facts.filter((fact) => fact.seal).map(({ seal, to }) => `${seal}/${to}`)));
+  const told = new Set(docs.flatMap(({ facts = [] }) => facts.map((fact) => JSON.stringify(fact))));
+  const facts = [], ids = new Map();
+  const say = (list) => facts.push(...list.filter((fact) => { const one = JSON.stringify(fact); return !told.has(one) && told.add(one); }));
+  say(more);
+  for (const fact of vault.data.facts) if (fact.commit) ids.set(await idOfTurn(fact), fact);
+  // Whoever has opened the vault with the key that it has now needs nothing.
+  const here = new Set(vault.locks().filter((lock) => lock.wrapped).map(({ phone }) => phone));
+  for (const { id, key } of accepted(vault)) {
+    if (old.counts.includes(id) || !ids.has(id)) continue;
+    say([ids.get(id), ...witnesses(vault.data.facts, ids.get(id))]);
+    for (const to of [CODE, ...now.trusted]) {
+      const kem = to === CODE ? vault.header.backup.kem : now.phones.get(to)?.kem;
+      if (!kem || here.has(to) || sealed.has(`${id}/${to}`)) continue;
+      const data = sealTo(base64.decode(key), kem, id, sign);
+      facts.push({ seal: id, to, data });
+    }
+  }
+  if (facts.length) {
+    let number = Math.max(0, ...await Promise.all(about.last.map(async ([, signed]) => { const { writer, number: n } = readHead(base64.decode(signed).slice(SEALED_AT)); return writer === about.writer ? n : 0; })));
+    for (const doc of cut({ facts })) {
+      const entry = await log.seal({ writer: about.writer, number: number += 1, parts: LAST, covers: {} }, doc);
+      about.last.push([entry.id, base64.encode(log.signed(entry))]);
+      docs.push(doc);
+      hear(page, doc);
+    }
+  }
+  remember(page, log.hex, about);
+  if (there) for (const [id, signed] of about.last) if (!there.has(id)) { await asked({ vaultAdd: base64.decode(signed) }, 30); there.add(id); }
+}
+// No more than there are logs that this phone came from, the latest last.
+function remember({ storage, vault }, name, about) {
+  const { [name]: _, ...others } = formerLogs(storage);
+  storage.setItem(FORMER, JSON.stringify(Object.fromEntries(Object.entries({ ...others, [name]: about }).slice(-Math.max(1, formers(vault).length)))));
+}
+
 // ------------------------------------------------------------ with a device
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Does that for each, a few at a time: a device fetches several entries at once.
+async function forEach(list, work) {
+  const left = [...list];
+  await Promise.all([1, 2, 3].map(async () => { while (left.length) await work(left.shift()); }));
+}
+
+function idsIn({ entries }) {
+  const ids = new Set();
+  for (let at = 0; at + 16 <= entries.length; at += 16) ids.add(hex(entries.subarray(at, at + 16)));
+  return ids;
+}
 
 // Exchanges entries with a device's cluster. `page` is boot.js's: { vault, storage, sign,
-// ask, status, take }. Says "none" (no device there has a card), "full", or "shared".
-export async function exchange({ vault, storage, sign, ask, status, take }) {
-  // Asks again while the device is asking others.
+// ask, status, take }. Says "none" (no device there has a card), "full", "shared", or "left":
+// the vault got a new key and this phone did not, `page.left` says why. It is also set if this phone
+// goes on and others do not.
+export async function exchange(page) {
+  const { vault, ask, status } = page;
+  // Asks again while the device is asking others: soon at first, as most take a moment only.
   const asked = async (request, seconds) => {
-    for (let left = seconds * 2; ; left -= 1) {
+    for (let wait = 60, left = seconds * 1000; ; wait = Math.min(500, wait * 1.5)) {
       const answer = await ask(request);
       if (answer.status !== status.NOT_YET || left <= 0) return answer;
-      await pause(500);
+      await pause(wait);
+      left -= wait;
     }
   };
+  readyTo(page);
+  // The logs that were looked at in this visit. It takes a device some seconds to find out what
+  // there is of one, so each is asked for once.
+  const looked = new Map();
+  // From one key to the next, until there is no newer.
+  for (let turns = 0; turns < 30; turns += 1) {
+    const visit = await takeLog(page, asked);
+    if (!visit) { await keepHeard(page); return "none"; }
+    const name = base64.encode(await vault.raw());
+    looked.set(name, () => asFormer(page, vault.data.former.find(({ key }) => key === name), visit));
+    if (await turn(page) === "turned") continue;
+    const old = [];
+    for (const one of formers(vault)) {
+      const known = looked.get(one.key);
+      const read = known ? await known() : await readFormer(page, one, asked);
+      looked.set(one.key, () => read);
+      old.push(read);
+    }
+    await keepHeard(page);
+    const how = await turn(page);
+    if (how === "turned") continue;
+    if (how) {
+      if (page.left.why === "wait") {
+        // The others may have come from any of these.
+        const me = witnesses(vault.data.facts, { by: vault.me().phone });
+        await askFor(visit, me, asked);
+        for (const one of old) await tellFormer(page, one, asked, me);
+      }
+      return how;
+    }
+    if (await useCode(page)) continue;
+    for (const one of old) await tellFormer(page, one, asked);
+    // This phone goes on, but others may have taken the other side.
+    if (page.now.against.length) page.left = { why: "open" };
+    const said = await giveLog(page, visit, asked);
+    // The backup code has done what it was kept for.
+    if (said === "shared" && vault.back) await vault.isBack();
+    return said;
+  }
+  throw new Error("the vault's keys lead nowhere");
+}
+
+// --------------------------------------------------------- with the account
+//
+// The account server keeps one copy of the vault, under the key that whoever wrote it had. Beside
+// that go the last entries of the logs they came from (`last`), so that a phone with an
+// earlier key can go along by that way too.
+
+// Goes along with what `record` says, which this phone's key does not open. "other": it is of
+// another vault. "left": as above. "ours": this phone knows all that it says, and more.
+export async function hearAccount(page, record) {
+  const { vault, sign } = page;
+  readyTo(page);
+  let ours = false;
+  for (let turns = 0; turns < 30; turns += 1) {
+    for (const key of [await vault.raw(), ...formers(vault).map((old) => base64.decode(old.key))]) {
+      const log = await open(await secretFrom(key), sign);
+      for (const body of (Object.hasOwn(record.last || {}, log.hex) && record.last[log.hex]) || []) {
+        const entry = await log.entry(base64.decode(body));
+        const doc = await log.open(entry).catch(() => null);
+        if (doc) { ours = true; hear(page, doc); }
+      }
+      ours ||= Boolean(await vault.read(record, key));
+    }
+    await keepHeard(page);
+    const how = await turn(page);
+    if (how === "turned") { ours = true; continue; }
+    if (page.now.against.length) page.left = { why: "open" };
+    return how || (ours ? "ours" : "other");
+  }
+  throw new Error("the vault's keys lead nowhere");
+}
+
+// What goes beside the vault to the account.
+export async function forAccount(page) {
+  const { vault, storage } = page;
+  readyTo(page);
+  let how;
+  while ((how = await turn(page)) === "turned");
+  if (how) return {};
+  if (await useCode(page)) await turn(page);
+  const last = {};
+  for (const one of formers(vault).slice(-4)) {
+    const old = await readFormer(page, one, null);
+    await tellFormer(page, old, null);
+    last[old.log.hex] = old.about.last.map(([, signed]) => base64.encode(base64.decode(signed).slice(SEALED_AT)));
+  }
+  return last;
+}
+
+// ------------------------------------------------------------ one visit
+
+// An entry of a log, or null if the device has none that opens.
+async function fetchEntry(log, id, asked, status) {
+  const { status: how, vaultEntry } = await asked({ vaultEntry: { log: log.id, entry: unhex(id) } }, 30);
+  if (how !== status.OK || !vaultEntry) return null;
+  const entry = await log.entry(vaultEntry.slice(SEALED_AT)).catch(() => null);
+  // Made up by the device, if it does not open.
+  return entry?.id === id && (await log.open(entry).catch(() => null)) ? entry : null;
+}
+
+// What a cluster has of the vault's log goes into the vault. Null: nobody there keeps one.
+async function takeLog(page, asked) {
+  const { vault, storage, sign, status, take } = page;
   const log = await open(vault.secret, sign);
   const list = await asked({ vaultLog: log.id }, 40);
-  if (list.status !== status.OK || !list.vaultLog?.keepers) return "none";
-  const bytes = list.vaultLog.entries;
-  const there = new Set();
-  for (let at = 0; at + 16 <= bytes.length; at += 16) there.add(hex(bytes.subarray(at, at + 16)));
+  if (list.status !== status.OK || !list.vaultLog?.keepers) return null;
+  const there = idsIn(list.vaultLog);
 
   const copy = await load(storage, log);
   const here = new Set(copy.entries.map((entry) => entry.id));
-  for (const id of there) {
-    if (here.has(id)) continue;
-    const { status: how, vaultEntry } = await asked({ vaultEntry: { log: log.id, entry: unhex(id) } }, 30);
-    if (how !== status.OK || !vaultEntry) continue;
-    const entry = await log.entry(vaultEntry.slice(SEALED_AT)).catch(() => null);
-    // Made up by the device, if it does not open.
-    if (entry?.id !== id || !(await log.open(entry).catch(() => null))) continue;
-    copy.entries.push(entry);
-  }
+  await forEach([...there].filter((id) => !here.has(id)), async (id) => {
+    const entry = await fetchEntry(log, id, asked, status);
+    if (entry) copy.entries.push(entry);
+  });
   copy.entries = prune(copy.entries);
   // Kept at once: this browser has heard of them, whatever becomes of the rest.
   store(storage, log, copy);
   const docs = await Promise.all(copy.entries.map((entry) => log.open(entry)));
-  if (docs.length) await take(together(docs));
+  docs.forEach((doc) => hear(page, doc));
+  if (docs.length) {
+    const all = together(docs);
+    await take({ ...all, facts: all.facts.filter(page.fresh) });
+  }
+  return { log, copy, there };
+}
 
-  const added = await append(log, copy, holds(vault));
+// What the vault has that the log lacks goes into it, and what the cluster lacks of that to it.
+async function giveLog(page, { log, copy, there }, asked) {
+  const { vault, storage, status } = page;
+  const added = await append(log, copy, holds(vault), page.fresh);
   if (added.length) {
     copy.entries = prune([...copy.entries, ...added]);
     store(storage, log, copy);

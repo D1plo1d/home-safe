@@ -677,9 +677,9 @@ pub(crate) struct Cluster<A> {
     finding: Vec<(u32, u32)>,
     pub(crate) nearest: Vec<(u32, Vec<Peer>)>,
     /// The same for files, and with the highest bit of the tag set for vaults' logs.
-    #[cfg(any(feature = "files", feature = "vaults"))]
+    #[cfg(any(feature = "files", vaults))]
     pub(crate) nearest_files: Vec<(u32, Vec<Peer>)>,
-    #[cfg(any(feature = "files", feature = "vaults"))]
+    #[cfg(any(feature = "files", vaults))]
     finding_files: Vec<(u32, u32)>,
     /// A roster that is arriving: its number, and the pieces so far.
     roster: Option<(u64, Vec<Option<Vec<u8>>>)>,
@@ -757,9 +757,9 @@ impl<A: Address> Cluster<A> {
             tagged_found: Vec::new(),
             finding: Vec::new(),
             nearest: Vec::new(),
-            #[cfg(any(feature = "files", feature = "vaults"))]
+            #[cfg(any(feature = "files", vaults))]
             nearest_files: Vec::new(),
-            #[cfg(any(feature = "files", feature = "vaults"))]
+            #[cfg(any(feature = "files", vaults))]
             finding_files: Vec::new(),
             roster: None,
             online: false,
@@ -912,7 +912,7 @@ impl<A: Address> Cluster<A> {
     }
 
     /// The same for files and logs; they come back in [`Cluster::nearest_files`].
-    #[cfg(any(feature = "files", feature = "vaults"))]
+    #[cfg(any(feature = "files", vaults))]
     pub(crate) fn dht_find_file(&mut self, now: Instant, id: dht::Key, tag: u32) {
         match &mut self.dht {
             Some(table) => {
@@ -924,7 +924,7 @@ impl<A: Address> Cluster<A> {
     }
 
     /// Those of [`Cluster::nearest_files`] that are for files, or for logs.
-    #[cfg(any(feature = "files", feature = "vaults"))]
+    #[cfg(any(feature = "files", vaults))]
     pub(crate) fn take_nearest(&mut self, logs: bool) -> Vec<(u32, Vec<Peer>)> {
         let all = core::mem::take(&mut self.nearest_files);
         let (these, others) = all
@@ -1371,7 +1371,7 @@ impl<A: Address> Cluster<A> {
                         received.access = Some((peer, message.to_vec()));
                     }
                 }
-                #[cfg(feature = "vaults")]
+                #[cfg(vaults)]
                 Some(Say::Vault(message)) => {
                     received.vaults = Some((peer, message.to_vec()));
                 }
@@ -1821,7 +1821,7 @@ impl<A: Address> Cluster<A> {
                         None => entries.extend(found),
                     },
                     dht::Event::Nodes { lookup, nodes } => {
-                        #[cfg(any(feature = "files", feature = "vaults"))]
+                        #[cfg(any(feature = "files", vaults))]
                         if let Some(at) = self.finding_files.iter().position(|(l, _)| *l == lookup)
                         {
                             let (_, tag) = self.finding_files.swap_remove(at);
@@ -2712,7 +2712,7 @@ pub(crate) struct Received {
     /// Something about who may do what.
     pub(crate) access: Option<(Fingerprint, Vec<u8>)>,
     /// What it has of a vault's log, or wants, or gives.
-    #[cfg(feature = "vaults")]
+    #[cfg(vaults)]
     pub(crate) vaults: Option<(Fingerprint, Vec<u8>)>,
     /// What its machine said to this one's.
     pub(crate) machine: Option<(Fingerprint, Vec<u8>)>,

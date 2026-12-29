@@ -84,6 +84,7 @@ const browser = await chromium.launch({
 let failed = false;
 let a;
 let b;
+let c;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const picture = async (page, name) => { if (!pictures) return; await pause(700); await page.screenshot({ path: join(pictures, `${name}.png`), fullPage: true }); };
 const link = ({ sim, room }) => `${origin}/?room=${encodeURIComponent(room)}&at=127.0.0.1:${sim.udp_port}#${sim.pairing}`;
@@ -171,10 +172,13 @@ try {
   await b.page.click("#recover");
   await b.page.waitForSelector("#lost");
   await picture(b.page, "second-phone");
+  check((await b.page.textContent("#panel")).includes("Your backup code stays the same"), "and keep the code");
   await b.page.click("#passkey");
   await b.page.waitForSelector("#device0");
   check(await names(b.page) === "attic", `it starts with what the file has (${await names(b.page)})`);
+  const first = await a.page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id);
   check(await visit(b.page, "attic") === "shared", "the second phone shares too");
+  check(await b.page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id) !== first, "and the vault has a new key");
   await home(b.page);
   check(await names(b.page) === "attic,cellar", `it has learned of the other device (${await names(b.page)})`);
   await b.page.locator(".devices li .open", { hasText: "cellar" }).click();
@@ -191,7 +195,7 @@ try {
   check(await names(a.page) === "attic,cellar,shed", `the first phone has the new device (${await names(a.page)})`);
   await a.page.locator(".devices li .open", { hasText: "shed" }).click();
   await a.page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
-  step("what the second phone sets up, the first one has after its next visit");
+  step("the first phone comes along to the new key by itself, and has what the second one set up");
 
   // 5. Both change something while the other does not know, and the device with the card
   // restarts in between.
@@ -225,8 +229,12 @@ try {
   }
   step("the card and the entries hold nothing that can be read");
 
-  // 7. Another phone was lost: the restored one gets a key of its own.
-  const c = await phone();
+  // 7. The first phone is lost. A third one comes back with the old file, which knows of no
+  // other: the vault gets a new key, and the lost phone is told nothing after that.
+  const vaultKey = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id);
+  const before = await vaultKey(a.page);
+  check(before === await vaultKey(b.page), "both are in the same log");
+  c = await phone();
   await c.page.goto(origin);
   await c.page.click("#restore");
   await c.page.setInputFiles("#backupFile", { name: "home-secure-backup.json", mimeType: "application/json", buffer: Buffer.from(backup) });
@@ -235,19 +243,92 @@ try {
   await c.page.click("#lost");
   await picture(c.page, "lost-phone");
   await c.page.click("#passkey");
-  await c.page.waitForSelector("#backupCode");
-  check(await c.page.textContent("#backupCode") !== code, "a new backup code");
-  await c.page.check("#savedCode");
-  await c.page.click("#saved");
   await c.page.waitForSelector("#device0");
-  check(await visit(c.page, "attic") === "shared", "it shares too");
-  const logs = await Promise.all([a, b, c].map(({ page }) => page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id)));
-  check(logs[0] === logs[1] && logs[2] !== logs[0], "in a log of its own");
-  step("somebody who lost the other phone starts a log that the lost one cannot read");
+  const everything = await c.page.evaluate(() => JSON.stringify(localStorage));
+  check(!everything.includes(code), "the code is not kept where it can be read");
+  check(await visit(c.page, "attic") === "shared", "the third phone shares");
+  check(await vaultKey(c.page) !== before && await c.page.evaluate(() => localStorage.getItem("home-secure/back")) === null, "under a new key, and the code is forgotten");
+  await home(c.page);
+  check(await names(c.page) === "attic,cellar", `with all there was (${await names(c.page)})`);
+  check(await visit(a.page, "attic") === "left", "the lost phone is left out");
+  await home(a.page);
+  check((await a.page.textContent("#status")).includes("was removed with your backup code"), `and says so (${await a.page.textContent("#status")})`);
+  await picture(a.page, "left-out");
+  step("a lost phone: the vault goes on under a new key, and it is left out");
+
+  // 8. The second phone came after that file was saved. The backup code had let it in, and not the
+  // lost one, so it comes along by itself, with what it changed meanwhile.
+  await b.page.goto(link(shed));
+  await b.page.click("#unlock");
+  await name(b.page, "shed");
+  check(await visit(b.page, "attic") === "shared" && await vaultKey(b.page) === await vaultKey(c.page), "it is in step");
+  check((await visit(c.page, "attic")) === "shared", "the third comes by");
+  await home(c.page);
+  check(await names(c.page) === "attic,cellar,shed", `and has what the second one set up (${await names(c.page)})`);
+  await visit(a.page, "attic");
+  await home(a.page);
+  check(await names(a.page) === "attic,cellar", `the lost one never hears of it (${await names(a.page)})`);
+  step("the others carry on by themselves, and the lost phone hears of nothing that came after");
+
+  // 9. The lost phone is found, and comes back with the backup code.
+  await settings(a.page);
+  await a.page.click("#left");
+  await picture(a.page, "bring-back");
+  await a.page.fill("#code", code.slice(0, -1) + (code.endsWith("0") ? "1" : "0"));
+  await a.page.click("#catchUp");
+  await a.page.waitForSelector("#status.error");
+  await a.page.fill("#code", code);
+  await a.page.click("#catchUp");
+  await a.page.waitForSelector("#device0");
+  check(await visit(a.page, "attic") === "shared" && await vaultKey(a.page) === await vaultKey(c.page), "it is back in step");
+  await home(a.page);
+  check(await names(a.page) === "attic,cellar,shed", `with all there is (${await names(a.page)})`);
+  for (const { page } of [b, c]) check(await visit(page, "attic") === "shared", "the others hear of it");
+  step("a phone that is found again comes back with the backup code");
+
+  // 10. One phone removes another, in Settings, with nothing but its passkey.
+  const list = async (page) => { await settings(page); await page.click("#others"); await page.waitForSelector("#who .row"); return page.$$eval("#who .row", (rows) => rows.map((row) => row.textContent)); };
+  check((await list(c.page)).length === 3, `all three are listed (${await list(c.page)})`);
+  await picture(c.page, "phones");
+  await c.page.evaluate(() => { window.asked = 0; const get = navigator.credentials.get.bind(navigator.credentials); navigator.credentials.get = (o) => { window.asked += 1; return get(o); }; });
+  const earlier = await vaultKey(c.page);
+  await c.page.locator("#who .link").last().click();
+  check(!(await c.page.isVisible("#code")), "it takes no backup code");
+  await picture(c.page, "remove");
+  await c.page.click("#yes");
+  await c.page.waitForFunction(() => document.querySelectorAll("#who .row").length === 2);
+  check(await c.page.evaluate(() => window.asked) === 1, "but the passkey, given right then");
+  await picture(c.page, "removed");
+  check(await visit(c.page, "attic") === "shared" && await vaultKey(c.page) !== earlier, "the vault has a new key");
+  // Whichever of the two it was: they have the same name here.
+  const states = [await visit(a.page, "attic"), await visit(b.page, "attic")];
+  check([...states].sort().join() === "left,shared", `one of the others is out, the other comes along (${states})`);
+  const [out, still] = states[0] === "left" ? [a, b] : [b, a];
+  check(await vaultKey(still.page) === await vaultKey(c.page), "by itself");
+  await home(out.page);
+  check((await out.page.textContent("#status")).includes("removed this one"), `the one that is out says so (${await out.page.textContent("#status")})`);
+  await home(still.page);
+  step("any phone removes another with its passkey, and the rest go along by themselves");
+
+  // 11. It was somebody else who did that: the backup code outranks the phone.
+  await settings(out.page);
+  await out.page.click("#left");
+  await picture(out.page, "not-me");
+  await out.page.fill("#code", code);
+  await out.page.click("#notMe");
+  await out.page.waitForSelector("#yes");
+  await picture(out.page, "take-back");
+  await out.page.click("#yes");
+  await out.page.waitForSelector("#device0");
+  check(await visit(out.page, "attic") === "shared", "it is in again");
+  check(await visit(c.page, "attic") === "left", "the one that removed it is out");
+  check(await visit(still.page, "attic") === "shared" && await vaultKey(still.page) === await vaultKey(out.page), "and the third goes with the backup code");
+  check((await list(still.page)).length === 2 && (await list(out.page)).length === 2, "two are left on both");
+  step("whoever has the backup code takes the vault back from a phone that removed the others");
 } catch (error) {
   failed = true;
   console.error(error);
-  for (const [who, phone] of Object.entries({ a, b })) {
+  for (const [who, phone] of Object.entries({ a, b, c })) {
     if (!phone) continue;
     console.error(who, (await phone.page.textContent("body").catch(() => "")).replace(/\s+/g, " ").slice(0, 600));
     console.error(who, await phone.page.evaluate(() => JSON.stringify(window.homeSecure?.counters)).catch(() => ""));
