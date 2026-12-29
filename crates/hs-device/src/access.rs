@@ -758,9 +758,11 @@ fn allowed(shared: &Shared, asker: &Asker<'_>) -> Vec<u8> {
         shared.fleet.as_ref().map_or(0, |fleet| fleet.card.cell),
     );
     // Rules are for admins to make, and codes for whoever may do what they are for.
-    let events: Vec<_> = Some(shared)
-        .filter(|_| asker.is_admin())
-        .map_or_else(Vec::new, crate::deeds::events);
+    let events = if asker.is_admin() {
+        crate::deeds::events(shared)
+    } else {
+        Vec::new()
+    };
     let mut actions = crate::deeds::actions(shared);
     actions.retain(|offer| asker.may(offer.needs));
     let choices: Vec<Vec<Choice<'_>>> = actions

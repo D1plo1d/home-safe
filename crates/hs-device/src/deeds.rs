@@ -280,6 +280,7 @@ pub(crate) fn tend(shared: &mut Shared) -> Vec<([u8; 8], u16, Vec<u8>)> {
 }
 
 /// Does what a code is for.
+#[cfg_attr(not(feature = "access"), allow(dead_code))]
 #[inline(never)]
 pub(crate) fn use_code(shared: &mut Shared, who: Who, once: &[u8]) -> Vec<u8> {
     let (Who::Pass(id), Ok(once)) = (who, <&[u8; 16]>::try_from(once)) else {
