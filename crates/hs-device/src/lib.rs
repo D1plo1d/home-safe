@@ -32,6 +32,7 @@ pub mod app;
 mod audience;
 mod claims;
 mod cluster;
+mod deeds;
 #[cfg(feature = "files")]
 mod depot;
 #[cfg(feature = "files")]
@@ -107,7 +108,7 @@ pub use light::{AddressCode, Colour, Light, Showing};
 pub use machine::Watched;
 pub use machine::{
     Cell, Far, Fetch, FetchProblem, FileId, FileKey, FileProblem, FileRef, Files,
-    MAX_MACHINE_EVENT, MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Outcome,
+    MAX_MACHINE_EVENT, MAX_MACHINE_MESSAGE, MAX_MACHINE_REQUEST, Machine, Member, Offer, Outcome,
     Proposal, Setup, Standing, Version,
 };
 pub use own::{MAX_BRANCH_NAME, MAX_BRANCHES, MAX_ITEM_NAME, MAX_ITEM_VALUE, NotWritten, Write};
@@ -323,6 +324,7 @@ pub(crate) struct Shared {
     fleet: Option<fleet::Fleet>,
     /// Who may do what here.
     pub(crate) desk: access::Desk,
+    deeds: deeds::Deeds,
     /// Updates over the air.
     pub(crate) updates: update::Updates,
     /// Its part in the data the fleet's devices keep: its own, and what it
@@ -420,6 +422,20 @@ impl Shared {
             self.actions.push_back(Action::SetOutput(on));
             self.actions.push_back(Action::Persist);
             self.output_changed = true;
+            self.deeds.switched(on);
+        }
+    }
+}
+
+/// Puts the members of a group in order. There are sixteen at most, and the library's way is
+/// for many: it takes 20 kB of flash.
+fn sort_few<T: Ord>(all: &mut [T]) {
+    for end in 1..all.len() {
+        for at in (0..end).rev() {
+            if all[at] <= all[at + 1] {
+                break;
+            }
+            all.swap(at, at + 1);
         }
     }
 }
@@ -594,6 +610,7 @@ impl<A: Address> Device<A> {
                 records: records::Records::new(fingerprint),
                 new_roster: false,
                 desk: access::Desk::default(),
+                deeds: deeds::Deeds::default(),
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -1688,6 +1705,7 @@ impl<A: Address> Device<A> {
             );
             // Broadcast has already passed the news on.
             if !received.news.is_empty() {
+                self.cluster.greet_held(now);
                 self.shared.store_changed = true;
                 self.shared.actions.push_back(Action::PersistStore);
                 self.announce_store();
@@ -1750,11 +1768,24 @@ impl<A: Address> Device<A> {
                     .sharing
                     .receive(ms, peer, far, wall, &message, machine);
             }
-            if let Some((peer, message)) = received.access
+            if access::ON
+                && let Some((peer, message)) = received.access
                 && let Some(said) = <proto::cluster::Access<'_> as proto::Message>::decode(&message)
                 && let Some(say) = said.say
             {
-                self.shared.desk.receive(peer, say);
+                use proto::cluster::AccessSay as Say;
+                let cells = self.cluster.understood(now);
+                let cell = cells.iter().find(|(who, _)| *who == peer);
+                match (say, cell) {
+                    (Say::Follow(follow), Some((_, cell))) => {
+                        let from = access::place(&peer, *cell);
+                        self.shared.deeds.hear(from, &follow);
+                        self.carry_deeds(now);
+                    }
+                    (Say::Follow(_), None) => {}
+                    (Say::Followed(number), _) => self.shared.deeds.followed(&peer, number),
+                    (say, _) => self.shared.desk.receive(peer, say),
+                }
                 self.carry_access(now);
             }
             #[cfg(feature = "vaults")]
@@ -2078,7 +2109,7 @@ impl<A: Address> Device<A> {
             let mut others: Vec<(Member, bool)> = others
                 .map(|member| (member, up.contains(&member)))
                 .collect();
-            others.sort_unstable();
+            sort_few(&mut others);
             others
         };
         let cell = Cell {
@@ -2360,6 +2391,34 @@ impl<A: Address> Device<A> {
         }
     }
 
+    fn access_due(&self) -> Option<Instant> {
+        if !access::ON {
+            return None;
+        }
+        let (papers, deeds) = (self.shared.desk.next_due(), self.shared.deeds.next_due());
+        let first = papers.into_iter().chain(deeds).min()?;
+        Some(Instant::from_micros(first * 1000))
+    }
+
+    /// Has other devices do what follows from what has happened here, and does what they say.
+    fn carry_deeds(&mut self, now: Instant) {
+        let ms = now.as_micros() / 1000;
+        let shared = &mut self.shared;
+        let waits = shared.deeds.next_due().is_none_or(|due| due > ms);
+        if !access::ON || waits && shared.machine.is_none() {
+            return;
+        }
+        shared.now_ms = ms;
+        let out = deeds::tend(&mut self.shared);
+        let shared = &mut self.shared;
+        let Some(fleet) = shared.fleet.as_ref().filter(|_| !out.is_empty()) else {
+            return;
+        };
+        for (device, cell, message) in out {
+            self.cluster.tell(now, device, cell, message, fleet);
+        }
+    }
+
     /// Sees to who may do what: passes papers on, and lets go of those who may not be here
     /// any more.
     fn carry_access(&mut self, now: Instant) {
@@ -2395,12 +2454,29 @@ impl<A: Address> Device<A> {
                 self.cluster.send(&to, &message);
             }
         }
-        if core::mem::take(&mut shared.desk.replaced)
-            && let Some(machine) = &mut shared.machine
-        {
+        if core::mem::take(&mut shared.desk.replaced) {
             let people = shared.desk.people();
+            self.cluster.hold(&me, people.clone());
+            #[cfg(feature = "branches")]
+            shared
+                .holding
+                .withhold(people.as_ref().map(|p| p.borrow()).as_deref());
             let people = people.as_ref().map(|people| people.borrow());
-            machine.people(people.as_deref());
+            // What it may not see any more does not stay.
+            if let Some(people) = people.as_ref().filter(|p| p.is_held(&me.0[..8])) {
+                let [fleet, cell, _] = &mut shared.stores;
+                let mut fewer = false;
+                for store in [fleet, cell] {
+                    fewer |= store.keep_only(|key| cluster::may_see(people, &me.0, key));
+                }
+                if fewer {
+                    shared.store_changed = true;
+                    shared.actions.push_back(Action::PersistStore);
+                }
+            }
+            if let Some(machine) = &mut shared.machine {
+                machine.people(people.as_deref());
+            }
         }
         if core::mem::take(&mut shared.desk.changed) {
             for slot in &mut self.slots {
@@ -2466,6 +2542,7 @@ impl<A: Address> Device<A> {
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
         self.carry_access(now);
+        self.carry_deeds(now);
         self.tend_machine(now);
         #[cfg(feature = "files")]
         self.carry_files(now);
@@ -2614,12 +2691,7 @@ impl<A: Address> Device<A> {
             .chain(self.tailnet_due())
             .chain(self.files_due())
             .chain(self.vaults_due())
-            .chain(
-                self.shared
-                    .desk
-                    .next_due()
-                    .map(|ms| Instant::from_micros(ms * 1000)),
-            )
+            .chain(self.access_due())
             .chain(self.records_due())
             .chain(self.introduction_due())
             .chain(lookup::deadline(
@@ -2985,7 +3057,7 @@ impl<A: Address> Device<A> {
         let (casting, era) = (self.shared.records.casting(), self.shared.records.era());
         #[cfg(not(feature = "records"))]
         let (casting, era) = (None, None);
-        members.sort_unstable();
+        sort_few(&mut members);
         let members = Electorate {
             members,
             casting,

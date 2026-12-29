@@ -282,8 +282,9 @@ nothing grows with the number of devices that ever wrote.
   only on the device it belongs to (Set and Delete elsewhere answer `01`).
 - **A DHT entry stored by anyone but its writer** (below).
 
-A member can still write any other key of its cell or fleet, read
-everything replicated to it, and acknowledge job changes it does not hold;
+A member can still write any other key of its cell or fleet and read
+everything replicated to it, unless an admin has given it a role that says otherwise
+([access](access.md#what-devices-share)), and acknowledge job changes it does not hold;
 signed checkpoints and per-reader tags are the planned answers.
 
 ### Passing changes on

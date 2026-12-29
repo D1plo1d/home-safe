@@ -118,8 +118,10 @@ message Place {
   uint32 cell = 2;
 }
 
-// What a device may do besides what all may: read and change data of its own group, and
-// write what is its own.
+// What a device may do with the data that devices share, by the permissions "data.read" and
+// "data.write", of all of it or what is under a key. One that is not named here may both, as
+// ever. What is its own (`cell/dev/`) every device writes and reads. The roles are for
+// everywhere: one for a place is of no use here.
 message DeviceRole {
   bytes device = 1;
   repeated Given given = 2;
@@ -170,9 +172,10 @@ message Pass {
   bytes thing = 13;
   // Unix milliseconds. Zero: no end.
   uint64 until = 14;
-  // Only for the first phone that opens it.
-  bool first_only = 15;
-  // The one thing that it does, and how often. Zero: as often as one likes.
+  // It was going to be only for the first phone that opens it.
+  reserved 15;
+  // The one thing that it does, if it is a code, and how often. Zero: as often as one likes.
+  // One that is counted is for one device, which does the counting.
   Deed deed = 16;
   uint32 times = 17;
 }

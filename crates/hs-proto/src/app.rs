@@ -234,12 +234,12 @@ pub enum RequestAsk<'a> {
     Letter(&'a [u8]),
     /// Reads one: Answer.letter. NOT_YET: there is none.
     WhichLetter(&'a [u8]),
-    /// For a pass that is for the first who opens it: 32 random bytes that its holder keeps.
-    /// TAKEN: somebody else has. NOT_YET: ask again with the same.
-    OpenPass(&'a [u8]),
     /// Does what a code is for: 16 random bytes, the same if this is asked again. TAKEN: it
-    /// has been used as often as it can be. NOT_YET: ask again with the same.
+    /// has been used as often as it can be. NOT_ALLOWED: whoever gave it may not do that any
+    /// more. NOT_FOUND: there is no such thing to do now, and it does not count.
     UseCode(&'a [u8]),
+    /// The passes here that whoever asks has given, and for admins all others: Answer.passes.
+    Passes,
 }
 
 impl RequestAsk<'_> {
@@ -300,8 +300,8 @@ impl RequestAsk<'_> {
     pub const INVITE: u32 = 107;
     pub const LETTER: u32 = 108;
     pub const WHICH_LETTER: u32 = 109;
-    pub const OPEN_PASS: u32 = 110;
     pub const USE_CODE: u32 = 111;
+    pub const PASSES: u32 = 112;
 }
 
 /// One request, on a stream of its own.
@@ -313,7 +313,7 @@ pub struct Request<'a> {
 
 impl<'a> Message<'a> for Request<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true), bytes(104, true), bytes(105, true), bytes(106, true), bytes(107, true), bytes(108, true), bytes(109, true), bytes(110, true), bytes(111, true)];
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true), bytes(104, true), bytes(105, true), bytes(106, true), bytes(107, true), bytes(108, true), bytes(109, true), bytes(111, true), bytes(112, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -375,8 +375,8 @@ impl<'a> Message<'a> for Request<'a> {
                 107 => Some(RequestAsk::Invite(found[0].bytes)),
                 108 => Some(RequestAsk::Letter(found[0].bytes)),
                 109 => Some(RequestAsk::WhichLetter(found[0].bytes)),
-                110 => Some(RequestAsk::OpenPass(found[0].bytes)),
                 111 => Some(RequestAsk::UseCode(found[0].bytes)),
+                112 => Some(RequestAsk::Passes),
                 _ => None,
             },
         })
@@ -442,8 +442,8 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::Invite(v)) => { put_bytes(out, 107, v); }
             Some(RequestAsk::Letter(v)) => { put_bytes(out, 108, v); }
             Some(RequestAsk::WhichLetter(v)) => { put_bytes(out, 109, v); }
-            Some(RequestAsk::OpenPass(v)) => { put_bytes(out, 110, v); }
             Some(RequestAsk::UseCode(v)) => { put_bytes(out, 111, v); }
+            Some(RequestAsk::Passes) => put_length(out, 112, 0),
         }
     }
 }
@@ -490,6 +490,8 @@ pub enum AnswerResult<'a> {
     Allowed(&'a [u8]),
     Paper(&'a [u8]),
     Letter(&'a [u8]),
+    /// For each `id[16] ‖ how often it has been used[4]`.
+    Passes(&'a [u8]),
 }
 
 impl AnswerResult<'_> {
@@ -523,6 +525,7 @@ impl AnswerResult<'_> {
     pub const ALLOWED: u32 = 104;
     pub const PAPER: u32 = 106;
     pub const LETTER: u32 = 109;
+    pub const PASSES: u32 = 112;
 }
 
 /// The answer to a request. An empty one says that it was done.
@@ -537,7 +540,7 @@ pub struct Answer<'a> {
 
 impl<'a> Message<'a> for Answer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true), bytes(104, true), bytes(106, true), bytes(109, true)];
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true), bytes(104, true), bytes(106, true), bytes(109, true), bytes(112, true)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -573,6 +576,7 @@ impl<'a> Message<'a> for Answer<'a> {
                 104 => Some(AnswerResult::Allowed(found[1].bytes)),
                 106 => Some(AnswerResult::Paper(found[1].bytes)),
                 109 => Some(AnswerResult::Letter(found[1].bytes)),
+                112 => Some(AnswerResult::Passes(found[1].bytes)),
                 _ => None,
             },
         })
@@ -612,6 +616,7 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Allowed(v)) => { put_bytes(out, 104, v); }
             Some(AnswerResult::Paper(v)) => { put_bytes(out, 106, v); }
             Some(AnswerResult::Letter(v)) => { put_bytes(out, 109, v); }
+            Some(AnswerResult::Passes(v)) => { put_bytes(out, 112, v); }
         }
     }
 }
@@ -1614,8 +1619,6 @@ pub struct Allowed<'a> {
     pub until: u64,
     /// The one thing it is about.
     pub thing: &'a [u8],
-    /// It has still to be opened, with open_pass.
-    pub unopened: bool,
     /// What there is to be allowed here, and whether whoever asks may.
     pub permission: Repeated<'a, Permission<'a>>,
     /// What can happen here that others can follow, and what this device can do for others.
@@ -1629,11 +1632,13 @@ pub struct Allowed<'a> {
     pub cell: u32,
     /// Four bytes of the hash of both.
     pub mark: u32,
+    /// For a code: how often it can still be used, if that is counted.
+    pub left: Option<u32>,
 }
 
 impl<'a> Message<'a> for Allowed<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), number(2, false), number(3, false), bytes(4, false), bytes(5, false), bytes(6, false), number(7, false), bytes(8, false), number(9, false), number(13, false), number(14, false), bytes(15, false), number(16, false), four(17, false)];
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), number(3, false), bytes(4, false), bytes(5, false), bytes(6, false), number(7, false), bytes(8, false), number(13, false), number(14, false), bytes(15, false), number(16, false), four(17, false), number(18, false)];
         let mut found = [Slot::default(); 14];
         let which = find(message, FIELDS, &mut found)?;
         all(message, 10, |v| Permission::decode(v).is_some())?;
@@ -1648,15 +1653,15 @@ impl<'a> Message<'a> for Allowed<'a> {
             pass: found[5].bytes,
             until: found[6].number,
             thing: found[7].bytes,
-            unopened: found[8].number != 0,
             permission: Repeated::In(message, 10),
             event: Repeated::In(message, 11),
             action: Repeated::In(message, 12),
-            admins: found[9].number as u32,
-            access: found[10].number,
-            device: found[11].bytes,
-            cell: found[12].number as u32,
-            mark: found[13].number as u32,
+            admins: found[8].number as u32,
+            access: found[9].number,
+            device: found[10].bytes,
+            cell: found[11].number as u32,
+            mark: found[12].number as u32,
+            left: if found[13].there { Some(found[13].number as u32) } else { None },
         })
     }
 
@@ -1669,7 +1674,6 @@ impl<'a> Message<'a> for Allowed<'a> {
         some_bytes(out, 6, self.pass);
         some_u64(out, 7, self.until);
         some_bytes(out, 8, self.thing);
-        some_u64(out, 9, u64::from(self.unopened));
         self.permission.encode(out, 10);
         self.event.encode(out, 11);
         self.action.encode(out, 12);
@@ -1678,6 +1682,7 @@ impl<'a> Message<'a> for Allowed<'a> {
         some_bytes(out, 15, self.device);
         some_u64(out, 16, u64::from(self.cell));
         if self.mark != 0 { put_fixed32(out, 17, self.mark); }
+        if let Some(v) = self.left { put_u64(out, 18, u64::from(v)); }
     }
 }
 

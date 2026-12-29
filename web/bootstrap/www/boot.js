@@ -1339,7 +1339,9 @@ const at = (doing, error) => new Error(`${doing} failed (${error?.message || err
 // `transport` is a session that is already open, when finding the device
 // was how its setup was confirmed. It was found at the first place looked.
 // `identity`: as somebody else than this person, once, to be let in (people.js).
-async function connect(device, onEvent, transport, module = call, identity = vault.identity()) {
+async function connect(device, onEvent, transport, module = call, identity = null) {
+  const own = !identity;
+  identity ||= vault.identity();
   const call = module;
   if (transport && !transport.straight) {
     const [address] = inOrder(device);
@@ -1360,7 +1362,7 @@ async function connect(device, onEvent, transport, module = call, identity = vau
     const key = await readExactly(stream.readable.getReader(), IDENTITY_KEY_LEN);
     call(OP.identityCheck, key, pairing);
     device.key = base64.encode(key);
-    await vault.save();
+    if (vault.data) await vault.save();
   }
 
   // The handshake. After it, the device knows who this is and this page
@@ -1473,7 +1475,7 @@ async function connect(device, onEvent, transport, module = call, identity = vau
     },
   };
 
-  if (identity.some((byte, i) => byte !== vault.identity()[i])) return connection;
+  if (!own) return connection;
   // Where the device says it can be found, for next time. Nothing waits
   // for the answer.
   connection.ask({ addresses: {} }).then(async ({ addresses: told }) => {
@@ -1488,6 +1490,22 @@ async function connect(device, onEvent, transport, module = call, identity = vau
     Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length, linked: Boolean(device.lookup?.claimed) });
   }).catch(() => {});
   return connection;
+}
+
+// Whoever has a link or a code that somebody has given them: they have no devices of their
+// own here, or it has nothing to do with those.
+async function visitor(pass, message = "") {
+  const again = (words) => visitor(pass, words);
+  await (await import("./passes.js")).visit({
+    $, show, say, stage, random,
+    signer: await loadModule("hs_fleet.wasm"),
+    open: async (device, guest) => open(device, undefined, undefined, pass.title, guest, again),
+    reachAs: async (device, seed, run) => {
+      const there = await connect(device, () => {}, undefined, await loadModule(), seed);
+      try { return await run(there); } finally { there.close(); }
+    },
+  }, pass);
+  if (message) say(message, true);
 }
 
 // Runs something of people.js: who else may use this person's devices.
@@ -1505,13 +1523,13 @@ async function people(use) {
       const there = await connect(other, () => {}, undefined, await loadModule(), seed);
       try { return await run(there); } finally { there.close(); }
     },
-    draw: async (link) => {
+    link: (hash) => {
       const url = new URL(ADDRESS);
       url.search = TRIAL ? `?${ASKED}` : "";
-      url.hash = link;
-      counters.meetLink = url.href;
-      return (await import("./join.js")).qr(await loadModule("hs_join.wasm"), url.href);
+      url.hash = hash;
+      return (counters.meetLink = url.href);
     },
+    draw: async (link) => (await import("./join.js")).qr(await loadModule("hs_join.wasm"), page.link(link)),
     back: () => settings(),
     done: (message) => devices(message),
   };
@@ -1585,21 +1603,23 @@ async function share(device, connection, html, frame, camera = null) {
 // `connected` runs once the device has let this phone in and before its
 // app takes the screen.
 let opened = null;
-async function open(device, transport, connected = async () => {}, title = device.name) {
+// `guest`: somebody who has a link (passes.js): the `seed` of that identity, and how to go on
+// `elsewhere`, by the start of a device's identity. `after`: what they see then.
+async function open(device, transport, connected = async () => {}, title = device.name, guest = null, after = null) {
   say(`Connecting to ${device.name}…`);
   // A frame of its own each time: Chrome draws nothing in one that has been hidden
   // and is given another page.
   const frame = $("app").cloneNode();
   $("app").replaceWith(frame);
   const toApp = (message) => frame.contentWindow?.postMessage({ homeSecure: 1, ...message }, "*");
-  const connection = await connect(device, (event) => toApp({ event }), transport);
+  const connection = await connect(device, (event) => toApp({ event }), transport, guest ? await loadModule() : call, guest?.seed);
   await connected(connection);
   const { html, name } = await deviceApp(connection);
   // Known from now on, so that only devices like it are offered beside others.
   const kind = kindOf(html) || "none";
   if (device.kind !== kind) {
     device.kind = kind;
-    if (vault.data.devices.includes(device)) vault.save().catch(() => {});
+    if (vault.data?.devices.includes(device)) vault.save().catch(() => {});
   }
 
   const over = new AbortController();
@@ -1633,6 +1653,24 @@ async function open(device, transport, connected = async () => {}, title = devic
     if (e.data.saw) (seeing ? seeing.then((there) => there?.watcher.saw()).catch(() => {}) : watching?.saw(e.data.saw));
     if (!e.data.id) return;
     try {
+      if (guest && (e.data.share || e.data.camera || e.data.see || e.data.give)) throw new Error("That is up to whoever let you in");
+      // What somebody may watch goes on, on another device that they were let see.
+      if (e.data.go) {
+        const next = guest?.elsewhere(String(e.data.go));
+        toApp({ id: e.data.id, response: Boolean(next) });
+        if (next) { after = () => next(); connection.close(); }
+        return;
+      }
+      // Somebody is to be let watch one thing that the app shows, or whatever it says.
+      if (e.data.give) {
+        const { name, thing, may } = e.data.give;
+        frame.hidden = true;
+        $("shell").hidden = false;
+        try {
+          await people(async (_, page) => (await import("./passes.js")).giveThing(page, device, { name: String(name), thing: new Uint8Array(thing), may: [...may].map(String) }));
+        } finally { say(""); frame.hidden = false; $("shell").hidden = true; }
+        return toApp({ id: e.data.id, response: new Uint8Array() });
+      }
       // The app asks for the screen on which its owner says which devices work
       // together. The page draws it, and the app learns only that it is over.
       if (e.data.share) {
@@ -1681,11 +1719,11 @@ async function open(device, transport, connected = async () => {}, title = devic
     empty.removeAttribute("srcdoc");
     frame.replaceWith(empty);
     $("shell").hidden = false;
-    devices(message, false, Boolean(message));
+    if (after) after(message); else devices(message, false, Boolean(message));
   };
   // Left by the person, in the app, which has a way back above the device's screen.
   opened = { leave: () => { close(""); connection.close(); } };
-  locally.with(connection);
+  if (!guest) locally.with(connection);
   connection.closed.catch(() => {}).finally(() => close(`Lost the connection to ${device.name}.`));
 }
 
@@ -3066,6 +3104,12 @@ function settings() {
     <button id="down" class="row" type="button"><span><b>Backup Wi-Fi</b><small>${backed ? `On for ${count(backed)}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
   const who = list.length ? `<h2>People</h2>
     <button id="people" class="row" type="button"><span><b>Who can use your devices</b><small id="howMany"></small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
+  // For whoever decides about them, and where there is something to say.
+  const decides = list.some((device) => device.happens);
+  const together = decides ? `<h2>Together</h2>
+    <button id="rules" class="row" type="button"><span><b>When something happens</b><small>One device does something for another</small></span><span class="chevron" aria-hidden="true"></span></button>
+    ${list.length > 1 ? `<button id="sharing" class="row" type="button"><span><b>What devices share</b><small>And which ones may change it</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}` : "";
+  const passes = async (use) => people(async (_, page) => use(await import("./passes.js"), page));
   const known = vault.wifi;
   const wifi = known ? `<h2>Wi-Fi for new devices</h2>
     <div class="row"><span><b id="wifiName"></b><small id="wifiNote"></small></span><button id="forget" class="link" type="button">Forget</button></div>` : "";
@@ -3079,7 +3123,7 @@ function settings() {
     $("wifiNote").textContent = gone ? "Forgotten. The next device will ask." : "Filled in when you set up the next one.";
     $("forget").textContent = gone ? "Undo" : "Forget";
   };
-  show(`<h1>Settings</h1>${who}${tailscale}${down}${wifi}${copies}
+  show(`<h1>Settings</h1>${who}${together}${tailscale}${down}${wifi}${copies}
     ${at && !LOOKUP ? "" : `<h2>Your account</h2>
     ${sharing ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}
     <div id="finding"><p class="note">No account server here: this list stays in this ${HOST ? "app" : "browser"}.</p></div>`}
@@ -3092,6 +3136,8 @@ function settings() {
     ...(tailscale ? { away: () => awayFromHome() } : {}),
     ...(down ? { down: () => backupWifi() } : {}),
     ...(who ? { people: () => people((it, page) => it.people(page)) } : {}),
+    ...(together ? { rules: () => passes((it, page) => it.rules(page)) } : {}),
+    ...(together && list.length > 1 ? { sharing: () => passes((it, page) => it.sharing(page)) } : {}),
     ...(sharing ? { others: async () => {
       const { join, page } = await joinPage(() => settings(), (message) => devices(message));
       join.others(page, vault.data.lookup.session);
@@ -3167,7 +3213,7 @@ async function boot() {
   // The pairing code arrives in the URL fragment, which is never sent to
   // the server. It is a secret: take it out of the address bar and history.
   let pairing = location.hash.slice(1);
-  let joining = null, meeting = null;
+  let joining = null, meeting = null, pass = null;
   if (pairing) {
     history.replaceState(null, "", location.pathname + location.search);
     if (pairing.startsWith("join.")) {
@@ -3178,6 +3224,12 @@ async function boot() {
       meeting = (await import("./people.js")).read(pairing);
       pairing = "";
       if (!meeting) say("That is not a Home Secure code.", true);
+    } else if (pairing.startsWith("pass.")) {
+      pass = (await import("./passes.js")).read(pairing);
+      // It stays in the address, so that it is there again after a reload.
+      if (pass) history.replaceState(null, "", `${location.pathname}${location.search}#${pairing}`);
+      else say("That is not a Home Secure code.", true);
+      pairing = "";
     } else try { await setup.learn(pairing); } catch { pairing = ""; say("That is not a Home Secure code.", true); }
   }
   const missing = await unsupported();
@@ -3186,6 +3238,7 @@ async function boot() {
       <p>Home Secure only runs where it can connect to your devices securely and keep your keys safe. ${missing}</p>
       <p>The current Chrome on Android and Safari on an up-to-date iPhone both can.</p>${stage("still")}`);
   }
+  if (pass) return visitor(pass);
   if (pairing && !setup.routes.length) {
     return show(`<h1>Set this device up in another browser</h1>
       <p>It is set up over Bluetooth, which this browser cannot use. Scan its code again with Chrome on an Android phone, or open Chrome on a computer that has Bluetooth.</p>${stage("still")}`);

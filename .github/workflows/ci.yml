@@ -487,6 +487,12 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
       # Two phones with one vault and no server: what one changes reaches the other
       # through devices, one of which has an SD card.
+      - name: Guests, agents, codes and one thing after another, in a real browser
+        run: |
+          timeout 390 node web/bootstrap/tests/passes.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # Two phones with one vault and no server: what one changes reaches the other
+      # through devices, one of which has an SD card.
       - name: Phones that share a vault through their devices
         run: |
           timeout 290 node web/bootstrap/tests/locally.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \

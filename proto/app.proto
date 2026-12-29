@@ -152,12 +152,12 @@ message Request {
     Letter letter = 108 [lazy = true];
     // Reads one: Answer.letter. NOT_YET: there is none.
     WhichLetter which_letter = 109 [lazy = true];
-    // For a pass that is for the first who opens it: 32 random bytes that its holder keeps.
-    // TAKEN: somebody else has. NOT_YET: ask again with the same.
-    bytes open_pass = 110;
     // Does what a code is for: 16 random bytes, the same if this is asked again. TAKEN: it
-    // has been used as often as it can be. NOT_YET: ask again with the same.
+    // has been used as often as it can be. NOT_ALLOWED: whoever gave it may not do that any
+    // more. NOT_FOUND: there is no such thing to do now, and it does not count.
     bytes use_code = 111;
+    // The passes here that whoever asks has given, and for admins all others: Answer.passes.
+    Nothing passes = 112;
   }
 }
 
@@ -207,6 +207,8 @@ message Answer {
     Allowed allowed = 104 [lazy = true];
     bytes paper = 106;
     Letter letter = 109 [lazy = true];
+    // For each `id[16] ‖ how often it has been used[4]`.
+    bytes passes = 112;
   }
 }
 
@@ -561,8 +563,7 @@ message Allowed {
   uint64 until = 7;
   // The one thing it is about.
   bytes thing = 8;
-  // It has still to be opened, with open_pass.
-  bool unopened = 9;
+  reserved 9;
   // What there is to be allowed here, and whether whoever asks may.
   repeated Permission permission = 10;
   // What can happen here that others can follow, and what this device can do for others.
@@ -576,6 +577,8 @@ message Allowed {
   // Which device this is, and its group.
   bytes device = 15;
   uint32 cell = 16;
+  // For a code: how often it can still be used, if that is counted.
+  optional uint32 left = 18;
 }
 
 message Permission {

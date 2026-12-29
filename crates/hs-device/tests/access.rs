@@ -10,11 +10,11 @@ use std::rc::Rc;
 use asking::{Ask, Status, ask, join, status, told};
 use hs_access::make::{self, Somebody, Told};
 use hs_crypto::identity::Fingerprint;
-use hs_device::proto::access::{For, Pass, Place, Sort};
+use hs_device::proto::access::{Deed, For, Pass, Place, Rule, Sort};
 use hs_device::proto::app::{Allowed, How, Invite, Letter, WhichLetter, WhichPaper, WhichPaperIs};
 use hs_device::proto::{Message, Repeated};
 use hs_device::{
-    Action, Asker, Device, Instant, Machine, Network, People, Permission, State, Who, app,
+    Action, Asker, Device, Instant, Machine, Network, Offer, People, Permission, State, Who, app,
 };
 use hs_provision::{Hostname, Ssid, WifiSecret};
 
@@ -58,9 +58,17 @@ fn entropy(dest: &mut [u8]) {
 #[derive(Clone, Default)]
 struct Kiln {
     people: Rc<RefCell<Option<People>>>,
+    /// What has happened to it.
+    done: Rc<RefCell<VecDeque<&'static str>>>,
+    /// How often its bell rang, and how.
+    rang: Rc<RefCell<Vec<Vec<u8>>>>,
+    /// It has no bell at the moment.
+    mute: Rc<Cell<bool>>,
 }
 
 const FIRE: &str = "kiln.fire";
+const DONE: &str = "kiln.done";
+const RING: &str = "kiln.ring";
 
 impl Machine for Kiln {
     fn request(&mut self, _owner: bool, _request: &[u8]) -> Vec<u8> {
@@ -77,6 +85,32 @@ impl Machine for Kiln {
             title: "Fire it",
             usual: true,
         }]
+    }
+    fn events(&self) -> Vec<Offer> {
+        vec![Offer {
+            what: DONE,
+            title: "It has cooled down",
+            needs: "",
+            choices: Vec::new(),
+        }]
+    }
+    fn happened(&mut self) -> Option<&'static str> {
+        self.done.borrow_mut().pop_front()
+    }
+    fn actions(&self) -> Vec<Offer> {
+        vec![Offer {
+            what: RING,
+            title: "Ring its bell",
+            needs: FIRE,
+            choices: vec![("Once".into(), b"1".into()), ("Twice".into(), b"2".into())],
+        }]
+    }
+    fn act(&mut self, what: &str, with: &[u8]) -> bool {
+        assert_eq!(what, RING);
+        if !self.mute.get() {
+            self.rang.borrow_mut().push(with.into());
+        }
+        !self.mute.get()
     }
     fn people(&mut self, people: Option<&People>) {
         *self.people.borrow_mut() = people.cloned();
@@ -572,4 +606,311 @@ fn a_machine_finds_out_who_another_device_asks_for() {
     assert!(asker.may(FIRE) && !asker.is_admin());
     assert!(people.asker(Who::Owner, None).is_none());
     assert!(people.asker(Who::Person(CAT.identity), None).is_none());
+}
+
+fn name(rig: &Rig, i: usize) -> [u8; 8] {
+    rig.devices[i].pairing_code().identity.0[..8]
+        .try_into()
+        .unwrap()
+}
+
+/// When one of them is done, another rings its bell twice.
+fn when_done<'a>(id: u32, on: &'a [u8; 8], then: &'a [u8; 8], cell: u32) -> Rule<'a> {
+    let place = |device, cell| Some(Place { device, cell });
+    Rule {
+        id,
+        when: place(on, 1),
+        event: DONE,
+        then: place(then, cell),
+        action: RING,
+        with: b"2",
+        an_hour: 3,
+        ..Rule::default()
+    }
+}
+
+#[test]
+fn one_thing_follows_from_another_on_a_device_of_another_group() {
+    for loses_one_in in [0, 4] {
+        let mut rig = Rig::new(&[1, 1, 2, 2]);
+        rig.loses_one_in = loses_one_in;
+        rig.run(30);
+        let names: Vec<_> = (0..4).map(|i| name(&rig, i)).collect();
+        let rules = [
+            when_done(1, &names[0], &names[3], 2),
+            when_done(2, &names[1], &names[1], 1),
+        ];
+        let told = |serial, rules| {
+            let told = Told {
+                fleet: fleet(),
+                serial,
+                people: &[(ANN, 0, &[])],
+                rules,
+                ..Told::default()
+            };
+            make::access(&told, &ANN)
+        };
+        assert_eq!(rig.paper(0, &ANN, &told(1, &rules)), Status::OK);
+        rig.run(60);
+        let rang = |rig: &Rig| -> Vec<usize> {
+            let all = rig.kilns.iter();
+            all.map(|kiln| kiln.rang.borrow().len()).collect()
+        };
+        let done = |rig: &mut Rig, i: usize| {
+            rig.kilns[i].done.borrow_mut().push_back(DONE);
+            rig.run(12);
+        };
+        done(&mut rig, 0);
+        // Once, however often it had to be told.
+        assert_eq!(rang(&rig), [0, 0, 0, 1]);
+        assert_eq!(*rig.kilns[3].rang.borrow(), [b"2"]);
+        // On the same device.
+        done(&mut rig, 1);
+        assert_eq!(rang(&rig), [0, 1, 0, 1]);
+        // Nothing follows from what no rule is about.
+        done(&mut rig, 2);
+        done(&mut rig, 3);
+        assert_eq!(rang(&rig), [0, 1, 0, 1]);
+        // As often as it says in an hour, and no more.
+        for _ in 0..4 {
+            done(&mut rig, 0);
+        }
+        assert_eq!(rang(&rig), [0, 1, 0, 3]);
+        // One that is off is not told later.
+        rig.on[1] = false;
+        done(&mut rig, 1);
+        rig.on[1] = true;
+        // It is gone as soon as an admin says so.
+        assert_eq!(rig.paper(3, &ANN, &told(2, &[])), Status::OK);
+        rig.run(60);
+        let before = rang(&rig);
+        done(&mut rig, 1);
+        assert_eq!(rang(&rig), before);
+    }
+}
+
+#[test]
+fn a_code_rings_the_bell_as_often_as_it_says() {
+    let mut rig = Rig::new(&[1, 1]);
+    rig.run(20);
+    let bob_may = |serial, may: &[&str]| say(serial, &[(ANN, 0, &[]), (BOB, MEMBER, &[])], may);
+    let may = [FIRE, "device.share"];
+    assert_eq!(rig.paper(0, &ANN, &bob_may(1, &may)), Status::OK);
+    let (code, any) = (somebody(9, "Bell"), somebody(10, "Any"));
+    let device = name(&rig, 0);
+    let here = [Place {
+        device: &device,
+        cell: 1,
+    }];
+    let give = |id: u8, holder: &Somebody, times| {
+        let pass = Pass {
+            id: &[id; 16],
+            serial: 1,
+            by: &BOB.identity,
+            name: "Ring the bell",
+            sort: Sort::CODE,
+            holder: &holder.identity,
+            place: Repeated::Of(&here),
+            deed: Some(Deed {
+                action: RING,
+                with: b"1",
+            }),
+            times,
+            ..Pass::default()
+        };
+        make::pass(fleet(), pass, &BOB)
+    };
+    assert_eq!(rig.paper(0, &BOB, &give(1, &code, 2)), Status::OK);
+    assert_eq!(
+        rig.paper(0, &any, &give(2, &any, 0)),
+        Status::MAY_NOT,
+        "not let in yet"
+    );
+    assert_eq!(rig.paper(0, &BOB, &give(2, &any, 0)), Status::OK);
+    let use_it = |rig: &mut Rig, who: &Somebody, once: u8| {
+        status(&rig.ask(0, who, Ask::UseCode(&[once; 16])))
+    };
+    let rang = |rig: &Rig| rig.kilns[0].rang.borrow().len();
+    let left = |rig: &mut Rig| {
+        let told = rig.ask(0, &code, Ask::Allowed);
+        let allowed = <Allowed<'_> as Message>::decode(told!(Allowed, &told)).unwrap();
+        assert!(!allowed.person && allowed.from == "Bob" && allowed.name == "Ring the bell");
+        assert!(allowed.permission.iter().all(|one| !one.may));
+        allowed.left
+    };
+    assert_eq!(left(&mut rig), Some(2));
+    // A code does what it is for, and that is all.
+    assert_eq!(rig.fires(0, &code), Some(false));
+    for what in [
+        Ask::Peers,
+        Ask::Passes,
+        Ask::Switch(How::ON),
+        Ask::Get(b"x"),
+    ] {
+        assert_eq!(status(&rig.ask(0, &code, what)), Status::MAY_NOT);
+    }
+    // While it cannot be done, that does not count.
+    rig.kilns[0].mute.set(true);
+    assert_eq!(use_it(&mut rig, &code, 1), Status::NOT_FOUND);
+    rig.kilns[0].mute.set(false);
+    assert_eq!(use_it(&mut rig, &code, 1), Status::OK);
+    // Asked for again, as the answer got lost.
+    assert_eq!(use_it(&mut rig, &code, 1), Status::OK);
+    assert_eq!((rang(&rig), left(&mut rig)), (1, Some(1)));
+    assert_eq!(use_it(&mut rig, &code, 2), Status::OK);
+    assert_eq!(use_it(&mut rig, &code, 3), Status::TAKEN);
+    assert_eq!((rang(&rig), left(&mut rig)), (2, Some(0)));
+    for once in 1..=20 {
+        assert_eq!(use_it(&mut rig, &any, once), Status::OK);
+    }
+    assert_eq!(rang(&rig), 22);
+    // He sees what he has given, and how often it was used.
+    let told = rig.ask(0, &BOB, Ask::Passes);
+    assert_eq!(
+        told!(Passes, &told)[..20],
+        [&[1; 16][..], &[0, 0, 0, 2]].concat()
+    );
+
+    // Bob may not ring it himself any more, so neither may whoever has his code.
+    assert_eq!(
+        rig.paper(0, &ANN, &bob_may(2, &["device.share"])),
+        Status::OK
+    );
+    assert_eq!(use_it(&mut rig, &any, 30), Status::NOT_ALLOWED);
+    assert_eq!(rig.paper(0, &ANN, &bob_may(3, &[FIRE])), Status::OK);
+    assert_eq!(
+        use_it(&mut rig, &any, 31),
+        Status::MAY_NOT,
+        "nor give anything"
+    );
+    assert_eq!(rang(&rig), 22);
+
+    // After a restart it is known how often it was used.
+    let at = Instant::from_micros(rig.now);
+    rig.step();
+    let mut again = device_with(0, at, &rig);
+    assert!(again.restore_fleet(&rig.devices[0].fleet_bytes()));
+    assert!(again.restore_access(&rig.kept[0]));
+    rig.devices[0] = again;
+    assert_eq!(rig.paper(0, &ANN, &bob_may(4, &may)), Status::OK);
+    assert_eq!(use_it(&mut rig, &code, 4), Status::TAKEN);
+}
+
+fn device_with(i: usize, at: Instant, rig: &Rig) -> Device<SocketAddr> {
+    device(i, at, UNIX + 100, &rig.kilns[i])
+}
+
+#[test]
+fn a_device_sees_and_changes_what_its_role_says() {
+    for loses_one_in in [0, 8] {
+        let mut rig = Rig::new(&[1, 1, 1, 2]);
+        rig.loses_one_in = loses_one_in;
+        rig.run(20);
+        let wait = if loses_one_in == 0 { 25 } else { 90 };
+        fn set(rig: &mut Rig, i: usize, key: &[u8], value: &[u8]) -> Status {
+            let item = hs_device::proto::app::Item { key, value };
+            status(&rig.ask(i, &ANN, Ask::Set(item)))
+        }
+        let has = |rig: &mut Rig, key: &[u8]| -> Vec<bool> {
+            (0..4)
+                .map(|i| status(&rig.ask(i, &ANN, Ask::Get(key))) == Status::OK)
+                .collect()
+        };
+        assert_eq!(set(&mut rig, 0, b"door/code", b"1234"), Status::OK);
+        assert_eq!(set(&mut rig, 0, b"light/hall", b"on"), Status::OK);
+        rig.run(wait);
+        assert_eq!(has(&mut rig, b"door/code"), [true; 4]);
+
+        // The third sees the lights, and changes nothing.
+        let third = name(&rig, 2);
+        let grants = [hs_device::proto::access::Grant {
+            what: "data.read",
+            under: b"light/",
+        }];
+        let role = |id, may| hs_device::proto::access::Role {
+            id,
+            name: "",
+            to: For::DEVICES,
+            may: Repeated::Of(may),
+        };
+        let given = [hs_device::proto::access::Given {
+            role: 7,
+            place: Repeated::default(),
+        }];
+        let signer = hs_access::key_hash(&ANN.seed);
+        let paper = hs_device::proto::access::Access {
+            fleet: &fleet(),
+            serial: 1,
+            role: Repeated::Of(&[role(7, &grants)]),
+            person: Repeated::Of(&[hs_device::proto::access::Person {
+                identity: &ANN.identity,
+                key: &signer,
+                name: "Ann",
+                given: Repeated::default(),
+            }]),
+            device: Repeated::Of(&[hs_device::proto::access::DeviceRole {
+                device: &third,
+                given: Repeated::Of(&given),
+            }]),
+            ..Default::default()
+        };
+        let kind = hs_device::proto::access::Kind::ACCESS;
+        let paper = hs_access::sign(kind, &paper.to_bytes(), &[ANN.seed]);
+        assert_eq!(rig.paper(0, &ANN, &paper), Status::OK);
+        rig.run(wait);
+        assert_eq!(has(&mut rig, b"door/code"), [true, true, false, true]);
+        assert_eq!(has(&mut rig, b"light/hall"), [true; 4]);
+
+        // What is new reaches it if it may see that, and nothing else does.
+        assert_eq!(set(&mut rig, 3, b"door/bell", b"x"), Status::OK);
+        assert_eq!(set(&mut rig, 3, b"light/attic", b"on"), Status::OK);
+        rig.run(wait);
+        assert_eq!(has(&mut rig, b"door/bell"), [true, true, false, true]);
+        assert_eq!(has(&mut rig, b"light/attic"), [true; 4]);
+        assert_eq!(set(&mut rig, 2, b"light/hall", b"off"), Status::MAY_NOT);
+        // What is its own it writes, and the group sees it.
+        let own = [b"cell/dev/", &third[..], b"/heat"].concat();
+        assert_eq!(set(&mut rig, 2, &own, b"21"), Status::OK);
+        rig.run(wait);
+        assert_eq!(has(&mut rig, &own), [true, true, true, false]);
+    }
+}
+
+/// One that does not go by its role: it holds what it was told not to change, changed.
+#[test]
+fn what_a_device_may_not_change_the_others_do_not_take_from_it() {
+    let mut rig = Rig::new(&[1, 1, 1]);
+    rig.run(20);
+    let item = |value| hs_device::proto::app::Item {
+        key: b"door/code",
+        value,
+    };
+    assert_eq!(
+        status(&rig.ask(0, &ANN, Ask::Set(item(b"1234")))),
+        Status::OK
+    );
+    rig.run(25);
+    // It writes while nobody hears it, and has not been told of its role.
+    rig.on[2] = false;
+    assert_eq!(
+        status(&rig.ask(2, &ANN, Ask::Set(item(b"0000")))),
+        Status::OK
+    );
+    let told = Told {
+        fleet: fleet(),
+        serial: 1,
+        roles: &[(7, For::DEVICES, &["data.read"])],
+        people: &[(ANN, 0, &[])],
+        devices: &[(name(&rig, 2), 7)],
+        ..Told::default()
+    };
+    let paper = make::access(&told, &ANN);
+    assert_eq!(rig.paper(0, &ANN, &paper), Status::OK);
+    rig.run(10);
+    rig.on[2] = true;
+    rig.run(100);
+    for i in 0..2 {
+        let told = rig.ask(i, &ANN, Ask::Get(b"door/code"));
+        assert_eq!(told!(Value, &told), b"1234", "device {i}");
+    }
 }

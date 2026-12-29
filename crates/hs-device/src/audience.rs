@@ -273,6 +273,9 @@ pub(crate) struct Keys {
     under: Option<Option<Under>>,
     /// The members there are now, without this device.
     group: Vec<Member>,
+    /// Those of the group that may not read what is shared, as an admin said: they get no
+    /// keys, as if they were not in it, and the others still read what they write.
+    withheld: Vec<Member>,
     grants: Vec<Held>,
     asking: Vec<Asking>,
     /// Whose keys nobody had, until when that counts.
@@ -304,6 +307,7 @@ impl Keys {
             revoked: 0,
             under: None,
             group: Vec::new(),
+            withheld: Vec::new(),
             grants: Vec::new(),
             asking: Vec::new(),
             failed: Vec::new(),
@@ -407,6 +411,15 @@ impl Keys {
 
     // ---- The group ----
 
+    /// Who gets no keys though they are of the group.
+    pub(crate) fn withhold(&mut self, from: Vec<Member>) {
+        if self.withheld != from {
+            self.withheld = from;
+            // It is looked at anew.
+            self.under = None;
+        }
+    }
+
     /// Sees who is in the group now. If somebody is not any more, the next key
     /// comes into use.
     pub(crate) fn settle(&mut self, fleet: Option<&Fleet>) {
@@ -423,6 +436,9 @@ impl Keys {
         if !group.contains(&me) {
             // One that is not in its own roster is in no group, nor one that only helps.
             group.clear();
+        }
+        if crate::access::ON {
+            group.retain(|member| !self.withheld.contains(member));
         }
         let mut newer = false;
         if let Some(fleet) = fleet {
@@ -451,8 +467,10 @@ impl Keys {
             self.begun = false;
             self.begin();
         }
-        self.asking.retain(|asking| group.contains(&asking.writer));
         self.group = group;
+        let mut asking = core::mem::take(&mut self.asking);
+        asking.retain(|asking| self.writes_for_it(&asking.writer));
+        self.asking = asking;
         self.failed.clear();
         self.collect_soon();
     }
@@ -464,6 +482,12 @@ impl Keys {
 
     fn in_group(&self, who: &Member) -> bool {
         self.group.contains(who)
+    }
+
+    /// Whether this device reads what that one writes for the group.
+    fn writes_for_it(&self, who: &Member) -> bool {
+        self.in_group(who)
+            || crate::access::ON && !self.group.is_empty() && self.withheld.contains(who)
     }
 
     fn knows(&self) -> Option<Under> {
@@ -520,7 +544,7 @@ impl Keys {
 
     /// Asks for the key to what a device writes for the group.
     fn want(&mut self, now: u64, writer: Member) -> Opened {
-        if !self.in_group(&writer) {
+        if !self.writes_for_it(&writer) {
             return Opened::NotForMe;
         }
         if self
@@ -546,15 +570,17 @@ impl Keys {
         let up: Vec<(Member, Fingerprint)> = up
             .iter()
             .map(|peer| (short(&peer.0), *peer))
-            .filter(|(member, _)| self.in_group(member))
+            .filter(|(member, _)| self.writes_for_it(member))
             .collect();
         if up.iter().any(|(member, _)| !self.there.contains(member)) {
             self.collect_soon();
         }
         self.there = up.iter().map(|(member, _)| *member).collect();
         if saved && core::mem::take(&mut self.fresh) {
-            for (_, peer) in &up {
-                self.give_mine(*peer);
+            for (member, peer) in &up {
+                if self.in_group(member) {
+                    self.give_mine(*peer);
+                }
             }
         }
         if now >= self.collect_at {
@@ -564,6 +590,7 @@ impl Keys {
             let missing: Vec<Member> = self
                 .group
                 .iter()
+                .chain(self.withheld.iter().filter(|_| crate::access::ON))
                 .filter(|member| {
                     let held = self
                         .grants
@@ -637,10 +664,13 @@ impl Keys {
     /// What a member of the group says about keys. `saved` as for
     /// [`Keys::tick`].
     pub(crate) fn receive(&mut self, from: Fingerprint, message: &[u8], saved: bool) {
-        let Some(under) = self.knows().filter(|_| self.in_group(&short(&from.0))) else {
+        let from_is = short(&from.0);
+        let Some(under) = self.knows().filter(|_| self.writes_for_it(&from_is)) else {
             return;
         };
         match proto::Keys::decode(message).and_then(|keys| keys.say) {
+            // Not for one that is not to read.
+            Some(Say::Ask(_)) if !self.in_group(&from_is) => {}
             Some(Say::Ask(writer)) => {
                 let Ok(writer) = Member::try_from(writer) else {
                     return;
@@ -663,7 +693,7 @@ impl Keys {
             Some(Say::Give(grant)) => {
                 if let Some(grant) = Grant::told(&grant)
                     && under.covers(&grant.under)
-                    && self.in_group(&short(&grant.writer))
+                    && self.writes_for_it(&short(&grant.writer))
                 {
                     self.given(from, grant);
                 }

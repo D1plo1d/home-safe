@@ -169,11 +169,17 @@ impl<'a> Asker<'a> {
         (!thing.is_empty()).then_some(thing)
     }
 
-    /// The one thing that a code does, if whoever has given it may do that.
+    /// The one thing that a code does. Whether whoever has given it may do that is
+    /// [`Asker::giver_may`].
     pub fn deed(&self) -> Option<Deed<'a>> {
-        let pass = self.pass()?;
-        let deed = pass.deed?;
-        self.above(&pass)?.may(deed.action).then_some(deed)
+        self.pass()?.deed
+    }
+
+    /// Whether whoever has given a pass may do something, here and now.
+    pub fn giver_may(&self, what: &str) -> bool {
+        self.pass().is_some_and(|pass| {
+            self.stands(&pass) && self.above(&pass).is_some_and(|a| a.may(what))
+        })
     }
 
     fn above(&self, pass: &Pass<'a>) -> Option<Asker<'a>> {

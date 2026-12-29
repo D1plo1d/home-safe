@@ -792,6 +792,4 @@ message Follow {
   uint32 rule = 2;
   // When, in Unix milliseconds. Zero: the sender does not know the time.
   uint64 at = 3;
-  // What about: whatever the event's product says of it.
-  bytes about = 4;
 }
