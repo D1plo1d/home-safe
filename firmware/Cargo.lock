@@ -743,6 +743,17 @@ checksum = "524eb3c489760508f71360112bca70f6e53173e6fe48fc5f0efd0f5ab217751d"
 
 [[package]]
 name = "embassy-net-driver-channel"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a07d2eb9f05a6fc876500949856ea1be40773d866d8cb99384f72d0ae4568c16"
+dependencies = [
+ "embassy-futures",
+ "embassy-net-driver",
+ "embassy-sync 0.8.0",
+]
+
+[[package]]
+name = "embassy-net-driver-channel"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ffddaae579de56c144873a31fb8425261d121aff6c7b7a8e94d2ae5201bd330"
@@ -824,7 +835,7 @@ dependencies = [
  "block-device-driver",
  "document-features",
  "embassy-futures",
- "embassy-net-driver-channel",
+ "embassy-net-driver-channel 0.5.0",
  "embassy-sync 0.9.0",
  "embassy-usb-driver",
  "embedded-io-async 0.7.0",
@@ -1831,6 +1842,7 @@ dependencies = [
  "hs-film",
  "hs-shelf",
  "hs-softap",
+ "hs-usbnet",
  "hs-uvc",
  "static_cell",
  "trouble-host",
@@ -1930,6 +1942,16 @@ dependencies = [
  "subtle",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "hs-usbnet"
+version = "0.0.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-net",
+ "embassy-net-driver-channel 0.4.0",
+ "embassy-usb",
 ]
 
 [[package]]

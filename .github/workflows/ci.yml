@@ -60,6 +60,37 @@ jobs:
         run: cargo test --locked -p hs-device --features compact
       - run: cargo doc --workspace --no-deps --locked
 
+  usb-cable:
+    name: A USB network adapter in a real Linux
+    runs-on: ubuntu-latest
+    steps:
+      # This repository uses Git's SHA-256 object format, which
+      # actions/checkout@v4 cannot fetch, so check out with plain git.
+      - name: Check out
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          git -c http.extraheader="AUTHORIZATION: basic $auth" \
+            fetch --quiet --depth 1 origin "$GITHUB_REF"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install Rust and QEMU
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 busybox-static cpio zstd
+      - run: cargo test --locked -p hs-usbnet --features net
+      - name: Lint
+        working-directory: tools/usb-cable
+        run: |
+          cargo fmt --check
+          cargo clippy --release --locked -- -D warnings
+      - run: tools/usb-cable/run.sh
+
   embedded:
     name: Bare-metal build (no_std)
     runs-on: ubuntu-latest
@@ -253,6 +284,10 @@ jobs:
       - name: Build for the ESP32-S31 with a network cable
         run: |
           HS_FEATURES="--features ethernet --features sd-card --features psram" firmware/build.sh s31
+          firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
+      - name: Build for the ESP32-S31 as a USB network adapter
+        run: |
+          HS_FEATURES="--features psram --features usb-cable" firmware/build.sh s31
           firmware/check-size.py firmware/target/riscv32imafc-unknown-none-elf/release/hs-firmware firmware/partitions/8mb.csv 60
       - name: Build for the ESP32-S31 with a USB camera
         run: |

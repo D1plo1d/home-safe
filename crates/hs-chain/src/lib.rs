@@ -71,6 +71,10 @@ pub enum Name<'a> {
     Dns(&'a str),
     /// An IPv4 address.
     Ipv4([u8; 4]),
+    /// The subject's common name, to the letter. Only for what has nothing else, such as a
+    /// machine whose maker gives it a certificate for its serial number: servers on the
+    /// internet are named by the other two.
+    Common(&'a str),
 }
 
 /// A checked bundle of trust anchors.
@@ -172,9 +176,24 @@ pub fn verify(
     name: Name<'_>,
     unix_seconds: u64,
 ) -> Result<(), Error> {
+    check(chain, anchors, name, Some(unix_seconds))
+}
+
+/// The same on a device that does not know what time it is, and may never: on a network
+/// without internet, say. Whether a certificate has run out nobody can tell there.
+pub fn verify_undated(chain: &[&[u8]], anchors: &Anchors<'_>, name: Name<'_>) -> Result<(), Error> {
+    check(chain, anchors, name, None)
+}
+
+fn check(
+    chain: &[&[u8]],
+    anchors: &Anchors<'_>,
+    name: Name<'_>,
+    now: Option<u64>,
+) -> Result<(), Error> {
     let (leaf, others) = chain.split_first().ok_or(Error::Malformed)?;
     let leaf = Certificate::parse(leaf)?;
-    leaf.check_time(unix_seconds)?;
+    leaf.check_time(now)?;
     if !leaf.server_auth
         || leaf
             .key_usage
@@ -213,7 +232,7 @@ pub fn verify(
             if other.subject != current.issuer || current.signed_by(other.spki).is_err() {
                 continue;
             }
-            other.check_time(unix_seconds)?;
+            other.check_time(now)?;
             if !other.ca
                 || other
                     .key_usage
@@ -244,6 +263,8 @@ const OID_RSA_ENCRYPTION: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x
 const OID_EC_PUBLIC_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
 const OID_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 const OID_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
+const OID_COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
+const SET: u8 = 0x31;
 const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
 const OID_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x0f];
 const OID_EXT_KEY_USAGE: &[u8] = &[0x55, 0x1d, 0x25];
@@ -259,7 +280,7 @@ enum Hash {
     Rsa(RsaHash),
 }
 
-/// A TLS 1.3 handshake signature scheme this crate checks.
+/// A TLS handshake signature scheme this crate checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
     /// ecdsa_secp256r1_sha256 (0x0403)
@@ -272,10 +293,26 @@ pub enum Scheme {
     RsaPssSha384,
     /// rsa_pss_rsae_sha512 (0x0806)
     RsaPssSha512,
+    /// rsa_pkcs1_sha256 (0x0401), which TLS 1.3 has no more
+    RsaPkcs1Sha256,
+    /// rsa_pkcs1_sha384 (0x0501), the same
+    RsaPkcs1Sha384,
+    /// rsa_pkcs1_sha512 (0x0601), the same
+    RsaPkcs1Sha512,
 }
 
 impl Scheme {
-    /// From its TLS code point.
+    /// From its TLS code point, in TLS 1.2: with those that 1.3 has no more.
+    pub fn from_code_of_12(code: u16) -> Option<Self> {
+        Some(match code {
+            0x0401 => Self::RsaPkcs1Sha256,
+            0x0501 => Self::RsaPkcs1Sha384,
+            0x0601 => Self::RsaPkcs1Sha512,
+            _ => return Self::from_code(code),
+        })
+    }
+
+    /// From its TLS code point, in TLS 1.3.
     pub fn from_code(code: u16) -> Option<Self> {
         Some(match code {
             0x0403 => Self::EcdsaP256Sha256,
@@ -287,7 +324,7 @@ impl Scheme {
         })
     }
 
-    /// Every scheme, by TLS code point, for a ClientHello.
+    /// Every scheme, by TLS code point, for a ClientHello of TLS 1.3.
     pub const CODES: [u16; 5] = [0x0403, 0x0503, 0x0804, 0x0805, 0x0806];
 }
 
@@ -297,8 +334,8 @@ pub fn leaf_key(certificate: &[u8]) -> Result<&[u8], Error> {
     Ok(Certificate::parse(certificate)?.spki)
 }
 
-/// Checks a TLS 1.3 handshake signature (CertificateVerify) over `message`
-/// with the key in `spki`.
+/// Checks a TLS handshake signature (CertificateVerify, or a ServerKeyExchange of TLS 1.2)
+/// over `message` with the key in `spki`.
 pub fn verify_signed(
     spki: &[u8],
     scheme: Scheme,
@@ -312,6 +349,15 @@ pub fn verify_signed(
         (Scheme::RsaPssSha256, Key::Rsa(k)) => k.verify_pss(RsaHash::Sha256, message, signature),
         (Scheme::RsaPssSha384, Key::Rsa(k)) => k.verify_pss(RsaHash::Sha384, message, signature),
         (Scheme::RsaPssSha512, Key::Rsa(k)) => k.verify_pss(RsaHash::Sha512, message, signature),
+        (Scheme::RsaPkcs1Sha256, Key::Rsa(k)) => {
+            k.verify_pkcs1(RsaHash::Sha256, message, signature)
+        }
+        (Scheme::RsaPkcs1Sha384, Key::Rsa(k)) => {
+            k.verify_pkcs1(RsaHash::Sha384, message, signature)
+        }
+        (Scheme::RsaPkcs1Sha512, Key::Rsa(k)) => {
+            k.verify_pkcs1(RsaHash::Sha512, message, signature)
+        }
         _ => Err(Error::Unsupported),
     }
 }
@@ -372,9 +418,11 @@ impl<'a> Certificate<'a> {
         certificate.end()?;
 
         let mut fields = Reader::new(tbs.contents);
-        // Version 3, the only one with extensions.
-        let version = fields.expect(0xa0)?;
-        if version.contents != [der::INTEGER, 1, 2] {
+        // Version 3, the only one with extensions, or the first, which does not say so. One
+        // of those is no CA's, and names no server but by its common name.
+        if let Some(version) = fields.optional(0xa0)?
+            && version.contents != [der::INTEGER, 1, 2]
+        {
             return Err(Error::Malformed);
         }
         fields.expect(der::INTEGER)?;
@@ -468,8 +516,8 @@ impl<'a> Certificate<'a> {
         value.end()
     }
 
-    fn check_time(&self, now: u64) -> Result<(), Error> {
-        if (self.not_before..=self.not_after).contains(&now) {
+    fn check_time(&self, now: Option<u64>) -> Result<(), Error> {
+        if now.is_none_or(|now| (self.not_before..=self.not_after).contains(&now)) {
             Ok(())
         } else {
             Err(Error::Expired)
@@ -479,6 +527,9 @@ impl<'a> Certificate<'a> {
     /// Whether the certificate names the server, in its subjectAltName
     /// (the subject's common name is not looked at, as browsers do not).
     fn names(&self, name: Name<'_>) -> bool {
+        if let Name::Common(name) = name {
+            return self.common_name() == Some(name.as_bytes());
+        }
         let Some(alt_names) = self.alt_names else {
             return false;
         };
@@ -496,6 +547,28 @@ impl<'a> Certificate<'a> {
             }
         }
         false
+    }
+
+    /// The subject's common name, if it has exactly one.
+    fn common_name(&self) -> Option<&'a [u8]> {
+        let mut found = None;
+        let mut names = Reader::new(self.subject).sequence().ok()?;
+        while !names.is_empty() {
+            let mut set = Reader::new(names.expect(SET).ok()?.contents);
+            while !set.is_empty() {
+                let mut pair = set.sequence().ok()?;
+                let kind = pair.expect(der::OID).ok()?.contents;
+                let value = pair.any().ok()?;
+                // UTF8String or PrintableString.
+                if kind == OID_COMMON_NAME
+                    && (!matches!(value.tag, 0x0c | 0x13)
+                        || found.replace(value.contents).is_some())
+                {
+                    return None;
+                }
+            }
+        }
+        found
     }
 
     /// Checks this certificate's signature with an issuer's key.

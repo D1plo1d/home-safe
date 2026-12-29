@@ -327,6 +327,9 @@ pub fn parts_and_eye(p: esp_hal::peripherals::Peripherals) -> (crate::Parts, Eye
         wifi: p.WIFI,
         #[cfg(feature = "ethernet")]
         cable: Some(cable),
+        // Whoever has a use for the port puts it here.
+        #[cfg(feature = "usb-cable")]
+        usb: None,
         #[cfg(feature = "bluetooth")]
         bluetooth: p.BT,
         rng: p.RNG,
