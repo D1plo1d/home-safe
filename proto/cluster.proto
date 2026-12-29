@@ -55,6 +55,8 @@ message PeerMessage {
     bytes far = 19;
     // Logs of people's vaults, kept for them.
     Vault vault = 20 [lazy = true];
+    // Who may do what, and what devices have each other do.
+    Access access = 21 [lazy = true];
   }
 }
 
@@ -722,4 +724,74 @@ message VaultPart {
   // Of the whole entry. Zero: "I do not have that".
   uint32 length = 3;
   bytes content = 4;
+}
+
+// docs/protocols/access.md. The papers themselves are in access.proto.
+message Access {
+  oneof say {
+    HavePapers have = 1;
+    PaperAsk ask = 2;
+    PaperPart part = 3;
+    PassList passes = 4;
+    Follow follow = 5;
+    // "That is done, or it is not to be": Follow.number.
+    fixed64 followed = 6;
+  }
+}
+
+// What the sender goes by.
+message HavePapers {
+  // The version of its admins.
+  uint32 admins = 1;
+  // The serial of what they have said.
+  uint64 access = 2;
+  // Four bytes of the hash of both.
+  fixed32 mark = 3;
+  // And of the passes that are for both the sender and the receiver.
+  fixed32 passes = 4;
+  // "Tell me the same."
+  bool answer = 5;
+}
+
+message WhichPaper {
+  oneof is {
+    // The admins of this version.
+    uint32 admins = 1;
+    Nothing access = 2;
+    bytes pass = 3;
+  }
+}
+
+message PaperAsk {
+  WhichPaper which = 1;
+  uint32 piece = 2;
+}
+
+message PaperPart {
+  WhichPaper which = 1;
+  uint32 piece = 2;
+  uint32 pieces = 3;
+  // Four bytes of the hash of the whole.
+  fixed32 mark = 4;
+  bytes content = 5;
+}
+
+// Each `id[16] ‖ serial[8]`.
+message PassList {
+  // Those that are for both.
+  bytes here = 1;
+  // Those that are over.
+  bytes over = 2;
+  // "What do you have?"
+  bool answer = 3;
+}
+
+// Something happened on the sender's side, and a rule says that the receiver does something.
+message Follow {
+  fixed64 number = 1;
+  uint32 rule = 2;
+  // When, in Unix milliseconds. Zero: the sender does not know the time.
+  uint64 at = 3;
+  // What about: whatever the event's product says of it.
+  bytes about = 4;
 }

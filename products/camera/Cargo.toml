@@ -39,7 +39,7 @@ hs-device = { path = "../../crates/hs-device" }
 hs-film = { path = "../../crates/hs-film" }
 hs-see = { path = "../../crates/hs-see" }
 hs-uvc = { path = "../../crates/hs-uvc", optional = true }
-hs-firmware = { path = "../../firmware", default-features = false, features = ["data", "psram", "sd-card", "files", "vaults"] }
+hs-firmware = { path = "../../firmware", default-features = false, features = ["data", "psram", "sd-card", "files", "vaults", "access"] }
 
 esp-hal = { version = "1.3.0", features = ["unstable"] }
 esp-rtos = { version = "0.5.0", features = ["embassy", "esp-alloc"] }

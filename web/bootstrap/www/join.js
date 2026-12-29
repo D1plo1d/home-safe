@@ -73,7 +73,11 @@ function draw(call, code, page) {
   url.search = page.query;
   url.hash = `join.${toUrl(code)}`;
   page.shown(url.href);
-  const modules = call(OP.qr, page.utf8.encode(url.href));
+  return qr(call, url.href);
+}
+
+export function qr(call, link) {
+  const modules = call(OP.qr, new TextEncoder().encode(link));
   const side = modules[0];
   let path = "";
   for (let y = 0; y < side; y += 1) {

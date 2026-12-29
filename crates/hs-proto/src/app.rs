@@ -80,6 +80,8 @@ impl Status {
     pub const UNREACHABLE: Self = Self(18);
     /// The item is for other devices than this one.
     pub const NOT_FOR_THIS: Self = Self(19);
+    /// The one who asks has no permission for that.
+    pub const MAY_NOT: Self = Self(20);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -217,6 +219,27 @@ pub enum RequestAsk<'a> {
     /// Adds one (crates/hs-card/src/vault.rs). OK: a device has it on its card. NOT_YET: ask
     /// again with the same.
     VaultAdd(&'a [u8]),
+    /// Who may do what (docs/protocols/access.md): what the one who asks may, and what
+    /// there is that can be allowed. Answer.allowed.
+    Allowed,
+    /// Takes a paper (access.proto). NOT_ALLOWED: whoever signed it may not. NOT_NEWER: it
+    /// is here, or a newer one. NOT_YET: one that it rests on is not here.
+    /// TOO_MANY: no room for another pass.
+    Paper(&'a [u8]),
+    /// Gives one: Answer.paper.
+    WhichPaper(&'a [u8]),
+    /// Lets somebody new leave letters here. Admins only.
+    Invite(&'a [u8]),
+    /// Leaves a piece of one.
+    Letter(&'a [u8]),
+    /// Reads one: Answer.letter. NOT_YET: there is none.
+    WhichLetter(&'a [u8]),
+    /// For a pass that is for the first who opens it: 32 random bytes that its holder keeps.
+    /// TAKEN: somebody else has. NOT_YET: ask again with the same.
+    OpenPass(&'a [u8]),
+    /// Does what a code is for: 16 random bytes, the same if this is asked again. TAKEN: it
+    /// has been used as often as it can be. NOT_YET: ask again with the same.
+    UseCode(&'a [u8]),
 }
 
 impl RequestAsk<'_> {
@@ -271,6 +294,14 @@ impl RequestAsk<'_> {
     pub const VAULT_LOG: u32 = 100;
     pub const VAULT_ENTRY: u32 = 101;
     pub const VAULT_ADD: u32 = 102;
+    pub const ALLOWED: u32 = 104;
+    pub const PAPER: u32 = 105;
+    pub const WHICH_PAPER: u32 = 106;
+    pub const INVITE: u32 = 107;
+    pub const LETTER: u32 = 108;
+    pub const WHICH_LETTER: u32 = 109;
+    pub const OPEN_PASS: u32 = 110;
+    pub const USE_CODE: u32 = 111;
 }
 
 /// One request, on a stream of its own.
@@ -282,7 +313,7 @@ pub struct Request<'a> {
 
 impl<'a> Message<'a> for Request<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true)];
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true), bytes(104, true), bytes(105, true), bytes(106, true), bytes(107, true), bytes(108, true), bytes(109, true), bytes(110, true), bytes(111, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -338,6 +369,14 @@ impl<'a> Message<'a> for Request<'a> {
                 100 => Some(RequestAsk::VaultLog(found[0].bytes)),
                 101 => Some(RequestAsk::VaultEntry(VaultEntry::decode(found[0].bytes)?)),
                 102 => Some(RequestAsk::VaultAdd(found[0].bytes)),
+                104 => Some(RequestAsk::Allowed),
+                105 => Some(RequestAsk::Paper(found[0].bytes)),
+                106 => Some(RequestAsk::WhichPaper(found[0].bytes)),
+                107 => Some(RequestAsk::Invite(found[0].bytes)),
+                108 => Some(RequestAsk::Letter(found[0].bytes)),
+                109 => Some(RequestAsk::WhichLetter(found[0].bytes)),
+                110 => Some(RequestAsk::OpenPass(found[0].bytes)),
+                111 => Some(RequestAsk::UseCode(found[0].bytes)),
                 _ => None,
             },
         })
@@ -397,6 +436,14 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::VaultLog(v)) => { put_bytes(out, 100, v); }
             Some(RequestAsk::VaultEntry(v)) => { let at = begin(out, 101); v.encode(out); end(out, at); }
             Some(RequestAsk::VaultAdd(v)) => { put_bytes(out, 102, v); }
+            Some(RequestAsk::Allowed) => put_length(out, 104, 0),
+            Some(RequestAsk::Paper(v)) => { put_bytes(out, 105, v); }
+            Some(RequestAsk::WhichPaper(v)) => { put_bytes(out, 106, v); }
+            Some(RequestAsk::Invite(v)) => { put_bytes(out, 107, v); }
+            Some(RequestAsk::Letter(v)) => { put_bytes(out, 108, v); }
+            Some(RequestAsk::WhichLetter(v)) => { put_bytes(out, 109, v); }
+            Some(RequestAsk::OpenPass(v)) => { put_bytes(out, 110, v); }
+            Some(RequestAsk::UseCode(v)) => { put_bytes(out, 111, v); }
         }
     }
 }
@@ -440,6 +487,9 @@ pub enum AnswerResult<'a> {
     Watching(&'a [u8]),
     VaultLog(VaultLog<'a>),
     VaultEntry(&'a [u8]),
+    Allowed(&'a [u8]),
+    Paper(&'a [u8]),
+    Letter(&'a [u8]),
 }
 
 impl AnswerResult<'_> {
@@ -470,6 +520,9 @@ impl AnswerResult<'_> {
     pub const WATCHING: u32 = 96;
     pub const VAULT_LOG: u32 = 100;
     pub const VAULT_ENTRY: u32 = 101;
+    pub const ALLOWED: u32 = 104;
+    pub const PAPER: u32 = 106;
+    pub const LETTER: u32 = 109;
 }
 
 /// The answer to a request. An empty one says that it was done.
@@ -484,7 +537,7 @@ pub struct Answer<'a> {
 
 impl<'a> Message<'a> for Answer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true)];
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true), bytes(104, true), bytes(106, true), bytes(109, true)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -517,6 +570,9 @@ impl<'a> Message<'a> for Answer<'a> {
                 96 => Some(AnswerResult::Watching(found[1].bytes)),
                 100 => Some(AnswerResult::VaultLog(VaultLog::decode(found[1].bytes)?)),
                 101 => Some(AnswerResult::VaultEntry(found[1].bytes)),
+                104 => Some(AnswerResult::Allowed(found[1].bytes)),
+                106 => Some(AnswerResult::Paper(found[1].bytes)),
+                109 => Some(AnswerResult::Letter(found[1].bytes)),
                 _ => None,
             },
         })
@@ -553,6 +609,9 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Watching(v)) => { put_bytes(out, 96, v); }
             Some(AnswerResult::VaultLog(v)) => { let at = begin(out, 100); v.encode(out); end(out, at); }
             Some(AnswerResult::VaultEntry(v)) => { put_bytes(out, 101, v); }
+            Some(AnswerResult::Allowed(v)) => { put_bytes(out, 104, v); }
+            Some(AnswerResult::Paper(v)) => { put_bytes(out, 106, v); }
+            Some(AnswerResult::Letter(v)) => { put_bytes(out, 109, v); }
         }
     }
 }
@@ -1537,5 +1596,302 @@ impl<'a> Message<'a> for VaultLog<'a> {
     fn encode(&self, out: &mut Vec<u8>) {
         some_u64(out, 1, u64::from(self.keepers));
         some_bytes(out, 2, self.entries);
+    }
+}
+
+/// What whoever asks may do here.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Allowed<'a> {
+    /// Admins have said who may do what. If not, the device has an owner, who may everything.
+    pub ruled: bool,
+    pub admin: bool,
+    /// One of the people, not somebody they have given a pass.
+    pub person: bool,
+    pub name: &'a str,
+    /// For a pass: whose word it goes back to, which it is, and until when it lasts.
+    pub from: &'a str,
+    pub pass: &'a [u8],
+    pub until: u64,
+    /// The one thing it is about.
+    pub thing: &'a [u8],
+    /// It has still to be opened, with open_pass.
+    pub unopened: bool,
+    /// What there is to be allowed here, and whether whoever asks may.
+    pub permission: Repeated<'a, Permission<'a>>,
+    /// What can happen here that others can follow, and what this device can do for others.
+    pub event: Repeated<'a, Offered<'a>>,
+    pub action: Repeated<'a, Offered<'a>>,
+    /// The papers that the device goes by.
+    pub admins: u32,
+    pub access: u64,
+    /// Which device this is, and its group.
+    pub device: &'a [u8],
+    pub cell: u32,
+    /// Four bytes of the hash of both.
+    pub mark: u32,
+}
+
+impl<'a> Message<'a> for Allowed<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), number(3, false), bytes(4, false), bytes(5, false), bytes(6, false), number(7, false), bytes(8, false), number(9, false), number(13, false), number(14, false), bytes(15, false), number(16, false), four(17, false)];
+        let mut found = [Slot::default(); 14];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 10, |v| Permission::decode(v).is_some())?;
+        all(message, 11, |v| Offered::decode(v).is_some())?;
+        all(message, 12, |v| Offered::decode(v).is_some())?;
+        Some(Self {
+            ruled: found[0].number != 0,
+            admin: found[1].number != 0,
+            person: found[2].number != 0,
+            name: hs_proto::text(found[3].bytes)?,
+            from: hs_proto::text(found[4].bytes)?,
+            pass: found[5].bytes,
+            until: found[6].number,
+            thing: found[7].bytes,
+            unopened: found[8].number != 0,
+            permission: Repeated::In(message, 10),
+            event: Repeated::In(message, 11),
+            action: Repeated::In(message, 12),
+            admins: found[9].number as u32,
+            access: found[10].number,
+            device: found[11].bytes,
+            cell: found[12].number as u32,
+            mark: found[13].number as u32,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, u64::from(self.ruled));
+        some_u64(out, 2, u64::from(self.admin));
+        some_u64(out, 3, u64::from(self.person));
+        some_bytes(out, 4, self.name.as_bytes());
+        some_bytes(out, 5, self.from.as_bytes());
+        some_bytes(out, 6, self.pass);
+        some_u64(out, 7, self.until);
+        some_bytes(out, 8, self.thing);
+        some_u64(out, 9, u64::from(self.unopened));
+        self.permission.encode(out, 10);
+        self.event.encode(out, 11);
+        self.action.encode(out, 12);
+        some_u64(out, 13, u64::from(self.admins));
+        some_u64(out, 14, self.access);
+        some_bytes(out, 15, self.device);
+        some_u64(out, 16, u64::from(self.cell));
+        if self.mark != 0 { put_fixed32(out, 17, self.mark); }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Permission<'a> {
+    pub what: &'a str,
+    /// In words, such as "Take work back from other printers".
+    pub title: &'a str,
+    /// Members usually may.
+    pub usual: bool,
+    pub may: bool,
+}
+
+impl<'a> Message<'a> for Permission<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), number(3, false), number(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            what: hs_proto::text(found[0].bytes)?,
+            title: hs_proto::text(found[1].bytes)?,
+            usual: found[2].number != 0,
+            may: found[3].number != 0,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.what.as_bytes());
+        some_bytes(out, 2, self.title.as_bytes());
+        some_u64(out, 3, u64::from(self.usual));
+        some_u64(out, 4, u64::from(self.may));
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Offered<'a> {
+    pub what: &'a str,
+    pub title: &'a str,
+    /// What it can be done with, if there is a choice.
+    pub choice: Repeated<'a, Choice<'a>>,
+}
+
+impl<'a> Message<'a> for Offered<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 3, |v| Choice::decode(v).is_some())?;
+        Some(Self {
+            what: hs_proto::text(found[0].bytes)?,
+            title: hs_proto::text(found[1].bytes)?,
+            choice: Repeated::In(message, 3),
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.what.as_bytes());
+        some_bytes(out, 2, self.title.as_bytes());
+        self.choice.encode(out, 3);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Choice<'a> {
+    pub title: &'a str,
+    pub with: &'a [u8],
+}
+
+impl<'a> Message<'a> for Choice<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            title: hs_proto::text(found[0].bytes)?,
+            with: found[1].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.title.as_bytes());
+        some_bytes(out, 2, self.with);
+    }
+}
+
+/// What `WhichPaper::is` is one of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WhichPaperIs<'a> {
+    /// The admins of this version.
+    Admins(u32),
+    /// What they have said last.
+    Access,
+    Pass(&'a [u8]),
+}
+
+impl WhichPaperIs<'_> {
+    pub const ADMINS: u32 = 1;
+    pub const ACCESS: u32 = 2;
+    pub const PASS: u32 = 3;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WhichPaper<'a> {
+    /// `None`: nothing, or something that is not known.
+    pub is: Option<WhichPaperIs<'a>>,
+}
+
+impl<'a> Message<'a> for WhichPaper<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, true), bytes(2, true), bytes(3, true)];
+        let mut found = [Slot::default(); 1];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            is: match which {
+                1 => Some(WhichPaperIs::Admins(found[0].number as u32)),
+                2 => Some(WhichPaperIs::Access),
+                3 => Some(WhichPaperIs::Pass(found[0].bytes)),
+                _ => None,
+            },
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self.is {
+            None => {}
+            Some(WhichPaperIs::Admins(v)) => { put_u64(out, 1, u64::from(v)); }
+            Some(WhichPaperIs::Access) => put_length(out, 2, 0),
+            Some(WhichPaperIs::Pass(v)) => { put_bytes(out, 3, v); }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Invite<'a> {
+    /// The SHA-256 of the ML-KEM key that the new one opens a session with, once.
+    pub identity: &'a [u8],
+    /// For how many seconds. Zero: no longer.
+    pub seconds: u32,
+}
+
+impl<'a> Message<'a> for Invite<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            identity: found[0].bytes,
+            seconds: found[1].number as u32,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.identity);
+        some_u64(out, 2, u64::from(self.seconds));
+    }
+}
+
+/// Sealed for whoever has the invitation, so the device cannot read or change it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Letter<'a> {
+    /// The one that it is to or from.
+    pub identity: &'a [u8],
+    /// From the new one, not to them.
+    pub from_them: bool,
+    pub piece: u32,
+    pub pieces: u32,
+    pub content: &'a [u8],
+}
+
+impl<'a> Message<'a> for Letter<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), number(3, false), number(4, false), bytes(5, false)];
+        let mut found = [Slot::default(); 5];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            identity: found[0].bytes,
+            from_them: found[1].number != 0,
+            piece: found[2].number as u32,
+            pieces: found[3].number as u32,
+            content: found[4].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.identity);
+        some_u64(out, 2, u64::from(self.from_them));
+        some_u64(out, 3, u64::from(self.piece));
+        some_u64(out, 4, u64::from(self.pieces));
+        some_bytes(out, 5, self.content);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WhichLetter<'a> {
+    pub identity: &'a [u8],
+    pub from_them: bool,
+    pub piece: u32,
+}
+
+impl<'a> Message<'a> for WhichLetter<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), number(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            identity: found[0].bytes,
+            from_them: found[1].number != 0,
+            piece: found[2].number as u32,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.identity);
+        some_u64(out, 2, u64::from(self.from_them));
+        some_u64(out, 3, u64::from(self.piece));
     }
 }

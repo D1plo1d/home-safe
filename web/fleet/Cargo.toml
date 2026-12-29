@@ -12,12 +12,14 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+hs-access = { workspace = true, features = ["papers", "sign"] }
 hs-card = { workspace = true, features = ["sign"] }
 hs-crypto.workspace = true
 hs-provision.workspace = true
 
 [dev-dependencies]
 hs-cert.workspace = true
+hs-proto.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dlmalloc = { version = "0.2.14", features = ["global"] }

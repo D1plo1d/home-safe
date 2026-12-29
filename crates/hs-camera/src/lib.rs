@@ -16,7 +16,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use hs_device::{Files, Machine, Member, Setup, Watched};
+use hs_device::{Asker, Files, Machine, Member, Permission, Setup, Watched, app};
 use hs_film::{Frame, Kind, Reel};
 use hs_proto::Message;
 use hs_see::Grey;
@@ -36,6 +36,8 @@ const STATUS_OK: u8 = 0;
 const STATUS_BAD: u8 = 1;
 /// How much of a recording one answer has at most.
 const PIECE: usize = 64 * 1024;
+/// Permission for what it has recorded, apart from what it sees now.
+const RECORDINGS: &str = "camera.recordings";
 
 /// How an eye stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,6 +316,30 @@ impl<E: Eye> Camera<E> {
 }
 
 impl<E: Eye> Machine for Camera<E> {
+    fn request_from(&mut self, asker: &Asker<'_>, request: &[u8]) -> Vec<u8> {
+        let ask = m::Request::decode(request).and_then(|request| request.ask);
+        let may = match ask {
+            Some(m::RequestAsk::Read(_)) => asker.may(RECORDINGS),
+            _ => asker.may(hs_device::CAMERA),
+        };
+        if asker.is_admin() || may {
+            return self.request(asker.is_admin(), request);
+        }
+        [app::STATUS_NOT_OWNER].to_vec()
+    }
+
+    fn permissions(&self) -> &'static [Permission] {
+        &[Permission {
+            what: RECORDINGS,
+            title: "Watch what it has recorded",
+            usual: true,
+        }]
+    }
+
+    fn may_hear(&self, asker: &Asker<'_>, _event: &[u8]) -> bool {
+        asker.may(hs_device::CAMERA)
+    }
+
     fn request(&mut self, owner: bool, request: &[u8]) -> Vec<u8> {
         let Some(ask) = m::Request::decode(request).and_then(|request| request.ask) else {
             return [STATUS_BAD].to_vec();

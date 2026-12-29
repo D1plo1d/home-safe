@@ -94,6 +94,7 @@ Consequences that shape the design:
 | `crates/hs-release` | Firmware releases: signed records, and chunk and block hashes so every 1 kB piece is checked; the release tool | Built; carried by `hs-device` (`update.rs`) |
 | `crates/hs-proto`, `proto/`, `tools/proto-gen` | What browsers and devices, and devices among themselves, say to each other, as Protocol Buffers: the descriptions, what is made from it for Rust and JavaScript, and a codec of a few kilobytes, for products' own messages too | Built ([app](protocols/app.md), [cluster](protocols/cluster.md)) |
 | `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices write them, hold copies for others and read them back (`hs-device`) |
+| `crates/hs-access` | Who may do what: people, roles and passes, from papers that admins and people sign ([protocol](protocols/access.md)) | Built, tested with whole simulated devices and in Chrome; never on a chip |
 | `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 | `crates/hs-film`, `web/film` | A camera's film: the last moments of it for those who watch, recordings, and in the browser drawing them and making MP4s | Built, tested in Chrome with a pretend camera |

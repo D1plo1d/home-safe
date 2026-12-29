@@ -15,7 +15,7 @@ case "${1:-}" in
   s31) feature=esp32s31; target=riscv32imafc-unknown-none-elf ;;
   # It has no radio: on the network by a cable. And it is made with external RAM in it.
   p4) feature=esp32p4; target=riscv32imafc-unknown-none-elf
-    HS_FEATURES="--no-default-features --features data --features psram ${HS_FEATURES:-}" ;;
+    HS_FEATURES="--no-default-features --features access --features data --features psram ${HS_FEATURES:-}" ;;
   esp32) feature=esp32; target=xtensa-esp32-none-elf ;;
   *) echo "usage: build.sh c5|s31|p4|esp32" >&2; exit 2 ;;
 esac

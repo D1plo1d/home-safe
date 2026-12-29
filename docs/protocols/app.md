@@ -33,9 +33,15 @@ in the tables here it is in the right-hand column.
 | `roots` | `roots_version` | the version of the roots the device has, zero for none; `BAD_REQUEST` from a device that does not check certificates. See [lookup](lookup.md#checking-the-servers-certificate) |
 | `set_roots` | `roots_version` | replaces them; owner only |
 
+| `allowed` | `allowed` | what whoever asks may do, and what there is that can be allowed |
+| `paper`, `which_paper` | `paper` | takes and gives the papers that say who may do what |
+| `invite`, `letter`, `which_letter` | `letter` | letting in somebody new; the first is for admins |
+
 A device answers `BAD_REQUEST` to a request that it does not know or that
-is not whole, and `NOT_OWNER` to one that only its owner may make: the first
-user enrolled on it.
+is not whole, `NOT_OWNER` to one that only its owner may make, and `MAY_NOT` to one that
+whoever asks has no permission for. The owner is whoever set the device up, until the
+admins of its fleet have said who may do what: from then on it is any of them. See
+[who may do what](access.md), also for what others may ask.
 
 ### Changing the messages
 

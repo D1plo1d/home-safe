@@ -1,7 +1,7 @@
 //! Home Secure's messages as [Protocol Buffers], for devices with little room.
 //!
 //! The messages are described in `proto/`, and the types here are made from that
-//! ([`app`], [`cluster`]; `cargo run -p hs-proto-gen` makes them again). This file is all that
+//! ([`app`], [`cluster`], [`access`]; `cargo run -p hs-proto-gen` makes them again). This file is all that
 //! they share.
 //!
 //! A message is one of two kinds of types, and whoever makes them says which:
@@ -37,6 +37,8 @@ extern crate self as hs_proto;
 
 use alloc::vec::Vec;
 
+#[rustfmt::skip]
+pub mod access;
 #[rustfmt::skip]
 pub mod app;
 #[rustfmt::skip]

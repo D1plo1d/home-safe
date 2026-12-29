@@ -986,6 +986,17 @@ impl<A: Address> Cluster<A> {
             .collect()
     }
 
+    /// Those that are up and understand this one, and the cell that their card names.
+    pub(crate) fn understood(&self, now: Instant) -> Vec<(Fingerprint, u16)> {
+        let links = self
+            .links
+            .iter()
+            .filter(|link| link.up(now) && link.speaks.is_some());
+        links
+            .filter_map(|link| Some((link.peer, link.card.as_ref()?.cell)))
+            .collect()
+    }
+
     /// How each peer is doing.
     pub(crate) fn status(&self, peers: &[Peer], now: Instant) -> Vec<PeerStatus> {
         peers
@@ -1330,6 +1341,9 @@ impl<A: Address> Cluster<A> {
                 #[cfg(feature = "files")]
                 Some(Say::File(message)) => {
                     received.files = Some((peer, message.to_vec()));
+                }
+                Some(Say::Access(message)) => {
+                    received.access = Some((peer, message.to_vec()));
                 }
                 #[cfg(feature = "vaults")]
                 Some(Say::Vault(message)) => {
@@ -2567,6 +2581,8 @@ pub(crate) struct Received {
     /// What it wants of this device's files, or gives (after the kind byte).
     #[cfg(feature = "files")]
     pub(crate) files: Option<(Fingerprint, Vec<u8>)>,
+    /// Something about who may do what.
+    pub(crate) access: Option<(Fingerprint, Vec<u8>)>,
     /// What it has of a vault's log, or wants, or gives.
     #[cfg(feature = "vaults")]
     pub(crate) vaults: Option<(Fingerprint, Vec<u8>)>,

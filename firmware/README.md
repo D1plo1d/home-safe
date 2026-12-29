@@ -110,6 +110,13 @@ on an SD card, and passed on by devices without one. The feature `vaults`, part 
 features, about 30 kB of flash; a build with `--no-default-features` has to name it. It
 does not fit a 4 MB C5 with a card.
 
+### Other people
+
+Letting others use the device ([who may do what](../docs/protocols/access.md)): the feature
+`access`, part of the default features, about 45 kB of flash; a build with
+`--no-default-features` has to name it. The 4 MB builds go without it, for lack of room: such a
+device has its owner and nobody else.
+
 ## Flash
 
 With [`espflash`](https://github.com/esp-rs/espflash) and the board on USB:
