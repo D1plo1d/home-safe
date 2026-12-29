@@ -84,6 +84,7 @@ const browser = await chromium.launch({
 let failed = false;
 let a;
 let b;
+let c;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const picture = async (page, name) => { if (!pictures) return; await pause(700); await page.screenshot({ path: join(pictures, `${name}.png`), fullPage: true }); };
 const link = ({ sim, room }) => `${origin}/?room=${encodeURIComponent(room)}&at=127.0.0.1:${sim.udp_port}#${sim.pairing}`;
@@ -171,10 +172,13 @@ try {
   await b.page.click("#recover");
   await b.page.waitForSelector("#lost");
   await picture(b.page, "second-phone");
+  check((await b.page.textContent("#panel")).includes("Your backup code stays the same"), "and keep the code");
   await b.page.click("#passkey");
   await b.page.waitForSelector("#device0");
   check(await names(b.page) === "attic", `it starts with what the file has (${await names(b.page)})`);
+  const first = await a.page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id);
   check(await visit(b.page, "attic") === "shared", "the second phone shares too");
+  check(await b.page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id) !== first, "and the vault has a new key");
   await home(b.page);
   check(await names(b.page) === "attic,cellar", `it has learned of the other device (${await names(b.page)})`);
   await b.page.locator(".devices li .open", { hasText: "cellar" }).click();
@@ -191,7 +195,7 @@ try {
   check(await names(a.page) === "attic,cellar,shed", `the first phone has the new device (${await names(a.page)})`);
   await a.page.locator(".devices li .open", { hasText: "shed" }).click();
   await a.page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });
-  step("what the second phone sets up, the first one has after its next visit");
+  step("the first phone comes along to the new key by itself, and has what the second one set up");
 
   // 5. Both change something while the other does not know, and the device with the card
   // restarts in between.
@@ -225,8 +229,12 @@ try {
   }
   step("the card and the entries hold nothing that can be read");
 
-  // 7. Another phone was lost: the restored one gets a key of its own.
-  const c = await phone();
+  // 7. The first phone is lost. A third one comes back with the old file, which knows of no
+  // other: the vault gets a new key, and the lost phone is told nothing after that.
+  const vaultKey = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id);
+  const before = await vaultKey(a.page);
+  check(before === await vaultKey(b.page), "both are in the same log");
+  c = await phone();
   await c.page.goto(origin);
   await c.page.click("#restore");
   await c.page.setInputFiles("#backupFile", { name: "home-secure-backup.json", mimeType: "application/json", buffer: Buffer.from(backup) });
@@ -235,19 +243,48 @@ try {
   await c.page.click("#lost");
   await picture(c.page, "lost-phone");
   await c.page.click("#passkey");
-  await c.page.waitForSelector("#backupCode");
-  check(await c.page.textContent("#backupCode") !== code, "a new backup code");
-  await c.page.check("#savedCode");
-  await c.page.click("#saved");
   await c.page.waitForSelector("#device0");
-  check(await visit(c.page, "attic") === "shared", "it shares too");
-  const logs = await Promise.all([a, b, c].map(({ page }) => page.evaluate(() => JSON.parse(localStorage.getItem("home-secure/log/v1")).id)));
-  check(logs[0] === logs[1] && logs[2] !== logs[0], "in a log of its own");
-  step("somebody who lost the other phone starts a log that the lost one cannot read");
+  const everything = await c.page.evaluate(() => JSON.stringify(localStorage));
+  check(!everything.includes(code), "the code is not kept where it can be read");
+  check(await visit(c.page, "attic") === "shared", "the third phone shares");
+  check(await vaultKey(c.page) !== before && await c.page.evaluate(() => localStorage.getItem("home-secure/back")) === null, "under a new key, and the code is forgotten");
+  await home(c.page);
+  check(await names(c.page) === "attic,cellar", `with all there was (${await names(c.page)})`);
+  check(await visit(a.page, "attic") === "left", "the lost phone is left out");
+  await home(a.page);
+  check((await a.page.textContent("#status")).includes("left out"), "and says so");
+  await picture(a.page, "left-out");
+  step("a lost phone: the vault goes on under a new key, and it is left out");
+
+  // 8. The second phone came after that file was saved, so nobody vouched for it: the backup
+  // code brings it back, with what it changed meanwhile.
+  await b.page.goto(link(shed));
+  await b.page.click("#unlock");
+  await name(b.page, "shed");
+  check(await visit(b.page, "attic") === "left", "it is left out too");
+  await settings(b.page);
+  await picture(b.page, "settings-left-out");
+  await b.page.click("#left");
+  await b.page.fill("#code", code.slice(0, -1) + (code.endsWith("0") ? "1" : "0"));
+  await b.page.click("#catchUp");
+  await b.page.waitForSelector("#status.error");
+  await b.page.fill("#code", code);
+  await picture(b.page, "catch-up");
+  await b.page.click("#catchUp");
+  await b.page.waitForSelector("#device0");
+  check(await visit(b.page, "attic") === "shared" && await vaultKey(b.page) === await vaultKey(c.page), "it is back in step");
+  check(await visit(c.page, "attic") === "shared", "the third comes by");
+  await home(c.page);
+  check(await names(c.page) === "attic,cellar,shed", `and has what the second one set up (${await names(c.page)})`);
+  step("one that was left out comes back with the backup code, and brings what it had changed");
+  await visit(a.page, "attic");
+  await home(a.page);
+  check(await names(a.page) === "attic,cellar", `the lost one never hears of it (${await names(a.page)})`);
+  step("the lost phone hears of nothing that came after");
 } catch (error) {
   failed = true;
   console.error(error);
-  for (const [who, phone] of Object.entries({ a, b })) {
+  for (const [who, phone] of Object.entries({ a, b, c })) {
     if (!phone) continue;
     console.error(who, (await phone.page.textContent("body").catch(() => "")).replace(/\s+/g, " ").slice(0, 600));
     console.error(who, await phone.page.evaluate(() => JSON.stringify(window.homeSecure?.counters)).catch(() => ""));

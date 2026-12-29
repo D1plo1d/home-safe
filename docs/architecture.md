@@ -454,10 +454,10 @@ encrypted record in the browser's storage: the vault.
 - The stored record can be saved as a **backup file**. It is exactly as
   encrypted as it is in the browser. The file and the code together set up
   a new phone with the same identity and devices, so no device has to be
-  reset. The new phone keeps the vault's key and the code, so that both go
-  on sharing what they change. Somebody who lost the other one says so, and
-  gets a new vault key, a new lock and a new backup code, as does somebody
-  who gets back into the vault stored in a browser with the code.
+  reset. Coming back this way gives the vault a new key, which is an entry in
+  its log: the person's other phones get it sealed for each of them, a lost one
+  does not, and the backup code stays the same
+  ([a new key](protocols/vault.md#a-new-key)).
 
 - **The list of devices is kept as changes that merge in any order**
   (`web/bootstrap/www/changes.js`): a device added or removed, placed in
