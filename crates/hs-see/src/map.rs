@@ -83,5 +83,5 @@ impl Map {
 fn turned_round([[a, b], [c, d]]: [[f32; 2]; 2]) -> Option<[[f32; 2]; 2]> {
     let whole = a * d - b * c;
     let sound = whole.is_finite() && whole != 0.0;
-    sound.then(|| [[d / whole, -b / whole], [-c / whole, a / whole]])
+    sound.then_some([[d / whole, -b / whole], [-c / whole, a / whole]])
 }
