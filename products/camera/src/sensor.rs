@@ -6,6 +6,7 @@ use hs_camera::{Eye, Sees, Stands};
 use hs_film::Reel;
 use hs_firmware::board;
 use hs_firmware::sensor::{Mode, SensorCamera, Stands as Sensor};
+use hs_see::Grey;
 
 /// 1920×1080, 28 times a second. `Mode::Wide` sees more of a room, in 1280×960.
 const MODE: Mode = Mode::FullHd;
@@ -46,6 +47,14 @@ impl Eye for Port {
 
     fn turn(&mut self, gets: u32, records: bool) {
         self.0.turn(gets, records);
+    }
+
+    fn has_grey(&self) -> bool {
+        true
+    }
+
+    fn grey(&mut self, since: u64) -> Option<Grey> {
+        self.0.grey(embassy_time::Instant::from_millis(since))
     }
 
     fn allow(&mut self, sees: bool) {

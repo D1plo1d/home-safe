@@ -37,6 +37,7 @@ s31 = [
 hs-camera = { path = "../../crates/hs-camera" }
 hs-device = { path = "../../crates/hs-device" }
 hs-film = { path = "../../crates/hs-film" }
+hs-see = { path = "../../crates/hs-see" }
 hs-uvc = { path = "../../crates/hs-uvc", optional = true }
 hs-firmware = { path = "../../firmware", default-features = false, features = ["data", "psram", "sd-card", "files", "vaults", "access"] }
 
@@ -62,6 +63,9 @@ codegen-units = 1
 debug = 2
 panic = "abort"
 
+# It goes through every dot of a picture.
+[profile.release.package.hs-see]
+opt-level = 3
 [profile.release.package.embedded-quic]
 opt-level = 3
 [profile.release.package.hs-proto]
