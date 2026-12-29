@@ -247,7 +247,7 @@ impl Records {
             self.unlink(|_| false);
             return;
         }
-        group.sort_unstable();
+        crate::sort_few(&mut group);
         self.ledger.set_group(&group);
         let there = |peer: &Fingerprint| up.contains(peer) && fleet.decides(peer);
         self.unlink(there);

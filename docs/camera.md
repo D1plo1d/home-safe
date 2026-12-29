@@ -112,7 +112,8 @@ A device whose app offers it (a printer's) can have a camera look at what it doe
 picks the camera in that app, with one tap; both have to be on, and on the list of the phone
 that does it. The camera then belongs to that device's group, but only helps: nothing waits for
 it when it is off. The device's app shows what it sees, over a connection to the camera of its
-own, and the device takes [single pictures](protocols/look.md) through it. The camera goes on
+own, and the device takes [single pictures](protocols/look.md) through it, or has it [look for
+something](protocols/look.md#looking-for-something) and say where that is. The camera goes on
 recording as before, and its switch for Off holds for all of them.
 
 ## Not there

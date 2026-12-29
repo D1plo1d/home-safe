@@ -110,7 +110,7 @@ usb-camera = ["pictures", "dep:hs-uvc", "dep:hs-film", "dep:embassy-usb-driver",
 
 # A sensor on the ESP32-P4's camera port, and its H.264 encoder (src/sensor.rs). It wants
 # external RAM.
-sensor-camera = ["pictures", "dep:hs-film", "dep:esp32p4-camera"]
+sensor-camera = ["pictures", "dep:hs-film", "dep:hs-see", "dep:esp32p4-camera"]
 
 # That camera as a webcam too (src/webcam.rs), on the ESP32-P4's high-speed USB port: for an
 # ESP32-S31 with `usb-camera`, or any computer.
@@ -157,6 +157,7 @@ hs-softap = { path = "../crates/hs-softap" }
 hs-uvc = { path = "../crates/hs-uvc", optional = true }
 hs-usbnet = { path = "../crates/hs-usbnet", features = ["net"], optional = true }
 hs-film = { path = "../crates/hs-film", optional = true }
+hs-see = { path = "../crates/hs-see", optional = true }
 esp32p4-camera = { path = "../vendor/esp32p4-camera", optional = true }
 embassy-usb-driver = { version = "0.3", optional = true }
 embassy-usb-synopsys-otg = { version = "0.5", features = ["host"], optional = true }

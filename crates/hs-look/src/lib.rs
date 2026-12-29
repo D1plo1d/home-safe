@@ -1,5 +1,6 @@
 //! Single pictures from a camera to another device of its group (`docs/protocols/look.md`):
-//! a printer asks for one as each layer begins, say.
+//! a printer asks for one as each layer begins, say. Or a machine has the camera look for
+//! something itself ([`Looker::seek`]), and gets only where that is.
 //!
 //! [`Looker`] is the half of who wants them, and [`Shower`] the camera's. Neither sends
 //! anything itself: what they say goes from machine to machine (`hs_device::Machine::say`),
@@ -16,6 +17,7 @@ use alloc::vec::Vec;
 
 use hs_film::{Frame, Kind, Reel};
 use hs_proto::Message;
+use hs_see::{For, Found, Grey, Place, Seek, Seeker, Sought};
 
 #[rustfmt::skip]
 pub mod messages;
@@ -40,11 +42,112 @@ const AGAIN: u64 = 150;
 const PATIENCE: u64 = 6_000;
 /// How many devices a camera has pictures for.
 const LOOKERS: usize = 8;
+/// How many pictures it remembers, for as many of them. Each takes one or two million bytes.
+const REMEMBERED: usize = 2;
 
 fn said(what: m::SaidWhat) -> Vec<u8> {
     let mut out = Vec::new();
     m::Said { what: Some(what) }.encode(&mut out);
     out
+}
+
+/// In hundredths, as numbers go over the air.
+fn hundredths(value: f32) -> i32 {
+    // What is too large ends at the largest there is.
+    (value * 100.0) as i32
+}
+
+fn dots(value: i32) -> f32 {
+    value as f32 / 100.0
+}
+
+fn asked(number: u32, seek: &Seek) -> m::Seek {
+    let wide = |value: f32| hundredths(value).max(0) as u32;
+    m::Seek {
+        number,
+        what: Some(match seek.what {
+            For::Round(dots) => m::SeekWhat::Round(wide(dots)),
+            For::Thing(dots) => m::SeekWhat::Thing(wide(dots)),
+            For::Nothing => m::SeekWhat::Remember,
+        }),
+        near: seek.near.map(|place| m::Place {
+            x: hundredths(place.at[0]),
+            y: hundredths(place.at[1]),
+            reach: wide(place.reach),
+        }),
+    }
+}
+
+fn wanted(from: &m::Seek) -> Option<Seek> {
+    let what = match from.what.as_ref()? {
+        m::SeekWhat::Round(wide) => For::Round(*wide as f32 / 100.0),
+        m::SeekWhat::Thing(large) => For::Thing(*large as f32 / 100.0),
+        m::SeekWhat::Remember => For::Nothing,
+    };
+    let near = from.near.as_ref().map(|place| Place {
+        at: [dots(place.x), dots(place.y)],
+        reach: place.reach as f32 / 100.0,
+    });
+    Some(Seek { what, near })
+}
+
+fn came(number: u32, sought: &Sought) -> m::Found {
+    let empty = m::Found {
+        number,
+        ..Default::default()
+    };
+    match sought {
+        Sought::There(found) => m::Found {
+            outcome: m::Outcome::THERE,
+            x: hundredths(found.at[0]),
+            y: hundredths(found.at[1]),
+            across: hundredths(found.size[0]).max(0) as u32,
+            down: hundredths(found.size[1]).max(0) as u32,
+            turn: hundredths(found.turn),
+            sure: (found.sure * 100.0) as u32,
+            ..empty
+        },
+        Sought::Remembered => m::Found {
+            outcome: m::Outcome::THERE,
+            ..empty
+        },
+        Sought::Forgotten => m::Found {
+            outcome: m::Outcome::FORGOTTEN,
+            ..empty
+        },
+        Sought::Cannot => m::Found {
+            outcome: m::Outcome::CANNOT,
+            ..empty
+        },
+        Sought::NotThere | Sought::Late => empty,
+    }
+}
+
+/// What a camera said came of it.
+fn heard(what: For, found: &m::Found) -> Sought {
+    match found.outcome {
+        m::Outcome::THERE if what == For::Nothing => Sought::Remembered,
+        m::Outcome::THERE => Sought::There(Found {
+            at: [dots(found.x), dots(found.y)],
+            size: [found.across, found.down].map(|v| v as f32 / 100.0),
+            turn: dots(found.turn),
+            sure: (found.sure as f32 / 100.0).min(1.0),
+        }),
+        m::Outcome::FORGOTTEN => Sought::Forgotten,
+        m::Outcome::CANNOT => Sought::Cannot,
+        _ => Sought::NotThere,
+    }
+}
+
+/// Something that a camera is looking for.
+struct Seeking {
+    number: u32,
+    seek: Seek,
+    asked: u64,
+    /// When it was last told, and how long until it is told again: longer every time, as a camera
+    /// that is busy would have nothing but the same question in front of it.
+    told: Option<u64>,
+    again: u64,
 }
 
 /// A picture that has come.
@@ -80,6 +183,8 @@ pub struct Looker {
     asks: bool,
     enough: Option<u32>,
     come: Option<Picture>,
+    seeking: Option<Seeking>,
+    sought: Option<(Sought, [u16; 2])>,
 }
 
 impl Looker {
@@ -140,11 +245,43 @@ impl Looker {
         self.come.take()
     }
 
+    /// Has the camera look for something, in a picture that it takes from now on, and no longer
+    /// for what it was looking for.
+    pub fn seek(&mut self, now: u64, seek: Seek) {
+        self.number = self.number.wrapping_add(1).max(1);
+        self.sought = None;
+        self.seeking = Some(Seeking {
+            number: self.number,
+            seek,
+            asked: now,
+            told: None,
+            again: AGAIN,
+        });
+    }
+
+    /// Whether it is looking for something.
+    pub fn is_seeking(&self) -> bool {
+        self.seeking.is_some()
+    }
+
+    /// What came of it, once that is known, and how large the picture was, in dots.
+    pub fn sought(&mut self) -> Option<(Sought, [u16; 2])> {
+        self.sought.take()
+    }
+
     /// Something the camera said.
     pub fn hear(&mut self, now: u64, message: &[u8]) {
         match m::Said::decode(message).and_then(|said| said.what) {
             Some(m::SaidWhat::Stands(stands)) => self.stands = Some((stands, now)),
             Some(m::SaidWhat::Piece(piece)) => self.piece(now, &piece),
+            Some(m::SaidWhat::Found(found)) => {
+                let this = |seeking: &mut Seeking| seeking.number == found.number;
+                if let Some(seeking) = self.seeking.take_if(this) {
+                    let size = [found.width, found.height];
+                    let size = size.map(|dots| u16::try_from(dots).unwrap_or(0));
+                    self.sought = Some((heard(seeking.seek.what, &found), size));
+                }
+            }
             _ => {}
         }
     }
@@ -229,6 +366,21 @@ impl Looker {
                 return Some(said(m::SaidWhat::Missing(missing)));
             }
         }
+        if let Some(seeking) = &mut self.seeking {
+            if now.saturating_sub(seeking.asked) > PATIENCE {
+                self.seeking = None;
+                self.sought = Some((Sought::Late, [0; 2]));
+            } else if seeking
+                .told
+                .is_none_or(|at| now.saturating_sub(at) > seeking.again)
+            {
+                if seeking.told.replace(now).is_some() {
+                    seeking.again = (2 * seeking.again).min(1_200);
+                }
+                let ask = asked(seeking.number, &seeking.seek);
+                return Some(said(m::SaidWhat::Seek(ask)));
+            }
+        }
         let due = |at: u64| now.saturating_sub(at) >= STAY_EVERY;
         if self.stayed.is_none_or(due) {
             self.stayed = Some(now);
@@ -252,6 +404,13 @@ struct One {
     /// What they get, and the pieces of it that are to be sent.
     gets: Option<(u32, Frame)>,
     pieces: Vec<(u32, u32)>,
+    /// What the camera is to look for, for them.
+    seeks: Option<(u32, Seek)>,
+    /// What came of it last, and whether they are to be told.
+    sought: Option<(u32, Sought, [u32; 2], bool)>,
+    seeker: Seeker,
+    /// Whether it remembers a picture.
+    remembers: bool,
 }
 
 /// Shows others single pictures of the camera on this device.
@@ -283,6 +442,10 @@ impl Shower {
                     wants: None,
                     gets: None,
                     pieces: Vec::new(),
+                    seeks: None,
+                    sought: None,
+                    seeker: Seeker::default(),
+                    remembers: false,
                 });
                 self.all.len() - 1
             }
@@ -325,14 +488,54 @@ impl Shower {
                     (one.gets, one.pieces) = (None, Vec::new());
                 }
             }
+            m::SaidWhat::Seek(from) => match (&mut one.sought, wanted(&from)) {
+                // It has not heard what came of it.
+                (Some((number, .., tells)), _) if *number == from.number => *tells = true,
+                (_, Some(seek)) if one.seeks.is_none_or(|(n, _)| n != from.number) => {
+                    one.seeks = Some((from.number, seek));
+                }
+                _ => {}
+            },
             _ => {}
         }
+    }
+
+    /// Whether the camera is to look for something, in a picture that it takes from now on:
+    /// for whom, and a number, another one each time.
+    pub fn seeks(&self) -> Option<(Member, u32)> {
+        let mut all = self.all.iter();
+        all.find_map(|one| one.seeks.map(|(number, _)| (one.who, number)))
+    }
+
+    /// Looks for what [`Self::seeks`] was about, in such a picture. Without one, the camera cannot.
+    pub fn look(&mut self, which: (Member, u32), picture: Option<Grey>) {
+        let kept = self.all.iter().filter(|one| one.remembers).count();
+        let mut all = self.all.iter_mut();
+        let Some(one) = all.find(|one| one.who == which.0) else {
+            return;
+        };
+        let Some((number, seek)) = one.seeks.take_if(|(number, _)| *number == which.1) else {
+            return;
+        };
+        let size = picture.as_ref().map_or([0; 2], |picture| {
+            [picture.width(), picture.height()].map(|dots| dots as u32)
+        });
+        let full = seek.what == For::Nothing && !one.remembers && kept >= REMEMBERED;
+        let sought = match picture {
+            Some(picture) if !full => one.seeker.look(&seek, picture),
+            _ => Sought::Cannot,
+        };
+        one.remembers |= sought == Sought::Remembered;
+        one.sought = Some((number, sought, size, true));
     }
 
     /// Whether somebody wants pictures at any moment now, so that the camera should be on.
     pub fn is_needed(&self, now: u64) -> bool {
         let mut there = self.all.iter();
-        there.any(|one| now.saturating_sub(one.heard) < GONE && (one.awake || one.wants.is_some()))
+        there.any(|one| {
+            now.saturating_sub(one.heard) < GONE
+                && (one.awake || one.wants.is_some() || one.seeks.is_some())
+        })
     }
 
     /// Whether somebody waits for a picture.
@@ -367,6 +570,16 @@ impl Shower {
             let one = &mut self.all[self.turn];
             if core::mem::take(&mut one.asks) {
                 return Some((one.who, said(m::SaidWhat::Stands(stands))));
+            }
+            if let Some((number, sought, size, tells @ true)) = &mut one.sought {
+                *tells = false;
+                let [width, height] = *size;
+                let found = m::Found {
+                    width,
+                    height,
+                    ..came(*number, sought)
+                };
+                return Some((one.who, said(m::SaidWhat::Found(found))));
             }
             let Some((number, frame)) = &one.gets else {
                 continue;

@@ -97,6 +97,8 @@ final class HomeSecureUITests: XCTestCase {
         app.launch()
         see(place, "the list after a restart", seconds: 60)
         place.swipeLeft()
+        // On a busy Mac the swipe can come before the list listens.
+        if !app.buttons["Remove"].waitForExistence(timeout: 5) { place.swipeLeft() }
         app.buttons["Remove"].tap()
         see(app.staticTexts["No devices yet"], "an empty list")
         keep("7 empty")

@@ -5,6 +5,7 @@
 //! and takes what it records from. The sensor sees only while somebody needs that.
 
 use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::cell::{RefCell, RefMut};
 
 use embassy_executor::{SpawnError, Spawner};
@@ -18,6 +19,7 @@ use esp_hal::time::Rate;
 pub use esp32p4_camera::ov5647::Mode;
 use esp32p4_camera::{csi, h264, ov5647};
 use hs_film::{Governor, Kind, Reel};
+use hs_see::Grey;
 
 use crate::board::Eye;
 
@@ -48,6 +50,9 @@ struct Seen {
     records: bool,
     /// See [`SensorCamera::allow`].
     sees: bool,
+    /// Since when a picture is wanted before it is encoded, and that.
+    wants: Option<Instant>,
+    grey: Option<(Instant, Grey)>,
 }
 
 /// The camera, as the product's machine has it. Every copy is the same one.
@@ -58,6 +63,9 @@ pub struct SensorCamera(Rc<RefCell<Seen>>);
 const LINGER: Duration = Duration::from_secs(10);
 /// How long to wait for a picture before starting the sensor anew.
 const SILENCE: Duration = Duration::from_millis(1500);
+
+/// From when the sensor begins to see a picture until all of it is here, and a little more.
+const SEES: Duration = Duration::from_millis(80);
 
 /// Bytes a second that its film takes at most.
 const fn most(mode: Mode) -> u32 {
@@ -83,6 +91,8 @@ impl SensorCamera {
             gets: 0,
             records: false,
             sees: false,
+            wants: None,
+            grey: None,
         })));
         #[cfg(feature = "webcam")]
         spawner.spawn(crate::webcam::run(parts.usb, camera.clone(), mode)?);
@@ -113,6 +123,20 @@ impl SensorCamera {
     /// Whether the owner lets it see. Until this says so nothing goes out over USB.
     pub fn allow(&self, sees: bool) {
         self.0.borrow_mut().sees = sees;
+    }
+
+    /// How bright each dot of a picture is that the sensor began to see after `since`, once
+    /// there is one. To be asked until there is.
+    pub fn grey(&self, since: Instant) -> Option<Grey> {
+        let mut seen = self.0.borrow_mut();
+        seen.needed = Some(Instant::now());
+        let good = |(taken, _): &mut (Instant, Grey)| *taken >= since + SEES;
+        if let Some((_, grey)) = seen.grey.take_if(good) {
+            seen.wants = None;
+            return Some(grey);
+        }
+        seen.wants = Some(since);
+        None
     }
 
     /// Its last pictures, if the owner lets it see: for whoever is on the cable.
@@ -233,7 +257,15 @@ async fn film(
         let Ok(picture) = with_timeout(SILENCE, port.next()).await else {
             return Stands::Silent;
         };
-        let ms = Instant::now().as_millis();
+        let now = Instant::now();
+        let ms = now.as_millis();
+        let wants = camera.0.borrow().wants;
+        if wants.is_some_and(|since| now >= since + SEES) {
+            let grey = bright(picture.bytes(), mode.size());
+            let mut seen = camera.0.borrow_mut();
+            seen.wants = None;
+            seen.grey = grey.map(|grey| (now, grey));
+        }
         {
             let mut seen = camera.0.borrow_mut();
             key |= seen.reel.wants_key();
@@ -264,4 +296,15 @@ async fn film(
         }
     }
     Stands::Works
+}
+
+/// How bright the dots of a picture are, as the port packs them: a byte of colour before each two.
+fn bright(bytes: &[u8], (width, height): (u16, u16)) -> Option<Grey> {
+    let mut dots = Vec::new();
+    let count = usize::from(width) * usize::from(height);
+    // Two million bytes: if there is no room for them, the camera goes on without.
+    dots.try_reserve_exact(count).ok()?;
+    let (threes, _) = bytes.as_chunks::<3>();
+    dots.extend(threes.iter().flat_map(|[_, a, b]| [*a, *b]));
+    Grey::new(width.into(), height.into(), dots)
 }

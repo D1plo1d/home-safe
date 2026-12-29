@@ -161,7 +161,7 @@ fn mark(bytes: &[u8]) -> u32 {
     u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]])
 }
 
-fn message(say: AccessSay<'_>) -> Vec<u8> {
+pub(crate) fn message(say: AccessSay<'_>) -> Vec<u8> {
     let access = wire::Access { say: Some(say) }.to_bytes();
     PeerMessage {
         say: Some(PeerMessageSay::Access(&access)),
@@ -332,6 +332,7 @@ impl Desk {
                 self.out.push((from, message(AccessSay::Part(part))));
             }
             AccessSay::Part(part) => self.part(from, &part),
+            // Not for papers (`crate::deeds`).
             AccessSay::Follow(_) | AccessSay::Followed(_) => {}
         }
     }
@@ -653,7 +654,9 @@ fn need(ask: &RequestAsk<'_>) -> Need {
     use RequestAsk as Ask;
     use hs_proto::app::How;
     match ask {
-        Ask::Info | Ask::App | Ask::Addresses | Ask::Allowed | Ask::Paper(_) => Need::Nothing,
+        Ask::Info | Ask::App | Ask::Addresses | Ask::Allowed | Ask::Paper(_) | Ask::UseCode(_) => {
+            Need::Nothing
+        }
         Ask::Lookup
         | Ask::Roots
         | Ask::Peers
@@ -672,6 +675,7 @@ fn need(ask: &RequestAsk<'_>) -> Need {
         | Ask::VaultEntry(_)
         | Ask::VaultAdd(_)
         | Ask::WhichPaper(_)
+        | Ask::Passes
         | Ask::Switch(How::REPORT) => Need::Person,
         Ask::Switch(_) => Need::May(SWITCH),
         Ask::Install(_) | Ask::Follow(_) | Ask::Call(_) => Need::May(PROGRAMS),
@@ -753,9 +757,47 @@ fn allowed(shared: &Shared, asker: &Asker<'_>) -> Vec<u8> {
         &shared.fingerprint,
         shared.fleet.as_ref().map_or(0, |fleet| fleet.card.cell),
     );
-    let events: Vec<Offered<'_>> = Vec::new();
-    let _: Option<Choice<'_>> = None;
+    // Rules are for admins to make, and codes for whoever may do what they are for.
+    let events = if asker.is_admin() {
+        crate::deeds::events(shared)
+    } else {
+        Vec::new()
+    };
+    let mut actions = crate::deeds::actions(shared);
+    actions.retain(|offer| asker.may(offer.needs));
+    let choices: Vec<Vec<Choice<'_>>> = actions
+        .iter()
+        .map(|offer| {
+            let all = offer.choices.iter();
+            all.map(|(title, with)| Choice { title, with }).collect()
+        })
+        .collect();
+    let events: Vec<Offered<'_>> = events
+        .iter()
+        .map(|offer| Offered {
+            what: offer.what,
+            title: offer.title,
+            choice: hs_proto::Repeated::default(),
+        })
+        .collect();
+    let actions: Vec<Offered<'_>> = actions
+        .iter()
+        .zip(&choices)
+        .map(|(offer, choices)| Offered {
+            what: offer.what,
+            title: offer.title,
+            choice: hs_proto::Repeated::Of(choices),
+        })
+        .collect();
     let pass = asker.pass();
+    let left = pass.as_ref().filter(|pass| pass.times != 0).map(|pass| {
+        let id = pass.id.try_into().ok();
+        let used = people
+            .as_ref()
+            .zip(id)
+            .map_or(0, |(p, id)| p.times_used(&id));
+        pass.times.saturating_sub(used)
+    });
     let allowed = Allowed {
         ruled: people.as_ref().is_some_and(|people| people.is_ruled()),
         admin: asker.is_admin(),
@@ -765,10 +807,10 @@ fn allowed(shared: &Shared, asker: &Asker<'_>) -> Vec<u8> {
         pass: pass.as_ref().map_or(&[], |pass| pass.id),
         until: pass.as_ref().map_or(0, |pass| pass.until),
         thing: asker.thing().unwrap_or_default(),
-        unopened: false,
         permission: hs_proto::Repeated::Of(&all),
         event: hs_proto::Repeated::Of(&events),
-        action: hs_proto::Repeated::Of(&events),
+        action: hs_proto::Repeated::Of(&actions),
+        left,
         admins,
         access,
         mark: people.as_ref().map_or(0, |people| people.mark()),
@@ -803,6 +845,21 @@ pub(crate) fn request(
                 Some(paper) => done(AnswerResult::Paper(paper)),
                 None => status(Status::NOT_FOUND),
             }
+        }
+        RequestAsk::Passes => {
+            let people = shared.desk.people();
+            let people = people.as_ref().map(|people| people.borrow());
+            let mut out = Vec::new();
+            for id in people.iter().flat_map(|people| people.passes_here()) {
+                let given = people.as_ref().and_then(|people| people.pass(&id));
+                let theirs = |by: &[u8]| matches!(asker.who(), Who::Person(who) if who == *by);
+                if asker.is_admin() || given.is_some_and(|pass| theirs(pass.by)) {
+                    let used = people.as_ref().map_or(0, |people| people.times_used(&id));
+                    out.extend_from_slice(&id);
+                    out.extend_from_slice(&used.to_be_bytes());
+                }
+            }
+            done(AnswerResult::Passes(&out))
         }
         RequestAsk::Invite(invite) => {
             let invite = Invite::decode(invite)?;

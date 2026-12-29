@@ -13,6 +13,10 @@ hs-device = { workspace = true, features = ["pictures"] }
 hs-film.workspace = true
 hs-look.workspace = true
 hs-proto.workspace = true
+hs-see.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [lints]
 workspace = true

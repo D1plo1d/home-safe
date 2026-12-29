@@ -11,19 +11,20 @@
 
 import { decode, encode, joined } from "./proto.js";
 import { Status } from "./messages.js";
-import { Access, Admins, For, Kind, Signed } from "./access-messages.js";
+import { Access, Admins, For, Kind, Pass, Signed } from "./access-messages.js";
 import { grouping } from "./groups.js";
 
 const OP = { publicKey: 1, who: 4, sign: 8, keyHash: 9, check: 10 };
-const MEMBER = 1;
+export const MEMBER = 1;
+const DAY = 24 * 3600 * 1000;
 const utf8 = new TextEncoder(), text = new TextDecoder();
-const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+export const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-const toUrl = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const fromUrl = (words) => Uint8Array.from(atob(words.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+export const toUrl = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+export const fromUrl = (words) => Uint8Array.from(atob(words.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 
 // A key from a secret, for one thing.
-async function derive(secret, info, length = 32) {
+export async function derive(secret, info, length = 32) {
   const key = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"]);
   return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: utf8.encode(info) }, key, 8 * length));
 }
@@ -32,7 +33,7 @@ async function derive(secret, info, length = 32) {
 
 // What this browser knows of a fleet, and what it can say in it. `id`: in hex; without one,
 // the person's own.
-async function papers(page, id) {
+export async function papers(page, id) {
   const { vault, base64, hex } = page;
   const sign = await page.sign();
   const ownKey = vault.data.fleet && sign(OP.publicKey, base64.decode(vault.data.fleet.seed));
@@ -40,6 +41,8 @@ async function papers(page, id) {
   const fleet = id || own;
   const seed = fleet === own ? base64.decode(vault.data.fleet.seed) : await derive(vault.identity(), "home-secure/papers/v1");
   const mine = { identity: page.identityOf(vault.identity()), key: sign(OP.keyHash, seed) };
+  // `passes`: what this person has given, and for an admin what others have: the paper, and of
+  // this person's the secret in its link. `used`: how often, by what it is known by.
   const kept = () => ((vault.data.papers ||= {})[fleet] ||= { admins: [], access: "" });
   // Goes through what this browser has, and then through one more: whether that is good and
   // newer, and four bytes of what it comes to. No device is believed what it hands over.
@@ -61,7 +64,7 @@ async function papers(page, id) {
     }
     return true;
   }
-  const read = (paper) => { const signed = decode(Signed, paper); return { ...signed, says: decode({ [Kind.ADMINS]: Admins, [Kind.ACCESS]: Access }[signed.kind], signed.body) }; };
+  const read = (paper) => { const signed = decode(Signed, paper); return { ...signed, says: decode({ [Kind.ADMINS]: Admins, [Kind.ACCESS]: Access, [Kind.PASS]: Pass }[signed.kind], signed.body) }; };
   const council = () => {
     const all = kept().admins.map((paper) => read(base64.decode(paper)));
     return all.at(-1)?.says || { version: 0, need: 1, key: own === fleet ? [{ hash: mine.key }] : [] };
@@ -69,8 +72,45 @@ async function papers(page, id) {
   const access = () => { const { access: paper } = kept(); return paper ? read(base64.decode(paper)).says : null; };
   const fleetBytes = Uint8Array.from(fleet.match(/../g), (byte) => parseInt(byte, 16));
   const signed = (kind, type, says) => sign(OP.sign, seed, new Uint8Array([kind]), encode(type, { fleet: fleetBytes, ...says }));
+  // Gives a device the passes that are for it and that it does not have, and hears of others.
+  async function passes(connection, { device, cell }) {
+    const { status, passes: there } = await connection.ask({ passes: {} });
+    if (status !== Status.OK) return false;
+    const known = new Map();
+    for (let at = 0; at + 20 <= (there?.length || 0); at += 20) known.set(hex(there.slice(at, at + 16)), new DataView(there.buffer, there.byteOffset + at + 16).getUint32(0));
+    const ours = kept(), before = JSON.stringify([ours.passes, ours.used]);
+    const says = (one) => read(base64.decode(one.paper)).says;
+    ours.passes = (ours.passes || []).filter((one) => { const { ended, until, serial } = says(one); return !(ended && serial < Date.now() - 30 * DAY) && !(until && until < Date.now() - DAY); });
+    for (const one of ours.passes) {
+      const { id, ended, place } = says(one), here = known.has(hex(id));
+      const isFor = !place.length || place.some((at) => at.device.length ? same(at.device, device) : at.cell === cell);
+      if (!isFor || here === !ended) continue;
+      const said = (await connection.ask({ paper: base64.decode(one.paper) })).status;
+      if (said === Status.TOO_MANY) throw new Error("This device cannot hold more codes and guests. End one first.");
+      // It is over there: somebody else has ended it.
+      if (said === Status.NOT_NEWER && !ended) one.over = true;
+      if (said === Status.NOT_ALLOWED && !ended) throw new Error("You may not give that to others here.");
+    }
+    ours.passes = ours.passes.filter((one) => !one.over);
+    for (const id of known.keys()) {
+      if (known.get(id)) (ours.used ||= {})[id] = known.get(id);
+      if (ours.passes.some((one) => hex(says(one).id) === id)) continue;
+      const { paper } = await connection.ask({ whichPaper: { pass: Uint8Array.from(id.match(/../g), (byte) => parseInt(byte, 16)) } });
+      if (paper) ours.passes.push({ paper: base64.encode(paper) });
+    }
+    return JSON.stringify([ours.passes, ours.used]) !== before;
+  }
   return {
     fleet, mine, access, council, isOwn: fleet === own,
+    // What there is, but for what is over. `secret` only with this person's own.
+    passes: () => (kept().passes || []).map((one) => ({ ...read(base64.decode(one.paper)).says, secret: one.secret, used: 0 }))
+      .filter(({ ended, until }) => !ended && !(until && until < Date.now())).map((one) => ({ ...one, used: kept().used?.[hex(one.id)] || 0 })),
+    // Gives one, or says something else of one that there is.
+    pass(says, secret) {
+      const ours = kept(), id = hex(says.id);
+      const paper = base64.encode(signed(Kind.PASS, Pass, { by: mine.identity, may: [], place: [], ...says, serial: Math.max(Date.now(), (says.serial || 0) + 1) }));
+      ours.passes = [...(ours.passes || []).filter((one) => hex(read(base64.decode(one.paper)).says.id) !== id), { paper, secret }];
+    },
     isAdmin: (person) => council().key.some(({ hash }) => same(hash, person.key)),
     get admin() { return council().key.some(({ hash }) => same(hash, mine.key)); },
     key: () => fleet === own ? base64.encode(ownKey.slice(0, 1312)) : kept().key,
@@ -113,6 +153,7 @@ async function papers(page, id) {
         for (const which of theirs) if (take((await connection.ask({ whichPaper: which })).paper)) news = true;
         for (const paper of [...ours.admins.slice(-1), ours.access]) await give(paper);
       }
+      if (access() && await passes(connection, allowed)) news = true;
       return { allowed, news };
     },
   };
@@ -120,6 +161,16 @@ async function papers(page, id) {
 
 // What there is to be allowed on a device, for the list of what members may.
 const can = (allowed) => allowed.permission.map(({ what, title, usual }) => [what, title, usual]);
+// Remembers that, and what can happen on it and what it can do for others. Whether it is news.
+export function learn(page, device, allowed) {
+  const offers = (all) => all.map(({ what, title, choice }) => [what, title, choice.map((one) => [one.title, page.base64.encode(one.with)])]);
+  const now = { can: can(allowed), happens: offers(allowed.event), does: offers(allowed.action), shares: allowed.admin || allowed.permission.some(({ what, may }) => what === "device.share" && may) };
+  // Only an admin is told what can happen.
+  if (!allowed.admin) delete now.happens;
+  const news = Object.entries(now).some(([name, is]) => JSON.stringify(is) !== JSON.stringify(device[name]));
+  Object.assign(device, now);
+  return news;
+}
 
 // A device is open: it and this browser tell each other what is new. One of an admin's that
 // is not in the fleet yet, although there are people, is put in it.
@@ -128,7 +179,7 @@ export async function keepUp(page, device, connection) {
   // What there is to choose from, before there is anybody to choose for.
   if (!device.fleet && !vault.data.papers) {
     const { allowed } = await connection.ask({ allowed: {} });
-    if (allowed && JSON.stringify(can(allowed)) !== JSON.stringify(device.can || [])) { device.can = can(allowed); await vault.save(); }
+    if (allowed && learn(page, device, allowed)) await vault.save();
     return allowed || null;
   }
   const own = vault.data.fleet && await papers(page);
@@ -137,14 +188,13 @@ export async function keepUp(page, device, connection) {
   const about = own?.fleet === device.fleet ? own : await papers(page, device.fleet);
   const met = await about.exchange(connection);
   if (!met) return null;
-  const now = can(met.allowed);
-  if (JSON.stringify(now) !== JSON.stringify(device.can || [])) { device.can = now; met.news = true; }
+  if (learn(page, device, met.allowed)) met.news = true;
   if (met.news) await vault.save();
   return met.allowed;
 }
 
 // Puts a device in the person's own fleet, in a group of its own.
-async function admit(page, device, connection) {
+export async function admit(page, device, connection) {
   const { admitAlone } = await grouping({ ...page, device, connection });
   await admitAlone();
   await page.vault.save();
@@ -205,7 +255,7 @@ export async function count(page) {
 
 // ------------------------------------------------------------ the screens
 
-const list = (names) => names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+export const list = (names) => names.length < 2 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 export async function people(page, message = "") {
   const { vault, $, show, say } = page;
@@ -219,19 +269,24 @@ export async function people(page, message = "") {
   const says = about?.access(), all = says?.person || [];
   const nameOf = (person) => person.name || "Somebody";
   const isMe = (person) => same(person.identity, about.mine.identity);
+  const given = about?.access() ? about.passes() : [];
+  // Members are there once there is somebody else, agents once there is one.
+  const roles = (says?.role || []).filter(({ id, to }) => to === For.AGENTS || id !== MEMBER || all.length > 1);
+  const mayAdd = mayChange || vault.data.devices.some((d) => d.fleet === about.fleet && d.shares);
   say(message);
   const theirs = shared.filter((one) => one !== about && one.access());
   show(`<h1>People</h1>
     <p>${all.length > 1 ? "They use your devices with their own phone, as far as you let them." : "Let somebody else use your devices, with their own phone and as far as you say."}</p>
-    ${all.length > 1 ? `<div id="who" class="choices"></div>
-      <h2>What members can do</h2>
-      <button id="may" class="row" type="button"><span><b>Members</b><small id="mayNote"></small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}
+    ${all.length > 1 ? `<div id="who" class="choices"></div>` : ""}
+    ${given.length ? `<h2>Guests, agents and codes</h2><div id="given" class="choices"></div>` : ""}
+    ${roles.length && mayChange ? `<h2>What they can do</h2><div id="roles" class="choices"></div>
+      <button id="newRole" class="quiet" type="button">New role</button>` : ""}
     ${theirs.length ? `<p class="note" id="theirs"></p>` : ""}
     <p class="note" id="waiting" hidden></p>
-    <div class="actions">${mayChange ? `<button id="add">Add somebody</button>` : ""}<button id="done" class="quiet">Done</button></div>`, {
-    ...(mayChange ? { add: () => invite(page) } : {}),
+    <div class="actions">${mayAdd ? `<button id="add">Add</button>` : ""}<button id="done" class="quiet">Done</button></div>`, {
+    ...(mayAdd ? { add: async () => (await import("./passes.js")).choose(page, about, mayChange) } : {}),
     done: page.back,
-    ...(all.length > 1 ? { may: () => members(page, about) } : {}),
+    ...(roles.length && mayChange ? { newRole: () => role(page, about, null) } : {}),
   });
   if (theirs.length) $("theirs").textContent = `You also use devices of ${list(theirs.map((one) => nameOf(one.access().person.find((p) => one.isAdmin(p)) || {})))}.`;
   if (all.length > 1) {
@@ -239,18 +294,32 @@ export async function people(page, message = "") {
       const row = Object.assign(document.createElement(isMe(person) ? "div" : "button"), { className: "row", type: "button" });
       row.innerHTML = `<span><b class="whole"></b><small></small></span>${isMe(person) ? "" : `<span class="chevron" aria-hidden="true"></span>`}`;
       page.whole(row.querySelector("b"), isMe(person) ? `${nameOf(person)} (you)` : nameOf(person));
-      row.querySelector("small").textContent = about.isAdmin(person) ? "Admin" : person.given[0]?.place.length ? `Member, on ${person.given[0].place.length === 1 ? "one device" : `${person.given[0].place.length} devices`}` : "Member";
+      row.querySelector("small").textContent = about.isAdmin(person) ? "Admin" : `${says.role.find(({ id }) => id === person.given[0]?.role)?.name || "Member"}${person.given[0]?.place.length ? `, on ${person.given[0].place.length === 1 ? "one device" : `${person.given[0].place.length} devices`}` : ""}`;
       if (!isMe(person)) row.addEventListener("click", () => one(page, about, person));
       $("who").append(row);
     }
-    const role = says.role.find(({ id }) => id === MEMBER);
-    const undecided = known(page, about).filter(([what]) => !says.known.some((grant) => grant.what === what)).length;
-    $("mayNote").textContent = undecided ? `${undecided} new ${undecided === 1 ? "thing" : "things"} to decide` : `${role?.may.length || 0} of ${known(page, about).length} things`;
+  }
+  const row = (into, name, note, then) => {
+    const button = Object.assign(document.createElement("button"), { className: "row", type: "button" });
+    button.innerHTML = `<span><b class="whole"></b><small></small></span><span class="chevron" aria-hidden="true"></span>`;
+    page.whole(button.querySelector("b"), name);
+    button.querySelector("small").textContent = note;
+    button.addEventListener("click", then);
+    $(into).append(button);
+  };
+  if (given.length) {
+    const passes = await import("./passes.js");
+    for (const pass of given) row("given", pass.name, passes.about(page, about, pass), () => passes.one(page, about, pass));
+  }
+  if ($("roles")) {
+    const things = known(page, about), undecided = things.filter(([what]) => !says.known.some((grant) => grant.what === what)).length;
+    for (const one of roles) row("roles", many(one), undecided ? `${undecided} new ${undecided === 1 ? "thing" : "things"} to decide` : `${one.may.length} of ${things.length} things`, () => role(page, about, one));
   }
 }
+const many = ({ id, name, to }) => (id === MEMBER ? "Members" : to === For.AGENTS && name === "Agent" ? "Agents" : name);
 
 // Everything that there is to be allowed on the devices that this browser knows.
-function known(page, about) {
+export function known(page, about) {
   const all = new Map();
   for (const device of page.vault.data.devices) {
     if (about && device.fleet && device.fleet !== about.fleet) continue;
@@ -261,7 +330,7 @@ function known(page, about) {
 
 // Tells the devices, one after the other, as many as answer. Each tells those it is linked
 // with, so this is only quicker, but for those that are in no fleet yet.
-async function spread(page, about, first, after = "") {
+export async function spread(page, about, first, after = "") {
   const { vault, say } = page;
   const all = vault.data.devices.filter((d) => !d.helps && (d.fleet === about.fleet || (about.isOwn && !d.fleet)));
   const rest = all.filter((d) => d !== first), missed = [];
@@ -271,7 +340,7 @@ async function spread(page, about, first, after = "") {
     await page.reach(device, async (there) => {
       if (!device.fleet) await admit(page, device, there);
       const met = await about.exchange(there);
-      if (met) device.can = can(met.allowed);
+      if (met) learn(page, device, met.allowed);
     }).catch(() => missed.push(device));
   }
   await vault.save();
@@ -281,11 +350,11 @@ async function spread(page, about, first, after = "") {
 }
 
 // Has at least one device take a change before it counts. `undo`: what was before.
-async function apply(page, about, change) {
+export async function apply(page, about, change, to) {
   const { vault, say } = page;
   const before = JSON.stringify(vault.data.papers[about.fleet]);
   await change();
-  const devices = vault.data.devices.filter((d) => d.fleet === about.fleet);
+  const devices = to || vault.data.devices.filter((d) => d.fleet === about.fleet);
   let told = null;
   say("Telling your devices…");
   for (const device of devices) {
@@ -299,7 +368,7 @@ async function apply(page, about, change) {
   }
   if (!told) {
     vault.data.papers[about.fleet] = JSON.parse(before);
-    throw new Error("None of your devices could be reached, so nothing was changed. Are you on the same network?");
+    throw new Error(`${to ? to.map(({ name }) => name).join(" and ") : "None of your devices"} could${to ? " not" : ""} be reached, so nothing was changed. Are you on the same network?`);
   }
   await vault.save();
   say("");
@@ -310,22 +379,19 @@ async function apply(page, about, change) {
 
 function one(page, about, person) {
   const { $, show, say, vault, hex } = page;
-  const admin = about.isAdmin(person), given = person.given.find(({ role }) => role === MEMBER);
+  const admin = about.isAdmin(person), [given] = person.given;
   const sign = page.signer;
   const devices = vault.data.devices.filter((d) => d.fleet === about.fleet && !d.helps);
   const idOf = (device) => sign(OP.who, utf8.encode(device.pairing)).slice(0, 8);
   const places = new Set((given?.place || []).map((place) => hex(place.device)));
   say("");
   show(`<h1 class="whole" id="name"></h1>
-    <div class="choices" id="roles">
-      <label class="choice"><input type="radio" name="role" value="member"><span><b>Member</b><small>Uses your devices as you allow under “What members can do”</small></span></label>
-      <label class="choice"><input type="radio" name="role" value="admin"><span><b>Admin</b><small>Can do everything you can, and decides with you who else may</small></span></label>
-    </div>
+    <div class="choices" id="roles"></div>
     ${devices.length > 1 ? `<div id="where"><h2>Where</h2><ul class="switches" id="places"></ul></div>` : ""}
     <div class="actions"><button id="save">Save</button><button id="remove" class="quiet">Remove <span data-who></span></button><button id="back" class="quiet">Back</button></div>`, {
     back: () => people(page),
     save: async () => {
-      const toBe = document.querySelector("[name=role]:checked").value === "admin";
+      const { value } = document.querySelector("[name=role]:checked"), toBe = value === "admin";
       const chosen = devices.filter((d, i) => $(`place-${i}`)?.checked ?? true);
       if (!toBe && !chosen.length) throw new Error("Choose at least one device, or remove them");
       const place = toBe || chosen.length === devices.length ? [] : chosen.map((d) => ({ device: idOf(d), cell: d.cell }));
@@ -333,7 +399,7 @@ function one(page, about, person) {
         const keys = about.council().key.map(({ hash }) => hash);
         if (toBe && !admin) await about.appoint([...keys, person.key]);
         if (!toBe && admin) await about.appoint(keys.filter((key) => !same(key, person.key)));
-        about.write({ person: about.access().person.map((other) => same(other.identity, person.identity) ? { ...person, given: [{ role: MEMBER, place }] } : other) });
+        about.write({ person: about.access().person.map((other) => same(other.identity, person.identity) ? { ...person, given: [{ role: toBe ? MEMBER : Number(value), place }] } : other) });
       });
       await people(page);
       await spread(page, about, told, "Saved.");
@@ -357,9 +423,8 @@ function one(page, about, person) {
   });
   page.whole($("name"), person.name);
   page.whole(document.querySelector("[data-who]"), person.name);
-  const roles = [...document.querySelectorAll("[name=role]")];
-  for (const input of roles) {
-    input.checked = (input.value === "admin") === admin;
+  rolesInto($("roles"), about, admin ? "admin" : given?.role || MEMBER);
+  for (const input of document.querySelectorAll("[name=role]")) {
     input.addEventListener("change", () => { if ($("where")) $("where").hidden = input.value === "admin"; });
   }
   if (!$("where")) return;
@@ -374,7 +439,7 @@ function one(page, about, person) {
 }
 
 // Said for a few seconds, with a way back.
-function undoable(page, words, undo) {
+export function undoable(page, words, undo) {
   const box = document.createElement("div");
   box.className = "toast";
   box.setAttribute("role", "status");
@@ -389,45 +454,79 @@ function undoable(page, words, undo) {
   });
 }
 
-// ---- What members can do ----
+// ---- Roles, and what they can do ----
 
-function members(page, about) {
+// The roles that people can have, to choose one of.
+function rolesInto(box, about, now) {
+  const all = about.access().role.filter(({ to }) => to === For.PEOPLE)
+    .map(({ id, name }) => [id, name, id === MEMBER ? "Uses your devices, as far as you say" : "As far as you say"]);
+  for (const [value, name, note] of [...all, ["admin", "Admin", "Can do everything you can, and decides with you who else may"]]) {
+    const label = Object.assign(document.createElement("label"), { className: "choice" });
+    label.innerHTML = `<input type="radio" name="role"><span><b></b><small></small></span>`;
+    Object.assign(label.querySelector("input"), { value, checked: value === now });
+    label.querySelector("b").textContent = name;
+    label.querySelector("small").textContent = note;
+    box.append(label);
+  }
+}
+
+// Switches for each of `all`, on for what is in `may`. Gives back which are on.
+export function switches(box, all, may, decided = null) {
+  const rows = all.map(([what, title]) => {
+    const row = document.createElement("li");
+    row.innerHTML = `<label><span><b></b><small></small></span><input type="checkbox" role="switch" class="switch"></label>`;
+    row.querySelector("b").textContent = title;
+    if (!decided || decided.has(what)) row.querySelector("small").remove(); else row.querySelector("small").textContent = "New";
+    row.querySelector("input").checked = may.has(what);
+    box.append(row);
+    return row;
+  });
+  return () => all.filter((_, i) => rows[i].querySelector("input").checked).map(([what]) => what);
+}
+
+// `role`: null for a new one.
+export function role(page, about, role, to = For.PEOPLE, back = () => people(page)) {
   const { $, show, say } = page;
-  const all = known(page, about), says = about.access();
-  const role = says.role.find(({ id }) => id === MEMBER) || { id: MEMBER, name: "Member", to: For.PEOPLE, may: [] };
-  const may = new Set(role.may.map(({ what }) => what)), decided = new Set(says.known.map(({ what }) => what));
+  const all = known(page, about), says = about.access(), agents = (role?.to ?? to) === For.AGENTS;
+  const may = new Set((role?.may || []).map(({ what }) => what)), decided = new Set(says.known.map(({ what }) => what));
+  const used = role && (role.id === MEMBER || says.person.some((person) => person.given.some((one) => one.role === role.id)) || about.passes().some((pass) => pass.role === role.id));
+  let on = () => [];
   say("");
-  show(`<h1>What members can do</h1>
-    <p>Everything else is up to admins.</p>
+  show(`<h1 class="whole" id="title"></h1>
+    <p>${agents ? "An agent never may more than whoever it works for." : "Everything else is up to admins."}</p>
+    ${role ? "" : `<label for="name">What is it called?</label><input id="name" maxlength="40" autocomplete="off">
+      <div class="choices"><label class="choice"><input type="radio" name="to" value="${For.PEOPLE}" ${agents ? "" : "checked"}><span><b>For people</b></span></label>
+      <label class="choice"><input type="radio" name="to" value="${For.AGENTS}" ${agents ? "checked" : ""}><span><b>For agents</b><small>Software that works for you</small></span></label></div>`}
     ${all.length ? `<ul class="switches" id="may"></ul>` : `<p class="note">Open your devices here once, and what there is to choose from appears.</p>`}
-    <div class="actions"><button id="save">Save</button><button id="back" class="quiet">Back</button></div>`, {
-    back: () => people(page),
+    <div class="actions"><button id="save">Save</button>${role && !used ? `<button id="remove" class="quiet">Remove this role</button>` : ""}<button id="back" class="quiet">Back</button></div>`, {
+    back,
     save: async () => {
-      const chosen = all.filter((_, i) => $(`may-${i}`).checked).map(([what]) => ({ what }));
+      const name = role?.name || $("name").value.trim();
+      if (!name) throw new Error("Type a name");
       // Of devices that this browser has not seen.
-      const kept = role.may.filter(({ what }) => !all.some((one) => one[0] === what));
+      const kept = (role?.may || []).filter(({ what }) => !all.some((one) => one[0] === what));
+      const now = { id: role?.id || Math.max(99, ...says.role.map(({ id }) => id)) + 1, name, to: role?.to ?? Number(document.querySelector("[name=to]:checked").value), may: [...kept, ...on().map((what) => ({ what }))] };
       const told = await apply(page, about, async () => about.write({
-        role: [...says.role.filter(({ id }) => id !== MEMBER), { ...role, may: [...kept, ...chosen] }],
+        role: [...says.role.filter(({ id }) => id !== now.id), now],
         known: [...says.known.filter(({ what }) => !all.some((one) => one[0] === what)), ...all.map(([what]) => ({ what }))],
       }));
-      await people(page);
+      await back();
       await spread(page, about, told, "Saved.");
     },
+    ...(role && !used ? { remove: async () => {
+      const told = await apply(page, about, async () => about.write({ role: says.role.filter(({ id }) => id !== role.id) }));
+      await back();
+      await spread(page, about, told, `${role.name} is gone.`);
+    } } : {}),
   });
-  all.forEach(([what, title], i) => {
-    const row = document.createElement("li");
-    row.innerHTML = `<label><span><b></b><small></small></span><input type="checkbox" role="switch" class="switch" id="may-${i}"></label>`;
-    row.querySelector("b").textContent = title;
-    if (decided.has(what)) row.querySelector("small").remove(); else row.querySelector("small").textContent = "New";
-    row.querySelector("input").checked = may.has(what);
-    $("may").append(row);
-  });
+  $("title").textContent = role ? `What ${role.id === MEMBER ? "members" : role.to === For.AGENTS && role.name === "Agent" ? "agents" : `“${role.name}”`} can do` : "New role";
+  if ($("may")) on = switches($("may"), all, may, role ? decided : null);
 }
 
 // ---- Somebody new ----
 
 // What the others see of this person. Asked once.
-function askName(page, then, words = "The others see it on their list.") {
+export function askName(page, then, words = "The others see it on their list.") {
   const { $, show, say, vault } = page;
   if (vault.data.me) return then();
   say("");
@@ -447,7 +546,7 @@ function askName(page, then, words = "The others see it on their list.") {
   return null;
 }
 
-async function invite(page) {
+export async function invite(page) {
   if (!page.vault.data.devices.length) throw new Error("Set up a device first.");
   return askName(page, () => meet(page));
 }
@@ -465,16 +564,15 @@ async function meet(page) {
   throw new Error("None of your devices could be reached. You and one of them have to be on the same network.");
 }
 
-async function meetOn(page, device, there) {
-  const { vault, show, say } = page;
+// Has a device go by papers, if it has none yet: the person themselves is the first in them.
+export async function begin(page, device, there) {
+  const { vault } = page;
   if (!device.fleet) await admit(page, device, there);
   const about = await papers(page, device.fleet);
   const met = await about.exchange(there);
   if (!met) throw new Error(`${device.name} needs newer firmware for this.`);
-  if (!met.allowed.admin) throw new Error("Only an admin can let somebody in.");
-  device.can = can(met.allowed);
+  learn(page, device, met.allowed);
   if (!about.access()) {
-    // From now on the devices go by this: the person themselves is the first in it.
     const all = known(page, about);
     about.write({
       person: [{ ...about.mine, name: vault.data.me, given: [] }],
@@ -484,6 +582,13 @@ async function meetOn(page, device, there) {
     await about.exchange(there);
   }
   await vault.save();
+  return { about, allowed: met.allowed };
+}
+
+async function meetOn(page, device, there) {
+  const { vault, show, say } = page;
+  const { about, allowed } = await begin(page, device, there);
+  if (!allowed.admin) throw new Error("Only an admin can let somebody in.");
   const secret = page.random(32), identity = page.identityOf(await derive(secret, "home-secure/meet/identity/v1", 64));
   const seals = await letters(secret);
   const invited = async (seconds) => (await there.ask({ invite: { identity, seconds } })).status;
@@ -511,18 +616,15 @@ async function meetOn(page, device, there) {
       if (person.identity.length !== 32 || person.key.length !== 32) throw new Error("That was not a Home Secure app");
       show(`<h1>Let <span data-who></span> in?</h1>
         <p>Say yes only if it is somebody who has just scanned the code in front of you.</p>
-        <div class="choices">
-          <label class="choice"><input type="radio" name="role" value="member" checked><span><b>As a member</b><small>Uses your devices, as far as you say</small></span></label>
-          <label class="choice"><input type="radio" name="role" value="admin"><span><b>As an admin</b><small>Can do everything you can, and decides with you who else may</small></span></label>
-        </div>
+        <div class="choices" id="as"></div>
         <div class="actions"><button id="yes">Let them in</button><button id="no" class="quiet">No</button></div>`, {
         no: () => end(() => people(page, "Not let in.")),
         yes: async () => {
-          const admin = document.querySelector("[name=role]:checked").value === "admin";
+          const { value } = document.querySelector("[name=role]:checked"), admin = value === "admin";
           const before = JSON.stringify(vault.data.papers[about.fleet]);
           const others = about.access().person.filter((other) => !same(other.identity, person.identity) && !same(other.key, person.key));
           try {
-            about.write({ person: [...others, { ...person, given: [{ role: MEMBER, place: [] }] }] });
+            about.write({ person: [...others, { ...person, given: [{ role: admin ? MEMBER : Number(value), place: [] }] }] });
             if (admin) await about.appoint([...about.council().key.map(({ hash }) => hash), person.key]);
             await about.exchange(there);
           } catch (error) { vault.data.papers[about.fleet] = JSON.parse(before); throw error; }
@@ -543,6 +645,7 @@ async function meetOn(page, device, there) {
         },
       });
       page.whole(document.querySelector("[data-who]"), person.name);
+      rolesInto(document.getElementById("as"), about, MEMBER);
     }
     there.closed.catch(() => {}).finally(() => { if (!over) { over = true; finished(() => people(page, `Lost the connection to ${device.name}. Try again.`)); } });
   });

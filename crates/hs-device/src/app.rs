@@ -434,6 +434,13 @@ fn store(shared: &mut Shared, ask: RequestAsk<'_>) -> Option<Vec<u8>> {
         if scope_of(key) == CLAIMS || owner_of(key).is_some_and(|owner| others(&owner)) {
             return status(Status::BAD_REQUEST);
         }
+        // What it may not change, the others would not take from it.
+        if crate::access::ON
+            && let Some(people) = shared.desk.people()
+            && !crate::cluster::may_change(&people.borrow(), &shared.fingerprint.0, key)
+        {
+            return status(Status::MAY_NOT);
+        }
     }
     match ask {
         RequestAsk::Get(key) => match shared.stores[scope_of(key)].get(key) {
@@ -701,6 +708,10 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
         if let Some(answer) = access::request(shared, &asker, ask) {
             return Reply::Bytes(answer);
         }
+    }
+    #[cfg(feature = "access")]
+    if let (Some(who), RequestAsk::UseCode(once)) = (who, ask) {
+        return Reply::Bytes(crate::deeds::use_code(shared, who, once));
     }
     #[cfg(feature = "access")]
     if let RequestAsk::Paper(paper) = ask {

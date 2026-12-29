@@ -42,6 +42,9 @@ Feature `usb-camera` of `firmware`, on the ESP32-S31 with external RAM. It needs
 The board has to bring out the S31's high-speed USB port (its own two pins, not the
 serial port's), and give the camera 5 V.
 
+`camera.ask_for(want)` wants something else of it later: JPEGs in place of H.264, say, which the chip
+can look at itself (`crates/hs-see`), with `film: (0, 0)`. If it has none it goes on as before.
+
 ## What it takes
 
 A camera sends in every microframe, 8000 times a second, and what is not taken then is

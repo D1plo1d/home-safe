@@ -31,8 +31,8 @@ mod tests;
 
 pub use asker::{Asker, Who};
 pub use hs_proto::access::{Access, Kind, Pass, Rule, Signed, Sort};
-pub use people::{Here, Known, People, Refused, SHARE, Taken};
-pub use rules::Happening;
+pub use people::{Here, Known, People, Refused, SHARE, Taken, Use};
+pub use rules::{Happening, READ, WRITE};
 
 use alloc::vec::Vec;
 

@@ -341,8 +341,10 @@ impl<'a> Message<'a> for Place<'a> {
     }
 }
 
-/// What a device may do besides what all may: read and change data of its own group, and
-/// write what is its own.
+/// What a device may do with the data that devices share, by the permissions "data.read" and
+/// "data.write", of all of it or what is under a key. One that is not named here may both, as
+/// ever. What is its own (`cell/dev/`) every device writes and reads. The roles are for
+/// everywhere: one for a place is of no use here.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DeviceRole<'a> {
     pub device: &'a [u8],
@@ -445,17 +447,16 @@ pub struct Pass<'a> {
     pub thing: &'a [u8],
     /// Unix milliseconds. Zero: no end.
     pub until: u64,
-    /// Only for the first phone that opens it.
-    pub first_only: bool,
-    /// The one thing that it does, and how often. Zero: as often as one likes.
+    /// The one thing that it does, if it is a code, and how often. Zero: as often as one likes.
+    /// One that is counted is for one device, which does the counting.
     pub deed: Option<Deed<'a>>,
     pub times: u32,
 }
 
 impl<'a> Message<'a> for Pass<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), number(3, false), number(4, false), bytes(5, false), bytes(6, false), number(7, false), bytes(8, false), bytes(9, false), number(10, false), bytes(13, false), number(14, false), number(15, false), bytes(16, false), number(17, false)];
-        let mut found = [Slot::default(); 15];
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), number(3, false), number(4, false), bytes(5, false), bytes(6, false), number(7, false), bytes(8, false), bytes(9, false), number(10, false), bytes(13, false), number(14, false), bytes(16, false), number(17, false)];
+        let mut found = [Slot::default(); 14];
         let which = find(message, FIELDS, &mut found)?;
         all(message, 11, |v| Grant::decode(v).is_some())?;
         all(message, 12, |v| Place::decode(v).is_some())?;
@@ -474,9 +475,8 @@ impl<'a> Message<'a> for Pass<'a> {
             place: Repeated::In(message, 12),
             thing: found[10].bytes,
             until: found[11].number,
-            first_only: found[12].number != 0,
-            deed: if found[13].there { Some(Deed::decode(found[13].bytes)?) } else { None },
-            times: found[14].number as u32,
+            deed: if found[12].there { Some(Deed::decode(found[12].bytes)?) } else { None },
+            times: found[13].number as u32,
         })
     }
 
@@ -495,7 +495,6 @@ impl<'a> Message<'a> for Pass<'a> {
         self.place.encode(out, 12);
         some_bytes(out, 13, self.thing);
         some_u64(out, 14, self.until);
-        some_u64(out, 15, u64::from(self.first_only));
         if let Some(v) = self.deed { let at = begin(out, 16); v.encode(out); end(out, at); }
         some_u64(out, 17, u64::from(self.times));
     }

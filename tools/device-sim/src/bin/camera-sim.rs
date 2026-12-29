@@ -4,7 +4,13 @@
 //! `HS_CAMERA`, such as `1280x720x15`, says how wide and high its pictures are and how many
 //! there are a second. `HS_CARD` is the card's file, `camera.img` if it does not say, and
 //! `HS_CARD_MB` how large a new one is. The rest is as with `device-sim`.
+//!
+//! With `HS_LOOKS_AT`, such as `127.0.0.1:8080/eye/up.jpg`, it sees what another simulator
+//! draws for it, in place of the street: a JPEG that it gets anew for every picture. As the
+//! ESP32-P4's, it has its pictures before they are encoded, and looks for things in those.
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
 use std::time::Instant;
 
@@ -13,6 +19,7 @@ use device_sim::card::Card;
 use hs_camera::{Camera, Eye, Sees, Stands};
 use hs_device::film::Reel;
 use hs_device::{Files, Machine};
+use hs_see::Grey;
 use image::{Rgb, RgbImage};
 
 struct Street {
@@ -21,6 +28,18 @@ struct Street {
     sees: Sees,
     empty: RgbImage,
     gets: u32,
+    /// What it looks at instead: the address, and the path there.
+    other: Option<(String, String)>,
+}
+
+/// Gets a picture from another simulator.
+fn fetch(address: &str, path: &str) -> Option<RgbImage> {
+    let mut stream = TcpStream::connect(address).ok()?;
+    write!(stream, "GET /{path} HTTP/1.0\r\nHost: {address}\r\n\r\n").ok()?;
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all).ok()?;
+    let begins = all.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
+    Some(image::load_from_memory(&all[begins..]).ok()?.to_rgb8())
 }
 
 const NIGHT: [u8; 3] = [31, 40, 47];
@@ -62,6 +81,12 @@ fn empty(wide: u32, high: u32) -> RgbImage {
 impl Street {
     /// Every twenty seconds somebody walks by, for eight.
     fn draw(&self, seconds: f64) -> RgbImage {
+        if let Some((address, path)) = &self.other {
+            // It may be of another size while the other one starts.
+            let size = (self.sees.width.into(), self.sees.height.into());
+            let picture = fetch(address, path).filter(|p| p.dimensions() == size);
+            return picture.unwrap_or_else(|| self.empty.clone());
+        }
         let mut picture = self.empty.clone();
         let part = (seconds % 20.0) / 8.0;
         if part < 1.0 {
@@ -101,6 +126,24 @@ impl Eye for Street {
             gets
         };
     }
+    fn has_grey(&self) -> bool {
+        true
+    }
+    fn grey(&mut self, since: u64) -> Option<Grey> {
+        if self.now() < since + 80 {
+            return None;
+        }
+        let picture = self.draw(self.since.elapsed().as_secs_f64());
+        let bright = |p: &Rgb<u8>| {
+            ((u32::from(p[0]) * 77 + u32::from(p[1]) * 151 + u32::from(p[2]) * 28) >> 8) as u8
+        };
+        let (wide, high) = picture.dimensions();
+        Grey::new(
+            wide as usize,
+            high as usize,
+            picture.pixels().map(bright).collect(),
+        )
+    }
     fn with_reel(&mut self, look: &mut dyn FnMut(&mut Reel)) {
         let a_second = f64::from(self.sees.a_second);
         let mut encoder = std::mem::replace(&mut self.encoder, Encoder::new(16, 16, 1, true));
@@ -138,6 +181,10 @@ fn main() {
         },
         empty: empty(wide, high),
         gets: 0,
+        other: std::env::var("HS_LOOKS_AT").ok().map(|at| {
+            let (address, path) = at.split_once('/').expect("HS_LOOKS_AT: address/path");
+            (address.into(), path.into())
+        }),
     });
     camera.files(card.ok().map(|card| Box::new(card) as Box<dyn Files>));
     device_sim::run(device_sim::Product {

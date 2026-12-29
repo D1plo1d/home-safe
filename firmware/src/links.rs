@@ -2,15 +2,15 @@
 //! network that speak nothing else, or to what is plugged into the USB port
 //! ([`crate::usb_cable`]).
 //!
-//! The machine opens one by its number, and asks what has come of it whenever it has its
-//! turn. A task for each does the network's part, so nothing here waits.
+//! The machine opens one by its number, or has it wait for somebody who connects from the
+//! owner's network, and asks what has come of it whenever it has its turn. A task for each does the network's part, so nothing here waits.
 
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::dns::DnsQueryType;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
@@ -19,7 +19,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, with_timeout};
+use embassy_time::{Duration, Timer, with_timeout};
 use hs_device::mdns;
 
 use crate::look_now;
@@ -34,6 +34,8 @@ pub const PIECE: usize = 4096;
 const WAITING: usize = 4;
 /// How long finding somebody and connecting may take.
 const CONNECTS: Duration = Duration::from_secs(8);
+/// How often to look whether this device has another address.
+const LOOKS: Duration = Duration::from_secs(5);
 /// A connection on which nothing is confirmed for so long is gone.
 const SILENCE: Duration = Duration::from_secs(30);
 
@@ -49,6 +51,8 @@ pub enum Over {
 /// What has come of a connection.
 #[derive(Debug, PartialEq, Eq)]
 pub enum News {
+    /// It waits for somebody, at this address of this device: also when that changes.
+    Listening([u8; 4]),
     /// It is there.
     Connected,
     /// This came.
@@ -62,6 +66,10 @@ enum Ask {
         generation: u32,
         over: Over,
         host: String,
+        port: u16,
+    },
+    Listen {
+        generation: u32,
         port: u16,
     },
     Drop(u32),
@@ -98,6 +106,18 @@ impl Links {
             generation: self.generation[i],
             over,
             host: host.into(),
+            port,
+        });
+    }
+
+    /// Has it wait for one connection from the owner's network, giving up what there was by
+    /// that number. Several may wait at the same port. **Whoever is on that network can be the
+    /// one**: what it is allowed is for the machine to find out.
+    pub fn listen(&mut self, i: usize, port: u16) {
+        self.generation[i] = self.generation[i].wrapping_add(1);
+        self.open[i] = true;
+        ASK[i].signal(Ask::Listen {
+            generation: self.generation[i],
             port,
         });
     }
@@ -187,30 +207,78 @@ async fn find(over: Over, stack: Stack<'static>, host: &str) -> Option<IpAddress
     }
 }
 
+async fn tell(i: usize, generation: u32, news: News) {
+    CAME[i].send((generation, news)).await;
+    look_now();
+}
+
+/// This device's address on that network, once it has one.
+async fn address(network: Stack<'static>) -> [u8; 4] {
+    loop {
+        network.wait_config_up().await;
+        if let Some(config) = network.config_v4() {
+            return config.address.address().octets();
+        }
+        Timer::after(LOOKS).await;
+    }
+}
+
+/// Waits for somebody at that port. `false` if something else is wanted in the meantime.
+async fn wait_for(
+    i: usize,
+    generation: u32,
+    network: Stack<'static>,
+    port: u16,
+    socket: &mut TcpSocket<'_>,
+) -> bool {
+    let changed = async |from: [u8; 4]| {
+        while address(network).await == from {
+            Timer::after(LOOKS).await;
+        }
+    };
+    loop {
+        let here = match select(address(network), ASK[i].wait()).await {
+            Either::First(here) => here,
+            Either::Second(ask) => return other(i, ask),
+        };
+        tell(i, generation, News::Listening(here)).await;
+        match select3(socket.accept(port), changed(here), ASK[i].wait()).await {
+            Either3::First(Ok(())) => return true,
+            // Somebody who hung up right away, or another address.
+            Either3::First(Err(_)) | Either3::Second(()) => socket.abort(),
+            Either3::Third(ask) => return other(i, ask),
+        }
+    }
+}
+
+/// Something else is to be done: keeps what, unless that is only to give this one up.
+/// Always `false`.
+fn other(i: usize, ask: Ask) -> bool {
+    if !matches!(ask, Ask::Drop(_)) {
+        ASK[i].signal(ask);
+    }
+    false
+}
+
 #[embassy_executor::task(pool_size = LINKS)]
 async fn link(i: usize, network: Stack<'static>, usb: Option<Stack<'static>>) -> ! {
     // Made when they are needed: most of them never are.
     let (mut rx, mut tx) = (Vec::new(), Vec::new());
     loop {
-        let Ask::Open {
-            generation,
-            over,
-            host,
-            port,
-        } = ASK[i].wait().await
-        else {
-            continue;
-        };
-        let tell = async |news| {
-            CAME[i].send((generation, news)).await;
-            look_now();
+        let ask = ASK[i].wait().await;
+        let (generation, over) = match &ask {
+            Ask::Open {
+                generation, over, ..
+            } => (*generation, *over),
+            Ask::Listen { generation, .. } => (*generation, Over::Network),
+            Ask::Drop(_) => continue,
         };
         let stack = match over {
             Over::Network => Some(network),
             Over::Usb => usb,
         };
         let Some(stack) = stack else {
-            tell(News::Closed).await;
+            tell(i, generation, News::Closed).await;
             continue;
         };
         rx.resize(2 * PIECE, 0);
@@ -218,34 +286,42 @@ async fn link(i: usize, network: Stack<'static>, usb: Option<Stack<'static>>) ->
         let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
         socket.set_timeout(Some(SILENCE));
         socket.set_keep_alive(Some(Duration::from_secs(10)));
-        let connects = async {
-            let address = find(over, stack, &host).await?;
-            socket.connect(IpEndpoint::new(address, port)).await.ok()
-        };
-        if with_timeout(CONNECTS, connects)
-            .await
-            .ok()
-            .flatten()
-            .is_none()
-        {
-            socket.abort();
-            tell(News::Closed).await;
-            continue;
+        match ask {
+            Ask::Open { host, port, .. } => {
+                let connects = async {
+                    let address = find(over, stack, &host).await?;
+                    socket.connect(IpEndpoint::new(address, port)).await.ok()
+                };
+                if !matches!(with_timeout(CONNECTS, connects).await, Ok(Some(()))) {
+                    socket.abort();
+                    tell(i, generation, News::Closed).await;
+                    continue;
+                }
+            }
+            Ask::Listen { port, .. } => {
+                if !wait_for(i, generation, network, port, &mut socket).await {
+                    socket.abort();
+                    continue;
+                }
+            }
+            Ask::Drop(_) => continue,
         }
-        tell(News::Connected).await;
+        tell(i, generation, News::Connected).await;
         let mut piece = vec![0; PIECE];
         loop {
             match select3(socket.read(&mut piece), SEND[i].receive(), ASK[i].wait()).await {
-                Either3::First(Ok(n)) if n > 0 => tell(News::Data(piece[..n].to_vec())).await,
+                Either3::First(Ok(n)) if n > 0 => {
+                    tell(i, generation, News::Data(piece[..n].to_vec())).await;
+                }
                 Either3::First(_) => {
-                    tell(News::Closed).await;
+                    tell(i, generation, News::Closed).await;
                     break;
                 }
                 Either3::Second(Out::Data(of, bytes)) => {
                     // There is room for another.
                     look_now();
                     if of == generation && !write_all(&mut socket, &bytes).await {
-                        tell(News::Closed).await;
+                        tell(i, generation, News::Closed).await;
                         break;
                     }
                 }
@@ -256,9 +332,7 @@ async fn link(i: usize, network: Stack<'static>, usb: Option<Stack<'static>>) ->
                 }
                 Either3::Third(Ask::Drop(of)) if of != generation => {}
                 Either3::Third(ask) => {
-                    if let Ask::Open { .. } = ask {
-                        ASK[i].signal(ask);
-                    }
+                    other(i, ask);
                     break;
                 }
             }
