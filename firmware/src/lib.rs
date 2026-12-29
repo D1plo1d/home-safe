@@ -26,6 +26,8 @@ pub mod board;
 #[cfg(feature = "sd-card")]
 mod card;
 mod clock;
+#[cfg(feature = "links")]
+pub mod links;
 #[cfg(feature = "esp-now")]
 mod near;
 #[cfg(not(feature = "esp32p4"))]
@@ -40,6 +42,8 @@ pub mod sensor;
 mod storage;
 #[cfg(feature = "tailscale")]
 mod tailnet;
+#[cfg(feature = "usb-cable")]
+mod usb_cable;
 #[cfg(feature = "usb-camera")]
 pub mod usb_camera;
 #[cfg(feature = "webcam")]
@@ -63,6 +67,15 @@ compile_error!("the ESP32-P4 has no radio. Build with --no-default-features --fe
 
 #[cfg(all(feature = "usb-camera", not(feature = "esp32s31")))]
 compile_error!("only the ESP32-S31 has a USB port that is quick enough for a camera");
+
+#[cfg(all(feature = "usb-cable", not(feature = "esp32s31")))]
+compile_error!("being a network adapter on USB is only set up for the ESP32-S31");
+
+#[cfg(all(feature = "usb-cable", feature = "usb-camera"))]
+compile_error!("there is one USB port: for a camera (`usb-camera`) or as an adapter (`usb-cable`)");
+
+#[cfg(all(feature = "links", not(feature = "psram")))]
+compile_error!("a machine's connections need external RAM (feature `psram`)");
 
 #[cfg(all(feature = "programs", feature = "flash-4mb"))]
 compile_error!(
@@ -124,10 +137,16 @@ pub static SWITCH_APP: &[u8] = include_bytes!("../../web/device-app/index.html")
 const SOUND_CHUNK: usize = 512;
 
 /// Sockets the network stack has room for.
+const SOCKETS: usize = 5 + TAILSCALES + MACHINES;
 #[cfg(not(feature = "tailscale"))]
-const SOCKETS: usize = 5;
+const TAILSCALES: usize = 0;
 #[cfg(feature = "tailscale")]
-const SOCKETS: usize = 7;
+const TAILSCALES: usize = 2;
+/// Its connections, and one to find somebody by name.
+#[cfg(feature = "links")]
+const MACHINES: usize = links::LINKS + 1;
+#[cfg(not(feature = "links"))]
+const MACHINES: usize = 0;
 
 /// How often to look for work when nothing has woken the loop.
 const TICK: Duration = Duration::from_millis(20);
@@ -385,6 +404,9 @@ pub struct Parts {
     /// A network cable beside the radio, if the board has a socket for one.
     #[cfg(feature = "ethernet")]
     pub cable: Option<wired::Port>,
+    /// The USB port, to be a network adapter on, if the product has that.
+    #[cfg(feature = "usb-cable")]
+    pub usb: Option<esp_hal::peripherals::USB_HS<'static>>,
     /// The radio's other half.
     #[cfg(feature = "bluetooth")]
     pub bluetooth: esp_hal::peripherals::BT<'static>,
@@ -653,6 +675,16 @@ where
         u64::from_le_bytes(seed),
     );
     spawner.spawn(run_network(runner).expect("room for the network task"));
+    #[cfg(feature = "links")]
+    {
+        #[cfg(feature = "usb-cable")]
+        let usb = parts
+            .usb
+            .map(|usb| usb_cable::start(spawner, usb, !u64::from_le_bytes(seed)));
+        #[cfg(not(feature = "usb-cable"))]
+        let usb = None;
+        links::start(spawner, stack, usb);
+    }
     #[cfg(feature = "esp-now")]
     {
         spawner.spawn(near::run(radio.esp_now()).expect("room for the radio's task"));

@@ -116,6 +116,14 @@ webcam = ["sensor-camera", "dep:hs-uvc", "hs-uvc/webcam"]
 # it: used whenever it leads to a network, and Wi-Fi if not. 37 kB of RAM, so with `psram`.
 ethernet = []
 
+# TCP connections of a product's machine (src/links.rs), to what speaks nothing else.
+# Their buffers are made when they are needed, and want external RAM.
+links = ["embassy-net/tcp"]
+
+# The USB port of the ESP32-S31 as a network adapter (src/usb_cable.rs), for a machine with a
+# USB socket and none for a network cable: that is then on a network with this device alone.
+usb-cable = ["links", "dep:hs-usbnet"]
+
 # An SD card for what the device keeps for others of its fleet
 # (src/card.rs): on a card there is room for many times what fits in memory,
 # and it outlasts a restart. FAT, on the second SPI bus. A board built with
@@ -143,6 +151,7 @@ embassy-futures = "0.1"
 static_cell = "2"
 hs-softap = { path = "../crates/hs-softap" }
 hs-uvc = { path = "../crates/hs-uvc", optional = true }
+hs-usbnet = { path = "../crates/hs-usbnet", features = ["net"], optional = true }
 hs-film = { path = "../crates/hs-film", optional = true }
 esp32p4-camera = { path = "../vendor/esp32p4-camera", optional = true }
 embassy-usb-driver = { version = "0.3", optional = true }

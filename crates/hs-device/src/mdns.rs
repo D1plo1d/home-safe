@@ -94,6 +94,49 @@ pub fn answer(packet: &[u8], hostname: &str, ipv4: [u8; 4]) -> Option<Vec<u8>> {
     None
 }
 
+/// Asks who `<hostname>.local` is, for the group. From another port than [`PORT`] the answer
+/// comes back to that alone. `None` if no name can be like that.
+pub fn question(hostname: &str) -> Option<Vec<u8>> {
+    if hostname.is_empty() || hostname.len() > 63 || hostname.contains('.') {
+        return None;
+    }
+    let mut out = Vec::with_capacity(24 + hostname.len());
+    out.extend_from_slice(&[0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+    for label in [hostname.as_bytes(), b"local"] {
+        out.push(label.len() as u8);
+        out.extend_from_slice(label);
+    }
+    out.push(0);
+    out.extend_from_slice(&TYPE_A.to_be_bytes());
+    out.extend_from_slice(&CLASS_IN.to_be_bytes());
+    Some(out)
+}
+
+/// The address of `<hostname>.local`, if a packet says it.
+pub fn address(packet: &[u8], hostname: &str) -> Option<[u8; 4]> {
+    let header = packet.first_chunk::<12>()?;
+    if header[2] & 0x80 == 0 {
+        return None;
+    }
+    let count = |at: usize| u16::from_be_bytes([header[at], header[at + 1]]);
+    let mut at = 12;
+    for _ in 0..count(4) {
+        at = name_matches(packet, at, hostname)?.1 + 4;
+    }
+    for _ in 0..u32::from(count(6)) + u32::from(count(8)) + u32::from(count(10)) {
+        let (matches, end) = name_matches(packet, at, hostname)?;
+        let fixed = packet.get(end..end + 10)?;
+        let kind = u16::from_be_bytes([fixed[0], fixed[1]]);
+        let len = usize::from(u16::from_be_bytes([fixed[8], fixed[9]]));
+        let data = packet.get(end + 10..end + 10 + len)?;
+        if matches && kind == TYPE_A {
+            return data.try_into().ok();
+        }
+        at = end + 10 + len;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +170,31 @@ mod tests {
             reply[12 + name.len()..],
             [0, 1, 0x80, 1, 0, 0, 0, 120, 0, 4, 192, 168, 1, 23]
         );
+    }
+
+    #[test]
+    fn finds_somebody_elses_address() {
+        let asked = question("U1").unwrap();
+        assert_eq!(answer(&asked, "u1", IP), Some(announcement("u1", IP)));
+        assert_eq!(address(&announcement("u1", IP), "U1"), Some(IP));
+        assert_eq!(address(&announcement("u2", IP), "U1"), None);
+        assert_eq!(address(&asked, "U1"), None);
+        assert!(question("").is_none() && question("a.b").is_none());
+        // As others answer: with the question, and something else before the address.
+        let mut packet = asked.clone();
+        packet[2] = 0x84;
+        packet[7] = 2;
+        let of = |kind: u8, data: &[u8]| {
+            let mut out = alloc::vec![0xc0, 12, 0, kind, 0, 1, 0, 0, 0, 120, 0, data.len() as u8];
+            out.extend_from_slice(data);
+            out
+        };
+        packet.extend(of(28, &[0; 16]));
+        packet.extend(of(1, &IP));
+        assert_eq!(address(&packet, "u1"), Some(IP));
+        for cut in 0..packet.len() {
+            assert_eq!(address(&packet[..cut], "u1"), None, "cut at {cut}");
+        }
     }
 
     #[test]
