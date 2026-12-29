@@ -1,0 +1,189 @@
+// Who may do what in a fleet: what its admins and its people sign, and devices keep
+// and go by. docs/protocols/access.md says what each means and who is believed.
+//
+// Rust (crates/hs-proto/src/access.rs) and JavaScript (web/bootstrap/www/access-messages.js)
+// are made from this file:
+//
+//     cargo run -p hs-proto-gen
+//
+// To change a message, add fields. Never give a number a new meaning, and
+// reserve the numbers of fields that go. A device that does not know a field of a
+// `Grant`, a `Pass` or a `Rule` does not see a limit that it sets: a new limit needs a
+// new message or a new name.
+syntax = "proto3";
+
+package home_secure.access;
+
+// One of the papers below, as it was signed.
+message Signed {
+  Kind kind = 1;
+  // The bytes of an Admins, an Access or a Pass. Passed on as they came.
+  bytes body = 2;
+  repeated Signature signature = 3;
+}
+
+enum Kind {
+  NONE = 0;
+  ADMINS = 1;
+  ACCESS = 2;
+  PASS = 3;
+}
+
+message Signature {
+  // An ML-DSA-44 public key, 1312 bytes.
+  bytes key = 1;
+  // 2420 bytes.
+  bytes signature = 2;
+}
+
+// Whose word counts. Each one rests on the one before, back to the fleet's own key.
+message Admins {
+  // Eight bytes.
+  bytes fleet = 1;
+  // One more than the one before. The fleet's key alone is version 0.
+  uint32 version = 2;
+  // SHA-256 of the body of the one before; nothing for version 1.
+  bytes after = 3;
+  // The one that has been one longest first.
+  repeated Key key = 4;
+  // How many of them have to sign the next one.
+  uint32 need = 5;
+}
+
+message Key {
+  // SHA-256 of an ML-DSA-44 public key.
+  bytes hash = 1;
+}
+
+// The people, the roles, what devices may do and what follows what: all of it, signed
+// by one admin.
+message Access {
+  bytes fleet = 1;
+  // Unix milliseconds, or one more than the last if that is later. The highest counts.
+  uint64 serial = 2;
+  repeated Role role = 3;
+  repeated Person person = 4;
+  repeated DeviceRole device = 5;
+  repeated Rule rule = 6;
+  // For how many days a device goes on letting people in who are no admins while it
+  // hears nothing of the others of its group. Zero: 30.
+  uint32 days_apart = 7;
+  // The permissions that there were to choose from when this was signed, so that an app can
+  // show which ones nobody has decided about yet. Devices do not care.
+  repeated Grant known = 8;
+}
+
+message Role {
+  uint32 id = 1;
+  string name = 2;
+  For to = 3;
+  repeated Grant may = 4;
+}
+
+// Whom a role can be given to.
+enum For {
+  PEOPLE = 0;
+  AGENTS = 1;
+  DEVICES = 2;
+}
+
+message Grant {
+  // What a product calls it: "printer.take-back". What is not named is not allowed.
+  string what = 1;
+  // For data: only what begins with this.
+  bytes under = 2;
+}
+
+message Person {
+  // SHA-256 of the ML-KEM key that they open sessions with.
+  bytes identity = 1;
+  // SHA-256 of the ML-DSA key that they sign with. An admin is who has one that Admins
+  // names.
+  bytes key = 2;
+  string name = 3;
+  repeated Given given = 4;
+}
+
+// A role, and where.
+message Given {
+  uint32 role = 1;
+  // None: everywhere.
+  repeated Place place = 2;
+}
+
+message Place {
+  // A device, by the first eight bytes of its identity. None: all of the group.
+  bytes device = 1;
+  // A group of devices. With a device, the group where it was last.
+  uint32 cell = 2;
+}
+
+// What a device may do besides what all may: read and change data of its own group, and
+// write what is its own.
+message DeviceRole {
+  bytes device = 1;
+  repeated Given given = 2;
+}
+
+// When something happens on one device, another does something. This is all the
+// permission that either needs for it.
+message Rule {
+  uint32 id = 1;
+  string name = 2;
+  bool off = 3;
+  // Which device it happens on, and what: "printer.done".
+  Place when = 4;
+  string event = 5;
+  // Who does what. For a place that is a group, one of its devices does it.
+  Place then = 6;
+  string action = 7;
+  // What the action needs to know, as its product says.
+  bytes with = 8;
+  // At most so many an hour. Zero: 60.
+  uint32 an_hour = 9;
+}
+
+// Somebody lets somebody else do a part of what they may: an agent, a guest, or whoever
+// has a code.
+message Pass {
+  bytes fleet = 1;
+  // 16 random bytes.
+  bytes id = 2;
+  // As for Access. The highest counts, so a pass can be changed or ended.
+  uint64 serial = 3;
+  bool ended = 4;
+  // Whose part it is: a person's identity (32 bytes), or the id of another pass (16).
+  bytes by = 5;
+  // What it is called: "Claude", "Vase for Sam".
+  string name = 6;
+  Sort sort = 7;
+  // SHA-256 of the ML-KEM key that its holder opens sessions with.
+  bytes holder = 8;
+  // SHA-256 of the ML-DSA key that it signs passes of its own with, if it may give any.
+  bytes key = 9;
+  // An agent's role. What that says then counts, whatever it is by then.
+  uint32 role = 10;
+  // Or these, for the others.
+  repeated Grant may = 11;
+  repeated Place place = 12;
+  // The one thing it is about, as its product calls it: a print.
+  bytes thing = 13;
+  // Unix milliseconds. Zero: no end.
+  uint64 until = 14;
+  // Only for the first phone that opens it.
+  bool first_only = 15;
+  // The one thing that it does, and how often. Zero: as often as one likes.
+  Deed deed = 16;
+  uint32 times = 17;
+}
+
+enum Sort {
+  AGENT = 0;
+  GUEST = 1;
+  CODE = 2;
+}
+
+message Deed {
+  string action = 1;
+  bytes with = 2;
+}

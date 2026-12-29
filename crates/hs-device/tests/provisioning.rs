@@ -780,7 +780,10 @@ fn a_machine_answers_users_and_nobody_else() {
     drop(opener);
     device.set_machine(Box::new(Echo));
     assert_eq!(device.request_from(Some(&users[0]), &request), [0, 1, 7, 8]);
-    assert_eq!(device.request_from(Some(&users[1]), &request), [0, 0, 7, 8]);
+    assert_eq!(
+        device.request_from(Some(&users[1]), &request),
+        [app::STATUS_NOT_OWNER]
+    );
     assert_eq!(
         device.request_from(None, &request),
         [app::STATUS_BAD_REQUEST]

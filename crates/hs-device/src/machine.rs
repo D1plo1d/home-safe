@@ -8,6 +8,10 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use hs_access::{Asker, People};
+
+use crate::access::Permission;
+
 pub use hs_cluster::ledger::{Outcome, Proposal, Version};
 
 use crate::light::Showing;
@@ -166,6 +170,40 @@ pub trait Machine {
     /// comes from the device's owner. The answer is the machine's own, status
     /// and all.
     fn request(&mut self, owner: bool, request: &[u8]) -> Vec<u8>;
+
+    /// The same, for a machine that lets different people do different things
+    /// (`docs/protocols/access.md`): `asker` says who it is and what they may. One that does
+    /// not have this answers admins only.
+    fn request_from(&mut self, asker: &Asker<'_>, request: &[u8]) -> Vec<u8> {
+        if asker.is_admin() {
+            self.request(true, request)
+        } else {
+            alloc::vec![crate::app::STATUS_NOT_OWNER]
+        }
+    }
+
+    /// What there is on it that can be allowed or not.
+    fn permissions(&self) -> &'static [Permission] {
+        &[]
+    }
+
+    /// Whether somebody who is connected is to hear of an [`event`](Machine::event). Admins
+    /// always do.
+    fn may_hear(&self, _asker: &Asker<'_>, _event: &[u8]) -> bool {
+        false
+    }
+
+    /// Whether somebody may be shown its pictures now. Asked again and again while they
+    /// watch.
+    fn may_watch(&self, asker: &Asker<'_>) -> bool {
+        asker.may(crate::access::CAMERA)
+    }
+
+    /// The papers that say who may do what, for a machine that has to look something up in
+    /// them later: who it was that another device passes a request on for, say
+    /// ([`hs_access::Who::to_bytes`]). It keeps a copy then. `None`: the device is in no
+    /// fleet, and there are none. Told at first, and when something in them has changed.
+    fn people(&mut self, _people: Option<&People>) {}
 
     /// Something every browser connected should hear of now, if anything, in at
     /// most [`MAX_MACHINE_EVENT`] bytes. Asked often. Events can be lost, as

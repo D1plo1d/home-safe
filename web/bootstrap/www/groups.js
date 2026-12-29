@@ -29,7 +29,7 @@ const u16 = (n) => new Uint8Array([n >> 8, n & 255]);
 const u32 = (n) => new Uint8Array([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
 const u64 = (n) => { const out = new Uint8Array(8); new DataView(out.buffer).setBigUint64(0, BigInt(n)); return out; };
 
-async function grouping(page) {
+export async function grouping(page) {
   const { device, connection, kind, vault, utf8, base64, hex } = page;
   const sign = await page.sign();
   if (!vault.data.fleet) {
@@ -39,6 +39,9 @@ async function grouping(page) {
   const seed = base64.decode(vault.data.fleet.seed);
   const about = sign(OP.public, seed), fleetKey = about.slice(0, 1312), fleet = hex(about.slice(1312));
   const code = (d) => utf8.encode(d.pairing);
+
+  // Of somebody who has let this person in. Cards are signed with the key of whoever began the fleet.
+  if (device?.fleet && device.fleet !== fleet) throw new Error(`Only the person who first set up ${device.name}'s group can change which devices are in it.`);
 
   const ask = async (to, whose, request) => {
     const answer = await to.ask(request);
@@ -120,6 +123,20 @@ async function grouping(page) {
     });
   }
 
+  // Into the fleet, but in a group of its own: it shares nothing, and goes by the same
+  // papers as the others (people.js).
+  async function admitAlone() {
+    // Any other one that can be found by its number, to hear of the rest from.
+    const near = vault.data.devices.find((d) => d !== device && d.fleet === fleet && d.addresses?.some(({ host }) => /^[\d.]+$/.test(host)));
+    let start;
+    if (near) {
+      const who = sign(OP.who, code(near)), { host, port } = near.addresses.find((a) => /^[\d.]+$/.test(a.host));
+      start = { identity: who.slice(0, 32), transportKey: who.slice(32), addresses: { address: [{ port, ipv4: Uint8Array.from(host.split("."), Number) }] } };
+    }
+    await admit(device, connection, newCell(), start);
+    await ask(connection, device, { roster: roster() });
+  }
+
   const carryOn = (d, to, count, after) => ask(to, d, {
     carryOn: sign(OP.carryOn, seed, u16(d.cell), u32(count + 1), after, code(d)),
   });
@@ -158,7 +175,7 @@ async function grouping(page) {
     await page.reach(other, (there) => ask(there, other, { leaveFleet: {} })).catch(() => {});
   }
 
-  return { sign, code, ask, carryOn, group, inGroup, inTeam, join, leave };
+  return { sign, code, ask, carryOn, group, inGroup, inTeam, join, leave, admitAlone };
 }
 
 // Has the owner choose the camera that looks at what the open device does: `of`, in words.

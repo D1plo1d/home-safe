@@ -123,7 +123,7 @@ jobs:
           for target in riscv32imac-unknown-none-elf riscv32imafc-unknown-none-elf; do
             cargo build --release --locked --target "$target" \
               -p hs-crypto -p hs-provision -p hs-modem -p hs-webtransport -p hs-session -p hs-cert \
-              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-softap -p hs-lane -p hs-shelf -p hs-film -p hs-uvc -p hs-camera -p hs-look
+              -p hs-device -p hs-proto -p hs-programs -p hs-cluster -p hs-card -p hs-access -p hs-softap -p hs-lane -p hs-shelf -p hs-film -p hs-uvc -p hs-camera -p hs-look
           done
 
   stack:
@@ -478,6 +478,12 @@ jobs:
       - name: Devices that work together
         run: |
           node web/bootstrap/tests/groups.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # Two people with a browser each: one lets the other use their devices, and says
+      # how far.
+      - name: People who use somebody else's devices
+        run: |
+          timeout 390 node web/bootstrap/tests/people.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # Two phones with one vault and no server: what one changes reaches the other
       # through devices, one of which has an SD card.

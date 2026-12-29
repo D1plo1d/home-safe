@@ -15,6 +15,9 @@
 //! | 5 | seed\[32\] ‖ cell\[2\] ‖ count\[4\] ‖ after\[32\] ‖ pairing code | statement |
 //! | 6 | seed\[32\] of a vault's log | its name\[32\] |
 //! | 7 | seed\[32\] ‖ body | an entry of that log (`docs/protocols/vault.md`) |
+//! | 8 | seed\[32\] ‖ kind\[1\] ‖ body | that paper, signed (`docs/protocols/access.md`) |
+//! | 9 | seed\[32\] | what papers call its key\[32\] |
+//! | 10 | fleet public key\[1312\] ‖ (length\[3\] ‖ paper) × n | a byte for each, 1: it is good, and newer than those before it; and the mark\[4\] of what they come to |
 //! | 4 | pairing code | identity\[32\] ‖ transport key\[64\] |
 
 #![cfg_attr(target_arch = "wasm32", no_std)]
@@ -23,11 +26,27 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use hs_card::{Card, CarryOn, FleetKey, MAX_MEMBERS, Roster, vault};
+use hs_access::{Here, Kind, People, Taken};
+use hs_card::{Card, CarryOn, FLEET_PUBLIC_LEN, FleetKey, FleetPublic, MAX_MEMBERS, Roster, vault};
 use hs_provision::PairingCode;
 
 fn pairing(text: &[u8]) -> Option<PairingCode> {
     PairingCode::from_text(core::str::from_utf8(text).ok()?).ok()
+}
+
+/// Goes through papers as a device does, so that the app goes by nothing that one made up.
+fn check(input: &[u8]) -> Option<Vec<u8>> {
+    let (key, mut rest) = input.split_at_checked(FLEET_PUBLIC_LEN)?;
+    let mut people = People::new(&FleetPublic::from_bytes(key)?, Here::default(), 0);
+    let mut out = Vec::new();
+    while let Some((length, more)) = rest.split_first_chunk::<3>() {
+        let length = u32::from_be_bytes([0, length[0], length[1], length[2]]);
+        let (paper, more) = more.split_at_checked(length as usize)?;
+        out.push(u8::from(people.take(paper) == Ok(Taken::New)));
+        rest = more;
+    }
+    out.extend_from_slice(&people.mark().to_be_bytes());
+    rest.is_empty().then_some(out)
 }
 
 /// Carries out one operation. `None`: the input makes no sense.
@@ -36,10 +55,18 @@ pub fn call(op: u32, input: &[u8]) -> Option<Vec<u8>> {
         let code = pairing(input)?;
         return Some([&code.identity.0[..], &code.transport.0].concat());
     }
+    if op == 10 {
+        return check(input);
+    }
     let (seed, rest) = input.split_first_chunk::<32>()?;
     match op {
         6 => return Some(vault::log_from_seed(seed).to_vec()),
         7 => return vault::sign(seed, rest),
+        8 => {
+            let (kind, body) = rest.split_first()?;
+            return Some(hs_access::sign(Kind((*kind).into()), body, &[*seed]));
+        }
+        9 => return Some(hs_access::key_hash(seed).to_vec()),
         _ => {}
     }
     let key = FleetKey::from_seed(seed);
@@ -157,7 +184,6 @@ mod wasm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hs_card::{FLEET_PUBLIC_LEN, FleetPublic};
     use hs_provision::DeviceSecrets;
 
     #[test]
@@ -199,6 +225,53 @@ mod tests {
         let who = call(4, &texts[1]).unwrap();
         assert_eq!(who[..32], codes[1].identity.0);
         assert_eq!(who[32..], codes[1].transport.0);
+    }
+
+    /// The app takes what an admin has signed, and nothing else.
+    #[test]
+    fn papers_are_checked_as_on_a_device() {
+        use hs_access::make::{self, Somebody, Told};
+
+        let who = |n: u8| Somebody {
+            seed: [n; 32],
+            identity: [n; 32],
+            name: "",
+        };
+        let (ann, eve) = (who(7), who(8));
+        let public = call(1, &ann.seed).unwrap();
+        let told = |serial, by| {
+            let people = [(ann, 0, &[][..]), (eve, 0, &[])];
+            make::access(
+                &Told {
+                    fleet: public[FLEET_PUBLIC_LEN..].try_into().unwrap(),
+                    serial,
+                    people: &people,
+                    ..Told::default()
+                },
+                by,
+            )
+        };
+        let asked = |papers: &[Vec<u8>]| {
+            let mut input = public[..FLEET_PUBLIC_LEN].to_vec();
+            for paper in papers {
+                input.extend_from_slice(&(paper.len() as u32).to_be_bytes()[1..]);
+                input.extend_from_slice(paper);
+            }
+            call(10, &input).unwrap()
+        };
+        let good = asked(&[told(1, &ann)]);
+        assert_eq!(good[0], 1);
+        let forged = asked(&[told(1, &ann), told(2, &eve)]);
+        assert_eq!(forged[..2], [1, 0]);
+        assert_eq!(forged[2..], good[1..], "it changes nothing");
+        // What this module signs is taken too.
+        let ours = told(3, &ann);
+        let body = <hs_access::Signed<'_> as hs_proto::Message>::decode(&ours)
+            .unwrap()
+            .body;
+        let signed = call(8, &[&ann.seed[..], &[2], body].concat()).unwrap();
+        assert_eq!(signed, ours);
+        assert_eq!(asked(&[signed])[0], 1);
     }
 
     fn transport_key(n: u8) -> hs_cert::TransportPublic {
