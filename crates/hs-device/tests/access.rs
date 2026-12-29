@@ -727,7 +727,7 @@ fn a_code_rings_the_bell_as_often_as_it_says() {
         "not let in yet"
     );
     assert_eq!(rig.paper(0, &BOB, &give(2, &any, 0)), Status::OK);
-    let mut use_it = |rig: &mut Rig, who: &Somebody, once: u8| {
+    let use_it = |rig: &mut Rig, who: &Somebody, once: u8| {
         status(&rig.ask(0, who, Ask::UseCode(&[once; 16])))
     };
     let rang = |rig: &Rig| rig.kilns[0].rang.borrow().len();

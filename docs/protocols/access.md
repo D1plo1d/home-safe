@@ -79,6 +79,24 @@ is over when they are gone or may not give passes any more. An agent's pass name
 for agents; what that says then counts. An agent with a key of its own can give passes on, which are
 a part of its own again, three deep at most. A pass is never an admin, whoever gave it.
 
+**There are three sorts.** An agent has a role, on all devices or some. A guest has a list of
+permissions, or one *thing* that a product knows by a name of its own, such as a print. A code
+does one thing (`deed`) and may nothing else: `use_code`, with sixteen random bytes that are the
+same if it is asked again because the answer got lost.
+
+- **How often** is counted by one device, so a code that is counted is for one device, and any other is
+  refused. The count is in its flash before it does anything. If the power goes in just that
+  moment, it may have counted what it did not do.
+- Whoever gave the code needs the permission that the action asks for (`Offer::needs`), at the moment it
+  is used.
+- **Whoever has the link has the pass.** There is nothing to sign in to, and it can be sent on. An admin can end
+  anybody's pass, and whoever gave one can end theirs.
+
+The link is `#pass.` ‖ secret ‖ `.` ‖ from whom, what it is called, its sort and where the devices are.
+The holder's identity follows from the secret (HKDF, `home-secure/pass/identity/v1`), so the vault of
+whoever gives it keeps the secret to show the link again. It works where the device can be reached: on its
+network, or over Tailscale. **There is no relay for guests** (left out by the owner, 2026-12-28).
+
 A pass stays with whoever gave it, with its holder and with its places; anything else can be
 changed by a newer one, and a last one ends it. Devices remember what is over, so no old
 copy comes back. A device that does not know the time refuses a pass that has an end.
@@ -99,6 +117,40 @@ the other one looks that up itself, in its own papers.
 less than half of it for 30 days (`days_apart`), it lets in admins only, until it hears the others
 again. Nothing else lapses: a device never drops out of its group for having been away, nobody has
 to renew anything, and a device that is alone goes on for ever.
+
+## One thing after another
+
+A **rule** says that when something happens on one device, another does something: a print is done, a
+speaker plays a sound. Only admins make them, as part of Access. A rule is all the
+permission that is needed for it, and gives no other: there is no way for one device to ask another for
+an action that no rule names.
+
+A product says what can happen (`Machine::events`, `happened`) and what it can do
+(`Machine::actions`, `act`), under names that begin with its own, so products need not know each
+other. A device without a machine has its switch.
+
+The device where it happened tells the one that the rule names (`Follow`: a random number, the rule,
+the time), once a second for ten seconds, until it says `Followed`. It is found by its cell if there is no link
+yet. The other one looks the rule up **in its own papers**, and does it only if the rule is about the device that
+says so, as that one's card and session prove. It does the same number once, nothing that is
+older than 15 seconds by both clocks, and at most as much an hour as the rule says (60 if it does not), which
+also ends two rules that set each other off. A device that is off is not told later.
+
+## What devices share
+
+Every device reads and changes [what devices share](cluster.md#the-shared-store), as ever,
+unless an admin has given it a role (`DeviceRole`). Then it may what that says: `data.read` and `data.write`, of
+everything or what is under a key. What is its own (`cell/dev/`) it always writes.
+
+- **What it may not change, the others do not take**, whoever hands it on. The change says which device made
+  it; as such a device could write another's name there, it is believed only about its own changes and takes no part
+  in passing on others'.
+- **What it may not see, it is not sent.** Two devices compare only what both may see, so neither learns
+  from a hash that there is more. What it has already it is told to forget, which one that was broken into need not
+  do.
+- What members write for their group ([proofs](proofs.md)) is encrypted: a device that may not read everything
+  gets no keys, and the others go on to new ones, as if it had left.
+- It is not about jobs, records or what machines of a product say to each other.
 
 ## Between devices
 
@@ -130,4 +182,6 @@ their own vault and identity, not a copy of anybody's.
 - **Whose word counts for devices** (cards, rosters, revocations) is still the fleet's key alone, which only
   whoever began the fleet has. Another admin can look after people, roles and rules, but cannot put devices
   together. Asking for more than one signature is checked by devices, and not offered by the app.
+- **A device may say that something happened that did not**, if it is broken into: whatever a rule makes of
+  that can be set off, as often as the rule allows.
 - What somebody has seen, they have seen.
