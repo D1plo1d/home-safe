@@ -1498,7 +1498,8 @@ async function visitor(pass, message = "") {
   const again = (words) => visitor(pass, words);
   await (await import("./passes.js")).visit({
     $, show, say, stage, random,
-    open: async (device, seed) => open(device, undefined, undefined, pass.title, seed, again),
+    signer: await loadModule("hs_fleet.wasm"),
+    open: async (device, guest) => open(device, undefined, undefined, pass.title, guest, again),
     reachAs: async (device, seed, run) => {
       const there = await connect(device, () => {}, undefined, await loadModule(), seed);
       try { return await run(there); } finally { there.close(); }
@@ -1602,8 +1603,8 @@ async function share(device, connection, html, frame, camera = null) {
 // `connected` runs once the device has let this phone in and before its
 // app takes the screen.
 let opened = null;
-// `guest`: somebody who has a link (passes.js), by the seed of that identity; `after` what
-// they see then.
+// `guest`: somebody who has a link (passes.js): the `seed` of that identity, and how to go on
+// `elsewhere`, by the start of a device's identity. `after`: what they see then.
 async function open(device, transport, connected = async () => {}, title = device.name, guest = null, after = null) {
   say(`Connecting to ${device.name}…`);
   // A frame of its own each time: Chrome draws nothing in one that has been hidden
@@ -1611,7 +1612,7 @@ async function open(device, transport, connected = async () => {}, title = devic
   const frame = $("app").cloneNode();
   $("app").replaceWith(frame);
   const toApp = (message) => frame.contentWindow?.postMessage({ homeSecure: 1, ...message }, "*");
-  const connection = await connect(device, (event) => toApp({ event }), transport, guest ? await loadModule() : call, guest);
+  const connection = await connect(device, (event) => toApp({ event }), transport, guest ? await loadModule() : call, guest?.seed);
   await connected(connection);
   const { html, name } = await deviceApp(connection);
   // Known from now on, so that only devices like it are offered beside others.
@@ -1653,6 +1654,13 @@ async function open(device, transport, connected = async () => {}, title = devic
     if (!e.data.id) return;
     try {
       if (guest && (e.data.share || e.data.camera || e.data.see || e.data.give)) throw new Error("That is up to whoever let you in");
+      // What somebody may watch goes on, on another device that they were let see.
+      if (e.data.go) {
+        const next = guest?.elsewhere(String(e.data.go));
+        toApp({ id: e.data.id, response: Boolean(next) });
+        if (next) { after = () => next(); connection.close(); }
+        return;
+      }
       // Somebody is to be let watch one thing that the app shows, or whatever it says.
       if (e.data.give) {
         const { name, thing, may } = e.data.give;

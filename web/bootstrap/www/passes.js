@@ -167,14 +167,27 @@ function agent(page, about) {
   if (!roles.length) on = switches($("may"), all.filter(([what]) => what !== "device.share"), new Set(all.filter(([what]) => /\.look$/.test(what)).map(([what]) => what)));
 }
 
+// Asks the devices what can happen there and what they can do now, as many as answer soon: of
+// the others it is what they said last.
+async function lookAt(page, devices) {
+  page.say("Asking your devices…");
+  const ask = (device) => page.reach(device, async (there) => {
+    const { allowed } = await there.ask({ allowed: {} });
+    if (allowed) learn(page, device, allowed);
+  }).catch(() => {});
+  await Promise.race([new Promise((done) => setTimeout(done, 4000)), Promise.all(devices.slice(0, 12).map(ask))]);
+  page.say("");
+}
+
 // What the devices can do for others, as the names of all there is to choose from.
 const deeds = (page, devices) => devices.flatMap((device) => (device.does || []).flatMap(([what, title, choices]) => (choices.length ? choices : [["", ""]])
   .map(([called, given]) => ({ device, action: what, given: page.base64.decode(given), title: called ? `${title}: ${called}` : title }))));
 const words = ({ device, title }) => `${device.name}: ${title.replace(/^[A-Z](?=[a-z ])/, (c) => c.toLowerCase())}`;
 const options = (select, all) => all.forEach((one, i) => select.append(new Option(words(one), i)));
 
-function code(page, about) {
+async function code(page, about) {
   const { $, show, say } = page;
+  await lookAt(page, mine(page, about));
   const all = deeds(page, mine(page, about));
   if (!all.length) throw new Error("Open your devices here once, and what a code can do appears.");
   say("");
@@ -319,22 +332,10 @@ export async function rules(page, message = "") {
   }
 }
 
-// What there is to choose from is only known of devices that were open since they have it.
-async function lookAt(page, about, devices) {
-  for (const device of devices.filter((d) => !d.happens || !d.does)) {
-    page.say(`Asking ${device.name}…`);
-    await page.reach(device, async (there) => {
-      const { allowed } = await there.ask({ allowed: {} });
-      if (allowed) learn(page, device, allowed);
-    }).catch(() => {});
-  }
-  page.say("");
-}
-
 async function rule(page, about) {
   const { $, show, vault } = page;
   const devices = mine(page, about).filter((d) => !d.helps);
-  await lookAt(page, about, devices);
+  await lookAt(page, devices);
   const first = events(devices), second = deeds(page, devices);
   if (!first.length || !second.length) throw new Error("None of your devices has said yet what can happen there. Open them here once.");
   show(`<h1>When something happens</h1>
@@ -414,7 +415,21 @@ export async function visit(page, pass) {
   const seed = await derive(pass.secret, "home-secure/pass/identity/v1", 64);
   const wrong = (error, device) => new Error(error.unreachable ? `${device.name} could not be reached. Be on the same Wi-Fi as it, and try again.` : `This is over, or was changed. Ask ${pass.from} for another one.`);
   if (pass.sort !== Sort.CODE) {
-    const open = (device) => page.open(device, seed).catch((error) => { throw error.unreachable || /did not let/.test(error.message) ? wrong(error, device) : error; });
+    const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const elsewhere = (id) => { const next = pass.devices.find((d) => hex(idOf(page, d)) === id); return next && (() => open(next).catch((error) => say(error.message, true))); };
+    const open = (device) => page.open(device, { seed, elsewhere }).catch((error) => { throw error.unreachable || /did not let/.test(error.message) ? wrong(error, device) : error; });
+    // One thing that several devices may be making: any of them knows which.
+    if (pass.sort === Sort.GUEST && pass.devices.length > 1) {
+      show(`<h1 id="title"></h1><p id="from"></p>${stage("still")}<div class="actions"><button id="open">Watch</button></div>`, { open: async () => {
+        for (const [i, device] of pass.devices.entries()) {
+          try { return await open(device); } catch (error) { if (i === pass.devices.length - 1) throw error; }
+        }
+        return null;
+      } });
+      $("title").textContent = pass.title;
+      $("from").textContent = `${pass.from} lets you watch it.`;
+      return;
+    }
     show(`<h1 id="title"></h1><p id="from"></p>${pass.devices.length > 1 ? `<div id="devices" class="choices"></div>` : stage("still")}
       <div class="actions">${pass.devices.length > 1 ? "" : `<button id="open">Open</button>`}</div>`, pass.devices.length > 1 ? {} : { open: () => open(pass.devices[0]) });
     $("title").textContent = pass.sort === Sort.AGENT || pass.devices.length > 1 ? pass.title : pass.devices[0].name;
