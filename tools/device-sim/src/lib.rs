@@ -616,30 +616,24 @@ impl Sim {
 
     /// The single-page app's files, when asked to serve them.
     fn site_file(&self, path: &str) -> Option<(&'static str, Vec<u8>)> {
-        let (name, kind) = match path {
-            "/" | "/index.html" => ("index.html", "text/html"),
-            "/boot.js" => ("boot.js", "text/javascript"),
-            "/roots.js" => ("roots.js", "text/javascript"),
-            "/changes.js" => ("changes.js", "text/javascript"),
-            "/sw.js" => ("sw.js", "text/javascript"),
-            "/rows.js" => ("rows.js", "text/javascript"),
-            "/tailscale.js" => ("tailscale.js", "text/javascript"),
-            "/nearby.js" => ("nearby.js", "text/javascript"),
-            "/blink.js" => ("blink.js", "text/javascript"),
-            "/groups.js" => ("groups.js", "text/javascript"),
-            "/lend.js" => ("lend.js", "text/javascript"),
-            "/watch.js" => ("watch.js", "text/javascript"),
-            "/join.js" => ("join.js", "text/javascript"),
-            "/log.js" => ("log.js", "text/javascript"),
-            "/names.js" => ("names.js", "text/javascript"),
-            "/hs_join.wasm" => ("hs_join.wasm", "application/wasm"),
-            "/proto.js" => ("proto.js", "text/javascript"),
-            "/messages.js" => ("messages.js", "text/javascript"),
-            "/older.js" => ("older.js", "text/javascript"),
-            "/hs_fleet.wasm" => ("hs_fleet.wasm", "application/wasm"),
-            "/hs_bootstrap.wasm" => ("hs_bootstrap.wasm", "application/wasm"),
+        let name = match path.strip_prefix('/')? {
+            "" => "index.html",
+            name => name,
+        };
+        let (stem, ending) = name.rsplit_once('.')?;
+        let kind = match ending {
+            "html" => "text/html",
+            "js" => "text/javascript",
+            "wasm" => "application/wasm",
             _ => return None,
         };
+        // Its files are all in one place.
+        if !stem
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return None;
+        }
         let body = std::fs::read(self.site.as_ref()?.join(name)).ok()?;
         Some((kind, body))
     }
