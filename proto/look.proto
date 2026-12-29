@@ -130,4 +130,7 @@ message Found {
   sint32 turn = 7;
   // How sure that is, of 100.
   uint32 sure = 8;
+  // How large the picture was, in dots: a webcam's JPEGs may be another size than its film.
+  uint32 width = 9;
+  uint32 height = 10;
 }

@@ -182,7 +182,7 @@ pub struct Looker {
     enough: Option<u32>,
     come: Option<Picture>,
     seeking: Option<Seeking>,
-    sought: Option<Sought>,
+    sought: Option<(Sought, [u16; 2])>,
 }
 
 impl Looker {
@@ -261,8 +261,8 @@ impl Looker {
         self.seeking.is_some()
     }
 
-    /// What came of it, once that is known.
-    pub fn sought(&mut self) -> Option<Sought> {
+    /// What came of it, once that is known, and how large the picture was, in dots.
+    pub fn sought(&mut self) -> Option<(Sought, [u16; 2])> {
         self.sought.take()
     }
 
@@ -274,7 +274,9 @@ impl Looker {
             Some(m::SaidWhat::Found(found)) => {
                 let this = |seeking: &mut Seeking| seeking.number == found.number;
                 if let Some(seeking) = self.seeking.take_if(this) {
-                    self.sought = Some(heard(seeking.seek.what, &found));
+                    let size = [found.width, found.height];
+                    let size = size.map(|dots| u16::try_from(dots).unwrap_or(0));
+                    self.sought = Some((heard(seeking.seek.what, &found), size));
                 }
             }
             _ => {}
@@ -364,7 +366,7 @@ impl Looker {
         if let Some(seeking) = &mut self.seeking {
             if now.saturating_sub(seeking.asked) > PATIENCE {
                 self.seeking = None;
-                self.sought = Some(Sought::Late);
+                self.sought = Some((Sought::Late, [0; 2]));
             } else if seeking.told.is_none_or(|at| now.saturating_sub(at) > AGAIN) {
                 seeking.told = Some(now);
                 let ask = asked(seeking.number, &seeking.seek);
@@ -397,7 +399,7 @@ struct One {
     /// What the camera is to look for, for them.
     seeks: Option<(u32, Seek)>,
     /// What came of it last, and whether they are to be told.
-    sought: Option<(u32, Sought, bool)>,
+    sought: Option<(u32, Sought, [u32; 2], bool)>,
     seeker: Seeker,
     /// Whether it remembers a picture.
     remembers: bool,
@@ -480,7 +482,7 @@ impl Shower {
             }
             m::SaidWhat::Seek(from) => match (&mut one.sought, wanted(&from)) {
                 // It has not heard what came of it.
-                (Some((number, _, tells)), _) if *number == from.number => *tells = true,
+                (Some((number, .., tells)), _) if *number == from.number => *tells = true,
                 (_, Some(seek)) if one.seeks.is_none_or(|(n, _)| n != from.number) => {
                     one.seeks = Some((from.number, seek));
                 }
@@ -507,13 +509,16 @@ impl Shower {
         let Some((number, seek)) = one.seeks.take_if(|(number, _)| *number == which.1) else {
             return;
         };
+        let size = picture.as_ref().map_or([0; 2], |picture| {
+            [picture.width(), picture.height()].map(|dots| dots as u32)
+        });
         let full = seek.what == For::Nothing && !one.remembers && kept >= REMEMBERED;
         let sought = match picture {
             Some(picture) if !full => one.seeker.look(&seek, picture),
             _ => Sought::Cannot,
         };
         one.remembers |= sought == Sought::Remembered;
-        one.sought = Some((number, sought, true));
+        one.sought = Some((number, sought, size, true));
     }
 
     /// Whether somebody wants pictures at any moment now, so that the camera should be on.
@@ -558,9 +563,14 @@ impl Shower {
             if core::mem::take(&mut one.asks) {
                 return Some((one.who, said(m::SaidWhat::Stands(stands))));
             }
-            if let Some((number, sought, tells @ true)) = &mut one.sought {
+            if let Some((number, sought, size, tells @ true)) = &mut one.sought {
                 *tells = false;
-                let found = came(*number, sought);
+                let [width, height] = *size;
+                let found = m::Found {
+                    width,
+                    height,
+                    ..came(*number, sought)
+                };
                 return Some((one.who, said(m::SaidWhat::Found(found))));
             }
             let Some((number, frame)) = &one.gets else {

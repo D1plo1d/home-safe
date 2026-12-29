@@ -397,11 +397,14 @@ pub struct Found {
     pub turn: i32,
     /// How sure that is, of 100.
     pub sure: u32,
+    /// How large the picture was, in dots: a webcam's JPEGs may be another size than its film.
+    pub width: u32,
+    pub height: u32,
 }
 
 impl Found {
     /// The highest number of a field, for `hs_proto::unknown`.
-    pub const LAST: u32 = 8;
+    pub const LAST: u32 = 10;
 }
 
 impl Owned for Found {
@@ -415,6 +418,8 @@ impl Owned for Found {
             48 => To::U32(&mut self.down),
             56 => To::I32(&mut self.turn),
             64 => To::U32(&mut self.sure),
+            72 => To::U32(&mut self.width),
+            80 => To::U32(&mut self.height),
             _ => return None,
         })
     }
@@ -428,5 +433,7 @@ impl Owned for Found {
         some_u64(out, 6, u64::from(self.down));
         some_u64(out, 7, unsigned(self.turn));
         some_u64(out, 8, u64::from(self.sure));
+        some_u64(out, 9, u64::from(self.width));
+        some_u64(out, 10, u64::from(self.height));
     }
 }

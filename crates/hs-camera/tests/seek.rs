@@ -152,7 +152,9 @@ impl Room {
         self.looker.seek(began, Seek { what, near });
         loop {
             self.step();
-            if let Some(sought) = self.looker.sought() {
+            if let Some((sought, size)) = self.looker.sought() {
+                let is_none = matches!(sought, Sought::Late | Sought::Cannot);
+                assert_eq!(size[0] == 0, is_none, "{sought:?} {size:?}");
                 assert!(!self.looker.is_seeking());
                 return (sought, [began, self.camera.eye().ms]);
             }
