@@ -181,6 +181,11 @@ try {
   const [saved] = await Promise.all([page.waitForEvent("download"), lend({ ...label, how: "save" })]);
   check(saved.suggestedFilename() === "Roll K7QMx.png", `or saved (${saved.suggestedFilename()})`);
   check(/^error/.test(await lend({ ...label, picture: [60, 104, 49], how: "print" })), "nothing but a picture");
+  await app.locator("#name").click();
+  const settings = { picture: [...Buffer.from("[service::connect]\nport = 1\n")], name: "prusa_printer_settings", how: "save" };
+  const [ini] = await Promise.all([page.waitForEvent("download"), lend(settings)]);
+  check(ini.suggestedFilename() === "prusa_printer_settings.ini", `settings for a USB stick are saved (${ini.suggestedFilename()})`);
+  for (const other of ["#!/bin/sh\n", "[a]\n\u0007", "MZ"]) check(/^error/.test(await lend({ ...settings, picture: [...Buffer.from(other)] })), "and nothing that somebody could run");
   check(await app.locator("#switch").isVisible(), "and the app is still there");
   step("the page keeps large files for the app, and prints or saves a label for it");
 
