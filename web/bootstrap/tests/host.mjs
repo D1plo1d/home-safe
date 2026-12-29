@@ -132,6 +132,32 @@ try {
   check(await page.evaluate(() => window.homeSecure.counters.appDownloads) === 1, "its app is fetched once");
   step("the list is the app's: opened, left, and opened again");
 
+  // Left in the middle of whatever it asks the device by itself, and opened again at once: what
+  // is still under way for the one before is not to get into the next one's session. Safari
+  // hands out a stream some time after it was asked for, also when the connection is over by then.
+  await page.evaluate(() => {
+    const real = WebTransport.prototype.createBidirectionalStream;
+    WebTransport.prototype.createBidirectionalStream = async function late() {
+      const stream = await real.call(this);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return stream;
+    };
+  });
+  await page.evaluate((which) => window.homeSecureApp.open(which), id);
+  for (let i = 0; i < 20; i += 1) {
+    await until(`the device, time ${i}`, () => app.on === "device attic", 20);
+    await page.evaluate(async ([which, ms]) => {
+      window.homeSecure.locally();
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      window.homeSecureApp.leave();
+      await window.homeSecureApp.open(which);
+    }, [id, i * 5]);
+  }
+  await until("the device at last", () => app.on === "device attic", 20);
+  await page.evaluate(() => window.homeSecureApp.leave());
+  await until("the list once more", () => app.on === "home");
+  step("it can be left and opened again at any moment");
+
   await page.close();
   page = await start();
   await until("the list after a restart", () => app.on === "home" && app.asked === 1);
