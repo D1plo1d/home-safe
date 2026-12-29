@@ -2,9 +2,9 @@
 
 use alloc::vec::Vec;
 
-use hs_proto::access::{For, Place, PlaceIs, Rule};
+use hs_proto::access::{For, Rule};
 
-use crate::asker::given;
+use crate::asker::{given, is_at};
 use crate::people::{Here, People};
 
 /// Something that happened on a device.
@@ -14,14 +14,6 @@ pub struct Happening<'a> {
     pub on: Here,
     /// What: "printer.done".
     pub event: &'a str,
-}
-
-fn is_at(place: Option<Place<'_>>, at: Here) -> bool {
-    match place.and_then(|place| place.is) {
-        Some(PlaceIs::Cell(cell)) => cell == u32::from(at.cell),
-        Some(PlaceIs::Device(device)) => device == at.device,
-        None => false,
-    }
 }
 
 impl People {
@@ -39,7 +31,11 @@ impl People {
     pub fn follows(&self, what: &Happening<'_>) -> Vec<u32> {
         let rules = self.access().into_iter().flat_map(|a| a.rule.iter());
         rules
-            .filter(|rule| !rule.off && rule.event == what.event && is_at(rule.when, what.on))
+            .filter(|rule| {
+                !rule.off
+                    && rule.event == what.event
+                    && rule.when.is_some_and(|when| is_at(&when, what.on))
+            })
             .map(|rule| rule.id)
             .collect()
     }
@@ -53,6 +49,6 @@ impl People {
     /// that says so.
     pub fn rule_for_us(&self, id: u32, from: Here) -> Option<Rule<'_>> {
         let rule = self.rule(id)?;
-        (is_at(rule.when, from) && is_at(rule.then, self.here())).then_some(rule)
+        (is_at(&rule.when?, from) && is_at(&rule.then?, self.here())).then_some(rule)
     }
 }

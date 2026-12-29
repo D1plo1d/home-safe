@@ -65,6 +65,7 @@ embedded-quic = { path = "../../vendor/embedded-quic", default-features = false,
 hs-cert = { workspace = true, features = ["device"] }
 hs-crypto.workspace = true
 hs-card.workspace = true
+hs-access.workspace = true
 hs-film = { workspace = true, optional = true }
 hs-release.workspace = true
 sha2.workspace = true
@@ -89,6 +90,7 @@ embedded-quic = { path = "../../vendor/embedded-quic", default-features = false,
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 hs-chain.workspace = true
 hs-card = { workspace = true, features = ["sign"] }
+hs-access = { workspace = true, features = ["sign"] }
 hs-release = { workspace = true, features = ["sign"] }
 hs-shelf.workspace = true
 wat = "1"

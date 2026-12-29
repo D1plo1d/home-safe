@@ -68,6 +68,9 @@ message Access {
   // For how many days a device goes on letting people in who are no admins while it
   // hears nothing of the others of its group. Zero: 30.
   uint32 days_apart = 7;
+  // The permissions that there were to choose from when this was signed, so that an app can
+  // show which ones nobody has decided about yet. Devices do not care.
+  repeated Grant known = 8;
 }
 
 message Role {
@@ -109,12 +112,10 @@ message Given {
 }
 
 message Place {
-  oneof is {
-    // A group of devices.
-    uint32 cell = 1;
-    // The first eight bytes of a device's identity.
-    bytes device = 2;
-  }
+  // A device, by the first eight bytes of its identity. None: all of the group.
+  bytes device = 1;
+  // A group of devices. With a device, the group where it was last.
+  uint32 cell = 2;
 }
 
 // What a device may do besides what all may: read and change data of its own group, and

@@ -291,6 +291,8 @@ struct Stored {
     /// The fleet key and card, and the newest revocations.
     fleet: Option<Vec<u8>>,
     revocations: Option<Vec<u8>>,
+    /// Who may do what.
+    access: Option<Vec<u8>>,
     programs: Vec<(ProgramChannel, Vec<u8>)>,
     /// Data of the device's own.
     own: Option<Vec<u8>>,
@@ -347,6 +349,7 @@ impl Stored {
                 ["store", hex] => stored.store = from_hex(hex),
                 ["fleet", hex] => stored.fleet = from_hex(hex),
                 ["revocations", hex] => stored.revocations = from_hex(hex),
+                ["access", hex] => stored.access = from_hex(hex),
                 ["own", hex] => stored.own = from_hex(hex),
                 ["program", channel, hex] => {
                     let channel = match channel {
@@ -449,6 +452,10 @@ impl Sim {
                 Action::PersistFleet | Action::PersistRevocations => {
                     self.save();
                     say!("device-sim: fleet saved")
+                }
+                Action::PersistAccess => {
+                    self.save();
+                    say!("device-sim: who may do what saved")
                 }
                 Action::SaveData => {
                     let now = self.now();
@@ -586,6 +593,10 @@ impl Sim {
         let revocations = self.device.revocations_bytes();
         if !revocations.is_empty() {
             text += &format!("revocations {}\n", to_hex(&revocations));
+        }
+        let access = self.device.access_bytes();
+        if !access.is_empty() {
+            text += &format!("access {}\n", to_hex(&access));
         }
         for (name, channel) in [
             ("stable", ProgramChannel::Stable),
@@ -962,6 +973,9 @@ pub fn run(product: Product) -> ! {
     }
     if let Some(revocations) = &stored.revocations {
         device.restore_revocations(revocations);
+    }
+    if let Some(access) = &stored.access {
+        device.restore_access(access);
     }
     for (channel, wasm) in &stored.programs {
         device.restore_program(*channel, wasm);

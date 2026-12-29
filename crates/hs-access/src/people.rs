@@ -6,7 +6,7 @@ use hs_card::FleetPublic;
 use hs_proto::Message;
 use hs_proto::access::{Access, Admins, Kind, Pass, Person, Role, Signed};
 
-use crate::asker::{Asker, Who};
+use crate::asker::{Asker, Who, covers, is_at};
 use crate::{Hash, MAX_ADMINS, MAX_DEPTH, MAX_PAPER, PassId, sha256, signers};
 
 /// The permission to give agents, guests and codes a part of one's own.
@@ -50,17 +50,38 @@ pub enum Refused {
     Gap,
     /// Nobody could get in any more.
     LocksOut,
+    /// It is a pass for other devices.
+    Elsewhere,
     /// There is no room for another pass.
     Full,
 }
 
 /// A pass by what others need to know to ask for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Known {
     /// Which.
     pub id: PassId,
     /// Of which version.
     pub serial: u64,
+}
+
+impl Known {
+    /// `id[16] ‖ serial[8]`.
+    pub fn to_bytes(self) -> [u8; 24] {
+        let mut out = [0; 24];
+        out[..16].copy_from_slice(&self.id);
+        out[16..].copy_from_slice(&self.serial.to_be_bytes());
+        out
+    }
+
+    /// Reads what [`Known::to_bytes`] gave.
+    pub fn from_bytes(bytes: &[u8; 24]) -> Self {
+        let (id, serial) = bytes.split_first_chunk::<16>().expect("it is longer");
+        Self {
+            id: *id,
+            serial: u64::from_be_bytes(serial.try_into().expect("eight bytes")),
+        }
+    }
 }
 
 /// One version of the admins.
@@ -75,6 +96,20 @@ struct Council {
     need: usize,
     /// As it was signed; nothing for version 0.
     bytes: Vec<u8>,
+}
+
+impl Council {
+    /// Version 0: the fleet's own key.
+    fn first(root: Hash) -> Self {
+        Self {
+            version: 0,
+            hash: [0; 32],
+            rank: 0,
+            keys: alloc::vec![root],
+            need: 1,
+            bytes: Vec::new(),
+        }
+    }
 }
 
 /// What the admins have said.
@@ -98,6 +133,8 @@ struct Held {
 #[derive(Clone)]
 pub struct People {
     fleet: [u8; 8],
+    /// Of the fleet's own key.
+    root: Hash,
     here: Here,
     /// The newest is the last. Never empty.
     councils: Vec<Council>,
@@ -111,6 +148,10 @@ pub struct People {
     apart: bool,
 }
 
+fn is_for(pass: &Pass<'_>, here: Here) -> bool {
+    covers(pass.place.iter().map(|place| is_at(&place, here)))
+}
+
 fn body(signed: &[u8]) -> Option<&[u8]> {
     Some(Signed::decode(signed)?.body)
 }
@@ -118,18 +159,12 @@ fn body(signed: &[u8]) -> Option<&[u8]> {
 impl People {
     /// None yet: the fleet's own key is its only admin. `room`: for how many passes.
     pub fn new(fleet: &FleetPublic, here: Here, room: usize) -> Self {
-        let first = Council {
-            version: 0,
-            hash: [0; 32],
-            rank: 0,
-            keys: alloc::vec![sha256(fleet.as_bytes())],
-            need: 1,
-            bytes: Vec::new(),
-        };
+        let root = sha256(fleet.as_bytes());
         Self {
             fleet: fleet.id().0,
+            root,
             here,
-            councils: alloc::vec![first],
+            councils: alloc::vec![Council::first(root)],
             access: None,
             passes: Vec::new(),
             room,
@@ -211,6 +246,40 @@ impl People {
     /// The passes that are here.
     pub fn passes_here(&self) -> impl Iterator<Item = PassId> {
         self.passes.iter().map(|held| held.known.id)
+    }
+
+    /// The passes that are for this device and for that one, and four bytes that are the
+    /// same on both if they have the same of those.
+    pub fn shared_with(&self, there: Here) -> (Vec<Known>, u32) {
+        let both = self.passes.iter().filter(|held| {
+            let pass = body(&held.bytes).and_then(Pass::decode);
+            pass.is_some_and(|pass| is_for(&pass, there))
+        });
+        let mut both: Vec<Known> = both.map(|held| held.known).collect();
+        both.sort_unstable();
+        let mut all = Vec::with_capacity(24 * both.len());
+        for known in &both {
+            all.extend_from_slice(&known.to_bytes());
+        }
+        let hash = sha256(&all);
+        let mark = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
+        (both, mark)
+    }
+
+    /// Whether a pass is over.
+    pub fn is_over(&self, id: &PassId) -> bool {
+        self.ended.iter().any(|over| over.id == *id)
+    }
+
+    /// Another device of the fleet says that a pass is over. Whether it was here.
+    pub fn end_pass(&mut self, id: &PassId) -> bool {
+        let Some(at) = self.passes.iter().position(|held| held.known.id == *id) else {
+            return false;
+        };
+        let known = self.passes.remove(at).known;
+        self.end(known);
+        self.drop_orphans();
+        true
     }
 
     /// Whether another device has a pass that this one wants.
@@ -409,6 +478,9 @@ impl People {
         if !fits {
             return Err(Refused::Broken);
         }
+        if !is_for(&pass, self.here) {
+            return Err(Refused::Elsewhere);
+        }
         let hash = sha256(signed.body);
         if let Some(held) = self.passes.iter().find(|held| held.known.id == id) {
             if (pass.serial, hash) <= (held.known.serial, held.hash) {
@@ -417,7 +489,10 @@ impl People {
             // It stays whose it is, and with whom.
             let last = body(&held.bytes).and_then(Pass::decode);
             let last = last.ok_or(Refused::Broken)?;
-            if last.by != pass.by || last.holder != pass.holder {
+            if last.by != pass.by
+                || last.holder != pass.holder
+                || !last.place.iter().eq(pass.place.iter())
+            {
                 return Err(Refused::NotAllowed);
             }
         }
@@ -590,8 +665,7 @@ impl People {
         out.extend_from_slice(&self.company.to_be_bytes());
         out.push(self.ended.len() as u8);
         for over in &self.ended {
-            out.extend_from_slice(&over.id);
-            out.extend_from_slice(&over.serial.to_be_bytes());
+            out.extend_from_slice(&over.to_bytes());
         }
         for (rank, paper) in papers {
             out.push(rank);
@@ -605,7 +679,7 @@ impl People {
     /// changed.
     pub fn restore(&mut self, bytes: &[u8]) -> bool {
         let mut back = Self {
-            councils: self.councils[..1].to_vec(),
+            councils: alloc::vec![Council::first(self.root)],
             access: None,
             passes: Vec::new(),
             ended: Vec::new(),
@@ -625,15 +699,18 @@ impl People {
         }
         self.company = u64::from_be_bytes(head[1..9].try_into().ok()?);
         let (ended, mut rest) = rest.split_at_checked(24 * usize::from(head[9]))?;
-        for over in ended.as_chunks::<24>().0 {
-            let (id, serial) = over.split_first_chunk::<16>()?;
-            self.ended.push(Known {
-                id: *id,
-                serial: u64::from_be_bytes(serial.try_into().ok()?),
-            });
-        }
+        self.ended = ended
+            .as_chunks::<24>()
+            .0
+            .iter()
+            .map(Known::from_bytes)
+            .collect();
         while let Some((head, more)) = rest.split_first_chunk::<4>() {
             let length = u32::from_be_bytes([0, head[1], head[2], head[3]]) as usize;
+            if length == 0 {
+                // What flash has been filled up with.
+                break;
+            }
             let (paper, more) = more.split_at_checked(length)?;
             rest = more;
             let signed = Signed::decode(paper)?;
@@ -691,6 +768,6 @@ impl People {
                 _ => return None,
             }
         }
-        rest.is_empty().then_some(())
+        rest.iter().all(|byte| *byte == 0).then_some(())
     }
 }

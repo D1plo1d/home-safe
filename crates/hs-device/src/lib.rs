@@ -27,6 +27,7 @@
 
 extern crate alloc;
 
+mod access;
 pub mod app;
 mod audience;
 mod claims;
@@ -73,9 +74,11 @@ use hs_crypto::identity::{Fingerprint, IdentitySecret, PUBLIC_LEN};
 use hs_crypto::kdf::sha256;
 use hs_provision::{DeviceSecrets, PairingCode, ProvisionRequest, ReplySealer};
 
+pub use access::{CAMERA, DATA, PROGRAMS, Permission, SHARE, SWITCH};
 pub use cluster::{Address, MAX_PEERS, PEER_ALPN, Peer, PeerStatus};
 pub use fleet::FLEET_BYTES;
 pub use holding::Room;
+pub use hs_access::{Asker, Here, People, Who};
 pub use hs_card::FleetId;
 pub use hs_cluster::shards::{self, Shelved};
 pub use hs_cluster::wire::{MAX_KEY_LEN, MAX_VALUE_LEN};
@@ -188,6 +191,8 @@ pub enum Action {
     /// Store [`Device::fleet_bytes`]: the device has joined a fleet, or
     /// left one (no bytes).
     PersistFleet,
+    /// Store [`Device::access_bytes`]: who may do what has changed.
+    PersistAccess,
     /// Store [`Device::revocations_bytes`]: a newer list has arrived.
     PersistRevocations,
     /// Store [`Device::store_bytes`]: the shared store has changed.
@@ -316,6 +321,8 @@ pub(crate) struct Shared {
     tidied: u64,
     /// The fleet, if the owner has made this device part of one.
     fleet: Option<fleet::Fleet>,
+    /// Who may do what here.
+    pub(crate) desk: access::Desk,
     /// Updates over the air.
     pub(crate) updates: update::Updates,
     /// Its part in the data the fleet's devices keep: its own, and what it
@@ -586,6 +593,7 @@ impl<A: Address> Device<A> {
                 #[cfg(feature = "records")]
                 records: records::Records::new(fingerprint),
                 new_roster: false,
+                desk: access::Desk::default(),
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -775,6 +783,11 @@ impl<A: Address> Device<A> {
         reply
     }
 
+    /// Whether whoever opens a session with this identity is let in now.
+    pub fn lets_in(&self, who: &Fingerprint) -> bool {
+        self.shared.caller(who).is_some()
+    }
+
     /// The next thing the platform should do, if anything.
     pub fn poll_action(&mut self) -> Option<Action> {
         #[cfg(feature = "tailscale")]
@@ -843,7 +856,24 @@ impl<A: Address> Device<A> {
             &shared.transport_public,
             shared.holding.signer(),
         );
+        shared
+            .desk
+            .settle(&shared.fingerprint, shared.fleet.as_ref());
         shared.fleet.is_some()
+    }
+
+    /// Who may do what here, to keep in flash when [`Action::PersistAccess`] asks; empty if
+    /// the device is in no fleet.
+    pub fn access_bytes(&self) -> Vec<u8> {
+        let people = self.shared.desk.people();
+        people.map_or_else(Vec::new, |people| people.borrow().to_bytes())
+    }
+
+    /// Puts back what [`Device::access_bytes`] gave, after [`Device::restore_fleet`]. Returns
+    /// whether it was of this fleet.
+    pub fn restore_access(&mut self, bytes: &[u8]) -> bool {
+        let people = self.shared.desk.people();
+        people.is_some_and(|people| people.borrow_mut().restore(bytes))
     }
 
     /// The fleet this device belongs to and its cell in it, if any.
@@ -1720,6 +1750,13 @@ impl<A: Address> Device<A> {
                     .sharing
                     .receive(ms, peer, far, wall, &message, machine);
             }
+            if let Some((peer, message)) = received.access
+                && let Some(said) = <proto::cluster::Access<'_> as proto::Message>::decode(&message)
+                && let Some(say) = said.say
+            {
+                self.shared.desk.receive(peer, say);
+                self.carry_access(now);
+            }
             #[cfg(feature = "vaults")]
             if let Some((peer, message)) = received.vaults {
                 let (ms, wall) = (now.as_micros() / 1000, self.shared.wall_millis);
@@ -1985,7 +2022,9 @@ impl<A: Address> Device<A> {
             return;
         }
         for slot in &mut self.slots {
-            slot.wt.send_datagram(&mut slot.conn, &[app::EVENT_STORE]);
+            if self.shared.is_person(slot.wt.user.as_ref()) {
+                slot.wt.send_datagram(&mut slot.conn, &[app::EVENT_STORE]);
+            }
         }
     }
 
@@ -1994,6 +2033,7 @@ impl<A: Address> Device<A> {
     pub fn set_machine(&mut self, mut machine: Box<dyn Machine>) {
         machine.random(self.shared.entropy);
         self.shared.machine = Some(machine);
+        self.shared.desk.replaced = true;
         self.shared.told_setup = None;
         #[cfg(feature = "records")]
         self.shared.records.new_machine();
@@ -2320,7 +2360,60 @@ impl<A: Address> Device<A> {
         }
     }
 
-    /// Tells every authenticated connection what the machine has to say.
+    /// Sees to who may do what: passes papers on, and lets go of those who may not be here
+    /// any more.
+    fn carry_access(&mut self, now: Instant) {
+        let ms = now.as_micros() / 1000;
+        let shared = &mut self.shared;
+        let waits = shared.desk.next_due().is_none_or(|due| due > ms);
+        if waits && !shared.desk.changed && !shared.desk.replaced {
+            return;
+        }
+        let me = shared.fingerprint;
+        shared.desk.settle(&me, shared.fleet.as_ref());
+        let unix = shared.unix_ms();
+        let (cluster, fleet) = (&self.cluster, &shared.fleet);
+        let keep = shared.desk.look(ms, unix, || {
+            let roster = fleet.as_ref().and_then(|fleet| fleet.roster.as_ref());
+            let deciders: Vec<_> = roster.iter().flat_map(|r| r.deciders()).collect();
+            let up = cluster.up(now);
+            let there = |one: &&&hs_cluster::Replica| {
+                one.0 == me.0[..8] || up.iter().any(|peer| one.0 == peer.0[..8])
+            };
+            let heard = deciders.iter().filter(there).count();
+            (deciders.len() > 1, 2 * heard > deciders.len())
+        });
+        if core::mem::take(&mut shared.desk.unsaved) || keep {
+            shared.actions.push_back(Action::PersistAccess);
+        }
+        if !self.cluster.has_to_send() {
+            shared.desk.tick(ms, &self.cluster.understood(now));
+            while let Some((to, message)) = shared.desk.poll() {
+                self.cluster.send(&to, &message);
+            }
+        }
+        if core::mem::take(&mut shared.desk.replaced)
+            && let Some(machine) = &mut shared.machine
+        {
+            machine.people(shared.desk.people());
+        }
+        if core::mem::take(&mut shared.desk.changed) {
+            for slot in &mut self.slots {
+                let gone = |user| shared.caller(user).is_none();
+                slot.wt.over |= slot.wt.user.as_ref().is_some_and(gone);
+                #[cfg(feature = "pictures")]
+                if slot.wt.watcher.is_some()
+                    && !shared.hears(slot.wt.user.as_ref(), |machine, asker| {
+                        machine.may_watch(asker)
+                    })
+                {
+                    slot.wt.watcher = None;
+                }
+            }
+        }
+    }
+
+    /// Tells those who are connected and may know what the machine has to say.
     fn announce_machine(&mut self) {
         // A bound, in case it never runs out.
         for _ in 0..4 {
@@ -2333,7 +2426,11 @@ impl<A: Address> Device<A> {
             let mut datagram = alloc::vec![app::EVENT_MACHINE];
             datagram.extend_from_slice(&event);
             for slot in &mut self.slots {
-                slot.wt.send_datagram(&mut slot.conn, &datagram);
+                if self.shared.hears(slot.wt.user.as_ref(), |machine, asker| {
+                    asker.is_admin() || machine.may_hear(asker, &event)
+                }) {
+                    slot.wt.send_datagram(&mut slot.conn, &datagram);
+                }
             }
         }
     }
@@ -2346,7 +2443,9 @@ impl<A: Address> Device<A> {
         }
         let event = [app::EVENT_OUTPUT, u8::from(self.shared.state.output)];
         for slot in &mut self.slots {
-            slot.wt.send_datagram(&mut slot.conn, &event);
+            if self.shared.is_person(slot.wt.user.as_ref()) {
+                slot.wt.send_datagram(&mut slot.conn, &event);
+            }
         }
     }
 
@@ -2361,6 +2460,7 @@ impl<A: Address> Device<A> {
 
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        self.carry_access(now);
         self.tend_machine(now);
         #[cfg(feature = "files")]
         self.carry_files(now);
@@ -2509,6 +2609,12 @@ impl<A: Address> Device<A> {
             .chain(self.tailnet_due())
             .chain(self.files_due())
             .chain(self.vaults_due())
+            .chain(
+                self.shared
+                    .desk
+                    .next_due()
+                    .map(|ms| Instant::from_micros(ms * 1000)),
+            )
             .chain(self.records_due())
             .chain(self.introduction_due())
             .chain(lookup::deadline(

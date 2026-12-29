@@ -22,6 +22,8 @@
 extern crate alloc;
 
 mod asker;
+#[cfg(feature = "sign")]
+pub mod make;
 mod people;
 mod rules;
 #[cfg(test)]
@@ -35,6 +37,7 @@ pub use rules::Happening;
 use alloc::vec::Vec;
 
 use hs_mldsa::VerifyingKey;
+#[cfg(any(test, feature = "sign"))]
 use hs_proto::Message;
 use sha2::{Digest, Sha256};
 

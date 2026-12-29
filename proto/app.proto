@@ -136,6 +136,28 @@ message Request {
     // Adds one (crates/hs-card/src/vault.rs). OK: a device has it on its card. NOT_YET: ask
     // again with the same.
     bytes vault_add = 102;
+
+    // Who may do what (docs/protocols/access.md): what the one who asks may, and what
+    // there is that can be allowed. Answer.allowed.
+    Nothing allowed = 104;
+    // Takes a paper (access.proto). NOT_ALLOWED: whoever signed it may not. NOT_NEWER: it
+    // is here, or a newer one. NOT_YET: one that it rests on is not here.
+    // TOO_MANY: no room for another pass.
+    bytes paper = 105;
+    // Gives one: Answer.paper.
+    WhichPaper which_paper = 106;
+    // Lets somebody new leave letters here. Admins only.
+    Invite invite = 107;
+    // Leaves a piece of one.
+    Letter letter = 108;
+    // Reads one: Answer.letter. NOT_YET: there is none.
+    WhichLetter which_letter = 109;
+    // For a pass that is for the first who opens it: 32 random bytes that its holder keeps.
+    // TAKEN: somebody else has. NOT_YET: ask again with the same.
+    bytes open_pass = 110;
+    // Does what a code is for: 16 random bytes, the same if this is asked again. TAKEN: it
+    // has been used as often as it can be. NOT_YET: ask again with the same.
+    bytes use_code = 111;
   }
 }
 
@@ -182,6 +204,9 @@ message Answer {
     bytes watching = 96;
     VaultLog vault_log = 100;
     bytes vault_entry = 101;
+    Allowed allowed = 104;
+    bytes paper = 106;
+    Letter letter = 109;
   }
 }
 
@@ -215,6 +240,8 @@ enum Status {
   UNREACHABLE = 18;
   // The item is for other devices than this one.
   NOT_FOR_THIS = 19;
+  // The one who asks has no permission for that.
+  MAY_NOT = 20;
 }
 
 message Nothing {}
@@ -518,4 +545,90 @@ message VaultLog {
   uint32 keepers = 1;
   // Of the entries that any of them has, the ids one after the other, 16 bytes each.
   bytes entries = 2;
+}
+
+// What whoever asks may do here.
+message Allowed {
+  // Admins have said who may do what. If not, the device has an owner, who may everything.
+  bool ruled = 1;
+  bool admin = 2;
+  // One of the people, not somebody they have given a pass.
+  bool person = 3;
+  string name = 4;
+  // For a pass: whose word it goes back to, which it is, and until when it lasts.
+  string from = 5;
+  bytes pass = 6;
+  uint64 until = 7;
+  // The one thing it is about.
+  bytes thing = 8;
+  // It has still to be opened, with open_pass.
+  bool unopened = 9;
+  // What there is to be allowed here, and whether whoever asks may.
+  repeated Permission permission = 10;
+  // What can happen here that others can follow, and what this device can do for others.
+  repeated Offered event = 11;
+  repeated Offered action = 12;
+  // The papers that the device goes by.
+  uint32 admins = 13;
+  uint64 access = 14;
+  // Four bytes of the hash of both.
+  fixed32 mark = 17;
+  // Which device this is, and its group.
+  bytes device = 15;
+  uint32 cell = 16;
+}
+
+message Permission {
+  string what = 1;
+  // In words, such as "Take work back from other printers".
+  string title = 2;
+  // Members usually may.
+  bool usual = 3;
+  bool may = 4;
+}
+
+message Offered {
+  string what = 1;
+  string title = 2;
+  // What it can be done with, if there is a choice.
+  repeated Choice choice = 3;
+}
+
+message Choice {
+  string title = 1;
+  bytes with = 2;
+}
+
+message WhichPaper {
+  oneof is {
+    // The admins of this version.
+    uint32 admins = 1;
+    // What they have said last.
+    Nothing access = 2;
+    bytes pass = 3;
+  }
+}
+
+message Invite {
+  // The SHA-256 of the ML-KEM key that the new one opens a session with, once.
+  bytes identity = 1;
+  // For how many seconds. Zero: no longer.
+  uint32 seconds = 2;
+}
+
+// Sealed for whoever has the invitation, so the device cannot read or change it.
+message Letter {
+  // The one that it is to or from.
+  bytes identity = 1;
+  // From the new one, not to them.
+  bool from_them = 2;
+  uint32 piece = 3;
+  uint32 pieces = 4;
+  bytes content = 5;
+}
+
+message WhichLetter {
+  bytes identity = 1;
+  bool from_them = 2;
+  uint32 piece = 3;
 }

@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 
 use hs_card::FleetKey;
 use hs_proto::access::{
-    Access, Admins, Deed, DeviceRole, For, Given, Grant, Key, Kind, Pass, Person, Place, PlaceIs,
-    Role, Rule, Sort,
+    Access, Admins, Deed, DeviceRole, For, Given, Grant, Key, Kind, Pass, Person, Place, Role,
+    Rule, Sort,
 };
 use hs_proto::{Message, Repeated};
 
@@ -30,6 +30,14 @@ const BACK: &str = "printer.take-back";
 const MEMBER: u32 = 1;
 const HELPER: u32 = 2;
 const CHIMER: u32 = 3;
+
+fn cell(cell: u32) -> Place<'static> {
+    Place { device: &[], cell }
+}
+
+fn only(device: &[u8; 8]) -> Place<'_> {
+    Place { device, cell: 0 }
+}
 
 fn seed(who: u8) -> [u8; 32] {
     [who; 32]
@@ -131,14 +139,13 @@ fn access(told: &Told<'_>) -> Vec<u8> {
         device: &THERE.device,
         given: Repeated::Of(&chimer),
     }];
-    let at = |is| Some(Place { is: Some(is) });
     let rule = Rule {
         id: 1,
         name: "Chime",
         off: false,
-        when: at(PlaceIs::Cell(6)),
+        when: Some(cell(6)),
         event: "printer.done",
-        then: at(PlaceIs::Device(&HERE.device)),
+        then: Some(only(&HERE.device)),
         action: "speaker.play",
         with: b"chime",
         an_hour: 0,
@@ -159,6 +166,7 @@ fn access(told: &Told<'_>) -> Vec<u8> {
         device: Repeated::Of(&devices),
         rule: Repeated::Of(&rules),
         days_apart: 0,
+        known: Repeated::default(),
     };
     sign(Kind::ACCESS, &body.to_bytes(), &[seed(told.by)])
 }
@@ -219,9 +227,7 @@ fn a_device_goes_by_its_owner_until_an_admin_says_something() {
 fn a_member_may_what_the_role_says_and_where() {
     let mut here = device(HERE);
     let mut there = device(THERE);
-    let at = [Place {
-        is: Some(PlaceIs::Cell(5)),
-    }];
+    let at = [cell(5)];
     let told = Told {
         at: &at,
         ..Told::default()
@@ -235,7 +241,7 @@ fn a_member_may_what_the_role_says_and_where() {
     assert!(may(&there, Who::Person(identity(ANN)), BACK));
     assert!(!here.asker(bob, None).unwrap().is_admin());
     // A place of a kind that this does not know is nowhere.
-    let odd = [Place { is: None }];
+    let odd = [Place::default()];
     let told = Told {
         at: &odd,
         serial: 2,
@@ -493,15 +499,25 @@ fn a_pass_has_an_end_a_place_and_one_holder() {
     assert!(here.asker(who, Some(NOW - 1)).is_some());
     assert!(here.asker(who, Some(NOW)).is_none());
     assert!(here.asker(who, None).is_none());
-    let elsewhere = [Place {
-        is: Some(PlaceIs::Device(&THERE.device)),
-    }];
+    let elsewhere = [only(&THERE.device)];
+    // It stays where it is for, and is kept nowhere else.
     let moved = Pass {
         place: Repeated::Of(&elsewhere),
         ..until(2, 0)
     };
-    here.take(&give(moved, BOB)).unwrap();
-    assert!(here.asker(who, Some(NOW)).is_none());
+    assert_eq!(here.take(&give(moved, BOB)), Err(Refused::Elsewhere));
+    let mut there = device(THERE);
+    there.take(&access(&Told::default())).unwrap();
+    there.take(&give(moved, BOB)).unwrap();
+    assert_eq!(there.shared_with(HERE).0, []);
+    assert_eq!(there.shared_with(THERE).0.len(), 1);
+    assert_eq!(here.shared_with(THERE).0.len(), 1);
+    let both = [cell(5), cell(6)];
+    let wider = Pass {
+        place: Repeated::Of(&both),
+        ..until(3, 0)
+    };
+    assert_eq!(here.take(&give(wider, BOB)), Err(Refused::NotAllowed));
     let other = Pass {
         serial: 3,
         ..pass(&id, &bob, &[0x55; 32], &ANY)
@@ -612,7 +628,7 @@ fn it_is_all_there_after_a_restart() {
             (again.mark(), again.versions()),
             (here.mark(), here.versions())
         );
-        assert_eq!(again.to_bytes(), here.to_bytes());
+        assert!(again.to_bytes() == here.to_bytes());
         let next = admins(version + 1, Some(&last), &[ANN], 1, &[ANN]);
         assert_eq!(again.take(&next), Ok(Taken::New));
     }
@@ -629,16 +645,19 @@ fn it_is_all_there_after_a_restart() {
     let bytes = here.to_bytes();
     let mut again = device(HERE);
     assert!(again.restore(&bytes));
-    assert_eq!(again.to_bytes(), bytes);
+    assert!(again.to_bytes() == bytes);
     assert!(again.pass(&[1; 16]).is_some());
     assert!(!again.wants(Known {
         id: [2; 16],
         serial: 2
     }));
+    // Flash can have a little behind it.
+    assert!(again.restore(&[&bytes[..], &[0; 3]].concat()));
+    assert!(!again.restore(&[&bytes[..], &[0, 0, 0, 7]].concat()));
     // Anything cut short is refused, and changes nothing.
     for cut in [0, 5, 9, 11, 40, bytes.len() - 1] {
         assert!(!again.restore(&bytes[..cut]) || cut == 10);
-        assert_eq!(again.to_bytes(), bytes);
+        assert!(again.to_bytes() == bytes, "cut at {cut}");
     }
 }
 

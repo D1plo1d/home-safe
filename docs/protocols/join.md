@@ -106,4 +106,5 @@ new key would have to be wrapped for passkeys that are elsewhere.
 **It does not take anything back.** All of a person's browsers share one identity
 towards devices, so one that was open when it was stolen can still reach them, until
 they are reset. The screen says so. Ending that needs an identity for each browser,
-which the user cards planned for fleets will bring (`docs/protocols/cluster.md`).
+which people now have of their own ([who may do what](access.md)), but not each of their
+browsers.

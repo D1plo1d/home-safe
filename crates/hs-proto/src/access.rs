@@ -163,6 +163,9 @@ pub struct Access<'a> {
     /// For how many days a device goes on letting people in who are no admins while it
     /// hears nothing of the others of its group. Zero: 30.
     pub days_apart: u32,
+    /// The permissions that there were to choose from when this was signed, so that an app can
+    /// show which ones nobody has decided about yet. Devices do not care.
+    pub known: Repeated<'a, Grant<'a>>,
 }
 
 impl<'a> Message<'a> for Access<'a> {
@@ -174,6 +177,7 @@ impl<'a> Message<'a> for Access<'a> {
         all(message, 4, |v| Person::decode(v).is_some())?;
         all(message, 5, |v| DeviceRole::decode(v).is_some())?;
         all(message, 6, |v| Rule::decode(v).is_some())?;
+        all(message, 8, |v| Grant::decode(v).is_some())?;
         Some(Self {
             fleet: found[0].bytes,
             serial: found[1].number,
@@ -182,6 +186,7 @@ impl<'a> Message<'a> for Access<'a> {
             device: Repeated::In(message, 5),
             rule: Repeated::In(message, 6),
             days_apart: found[2].number as u32,
+            known: Repeated::In(message, 8),
         })
     }
 
@@ -193,6 +198,7 @@ impl<'a> Message<'a> for Access<'a> {
         self.device.encode(out, 5);
         self.rule.encode(out, 6);
         some_u64(out, 7, u64::from(self.days_apart));
+        self.known.encode(out, 8);
     }
 }
 
@@ -310,46 +316,28 @@ impl<'a> Message<'a> for Given<'a> {
     }
 }
 
-/// What `Place::is` is one of.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PlaceIs<'a> {
-    /// A group of devices.
-    Cell(u32),
-    /// The first eight bytes of a device's identity.
-    Device(&'a [u8]),
-}
-
-impl PlaceIs<'_> {
-    pub const CELL: u32 = 1;
-    pub const DEVICE: u32 = 2;
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place<'a> {
-    /// `None`: nothing, or something that is not known.
-    pub is: Option<PlaceIs<'a>>,
+    /// A device, by the first eight bytes of its identity. None: all of the group.
+    pub device: &'a [u8],
+    /// A group of devices. With a device, the group where it was last.
+    pub cell: u32,
 }
 
 impl<'a> Message<'a> for Place<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, true), bytes(2, true)];
-        let mut found = [Slot::default(); 1];
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false)];
+        let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
-            is: match which {
-                1 => Some(PlaceIs::Cell(found[0].number as u32)),
-                2 => Some(PlaceIs::Device(found[0].bytes)),
-                _ => None,
-            },
+            device: found[0].bytes,
+            cell: found[1].number as u32,
         })
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
-        match self.is {
-            None => {}
-            Some(PlaceIs::Cell(v)) => { put_u64(out, 1, u64::from(v)); }
-            Some(PlaceIs::Device(v)) => { put_bytes(out, 2, v); }
-        }
+        some_bytes(out, 1, self.device);
+        some_u64(out, 2, u64::from(self.cell));
     }
 }
 

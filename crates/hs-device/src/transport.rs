@@ -402,7 +402,7 @@ impl Wt {
                 let handshake = device_accept(
                     &shared.identity,
                     &shared.fingerprint,
-                    |who| shared.state.users.contains(who),
+                    |who| shared.caller(who).is_some(),
                     hello,
                     &mut |dest: &mut [u8]| entropy(dest),
                     &mut reply,
@@ -446,6 +446,13 @@ impl Wt {
                     };
                     records.received.drain(..consumed);
                     if last {
+                        // They may have been sent away since the session began.
+                        if user
+                            .as_ref()
+                            .is_none_or(|user| shared.caller(user).is_none())
+                        {
+                            return Err(Abandon);
+                        }
                         records.answered = true;
                         records.response =
                             Some(match app::handle(shared, user.as_ref(), &records.request) {

@@ -1628,6 +1628,7 @@ version = "0.0.0"
 dependencies = [
  "aes-gcm",
  "embedded-quic",
+ "hs-access",
  "hs-card",
  "hs-cert",
  "hs-chain",
@@ -1664,9 +1665,11 @@ name = "hs-fleet"
 version = "0.0.0"
 dependencies = [
  "dlmalloc",
+ "hs-access",
  "hs-card",
  "hs-cert",
  "hs-crypto",
+ "hs-proto",
  "hs-provision",
 ]
 

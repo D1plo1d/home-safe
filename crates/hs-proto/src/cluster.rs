@@ -72,6 +72,8 @@ pub enum PeerMessageSay<'a> {
     Far(&'a [u8]),
     /// Logs of people's vaults, kept for them.
     Vault(&'a [u8]),
+    /// Who may do what, and what devices have each other do.
+    Access(&'a [u8]),
 }
 
 impl PeerMessageSay<'_> {
@@ -95,6 +97,7 @@ impl PeerMessageSay<'_> {
     pub const INTRODUCED: u32 = 18;
     pub const FAR: u32 = 19;
     pub const VAULT: u32 = 20;
+    pub const ACCESS: u32 = 21;
 }
 
 /// Everything but a hello, which is `01 ‖ lowest[1] ‖ highest[1]` and then a Hello.
@@ -108,7 +111,7 @@ pub struct PeerMessage<'a> {
 
 impl<'a> Message<'a> for PeerMessage<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true), bytes(19, true), bytes(20, true)];
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true), bytes(19, true), bytes(20, true), bytes(21, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -133,6 +136,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
                 18 => Some(PeerMessageSay::Introduced(Introduced::decode(found[0].bytes)?)),
                 19 => Some(PeerMessageSay::Far(found[0].bytes)),
                 20 => Some(PeerMessageSay::Vault(found[0].bytes)),
+                21 => Some(PeerMessageSay::Access(found[0].bytes)),
                 _ => None,
             },
         })
@@ -161,6 +165,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
             Some(PeerMessageSay::Introduced(v)) => { let at = begin(out, 18); v.encode(out); end(out, at); }
             Some(PeerMessageSay::Far(v)) => { put_bytes(out, 19, v); }
             Some(PeerMessageSay::Vault(v)) => { put_bytes(out, 20, v); }
+            Some(PeerMessageSay::Access(v)) => { put_bytes(out, 21, v); }
         }
     }
 }
@@ -2660,5 +2665,266 @@ impl<'a> Message<'a> for VaultPart<'a> {
         some_u64(out, 2, u64::from(self.part));
         some_u64(out, 3, u64::from(self.length));
         some_bytes(out, 4, self.content);
+    }
+}
+
+/// What `Access::say` is one of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AccessSay<'a> {
+    Have(HavePapers),
+    Ask(PaperAsk<'a>),
+    Part(PaperPart<'a>),
+    Passes(PassList<'a>),
+    Follow(Follow<'a>),
+    /// "That is done, or it is not to be": Follow.number.
+    Followed(u64),
+}
+
+impl AccessSay<'_> {
+    pub const HAVE: u32 = 1;
+    pub const ASK: u32 = 2;
+    pub const PART: u32 = 3;
+    pub const PASSES: u32 = 4;
+    pub const FOLLOW: u32 = 5;
+    pub const FOLLOWED: u32 = 6;
+}
+
+/// docs/protocols/access.md. The papers themselves are in access.proto.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Access<'a> {
+    /// `None`: nothing, or something that is not known.
+    pub say: Option<AccessSay<'a>>,
+}
+
+impl<'a> Message<'a> for Access<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), eight(6, true)];
+        let mut found = [Slot::default(); 1];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            say: match which {
+                1 => Some(AccessSay::Have(HavePapers::decode(found[0].bytes)?)),
+                2 => Some(AccessSay::Ask(PaperAsk::decode(found[0].bytes)?)),
+                3 => Some(AccessSay::Part(PaperPart::decode(found[0].bytes)?)),
+                4 => Some(AccessSay::Passes(PassList::decode(found[0].bytes)?)),
+                5 => Some(AccessSay::Follow(Follow::decode(found[0].bytes)?)),
+                6 => Some(AccessSay::Followed(found[0].number)),
+                _ => None,
+            },
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self.say {
+            None => {}
+            Some(AccessSay::Have(v)) => { let at = begin(out, 1); v.encode(out); end(out, at); }
+            Some(AccessSay::Ask(v)) => { let at = begin(out, 2); v.encode(out); end(out, at); }
+            Some(AccessSay::Part(v)) => { let at = begin(out, 3); v.encode(out); end(out, at); }
+            Some(AccessSay::Passes(v)) => { let at = begin(out, 4); v.encode(out); end(out, at); }
+            Some(AccessSay::Follow(v)) => { let at = begin(out, 5); v.encode(out); end(out, at); }
+            Some(AccessSay::Followed(v)) => { put_fixed64(out, 6, v); }
+        }
+    }
+}
+
+/// What the sender goes by.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HavePapers {
+    /// The version of its admins.
+    pub admins: u32,
+    /// The serial of what they have said.
+    pub access: u64,
+    /// Four bytes of the hash of both.
+    pub mark: u32,
+    /// And of the passes that are for both the sender and the receiver.
+    pub passes: u32,
+    /// "Tell me the same."
+    pub answer: bool,
+}
+
+impl<'a> Message<'a> for HavePapers {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, false), number(2, false), four(3, false), four(4, false), number(5, false)];
+        let mut found = [Slot::default(); 5];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            admins: found[0].number as u32,
+            access: found[1].number,
+            mark: found[2].number as u32,
+            passes: found[3].number as u32,
+            answer: found[4].number != 0,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_u64(out, 1, u64::from(self.admins));
+        some_u64(out, 2, self.access);
+        if self.mark != 0 { put_fixed32(out, 3, self.mark); }
+        if self.passes != 0 { put_fixed32(out, 4, self.passes); }
+        some_u64(out, 5, u64::from(self.answer));
+    }
+}
+
+/// What `WhichPaper::is` is one of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WhichPaperIs<'a> {
+    /// The admins of this version.
+    Admins(u32),
+    Access,
+    Pass(&'a [u8]),
+}
+
+impl WhichPaperIs<'_> {
+    pub const ADMINS: u32 = 1;
+    pub const ACCESS: u32 = 2;
+    pub const PASS: u32 = 3;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WhichPaper<'a> {
+    /// `None`: nothing, or something that is not known.
+    pub is: Option<WhichPaperIs<'a>>,
+}
+
+impl<'a> Message<'a> for WhichPaper<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[number(1, true), bytes(2, true), bytes(3, true)];
+        let mut found = [Slot::default(); 1];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            is: match which {
+                1 => Some(WhichPaperIs::Admins(found[0].number as u32)),
+                2 => Some(WhichPaperIs::Access),
+                3 => Some(WhichPaperIs::Pass(found[0].bytes)),
+                _ => None,
+            },
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self.is {
+            None => {}
+            Some(WhichPaperIs::Admins(v)) => { put_u64(out, 1, u64::from(v)); }
+            Some(WhichPaperIs::Access) => put_length(out, 2, 0),
+            Some(WhichPaperIs::Pass(v)) => { put_bytes(out, 3, v); }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PaperAsk<'a> {
+    pub which: Option<WhichPaper<'a>>,
+    pub piece: u32,
+}
+
+impl<'a> Message<'a> for PaperAsk<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            which: if found[0].there { Some(WhichPaper::decode(found[0].bytes)?) } else { None },
+            piece: found[1].number as u32,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(v) = self.which { let at = begin(out, 1); v.encode(out); end(out, at); }
+        some_u64(out, 2, u64::from(self.piece));
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PaperPart<'a> {
+    pub which: Option<WhichPaper<'a>>,
+    pub piece: u32,
+    pub pieces: u32,
+    /// Four bytes of the hash of the whole.
+    pub mark: u32,
+    pub content: &'a [u8],
+}
+
+impl<'a> Message<'a> for PaperPart<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), number(3, false), four(4, false), bytes(5, false)];
+        let mut found = [Slot::default(); 5];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            which: if found[0].there { Some(WhichPaper::decode(found[0].bytes)?) } else { None },
+            piece: found[1].number as u32,
+            pieces: found[2].number as u32,
+            mark: found[3].number as u32,
+            content: found[4].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        if let Some(v) = self.which { let at = begin(out, 1); v.encode(out); end(out, at); }
+        some_u64(out, 2, u64::from(self.piece));
+        some_u64(out, 3, u64::from(self.pieces));
+        if self.mark != 0 { put_fixed32(out, 4, self.mark); }
+        some_bytes(out, 5, self.content);
+    }
+}
+
+/// Each `id[16] ‖ serial[8]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PassList<'a> {
+    /// Those that are for both.
+    pub here: &'a [u8],
+    /// Those that are over.
+    pub over: &'a [u8],
+    /// "What do you have?"
+    pub answer: bool,
+}
+
+impl<'a> Message<'a> for PassList<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), number(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            here: found[0].bytes,
+            over: found[1].bytes,
+            answer: found[2].number != 0,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.here);
+        some_bytes(out, 2, self.over);
+        some_u64(out, 3, u64::from(self.answer));
+    }
+}
+
+/// Something happened on the sender's side, and a rule says that the receiver does something.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Follow<'a> {
+    pub number: u64,
+    pub rule: u32,
+    /// When, in Unix milliseconds. Zero: the sender does not know the time.
+    pub at: u64,
+    /// What about: whatever the event's product says of it.
+    pub about: &'a [u8],
+}
+
+impl<'a> Message<'a> for Follow<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[eight(1, false), number(2, false), number(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            number: found[0].number,
+            rule: found[1].number as u32,
+            at: found[2].number,
+            about: found[3].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        if self.number != 0 { put_fixed64(out, 1, self.number); }
+        some_u64(out, 2, u64::from(self.rule));
+        some_u64(out, 3, self.at);
+        some_bytes(out, 4, self.about);
     }
 }

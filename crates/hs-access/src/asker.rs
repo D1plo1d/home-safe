@@ -1,6 +1,6 @@
 //! Somebody who asks for something, and what they may do.
 
-use hs_proto::access::{Deed, For, Given, Grant, Pass, Place, PlaceIs, Sort};
+use hs_proto::access::{Deed, For, Given, Grant, Pass, Place, Sort};
 
 use crate::people::{Here, People, SHARE};
 use crate::{Hash, MAX_DEPTH, PassId};
@@ -56,16 +56,16 @@ impl core::fmt::Debug for Asker<'_> {
     }
 }
 
-fn is_here(place: &Place<'_>, here: Here) -> bool {
-    match place.is {
-        Some(PlaceIs::Cell(cell)) => cell == u32::from(here.cell),
-        Some(PlaceIs::Device(device)) => device == here.device,
-        // Something newer than this, which it cannot tell.
-        None => false,
+pub(crate) fn is_at(place: &Place<'_>, at: Here) -> bool {
+    if place.device.is_empty() {
+        // Without either it is something newer than this, which it cannot tell.
+        place.cell != 0 && place.cell == u32::from(at.cell)
+    } else {
+        place.device == at.device
     }
 }
 
-fn covers(mut places: impl Iterator<Item = bool>) -> bool {
+pub(crate) fn covers(mut places: impl Iterator<Item = bool>) -> bool {
     match places.next() {
         // Everywhere.
         None => true,
@@ -185,11 +185,7 @@ impl<'a> Asker<'a> {
         };
         // A device that does not know the time cannot tell that one is over.
         let in_time = pass.until == 0 || self.unix_ms.is_some_and(|now| now < pass.until);
-        let here = covers(
-            pass.place
-                .iter()
-                .map(|place| is_here(&place, people.here())),
-        );
+        let here = covers(pass.place.iter().map(|place| is_at(&place, people.here())));
         in_time && here && self.above(pass).is_some_and(|above| above.may(SHARE))
     }
 
@@ -257,7 +253,7 @@ pub(crate) fn given<'a>(
     key: &[u8],
 ) -> bool {
     given.any(|given| {
-        covers(given.place.iter().map(|place| is_here(&place, here)))
+        covers(given.place.iter().map(|place| is_at(&place, here)))
             && people.role(given.role).is_some_and(|role| {
                 role.to == to && role.may.iter().any(|grant| grants(&grant, what, key))
             })
