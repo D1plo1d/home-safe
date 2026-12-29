@@ -57,7 +57,7 @@ fn entropy(dest: &mut [u8]) {
 /// A machine that says who asked, and answers only those who may.
 #[derive(Clone, Default)]
 struct Kiln {
-    people: Rc<RefCell<Option<Rc<RefCell<People>>>>>,
+    people: Rc<RefCell<Option<People>>>,
 }
 
 const FIRE: &str = "kiln.fire";
@@ -78,8 +78,8 @@ impl Machine for Kiln {
             usual: true,
         }]
     }
-    fn people(&mut self, people: Option<Rc<RefCell<People>>>) {
-        *self.people.borrow_mut() = people;
+    fn people(&mut self, people: Option<&People>) {
+        *self.people.borrow_mut() = people.cloned();
     }
 }
 
@@ -550,7 +550,6 @@ fn a_machine_finds_out_who_another_device_asks_for() {
     rig.run(20);
     let who = Who::Person(BOB.identity).to_bytes();
     let people = rig.kilns[1].people.borrow().clone().unwrap();
-    let people = people.borrow();
     let asker = people.asker(Who::from_bytes(&who).unwrap(), None).unwrap();
     assert!(asker.may(FIRE) && !asker.is_admin());
     assert!(people.asker(Who::Owner, None).is_none());

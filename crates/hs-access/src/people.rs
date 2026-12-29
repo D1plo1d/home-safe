@@ -148,6 +148,15 @@ pub struct People {
     apart: bool,
 }
 
+impl core::fmt::Debug for People {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("People")
+            .field("versions", &self.versions())
+            .field("passes", &self.passes.len())
+            .finish_non_exhaustive()
+    }
+}
+
 fn is_for(pass: &Pass<'_>, here: Here) -> bool {
     covers(pass.place.iter().map(|place| is_at(&place, here)))
 }

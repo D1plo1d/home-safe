@@ -6,9 +6,7 @@
 //! "The machine".
 
 use alloc::boxed::Box;
-use alloc::rc::Rc;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 
 use hs_access::{Asker, People};
 
@@ -201,12 +199,11 @@ pub trait Machine {
         asker.may(crate::access::CAMERA)
     }
 
-    /// The papers that say who may do what, to look something up in later: who it was that
-    /// another device passes a request on for, say ([`hs_access::Who::to_bytes`]). `None`:
-    /// the device is in no fleet, and there are none. Given at first, and when they are
-    /// others; what is in them changes without a word. Not to be held on to between two
-    /// calls, and not to be changed.
-    fn people(&mut self, _people: Option<Rc<RefCell<People>>>) {}
+    /// The papers that say who may do what, for a machine that has to look something up in
+    /// them later: who it was that another device passes a request on for, say
+    /// ([`hs_access::Who::to_bytes`]). It keeps a copy then. `None`: the device is in no
+    /// fleet, and there are none. Told at first, and when something in them has changed.
+    fn people(&mut self, _people: Option<&People>) {}
 
     /// Something every browser connected should hear of now, if anything, in at
     /// most [`MAX_MACHINE_EVENT`] bytes. Asked often. Events can be lost, as

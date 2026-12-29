@@ -143,7 +143,7 @@ pub(crate) struct Desk {
     pub(crate) changed: bool,
     /// They are to be kept.
     pub(crate) unsaved: bool,
-    /// The machine is to be given them anew.
+    /// The machine is to be told of them.
     pub(crate) replaced: bool,
 }
 
@@ -196,7 +196,7 @@ impl Desk {
                 let elsewhere = people.borrow().here() != here;
                 if elsewhere {
                     people.borrow_mut().set_here(here);
-                    self.changed = true;
+                    (self.changed, self.replaced) = (true, true);
                 }
             }
             _ => {
@@ -226,7 +226,7 @@ impl Desk {
     }
 
     fn changed(&mut self) {
-        (self.changed, self.unsaved) = (true, true);
+        (self.changed, self.unsaved, self.replaced) = (true, true, true);
         (self.tell_at, self.tick_at) = (0, 0);
         for peer in &mut self.peers {
             peer.tried.clear();
@@ -512,7 +512,9 @@ impl Desk {
             return false;
         }
         let (has, hears) = group();
+        let was = people.is_apart();
         let keep = people.in_touch(has, hears, unix);
+        self.replaced |= was != people.is_apart();
         unix.is_some_and(|unix| people.tidy(unix)) || keep
     }
 

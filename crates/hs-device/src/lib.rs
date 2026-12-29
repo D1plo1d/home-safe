@@ -2395,7 +2395,9 @@ impl<A: Address> Device<A> {
         if core::mem::take(&mut shared.desk.replaced)
             && let Some(machine) = &mut shared.machine
         {
-            machine.people(shared.desk.people());
+            let people = shared.desk.people();
+            let people = people.as_ref().map(|people| people.borrow());
+            machine.people(people.as_deref());
         }
         if core::mem::take(&mut shared.desk.changed) {
             for slot in &mut self.slots {
