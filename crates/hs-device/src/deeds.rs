@@ -33,6 +33,9 @@ const HOUR: u64 = 3_600_000;
 /// What happens to a device that is a switch and no more.
 const SWITCHED_ON: &str = "device.on";
 const SWITCHED_OFF: &str = "device.off";
+/// And what it can do.
+const SWITCH_ON: &str = "device.switch-on";
+const SWITCH_OFF: &str = "device.switch-off";
 
 /// Somebody to be told.
 struct Going {
@@ -132,15 +135,18 @@ pub(crate) fn events(shared: &Shared) -> Vec<Offer> {
 
 /// What this device can do.
 pub(crate) fn actions(shared: &Shared) -> Vec<Offer> {
-    let how = |words: &str, on: u8| (String::from(words), alloc::vec![on]);
+    let of = |what, title| Offer {
+        what,
+        title,
+        needs: SWITCH,
+        choices: Vec::new(),
+    };
     match &shared.machine {
         Some(machine) => machine.actions(),
-        None => alloc::vec![Offer {
-            what: SWITCH,
-            title: "Switch it",
-            needs: SWITCH,
-            choices: alloc::vec![how("On", 1), how("Off", 0)],
-        }],
+        None => alloc::vec![
+            of(SWITCH_ON, "Switch it on"),
+            of(SWITCH_OFF, "Switch it off"),
+        ],
     }
 }
 
@@ -148,13 +154,11 @@ fn act(shared: &mut Shared, what: &str, with: &[u8]) -> bool {
     if let Some(machine) = &mut shared.machine {
         return machine.act(what, with);
     }
-    match (what, with) {
-        (SWITCH, [on @ (0 | 1)]) => {
-            shared.set_output(*on == 1);
-            true
-        }
-        _ => false,
+    let known = [SWITCH_OFF, SWITCH_ON].iter().position(|one| *one == what);
+    if let Some(on) = known {
+        shared.set_output(on == 1);
     }
+    known.is_some()
 }
 
 /// Whether this device does it itself, or another.

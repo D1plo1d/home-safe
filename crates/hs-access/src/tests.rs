@@ -534,6 +534,22 @@ fn a_pass_has_an_end_a_place_and_one_holder() {
     let person = pass(&[2; 16], &bob, &cat, &ANY);
     assert_eq!(here.take(&give(person, BOB)), Err(Refused::NotAllowed));
 
+    // An admin ends it, and changes nothing else about it.
+    let mut other = device(HERE);
+    other.take(&access(&Told::default())).unwrap();
+    other.take(&give(until(4, NOW), BOB)).unwrap();
+    let over = |ended| Pass {
+        ended,
+        ..until(5, 0)
+    };
+    assert_eq!(
+        other.take(&give(over(false), ANN)),
+        Err(Refused::NotAllowed)
+    );
+    assert_eq!(other.take(&give(over(true), CAT)), Err(Refused::NotAllowed));
+    assert_eq!(other.take(&give(over(true), ANN)), Ok(Taken::New));
+    assert!(other.is_over(&id));
+
     here.take(&give(until(4, NOW), BOB)).unwrap();
     assert!(!here.tidy(NOW + DAY));
     assert!(here.tidy(NOW + DAY + 1));

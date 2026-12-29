@@ -551,7 +551,10 @@ impl People {
         if self.depth(pass.by) >= MAX_DEPTH {
             return Err(Refused::NotAllowed);
         }
-        if signers(signed).ok_or(Refused::NotAllowed)? != [key] {
+        let by = signers(signed).ok_or(Refused::NotAllowed)?;
+        // An admin can end what somebody else has given, and nothing more.
+        let ends = pass.ended && by.len() == 1 && self.is_admin_key(&by[0]);
+        if by != [key] && !ends {
             return Err(Refused::NotAllowed);
         }
         if pass.ended {
