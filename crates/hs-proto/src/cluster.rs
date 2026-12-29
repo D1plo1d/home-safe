@@ -2675,7 +2675,7 @@ pub enum AccessSay<'a> {
     Ask(PaperAsk<'a>),
     Part(PaperPart<'a>),
     Passes(PassList<'a>),
-    Follow(Follow<'a>),
+    Follow(Follow),
     /// "That is done, or it is not to be": Follow.number.
     Followed(u64),
 }
@@ -2899,25 +2899,22 @@ impl<'a> Message<'a> for PassList<'a> {
 
 /// Something happened on the sender's side, and a rule says that the receiver does something.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Follow<'a> {
+pub struct Follow {
     pub number: u64,
     pub rule: u32,
     /// When, in Unix milliseconds. Zero: the sender does not know the time.
     pub at: u64,
-    /// What about: whatever the event's product says of it.
-    pub about: &'a [u8],
 }
 
-impl<'a> Message<'a> for Follow<'a> {
+impl<'a> Message<'a> for Follow {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[eight(1, false), number(2, false), number(3, false), bytes(4, false)];
-        let mut found = [Slot::default(); 4];
+        const FIELDS: &[u16] = &[eight(1, false), number(2, false), number(3, false)];
+        let mut found = [Slot::default(); 3];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
             number: found[0].number,
             rule: found[1].number as u32,
             at: found[2].number,
-            about: found[3].bytes,
         })
     }
 
@@ -2925,6 +2922,5 @@ impl<'a> Message<'a> for Follow<'a> {
         if self.number != 0 { put_fixed64(out, 1, self.number); }
         some_u64(out, 2, u64::from(self.rule));
         some_u64(out, 3, self.at);
-        some_bytes(out, 4, self.about);
     }
 }

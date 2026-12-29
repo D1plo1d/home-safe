@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use hs_card::FleetPublic;
 use hs_proto::Message;
-use hs_proto::access::{Access, Admins, Kind, Pass, Person, Role, Signed};
+use hs_proto::access::{Access, Admins, Kind, Pass, Person, Role, Signed, Sort};
 
 use crate::asker::{Asker, Who, covers, is_at};
 use crate::{Hash, MAX_ADMINS, MAX_DEPTH, MAX_PAPER, PassId, sha256, signers};
@@ -19,7 +19,10 @@ const KEPT_ENDED: usize = 128;
 /// admins say otherwise.
 const DAYS_APART: u32 = 30;
 const DAY: u64 = 86_400_000;
-const STORED: u8 = 1;
+const STORED: u8 = 2;
+/// How many uses of a code are told apart from new ones when they are asked for again.
+const LATELY: usize = 4;
+const USED: usize = 16 + 4 + LATELY * 16;
 
 /// Where a decision is made: the device that keeps these papers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,6 +132,26 @@ struct Held {
     bytes: Vec<u8>,
 }
 
+/// How often a code has been used here.
+#[derive(Clone, Copy, Debug)]
+struct Used {
+    id: PassId,
+    count: u32,
+    /// The last uses, by what whoever asked for them called them.
+    lately: [[u8; 16]; LATELY],
+}
+
+/// What comes of using a code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    /// It is to be done now.
+    New,
+    /// That is one that has been done.
+    Again,
+    /// It has been used as often as it can be, or is none.
+    Over,
+}
+
 /// All papers of a fleet that a device holds.
 #[derive(Clone)]
 pub struct People {
@@ -140,6 +163,7 @@ pub struct People {
     councils: Vec<Council>,
     access: Option<Said>,
     passes: Vec<Held>,
+    used: Vec<Used>,
     room: usize,
     ended: Vec<Known>,
     /// When the device was last in touch with its group, in Unix milliseconds.
@@ -161,6 +185,11 @@ fn is_for(pass: &Pass<'_>, here: Here) -> bool {
     covers(pass.place.iter().map(|place| is_at(&place, here)))
 }
 
+fn is_for_one(pass: &Pass<'_>) -> bool {
+    let mut places = pass.place.iter();
+    places.next().is_some_and(|place| !place.device.is_empty()) && places.next().is_none()
+}
+
 fn body(signed: &[u8]) -> Option<&[u8]> {
     Some(Signed::decode(signed)?.body)
 }
@@ -176,6 +205,7 @@ impl People {
             councils: alloc::vec![Council::first(root)],
             access: None,
             passes: Vec::new(),
+            used: Vec::new(),
             room,
             ended: Vec::new(),
             company: 0,
@@ -483,7 +513,10 @@ impl People {
             && pass.serial != 0
             && pass.holder.len() == 32
             && matches!(pass.key.len(), 0 | 32)
-            && pass.by != pass.id;
+            && pass.by != pass.id
+            && (pass.sort == Sort::CODE) == pass.deed.is_some()
+            // Only one device can count.
+            && (pass.times == 0 || is_for_one(&pass));
         if !fits {
             return Err(Refused::Broken);
         }
@@ -546,6 +579,52 @@ impl People {
             None => self.passes.push(held),
         }
         Ok(Taken::New)
+    }
+
+    /// How often a code has been used, of those that are counted.
+    pub fn times_used(&self, id: &PassId) -> u32 {
+        let used = self.used.iter().find(|used| used.id == *id);
+        used.map_or(0, |used| used.count)
+    }
+
+    /// Uses a code once more. `once`: another one each time, and the same when the same
+    /// use is asked for again.
+    pub fn use_code(&mut self, id: &PassId, once: &[u8; 16]) -> Use {
+        let Some(times) = self.pass(id).map(|pass| pass.times) else {
+            return Use::Over;
+        };
+        let here: Vec<PassId> = self.passes_here().collect();
+        self.used.retain(|used| here.contains(&used.id));
+        let at = match self.used.iter().position(|used| used.id == *id) {
+            Some(at) => at,
+            None => {
+                self.used.push(Used {
+                    id: *id,
+                    count: 0,
+                    lately: [[0; 16]; LATELY],
+                });
+                self.used.len() - 1
+            }
+        };
+        let used = &mut self.used[at];
+        if used.lately[..LATELY.min(used.count as usize)].contains(once) {
+            return Use::Again;
+        }
+        if times != 0 && used.count >= times {
+            return Use::Over;
+        }
+        used.count = used.count.saturating_add(1);
+        used.lately.rotate_right(1);
+        used.lately[0] = *once;
+        Use::New
+    }
+
+    /// The last use came to nothing, and does not count.
+    pub fn take_back_use(&mut self, id: &PassId) {
+        if let Some(used) = self.used.iter_mut().find(|used| used.id == *id) {
+            used.count = used.count.saturating_sub(1);
+            used.lately.rotate_left(1);
+        }
     }
 
     fn end(&mut self, known: Known) {
@@ -669,12 +748,19 @@ impl People {
             .chain(self.passes.iter().map(|held| (0, &held.bytes[..])))
             .collect();
         let length: usize = papers.iter().map(|(_, paper)| 4 + paper.len()).sum();
-        let mut out = Vec::with_capacity(1 + 8 + 1 + 24 * self.ended.len() + length);
+        let length = length + 24 * self.ended.len() + USED * self.used.len();
+        let mut out = Vec::with_capacity(1 + 8 + 2 + length);
         out.push(STORED);
         out.extend_from_slice(&self.company.to_be_bytes());
         out.push(self.ended.len() as u8);
         for over in &self.ended {
             out.extend_from_slice(&over.to_bytes());
+        }
+        out.push(self.used.len() as u8);
+        for used in &self.used {
+            out.extend_from_slice(&used.id);
+            out.extend_from_slice(&used.count.to_be_bytes());
+            out.extend_from_slice(used.lately.as_flattened());
         }
         for (rank, paper) in papers {
             out.push(rank);
@@ -692,6 +778,7 @@ impl People {
             access: None,
             passes: Vec::new(),
             ended: Vec::new(),
+            used: Vec::new(),
             ..self.clone()
         };
         let whole = back.restore_all(bytes).is_some();
@@ -707,7 +794,20 @@ impl People {
             return None;
         }
         self.company = u64::from_be_bytes(head[1..9].try_into().ok()?);
-        let (ended, mut rest) = rest.split_at_checked(24 * usize::from(head[9]))?;
+        let (ended, rest) = rest.split_at_checked(24 * usize::from(head[9]))?;
+        let (count, rest) = rest.split_first()?;
+        let (used, mut rest) = rest.split_at_checked(USED * usize::from(*count))?;
+        let lately = |used: &[u8; USED]| {
+            let mut lately = [[0; 16]; LATELY];
+            lately.as_flattened_mut().copy_from_slice(&used[20..]);
+            lately
+        };
+        let used = used.as_chunks::<USED>().0.iter().map(|used| Used {
+            id: used[..16].try_into().expect("sixteen bytes"),
+            count: u32::from_be_bytes(used[16..20].try_into().expect("four bytes")),
+            lately: lately(used),
+        });
+        self.used = used.collect();
         self.ended = ended
             .as_chunks::<24>()
             .0

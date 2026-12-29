@@ -229,6 +229,32 @@ impl Store {
         newer
     }
 
+    /// A copy of the entries whose keys are to be in it, deletions too: what this device and
+    /// another one compare that is not to see all of it.
+    pub fn only(&self, keep: impl Fn(&[u8]) -> bool) -> Self {
+        let mut out = Self::new(self.replica);
+        for (key, entry) in self.entries.iter().filter(|(key, _)| keep(key)) {
+            out.put(key.clone(), entry.value.clone(), entry.stamp);
+        }
+        (out.clock, out.synced) = (self.clock, self.synced);
+        out
+    }
+
+    /// Forgets the entries whose keys are not to be here. Whether there were any. The others
+    /// do not hear of it.
+    pub fn keep_only(&mut self, keep: impl Fn(&[u8]) -> bool) -> bool {
+        let all = self.entries.len();
+        let buckets = &mut self.buckets;
+        self.entries.retain(|key, entry| {
+            let stays = keep(key);
+            if !stays {
+                buckets[usize::from(entry.bucket)] ^= entry.digest;
+            }
+            stays
+        });
+        self.entries.len() != all
+    }
+
     /// The digest of the whole copy.
     pub fn root(&self) -> u64 {
         self.buckets.iter().fold(0, |root, bucket| root ^ bucket)

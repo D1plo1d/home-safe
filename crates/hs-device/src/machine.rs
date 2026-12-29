@@ -6,6 +6,7 @@
 //! "The machine".
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use hs_access::{Asker, People};
@@ -65,6 +66,22 @@ pub enum Far {
     Cell(u16),
     /// This one, if there is a link with it: somebody who has said something.
     Device(Member),
+}
+
+/// Something that can happen on a machine, or that it can do for somebody else
+/// (`docs/protocols/access.md`, "One thing after another").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// What it is called, beginning with its product's name: "printer.done". It never changes
+    /// its meaning.
+    pub what: &'static str,
+    /// What the app calls it: "A print is done", "Play a sound".
+    pub title: &'static str,
+    /// For what it can do: the permission that somebody needs who gives a code for it.
+    pub needs: &'static str,
+    /// For what it can do: what with, if there is a choice. What the app calls each, and what
+    /// [`Machine::act`] is then told.
+    pub choices: Vec<(String, Vec<u8>)>,
 }
 
 /// What a shared file is known by.
@@ -204,6 +221,28 @@ pub trait Machine {
     /// ([`hs_access::Who::to_bytes`]). It keeps a copy then. `None`: the device is in no
     /// fleet, and there are none. Told at first, and when something in them has changed.
     fn people(&mut self, _people: Option<&People>) {}
+
+    /// What can happen here that other devices can be told to do something about.
+    fn events(&self) -> Vec<Offer> {
+        Vec::new()
+    }
+
+    /// One of its [`events`](Machine::events) that has just happened, if any. Asked often.
+    /// What follows from it is what an admin has said.
+    fn happened(&mut self) -> Option<&'static str> {
+        None
+    }
+
+    /// What it can do because something happened elsewhere, or somebody has used a code.
+    fn actions(&self) -> Vec<Offer> {
+        Vec::new()
+    }
+
+    /// Does one of its [`actions`](Machine::actions). Whether it may has been seen to.
+    /// `false`: it cannot now, or there is nothing like that.
+    fn act(&mut self, _what: &str, _with: &[u8]) -> bool {
+        false
+    }
 
     /// Something every browser connected should hear of now, if anything, in at
     /// most [`MAX_MACHINE_EVENT`] bytes. Asked often. Events can be lost, as

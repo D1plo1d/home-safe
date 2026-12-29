@@ -24,6 +24,10 @@ const THERE: Here = Here {
     device: [8; 8],
     cell: 6,
 };
+const US: [Place<'static>; 1] = [Place {
+    device: &HERE.device,
+    cell: 0,
+}];
 const LOOK: &str = "printer.look";
 const ADD: &str = "printer.add";
 const BACK: &str = "printer.take-back";
@@ -545,6 +549,7 @@ fn a_code_does_one_thing_if_its_giver_may() {
         deed: Some(Deed { action, with: b"x" }),
         sort: Sort::CODE,
         times: 1,
+        place: Repeated::Of(&US),
         ..pass(
             id,
             &bob,
@@ -556,10 +561,42 @@ fn a_code_does_one_thing_if_its_giver_may() {
     here.take(&give(code(&[2; 16], BACK), BOB)).unwrap();
     let asker = here.asker(Who::Pass([1; 16]), Some(NOW)).unwrap();
     assert_eq!(asker.deed().unwrap().action, ADD);
+    assert!(asker.giver_may(ADD));
     // It is for that alone: it may not ask for it, or anything else, by itself.
     assert!(!asker.may(ADD) && !asker.may(LOOK));
     let asker = here.asker(Who::Pass([2; 16]), Some(NOW)).unwrap();
-    assert!(asker.deed().is_none());
+    assert!(!asker.giver_may(BACK));
+
+    // Once, also if the answer was lost, and after a restart.
+    assert_eq!(here.use_code(&[1; 16], &[7; 16]), Use::New);
+    let mut again = device(HERE);
+    assert!(again.restore(&here.to_bytes()));
+    assert_eq!(again.use_code(&[1; 16], &[7; 16]), Use::Again);
+    assert_eq!(again.use_code(&[1; 16], &[8; 16]), Use::Over);
+    assert_eq!(again.times_used(&[1; 16]), 1);
+    // Not if nothing came of it.
+    again.take_back_use(&[1; 16]);
+    assert_eq!(again.use_code(&[1; 16], &[8; 16]), Use::New);
+    // As often as one likes, and each is told apart from the last few.
+    let mut free = code(&[3; 16], ADD);
+    (free.times, free.holder) = (0, &[0x33; 32]);
+    free.place = Repeated::default();
+    here.take(&give(free, BOB)).unwrap();
+    for n in 0..20 {
+        assert_eq!(here.use_code(&[3; 16], &[n; 16]), Use::New);
+        assert_eq!(here.use_code(&[3; 16], &[n; 16]), Use::Again);
+    }
+    assert_eq!(here.use_code(&[9; 16], &[1; 16]), Use::Over);
+
+    // One that is counted is for one device, and one that does nothing is none.
+    for place in [&[][..], &[cell(5)], &[only(&HERE.device), only(&[7; 8])]] {
+        let mut many = code(&[4; 16], ADD);
+        (many.place, many.holder) = (Repeated::Of(place), &[0x34; 32]);
+        assert_eq!(here.take(&give(many, BOB)), Err(Refused::Broken));
+    }
+    let mut none = code(&[4; 16], ADD);
+    (none.deed, none.holder) = (None, &[0x34; 32]);
+    assert_eq!(here.take(&give(none, BOB)), Err(Refused::Broken));
 }
 
 #[test]
@@ -591,12 +628,14 @@ fn a_device_that_is_cut_off_lets_in_admins_only_after_a_while() {
 #[test]
 fn devices_do_what_a_role_or_a_rule_says() {
     let mut here = device(HERE);
-    assert!(!here.device_may(THERE, "data.write", b"chimes/1"));
+    let there = &THERE.device;
+    // Nobody has said anything about it.
+    assert!(here.device_reads(there, b"x") && here.device_writes(there, b"x"));
     here.take(&access(&Told::default())).unwrap();
-    assert!(here.device_may(THERE, "data.write", b"chimes/1"));
-    assert!(!here.device_may(THERE, "data.write", b"other"));
-    assert!(!here.device_may(THERE, "data.read", b"chimes/1"));
-    assert!(!here.device_may(HERE, "data.write", b"chimes/1"));
+    assert!(here.is_held(there) && !here.is_held(&HERE.device));
+    assert!(here.device_writes(there, b"chimes/1") && !here.device_writes(there, b"other"));
+    assert!(!here.device_reads(there, b"chimes/1"));
+    assert!(here.device_writes(&HERE.device, b"other"));
 
     let done = Happening {
         on: THERE,

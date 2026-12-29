@@ -857,6 +857,15 @@ impl Holding {
         self.carry_keys();
     }
 
+    /// Who of the group is not to read what is written for it.
+    pub(crate) fn withhold(&mut self, people: Option<&hs_access::People>) {
+        let access = people.and_then(|people| people.access());
+        let named = access.iter().flat_map(|access| access.device.iter());
+        let blind = named.filter(|one| people.is_some_and(|p| !p.device_reads(one.device, b"")));
+        let blind = blind.filter_map(|one| one.device.try_into().ok());
+        self.own.keys.withhold(blind.collect());
+    }
+
     fn carry_keys(&mut self) {
         while let Some((to, message)) = self.own.keys.poll() {
             self.outbox.push_back(Out::Reply(to, message));

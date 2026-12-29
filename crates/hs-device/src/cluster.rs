@@ -68,9 +68,12 @@
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use embedded_quic::{Config, Event, Instant, PeerAuth, StreamId};
+use hs_access::People;
 use hs_card::CARD_LEN;
 use hs_cert::{TRANSPORT_PUBLIC_LEN, TransportPublic};
 use hs_cluster::broadcast::{self, Broadcast};
@@ -634,6 +637,7 @@ pub(crate) struct Cluster<A> {
     /// Passing changes on to every device, each about once: the fleet's
     /// over every link, the cell's over links within the cell.
     broadcast: [Broadcast<[u8; 32]>; SCOPES],
+    held: Held,
     /// Devices of the fleet to link with: the active view, and any a
     /// message waits for.
     fleet_peers: Vec<Peer>,
@@ -734,6 +738,7 @@ impl<A: Address> Cluster<A> {
             configs: Vec::new(),
             membership: None,
             broadcast: core::array::from_fn(|_| Broadcast::new(BROADCAST)),
+            held: Held::default(),
             fleet_peers: Vec::new(),
             #[cfg(feature = "far")]
             cells: Vec::new(),
@@ -1201,7 +1206,17 @@ impl<A: Address> Cluster<A> {
                     let (Some(root), store) = (root, &mut stores[scope]) else {
                         continue;
                     };
-                    self.hello(now, index, scope, store, wall, root.in_touch, root.digest);
+                    let both = self.held.both(me, &peer, scope, store);
+                    self.hello(
+                        now,
+                        index,
+                        scope,
+                        store,
+                        both.as_ref(),
+                        wall,
+                        root.in_touch,
+                        root.digest,
+                    );
                 }
             }
             _ if self.links[index].speaks.is_none() => {}
@@ -1239,7 +1254,8 @@ impl<A: Address> Cluster<A> {
                     if let Some(scope) = shared_with(groups.scope, cell)
                         && let Some(theirs) = read_digests::<GROUPS>(groups.digests)
                     {
-                        let store = &stores[scope];
+                        let both = self.held.both(me, &peer, scope, &stores[scope]);
+                        let store = both.as_ref().unwrap_or(&stores[scope]);
                         for (group, theirs) in theirs.iter().enumerate() {
                             if store.group(group) != *theirs {
                                 let buckets = Say::Buckets(proto::Buckets {
@@ -1258,12 +1274,13 @@ impl<A: Address> Cluster<A> {
                         && let Some(scope) = shared_with(buckets.scope, cell)
                         && let Some(theirs) = read_digests::<GROUP_BUCKETS>(buckets.digests)
                     {
-                        let mine = stores[scope].group_buckets(group);
+                        let both = self.held.both(me, &peer, scope, &stores[scope]);
+                        let store = both.as_ref().unwrap_or(&stores[scope]);
+                        let mine = store.group_buckets(group);
                         for i in 0..GROUP_BUCKETS {
                             if mine[i] != theirs[i] {
                                 let bucket = (group * GROUP_BUCKETS + i) as u8;
-                                let changes: Vec<Change> =
-                                    stores[scope].bucket_changes(bucket).collect();
+                                let changes: Vec<Change> = store.bucket_changes(bucket).collect();
                                 self.send_entries(&peer, scope, bucket, true, &changes);
                             }
                         }
@@ -1275,10 +1292,15 @@ impl<A: Address> Cluster<A> {
                         && let Ok(bucket) = entries.bucket.try_into()
                         && let Some(mut changes) = changes
                     {
-                        changes.retain(|change| acceptable(change, scope, &peer, wall));
+                        changes.retain(|change| {
+                            acceptable(change, scope, &peer, wall)
+                                && self.held.takes(me, &peer, scope, change)
+                        });
                         self.entries(
+                            now,
                             index,
                             scope,
+                            me,
                             &mut stores[scope],
                             bucket,
                             (entries.last, entries.answer),
@@ -1298,6 +1320,7 @@ impl<A: Address> Cluster<A> {
                 Some(Say::Broadcast(message)) => {
                     if let Some(scope) = shared_with(message.scope, cell)
                         && let Some(message) = read_broadcast(&message)
+                        && !self.held.between(me, &peer, scope)
                     {
                         self.broadcast[scope].receive(millis(now), peer.0, message);
                         while let Some(payload) = self.broadcast[scope].poll_delivered() {
@@ -1305,6 +1328,7 @@ impl<A: Address> Cluster<A> {
                                 proto::Change::decode(&payload).and_then(read_change)
                                 && scope_of(&change.key) == scope
                                 && acceptable(&change, scope, &peer, wall)
+                                && self.held.takes(me, &peer, scope, &change)
                                 && stores[scope].merge(change.clone())
                             {
                                 received.news.push(change);
@@ -1413,6 +1437,7 @@ impl<A: Address> Cluster<A> {
         index: usize,
         scope: usize,
         store: &mut Store,
+        both: Option<&Store>,
         wall: u64,
         in_touch: bool,
         root: u64,
@@ -1424,7 +1449,7 @@ impl<A: Address> Cluster<A> {
         if scope != CLAIMS && in_touch && store.out_of_touch(wall) {
             store.rejoin(wall);
         }
-        if store.root() == root {
+        if both.unwrap_or(store).root() == root {
             if scope == CLAIMS {
                 self.matched.push(self.links[index].peer);
             } else {
@@ -1440,7 +1465,7 @@ impl<A: Address> Cluster<A> {
         let peer = link.peer;
         let groups = Say::Groups(proto::Groups {
             scope: scope as u32,
-            digests: &digests(&store.groups()),
+            digests: &digests(&both.unwrap_or(store).groups()),
         });
         self.send(&peer, &peer_message(groups));
         // The peer starts too when it hears this device's root, so that
@@ -1453,8 +1478,10 @@ impl<A: Address> Cluster<A> {
     #[allow(clippy::too_many_arguments)]
     fn entries(
         &mut self,
+        now: Instant,
         index: usize,
         scope: usize,
+        me: &Fingerprint,
         store: &mut Store,
         bucket: u8,
         (last, answer): (bool, bool),
@@ -1483,11 +1510,17 @@ impl<A: Address> Cluster<A> {
                     .map(|change| (change.key.clone(), change.stamp)),
             );
         }
+        let peer = self.links[index].peer;
         for change in changes {
             if change.bucket() == bucket
                 && scope_of(&change.key) == scope
                 && store.merge(change.clone())
             {
+                // It has told only those it is linked with.
+                if self.held.between(me, &peer, scope) && owner_of(&change.key).is_none() {
+                    let payload = tell_change(&change).to_bytes();
+                    self.broadcast[scope].broadcast(millis(now), payload);
+                }
                 received.news.push(change);
             }
         }
@@ -1506,6 +1539,7 @@ impl<A: Address> Cluster<A> {
         let peer = link.peer;
         let missing: Vec<Change> = store
             .bucket_changes(bucket)
+            .filter(|change| self.held.shows(me, &peer, scope, &change.key))
             .filter(|change| {
                 !sent
                     .iter()
@@ -1558,6 +1592,44 @@ impl<A: Address> Cluster<A> {
         }
     }
 
+    /// Who may do what with what is shared may have changed.
+    pub(crate) fn hold(&mut self, me: &Fingerprint, people: Option<Rc<RefCell<People>>>) {
+        let mut held = Held::default();
+        if let Some(people) = &people {
+            let people = people.borrow();
+            let access = people.access();
+            let named = access.iter().flat_map(|access| access.device.iter());
+            held.devices = named.filter_map(|one| one.device.try_into().ok()).collect();
+        }
+        held.all = held.devices.iter().any(|one| me.0[..8] == *one);
+        // Nobody is, almost always.
+        held.people = people.filter(|_| !held.devices.is_empty());
+        let was = core::mem::replace(&mut self.held, held);
+        for index in 0..self.links.len() {
+            let link = &self.links[index];
+            let (peer, ready) = (link.peer, link.speaks.is_some());
+            let scopes = 1 + usize::from(self.cell_links.contains(&peer));
+            for scope in [FLEET, CELL].into_iter().take(scopes) {
+                match (was.is(&peer), self.held.is(&peer)) {
+                    (false, true) => self.broadcast[scope].down(peer.0),
+                    (true, false) if ready => self.broadcast[scope].up(peer.0),
+                    _ => {}
+                }
+            }
+        }
+        self.greet_held(Instant::from_micros(0));
+    }
+
+    /// Those that are held to a role are not told of each change: they compare.
+    pub(crate) fn greet_held(&mut self, now: Instant) {
+        for link in &mut self.links {
+            if self.held.is(&link.peer) {
+                link.next_hello = now;
+                (link.asked[FLEET], link.asked[CELL]) = (None, None);
+            }
+        }
+    }
+
     /// Passes changes made on this device on to every device.
     pub(crate) fn push(&mut self, now: Instant, changes: &[Change]) {
         // Keys that belong to this device are taken only from it, so its
@@ -1571,6 +1643,7 @@ impl<A: Address> Cluster<A> {
                 }
             }
         }
+        self.greet_held(now);
         for change in changes {
             let payload = tell_change(change).to_bytes();
             self.broadcast[scope_of(&change.key)].broadcast(millis(now), payload);
@@ -1581,9 +1654,13 @@ impl<A: Address> Cluster<A> {
     /// A link now has keys and a version both sides speak: messages for
     /// it may go, and news passes over it.
     fn ready(&mut self, now: Instant, peer: Fingerprint, cell: bool) {
-        self.broadcast[FLEET].up(peer.0);
+        if !self.held.is(&peer) {
+            self.broadcast[FLEET].up(peer.0);
+        }
         if cell {
-            self.broadcast[CELL].up(peer.0);
+            if !self.held.is(&peer) {
+                self.broadcast[CELL].up(peer.0);
+            }
             self.broadcast[CLAIMS].up(peer.0);
             if !self.cell_links.contains(&peer) {
                 self.cell_links.push(peer);
@@ -2092,7 +2169,9 @@ impl<A: Address> Cluster<A> {
             let ready = link.speaks.is_some() && link.said_hello;
             if fleet.in_cell(&peer) && ready && !self.cell_links.contains(&peer) {
                 self.cell_links.push(peer);
-                self.broadcast[CELL].up(peer.0);
+                if !self.held.is(&peer) {
+                    self.broadcast[CELL].up(peer.0);
+                }
                 self.broadcast[CLAIMS].up(peer.0);
             }
         }
@@ -2153,6 +2232,38 @@ impl<A: Address> Cluster<A> {
             return;
         };
         self.send(&peer, &peer_message(Say::Machine(message)));
+    }
+
+    /// Tells something to a device of the fleet that may be of another cell (`crate::deeds`).
+    /// If it is not known where it is, that is looked for, and it is to be told again. Without
+    /// a name it is told to one of that cell.
+    pub(crate) fn tell(
+        &mut self,
+        now: Instant,
+        device: [u8; 8],
+        cell: u16,
+        message: Vec<u8>,
+        fleet: &crate::fleet::Fleet,
+    ) {
+        let up = self.up(now);
+        let any = device == [0; 8];
+        if let Some(peer) = up.iter().find(|peer| !any && peer.0[..8] == device) {
+            return self.send(peer, &message);
+        }
+        #[cfg(feature = "far")]
+        {
+            if cell == fleet.card.cell {
+                return;
+            }
+            self.look_for_cell(now, cell, fleet);
+            let there = self.cells.iter().find(|known| known.cell == cell);
+            let mut peers = there.iter().flat_map(|there| &there.peers);
+            if let Some(peer) = peers.find(|peer| any || peer.is(device)).cloned() {
+                self.send_to(now, &peer, message);
+            }
+        }
+        #[cfg(not(feature = "far"))]
+        let _ = (cell, fleet);
     }
 
     /// Says something to machines of other cells. `random`: another number each time.
@@ -2436,9 +2547,11 @@ impl<A: Address> Cluster<A> {
             })
             .map(|link| link.peer)
             .collect();
-        let root = |scope: usize| {
+        let held = self.held.clone();
+        let root = |peer: &Fingerprint, scope: usize| {
+            let both = held.both(me, peer, scope, &stores[scope]);
             Some(proto::Root {
-                digest: stores[scope].root(),
+                digest: both.as_ref().unwrap_or(&stores[scope]).root(),
                 in_touch: !stores[scope].out_of_touch(wall),
             })
         };
@@ -2451,9 +2564,9 @@ impl<A: Address> Cluster<A> {
             // The cell's only to devices of the cell.
             let cell = fleet.is_some_and(|fleet| fleet.in_cell(peer));
             let hello = proto::Hello {
-                fleet: root(FLEET),
-                cell: root(CELL).filter(|_| cell),
-                jobs: root(CLAIMS).filter(|_| cell),
+                fleet: root(peer, FLEET),
+                cell: root(peer, CELL).filter(|_| cell),
+                jobs: root(peer, CLAIMS).filter(|_| cell),
                 answer,
                 on_network: shared.radio_is_fixed(),
                 channel: anchor.map_or(0, |anchor| anchor.channel.into()),
@@ -3202,6 +3315,83 @@ fn read_broadcast(message: &proto::Broadcast<'_>) -> Option<broadcast::Message> 
         What::Want(want) => M::Graft(ids(want)?),
         What::Prune => M::Prune,
     })
+}
+
+/// The devices that are held to a role with what is shared (`docs/protocols/access.md`):
+/// they get only what they may see, and what they write counts only where they may. They
+/// take no part in passing on what others wrote, so that they can change nothing of it; they
+/// compare with each device instead, what both of them may see.
+///
+/// Jobs are not among it: who leads the cell sees to those.
+#[derive(Clone, Default)]
+pub(crate) struct Held {
+    /// By the first eight bytes of their identities. If this one is, then all others are.
+    devices: Vec<[u8; 8]>,
+    all: bool,
+    people: Option<Rc<RefCell<People>>>,
+}
+
+impl Held {
+    fn is(&self, peer: &Fingerprint) -> bool {
+        self.all || self.devices.iter().any(|one| peer.0[..8] == *one)
+    }
+
+    fn between(&self, me: &Fingerprint, peer: &Fingerprint, scope: usize) -> bool {
+        let _ = me;
+        scope != CLAIMS && self.is(peer)
+    }
+
+    /// Whether both of two devices may see what is under a key.
+    fn shows(&self, me: &Fingerprint, peer: &Fingerprint, scope: usize, key: &[u8]) -> bool {
+        let Some(people) = self
+            .people
+            .as_ref()
+            .filter(|_| self.between(me, peer, scope))
+        else {
+            return true;
+        };
+        let people = people.borrow();
+        may_see(&people, &me.0, key) && may_see(&people, &peer.0, key)
+    }
+
+    /// What this one and another compare, if that is not all there is.
+    fn both(
+        &self,
+        me: &Fingerprint,
+        peer: &Fingerprint,
+        scope: usize,
+        store: &Store,
+    ) -> Option<Store> {
+        self.between(me, peer, scope)
+            .then(|| store.only(|key| self.shows(me, peer, scope, key)))
+    }
+
+    /// Whether a change that `from` has sent is to be taken, as far as roles go.
+    fn takes(&self, me: &Fingerprint, from: &Fingerprint, scope: usize, change: &Change) -> bool {
+        let Some(people) = self.people.as_ref().filter(|_| scope != CLAIMS) else {
+            return true;
+        };
+        let people = people.borrow();
+        let by = &change.stamp.replica.0;
+        // One that is held to a role speaks for itself only.
+        (*by == from.0[..8] || !people.is_held(&from.0[..8]))
+            && may_change(&people, by, &change.key)
+            && may_see(&people, &me.0, &change.key)
+    }
+}
+
+/// Whether a device may see what is shared under a key. When it is another one's turn to
+/// restart, all may.
+pub(crate) fn may_see(people: &People, device: &[u8], key: &[u8]) -> bool {
+    owner_of(key)
+        .is_some_and(|owner| device[..8] == owner || key == crate::update::turn_key(&owner))
+        || people.device_reads(&device[..8], key)
+}
+
+/// Whether it may change it.
+pub(crate) fn may_change(people: &People, device: &[u8], key: &[u8]) -> bool {
+    owner_of(key).is_some_and(|owner| device[..8] == owner)
+        || people.device_writes(&device[..8], key)
 }
 
 /// How far ahead of this device's clock a change may be stamped, in
