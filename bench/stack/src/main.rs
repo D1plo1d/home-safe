@@ -28,8 +28,11 @@ use std::sync::mpsc;
 use std::thread;
 
 use asking::{Ask, For, Item, Read, Status, ask, join, said, status, told};
+use hs_access::make::{self, Somebody, Told};
 use hs_card::{Card, CarryOn, FleetKey, Revocations, Roster, UpdatePolicy};
 use hs_crypto::identity::Fingerprint;
+use hs_device::proto::Repeated;
+use hs_device::proto::access::{For as Whose, Grant, Pass};
 use hs_device::proto::app::{StandingState, VaultEntry};
 use hs_device::{
     Action, DepotRoom, Device, Fetch, FetchProblem, FileId, FileKey, FileNaming, FileProblem,
@@ -148,6 +151,7 @@ impl OnAChip {
             store: Some(device.store_bytes()),
             fleet: Some(device.fleet_bytes()),
             revocations: Some(device.revocations_bytes()),
+            access: Some(device.access_bytes()),
             updates: Some(device.updates_bytes()),
         })
     }
@@ -168,6 +172,7 @@ struct Kept {
     fleet: Option<Vec<u8>>,
     revocations: Option<Vec<u8>>,
     updates: Option<Vec<u8>>,
+    access: Option<Vec<u8>>,
 }
 
 /// As the firmware does it (`firmware/src/main.rs`): on the heap, in a
@@ -195,6 +200,9 @@ fn boot(number: u8, kept: &Kept) -> Box<Core> {
     }
     if let Some(revocations) = &kept.revocations {
         assert!(device.restore_revocations(revocations));
+    }
+    if let Some(access) = &kept.access {
+        assert!(device.restore_access(access));
     }
     device.set_firmware(Firmware {
         chip: Chip::Simulator,
@@ -584,6 +592,63 @@ fn main() {
         }),
     ));
     devices[0].request("checking a release", request);
+
+    // The owner says who else may do what, and the other device hears of it: a paper as
+    // long as they come, and passes that hang on each other.
+    let somebody = |n: u8| Somebody {
+        seed: [n; 32],
+        identity: [n; 32],
+        name: "somebody with rather a long name",
+    };
+    let owner = Somebody {
+        seed: [42; 32],
+        ..somebody(5)
+    };
+    let people: Vec<_> = (100..180).map(somebody).map(|who| (who, 1, &[][..])).collect();
+    let people = [&[(owner, 0, &[][..])][..], &people].concat();
+    let fleet = key.public().id().0;
+    let paper = make::access(
+        &Told {
+            fleet,
+            serial: 1,
+            roles: &[(1, Whose::PEOPLE, &["device.share", "device.data"])],
+            people: &people,
+            ..Told::default()
+        },
+        &owner,
+    );
+    let admins = make::admins(fleet, 1, None, &[&owner, &somebody(100)], &[&owner]);
+    let keys = [1, 2, 3].map(|n| hs_access::key_hash(&[n; 32]));
+    let mut papers = vec![admins, paper];
+    for n in 0..3usize {
+        let above = [n as u8; 16];
+        let by = if n == 0 { &owner.identity[..] } else { &above[..] };
+        let pass = Pass {
+            id: &[n as u8 + 1; 16],
+            serial: 1,
+            by,
+            holder: &[n as u8 + 200; 32],
+            key: &keys[n],
+            may: Repeated::Of(&[Grant {
+                what: "device.share",
+                under: &[],
+            }]),
+            ..Pass::default()
+        };
+        let by = if n == 0 { owner } else { somebody(n as u8) };
+        papers.push(make::pass(fleet, pass, &by));
+    }
+    for paper in papers {
+        devices[0].request("taking a paper on who may do what", ask(Ask::Paper(&paper)));
+    }
+    for left in (0..90).rev() {
+        now = run(&both, now, 1);
+        let last = Fingerprint([202; 32]);
+        if devices[1].call("looking who gets in", move |d| d.lets_in(&last)) {
+            break;
+        }
+        assert!(left > 0, "the other one does not hear of it");
+    }
 
     // Everything at once, after a restart.
     let kept = devices[0].kept();

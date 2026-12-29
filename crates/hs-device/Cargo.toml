@@ -29,6 +29,10 @@ files = ["far"]
 # (src/vaults.rs).
 vaults = []
 
+# Letting other people use the device (src/access.rs). Without it, it has an owner and nobody
+# else.
+access = ["hs-access/papers"]
+
 # What machines say to machines of other cells (docs/protocols/cluster.md).
 far = []
 
@@ -80,7 +84,7 @@ hs-webtransport.workspace = true
 hs-tailnet = { path = "../hs-tailnet", optional = true }
 
 [dev-dependencies]
-hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures", "vaults"] }
+hs-device = { path = ".", features = ["programs", "certificates", "tailscale", "branches", "files", "records", "nearby", "pictures", "vaults", "access"] }
 hs-testcontrol = { path = "../hs-testcontrol" }
 tailscale = "0.5"
 ts_control = { version = "0.5", features = ["insecure-keyfetch", "insecure-derp"] }

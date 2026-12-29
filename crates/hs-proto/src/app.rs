@@ -227,13 +227,13 @@ pub enum RequestAsk<'a> {
     /// TOO_MANY: no room for another pass.
     Paper(&'a [u8]),
     /// Gives one: Answer.paper.
-    WhichPaper(WhichPaper<'a>),
+    WhichPaper(&'a [u8]),
     /// Lets somebody new leave letters here. Admins only.
-    Invite(Invite<'a>),
+    Invite(&'a [u8]),
     /// Leaves a piece of one.
-    Letter(Letter<'a>),
+    Letter(&'a [u8]),
     /// Reads one: Answer.letter. NOT_YET: there is none.
-    WhichLetter(WhichLetter<'a>),
+    WhichLetter(&'a [u8]),
     /// For a pass that is for the first who opens it: 32 random bytes that its holder keeps.
     /// TAKEN: somebody else has. NOT_YET: ask again with the same.
     OpenPass(&'a [u8]),
@@ -371,10 +371,10 @@ impl<'a> Message<'a> for Request<'a> {
                 102 => Some(RequestAsk::VaultAdd(found[0].bytes)),
                 104 => Some(RequestAsk::Allowed),
                 105 => Some(RequestAsk::Paper(found[0].bytes)),
-                106 => Some(RequestAsk::WhichPaper(WhichPaper::decode(found[0].bytes)?)),
-                107 => Some(RequestAsk::Invite(Invite::decode(found[0].bytes)?)),
-                108 => Some(RequestAsk::Letter(Letter::decode(found[0].bytes)?)),
-                109 => Some(RequestAsk::WhichLetter(WhichLetter::decode(found[0].bytes)?)),
+                106 => Some(RequestAsk::WhichPaper(found[0].bytes)),
+                107 => Some(RequestAsk::Invite(found[0].bytes)),
+                108 => Some(RequestAsk::Letter(found[0].bytes)),
+                109 => Some(RequestAsk::WhichLetter(found[0].bytes)),
                 110 => Some(RequestAsk::OpenPass(found[0].bytes)),
                 111 => Some(RequestAsk::UseCode(found[0].bytes)),
                 _ => None,
@@ -438,10 +438,10 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::VaultAdd(v)) => { put_bytes(out, 102, v); }
             Some(RequestAsk::Allowed) => put_length(out, 104, 0),
             Some(RequestAsk::Paper(v)) => { put_bytes(out, 105, v); }
-            Some(RequestAsk::WhichPaper(v)) => { let at = begin(out, 106); v.encode(out); end(out, at); }
-            Some(RequestAsk::Invite(v)) => { let at = begin(out, 107); v.encode(out); end(out, at); }
-            Some(RequestAsk::Letter(v)) => { let at = begin(out, 108); v.encode(out); end(out, at); }
-            Some(RequestAsk::WhichLetter(v)) => { let at = begin(out, 109); v.encode(out); end(out, at); }
+            Some(RequestAsk::WhichPaper(v)) => { put_bytes(out, 106, v); }
+            Some(RequestAsk::Invite(v)) => { put_bytes(out, 107, v); }
+            Some(RequestAsk::Letter(v)) => { put_bytes(out, 108, v); }
+            Some(RequestAsk::WhichLetter(v)) => { put_bytes(out, 109, v); }
             Some(RequestAsk::OpenPass(v)) => { put_bytes(out, 110, v); }
             Some(RequestAsk::UseCode(v)) => { put_bytes(out, 111, v); }
         }
@@ -487,9 +487,9 @@ pub enum AnswerResult<'a> {
     Watching(&'a [u8]),
     VaultLog(VaultLog<'a>),
     VaultEntry(&'a [u8]),
-    Allowed(Allowed<'a>),
+    Allowed(&'a [u8]),
     Paper(&'a [u8]),
-    Letter(Letter<'a>),
+    Letter(&'a [u8]),
 }
 
 impl AnswerResult<'_> {
@@ -570,9 +570,9 @@ impl<'a> Message<'a> for Answer<'a> {
                 96 => Some(AnswerResult::Watching(found[1].bytes)),
                 100 => Some(AnswerResult::VaultLog(VaultLog::decode(found[1].bytes)?)),
                 101 => Some(AnswerResult::VaultEntry(found[1].bytes)),
-                104 => Some(AnswerResult::Allowed(Allowed::decode(found[1].bytes)?)),
+                104 => Some(AnswerResult::Allowed(found[1].bytes)),
                 106 => Some(AnswerResult::Paper(found[1].bytes)),
-                109 => Some(AnswerResult::Letter(Letter::decode(found[1].bytes)?)),
+                109 => Some(AnswerResult::Letter(found[1].bytes)),
                 _ => None,
             },
         })
@@ -609,9 +609,9 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Watching(v)) => { put_bytes(out, 96, v); }
             Some(AnswerResult::VaultLog(v)) => { let at = begin(out, 100); v.encode(out); end(out, at); }
             Some(AnswerResult::VaultEntry(v)) => { put_bytes(out, 101, v); }
-            Some(AnswerResult::Allowed(v)) => { let at = begin(out, 104); v.encode(out); end(out, at); }
+            Some(AnswerResult::Allowed(v)) => { put_bytes(out, 104, v); }
             Some(AnswerResult::Paper(v)) => { put_bytes(out, 106, v); }
-            Some(AnswerResult::Letter(v)) => { let at = begin(out, 109); v.encode(out); end(out, at); }
+            Some(AnswerResult::Letter(v)) => { put_bytes(out, 109, v); }
         }
     }
 }

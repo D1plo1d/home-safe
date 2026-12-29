@@ -7,7 +7,9 @@ passes something on can change it (the owner, 2026-12-28).
 
 The formats are in [`proto/access.proto`](../../proto/access.proto), the decisions in
 `crates/hs-access`, and what a device does with them in `crates/hs-device/src/access.rs`.
-**This is new and has had no outside review.** It has never run on a chip.
+**This is new and has had no outside review.** It has never run on a chip. It takes about 45 kB of
+flash (feature `access`), and the 4 MB builds go without it: a device with one of those has its owner
+and nobody else.
 
 ## The papers
 

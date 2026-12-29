@@ -2365,6 +2365,9 @@ impl<A: Address> Device<A> {
     fn carry_access(&mut self, now: Instant) {
         let ms = now.as_micros() / 1000;
         let shared = &mut self.shared;
+        if !access::ON {
+            return;
+        }
         let waits = shared.desk.next_due().is_none_or(|due| due > ms);
         if waits && !shared.desk.changed && !shared.desk.replaced {
             return;

@@ -145,13 +145,13 @@ message Request {
     // TOO_MANY: no room for another pass.
     bytes paper = 105;
     // Gives one: Answer.paper.
-    WhichPaper which_paper = 106;
+    WhichPaper which_paper = 106 [lazy = true];
     // Lets somebody new leave letters here. Admins only.
-    Invite invite = 107;
+    Invite invite = 107 [lazy = true];
     // Leaves a piece of one.
-    Letter letter = 108;
+    Letter letter = 108 [lazy = true];
     // Reads one: Answer.letter. NOT_YET: there is none.
-    WhichLetter which_letter = 109;
+    WhichLetter which_letter = 109 [lazy = true];
     // For a pass that is for the first who opens it: 32 random bytes that its holder keeps.
     // TAKEN: somebody else has. NOT_YET: ask again with the same.
     bytes open_pass = 110;
@@ -204,9 +204,9 @@ message Answer {
     bytes watching = 96;
     VaultLog vault_log = 100;
     bytes vault_entry = 101;
-    Allowed allowed = 104;
+    Allowed allowed = 104 [lazy = true];
     bytes paper = 106;
-    Letter letter = 109;
+    Letter letter = 109 [lazy = true];
   }
 }
 

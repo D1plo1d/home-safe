@@ -16,8 +16,8 @@ use hs_card::FleetId;
 use hs_crypto::identity::Fingerprint;
 use hs_proto::Message as _;
 use hs_proto::app::{
-    Allowed, Answer, AnswerResult, Choice, Offered, Permission as Told, RequestAsk, Status,
-    WhichPaperIs,
+    Allowed, AnswerResult, Choice, Invite, Letter, Offered, Permission as Told, RequestAsk, Status,
+    WhichLetter, WhichPaper, WhichPaperIs,
 };
 use hs_proto::cluster::{
     self as wire, AccessSay, HavePapers, PaperPart, PassList, PeerMessage, PeerMessageSay,
@@ -28,6 +28,8 @@ use crate::Shared;
 use crate::app::{done, status};
 use crate::fleet::Fleet;
 
+/// Whether there are papers at all. Everything below is left out of a firmware without.
+pub(crate) const ON: bool = cfg!(feature = "access");
 /// For how many passes there is room.
 const PASSES: usize = if cfg!(feature = "compact") { 4 } else { 24 };
 /// Bytes of a paper that go in one message.
@@ -177,11 +179,15 @@ pub(crate) fn place(who: &Fingerprint, cell: u16) -> Here {
 impl Desk {
     /// The papers of the fleet, if the device is in one.
     pub(crate) fn people(&self) -> Option<Rc<RefCell<People>>> {
-        self.people.as_ref().map(|(_, people)| people.clone())
+        let people = self.people.as_ref().filter(|_| ON);
+        people.map(|(_, people)| people.clone())
     }
 
     /// Keeps up with which fleet and cell the device is in.
     pub(crate) fn settle(&mut self, me: &Fingerprint, fleet: Option<&Fleet>) {
+        if !ON {
+            return;
+        }
         let Some(fleet) = fleet else {
             if self.people.take().is_some() {
                 self.peers.clear();
@@ -210,12 +216,12 @@ impl Desk {
     }
 
     fn is_new(&self, who: &Fingerprint) -> bool {
-        self.invited.iter().any(|new| new.identity == *who)
+        ON && self.invited.iter().any(|new| new.identity == *who)
     }
 
     /// Takes a paper from an app or another device. Whoever that was does not matter.
     fn take(&mut self, bytes: &[u8]) -> Result<Taken, Refused> {
-        let Some((_, people)) = &self.people else {
+        let Some(people) = self.people() else {
             return Err(Refused::Gap);
         };
         let taken = people.borrow_mut().take(bytes);
@@ -260,10 +266,9 @@ impl Desk {
 
     /// Hears what another device says about papers.
     pub(crate) fn receive(&mut self, from: Fingerprint, say: AccessSay<'_>) {
-        let Some((_, people)) = &self.people else {
+        let Some(people) = self.people() else {
             return;
         };
-        let people = people.clone();
         let Some(at) = self.peers.iter().position(|peer| peer.who == from) else {
             return;
         };
@@ -405,7 +410,7 @@ impl Desk {
 
     /// When there is something to do again.
     pub(crate) fn next_due(&self) -> Option<u64> {
-        self.people.as_ref()?;
+        self.people()?;
         if !self.out.is_empty() {
             return Some(0);
         }
@@ -417,10 +422,9 @@ impl Desk {
     pub(crate) fn tick(&mut self, ms: u64, links: &[(Fingerprint, u16)]) {
         self.tick_at = ms + TICK;
         self.invited.retain(|new| new.until > ms);
-        let Some((_, people)) = &self.people else {
+        let Some(people) = self.people() else {
             return;
         };
-        let people = people.clone();
         let people = people.borrow();
         // Where no admin has ever said anything, there is nothing to tell.
         let says_something = people.versions() != (0, 0);
@@ -504,7 +508,7 @@ impl Desk {
         self.look_at = ms + LOOK_EVERY;
         // Somebody's time may be over.
         self.changed = true;
-        let Some((_, people)) = &self.people else {
+        let Some(people) = self.people() else {
             return false;
         };
         let mut people = people.borrow_mut();
@@ -536,7 +540,7 @@ impl Desk {
         Status::OK
     }
 
-    fn letter(&mut self, letter: &hs_proto::app::Letter<'_>) -> Status {
+    fn letter(&mut self, letter: &Letter<'_>) -> Status {
         let (piece, pieces) = (letter.piece as usize, letter.pieces as usize);
         let new = self.invited.iter_mut();
         let Some(new) = new
@@ -558,7 +562,7 @@ impl Desk {
         Status::OK
     }
 
-    fn read_letter(&self, which: &hs_proto::app::WhichLetter<'_>) -> Vec<u8> {
+    fn read_letter(&self, which: &WhichLetter<'_>) -> Vec<u8> {
         let mut new = self.invited.iter();
         let Some(new) = new.find(|new| new.identity.0 == which.identity) else {
             return status(Status::NOT_FOUND);
@@ -570,13 +574,14 @@ impl Desk {
         let Some(Some(content)) = there.get(which.piece as usize) else {
             return status(Status::NOT_FOUND);
         };
-        done(AnswerResult::Letter(hs_proto::app::Letter {
+        let letter = Letter {
             identity: which.identity,
             from_them: which.from_them,
             piece: which.piece,
             pieces: there.len() as u32,
             content,
-        }))
+        };
+        done(AnswerResult::Letter(&letter.to_bytes()))
     }
 }
 
@@ -692,7 +697,8 @@ fn need(ask: &RequestAsk<'_>) -> Need {
 /// Why a request is refused, if it is.
 pub(crate) fn refusal(asker: &Asker<'_>, ask: &RequestAsk<'_>) -> Option<Status> {
     match need(ask) {
-        _ if asker.is_admin() => None,
+        // Whoever is let in is its owner.
+        _ if !ON || asker.is_admin() => None,
         Need::Nothing => None,
         Need::Person => (!asker.is_person()).then_some(Status::MAY_NOT),
         Need::May(what) => (!asker.may(what)).then_some(Status::MAY_NOT),
@@ -750,7 +756,7 @@ fn allowed(shared: &Shared, asker: &Asker<'_>) -> Vec<u8> {
     let events: Vec<Offered<'_>> = Vec::new();
     let _: Option<Choice<'_>> = None;
     let pass = asker.pass();
-    done(AnswerResult::Allowed(Allowed {
+    let allowed = Allowed {
         ruled: people.as_ref().is_some_and(|people| people.is_ruled()),
         admin: asker.is_admin(),
         person: asker.is_person(),
@@ -768,7 +774,8 @@ fn allowed(shared: &Shared, asker: &Asker<'_>) -> Vec<u8> {
         mark: people.as_ref().map_or(0, |people| people.mark()),
         device: &here.device,
         cell: here.cell.into(),
-    }))
+    };
+    done(AnswerResult::Allowed(&allowed.to_bytes()))
 }
 
 /// The requests about who may do what; `None` for any other. Whoever asks may.
@@ -778,9 +785,13 @@ pub(crate) fn request(
     asker: &Asker<'_>,
     ask: RequestAsk<'_>,
 ) -> Option<Vec<u8>> {
+    if !ON {
+        return None;
+    }
     Some(match ask {
         RequestAsk::Allowed => allowed(shared, asker),
         RequestAsk::WhichPaper(which) => {
+            let which = WhichPaper::decode(which)?;
             let people = shared.desk.people();
             let people = people.as_ref().map(|people| people.borrow());
             let paper = people.as_ref().and_then(|people| match which.is? {
@@ -794,15 +805,17 @@ pub(crate) fn request(
             }
         }
         RequestAsk::Invite(invite) => {
+            let invite = Invite::decode(invite)?;
             let identity = Fingerprint(invite.identity.try_into().ok()?);
             status(shared.desk.invite(shared.now_ms, identity, invite.seconds))
         }
-        RequestAsk::Letter(letter) => status(shared.desk.letter(&letter)),
-        RequestAsk::WhichLetter(which) => shared.desk.read_letter(&which),
+        RequestAsk::Letter(letter) => status(shared.desk.letter(&Letter::decode(letter)?)),
+        RequestAsk::WhichLetter(which) => shared.desk.read_letter(&WhichLetter::decode(which)?),
         _ => return None,
     })
 }
 
+#[cfg(feature = "access")]
 /// Takes a paper from an app. Not while anybody looks something up in those that are here.
 pub(crate) fn paper(shared: &mut Shared, bytes: &[u8]) -> Vec<u8> {
     let outcome = shared.desk.take(bytes);
@@ -819,17 +832,14 @@ pub(crate) fn paper(shared: &mut Shared, bytes: &[u8]) -> Vec<u8> {
 
 /// What somebody new may ask: their own letters, and nothing else.
 pub(crate) fn from_new(shared: &mut Shared, new: &Fingerprint, ask: RequestAsk<'_>) -> Vec<u8> {
-    match ask {
-        RequestAsk::Letter(letter) if letter.identity == new.0 && letter.from_them => {
-            status(shared.desk.letter(&letter))
-        }
-        RequestAsk::WhichLetter(which) if which.identity == new.0 && !which.from_them => {
-            shared.desk.read_letter(&which)
-        }
-        _ => Answer {
-            status: Status::MAY_NOT,
-            result: None,
-        }
-        .to_bytes(),
-    }
+    let done = match ask {
+        RequestAsk::Letter(letter) => Letter::decode(letter)
+            .filter(|letter| letter.identity == new.0 && letter.from_them)
+            .map(|letter| status(shared.desk.letter(&letter))),
+        RequestAsk::WhichLetter(which) => WhichLetter::decode(which)
+            .filter(|which| which.identity == new.0 && !which.from_them)
+            .map(|which| shared.desk.read_letter(&which)),
+        _ => None,
+    };
+    done.unwrap_or_else(|| status(Status::MAY_NOT))
 }

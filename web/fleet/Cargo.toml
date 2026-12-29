@@ -12,7 +12,7 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-hs-access = { workspace = true, features = ["sign"] }
+hs-access = { workspace = true, features = ["papers", "sign"] }
 hs-card = { workspace = true, features = ["sign"] }
 hs-crypto.workspace = true
 hs-provision.workspace = true

@@ -16,11 +16,13 @@ hs-proto.workspace = true
 sha2.workspace = true
 
 [features]
+# Reading papers. Without it there are owners and nobody else.
+papers = []
 # Signing papers: a person's app, never a device.
 sign = []
 
 [dev-dependencies]
-hs-access = { path = ".", features = ["sign"] }
+hs-access = { path = ".", features = ["papers", "sign"] }
 hs-card = { workspace = true, features = ["sign"] }
 
 [lints]

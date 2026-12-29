@@ -95,6 +95,12 @@ impl<'a> Asker<'a> {
         there.then_some(asker)
     }
 
+    /// The papers it goes by. A firmware without them knows owners only, and has none of what
+    /// reads them.
+    fn people(&self) -> Option<&'a People> {
+        self.people.filter(|_| cfg!(feature = "papers"))
+    }
+
     /// Who it is.
     pub fn who(&self) -> Who {
         self.who
@@ -102,7 +108,7 @@ impl<'a> Asker<'a> {
 
     /// Whether they may do everything, and say who else may do what.
     pub fn is_admin(&self) -> bool {
-        match (self.who, self.people) {
+        match (self.who, self.people()) {
             (Who::Owner, _) => true,
             (Who::Person(identity), Some(people)) => {
                 let person = people.person(&identity);
@@ -121,13 +127,13 @@ impl<'a> Asker<'a> {
     /// Without word from its group for too long, a device cannot know who has been sent
     /// away meanwhile.
     fn gets_in(&self) -> bool {
-        self.is_admin() || self.people.is_some_and(|people| !people.is_apart())
+        self.is_admin() || self.people().is_some_and(|people| !people.is_apart())
     }
 
     /// The pass, if it is one.
     pub fn pass(&self) -> Option<Pass<'a>> {
         match self.who {
-            Who::Pass(id) => self.people?.pass(&id),
+            Who::Pass(id) => self.people()?.pass(&id),
             _ => None,
         }
     }
@@ -137,7 +143,7 @@ impl<'a> Asker<'a> {
         match self.who {
             Who::Owner => "",
             Who::Person(identity) => {
-                let person = self.people.and_then(|people| people.person(&identity));
+                let person = self.people().and_then(|people| people.person(&identity));
                 person.map_or("", |person| person.name)
             }
             Who::Pass(_) => self.pass().map_or("", |pass| pass.name),
@@ -146,7 +152,7 @@ impl<'a> Asker<'a> {
 
     /// The person whose word it goes back to.
     pub fn for_whom(&self) -> Option<&'a str> {
-        let people = self.people?;
+        let people = self.people()?;
         let mut pass = self.pass()?;
         for _ in 0..=MAX_DEPTH {
             match pass.by.try_into() {
@@ -175,12 +181,12 @@ impl<'a> Asker<'a> {
             32 => Who::Person(pass.by.try_into().ok()?),
             _ => Who::Pass(pass.by.try_into().ok()?),
         };
-        Asker::new(self.people?, who, self.unix_ms)
+        Asker::new(self.people()?, who, self.unix_ms)
     }
 
     /// Whether a pass counts now and here, and all that it hangs on.
     fn stands(&self, pass: &Pass<'a>) -> bool {
-        let Some(people) = self.people else {
+        let Some(people) = self.people() else {
             return false;
         };
         // A device that does not know the time cannot tell that one is over.
@@ -199,7 +205,7 @@ impl<'a> Asker<'a> {
         if self.is_admin() {
             return true;
         }
-        let Some(people) = self.people else {
+        let Some(people) = self.people() else {
             return false;
         };
         match self.who {

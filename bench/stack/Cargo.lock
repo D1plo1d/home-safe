@@ -534,6 +534,7 @@ dependencies = [
 name = "hs-stack-bench"
 version = "0.0.0"
 dependencies = [
+ "hs-access",
  "hs-card",
  "hs-crypto",
  "hs-device",

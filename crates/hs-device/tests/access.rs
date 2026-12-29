@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::rc::Rc;
 
-use asking::{Ask, Status, answer, ask, join, status, told};
+use asking::{Ask, Status, ask, join, status, told};
 use hs_access::make::{self, Somebody, Told};
 use hs_crypto::identity::Fingerprint;
 use hs_device::proto::access::{For, Pass, Place, Sort};
@@ -341,7 +341,7 @@ fn it_is_known_again_after_a_restart() {
     rig.devices[1] = again;
     assert_eq!(rig.fires(1, &CAT), Some(true));
     let told = rig.ask(1, &BOB, Ask::Allowed);
-    let allowed: Allowed<'_> = told!(Allowed, &told);
+    let allowed = <Allowed<'_> as Message>::decode(told!(Allowed, &told)).unwrap();
     assert!(allowed.ruled && allowed.admin && allowed.person);
     assert_eq!(
         (allowed.name, allowed.admins, allowed.access),
@@ -361,7 +361,7 @@ fn only_admins_change_how_the_device_is_set_up() {
     for (what, may) in [
         (Ask::Info, true),
         (Ask::App, true),
-        (Ask::WhichPaper(which), true),
+        (Ask::WhichPaper(&which.to_bytes()), true),
         (Ask::Switch(How::REPORT), true),
         (Ask::Switch(How::ON), false),
         (Ask::LeaveFleet, false),
@@ -371,8 +371,8 @@ fn only_admins_change_how_the_device_is_set_up() {
         (Ask::SetRoots(&[]), false),
         (Ask::SetOwnWifi(true), false),
         (Ask::Get(b"x"), false),
-        (Ask::Invite(Invite::default()), false),
-        (Ask::Letter(Letter::default()), false),
+        (Ask::Invite(&[]), false),
+        (Ask::Letter(&[]), false),
         (Ask::TailscaleOff, false),
     ] {
         let told = rig.ask(0, &BOB, what);
@@ -388,7 +388,7 @@ fn only_admins_change_how_the_device_is_set_up() {
     let his = make::admins(fleet(), 1, None, &[&ANN, &BOB], &[&BOB]);
     assert_eq!(rig.paper(0, &BOB, &his), Status::NOT_ALLOWED);
     let told = rig.ask(0, &BOB, Ask::Allowed);
-    let allowed: Allowed<'_> = told!(Allowed, &told);
+    let allowed = <Allowed<'_> as Message>::decode(told!(Allowed, &told)).unwrap();
     let permissions: Vec<_> = allowed.permission.iter().map(|p| (p.what, p.may)).collect();
     assert_eq!(permissions, [("device.share", false), (FIRE, true)]);
 }
@@ -429,7 +429,7 @@ fn a_pass_goes_where_it_is_for_and_ends_everywhere() {
         assert_eq!(status(&rig.ask(0, &guest, what)), Status::MAY_NOT);
     }
     let told = rig.ask(0, &guest, Ask::Allowed);
-    let allowed: Allowed<'_> = told!(Allowed, &told);
+    let allowed = <Allowed<'_> as Message>::decode(told!(Allowed, &told)).unwrap();
     assert_eq!((allowed.name, allowed.from), ("Vase", "Bob"));
 
     // One was off when it ended.
@@ -482,61 +482,79 @@ fn a_device_cut_off_from_its_group_stops_letting_people_in() {
 fn somebody_new_leaves_a_letter_and_nothing_else() {
     let mut rig = Rig::new(&[1]);
     let code = somebody(0x77, "");
-    let letter = |piece, pieces, from_them| Letter {
-        identity: &code.identity,
-        from_them,
-        piece,
-        pieces,
-        content: b"sealed",
+    let letter = |piece, pieces, from_them| {
+        let letter = Letter {
+            identity: &code.identity,
+            from_them,
+            piece,
+            pieces,
+            content: b"sealed",
+        };
+        letter.to_bytes()
     };
     let which = WhichLetter {
         identity: &code.identity,
         from_them: false,
         piece: 1,
     };
-    let there = |rig: &Rig| rig.devices[0].lets_in(&Fingerprint(code.identity));
-    assert!(!there(&rig));
-    let invite = |seconds| {
-        Ask::Invite(Invite {
-            identity: &code.identity,
-            seconds,
-        })
-    };
-    assert_eq!(status(&rig.ask(0, &ANN, invite(60))), Status::OK);
-    assert!(there(&rig));
-    // They read what is for them, and leave one of their own.
-    let new = |rig: &mut Rig, what| status(&rig.ask(0, &code, what));
-    assert_eq!(new(&mut rig, Ask::WhichLetter(which)), Status::NOT_YET);
-    assert_eq!(new(&mut rig, Ask::Letter(letter(0, 1, true))), Status::OK);
-    for what in [
-        Ask::Info,
-        Ask::App,
-        Ask::Allowed,
-        Ask::Paper(&[]),
-        Ask::Letter(letter(0, 1, false)),
-        Ask::WhichLetter(WhichLetter {
-            from_them: true,
-            piece: 0,
-            ..which
-        }),
-        invite(9000),
-    ] {
-        assert_eq!(new(&mut rig, what), Status::MAY_NOT, "{what:?}");
-    }
     let theirs = WhichLetter {
         from_them: true,
         piece: 0,
         ..which
     };
-    let told = rig.ask(0, &ANN, Ask::WhichLetter(theirs));
-    assert_eq!(told!(Letter, &told).content, b"sealed");
+    let there = |rig: &Rig| rig.devices[0].lets_in(&Fingerprint(code.identity));
+    assert!(!there(&rig));
+    let invite = |seconds| {
+        let invite = Invite {
+            identity: &code.identity,
+            seconds,
+        };
+        invite.to_bytes()
+    };
     assert_eq!(
-        status(&rig.ask(0, &ANN, Ask::Letter(letter(1, 2, false)))),
+        status(&rig.ask(0, &ANN, Ask::Invite(&invite(60)))),
         Status::OK
     );
-    assert_eq!(new(&mut rig, Ask::WhichLetter(which)), Status::NOT_YET);
-    rig.ask(0, &ANN, Ask::Letter(letter(0, 2, false)));
-    assert_eq!(new(&mut rig, Ask::WhichLetter(which)), Status::OK);
+    assert!(there(&rig));
+    // They read what is for them, and leave one of their own.
+    fn ask_new(rig: &mut Rig, who: &Somebody, what: Ask<'_>) -> Status {
+        status(&rig.ask(0, who, what))
+    }
+    assert_eq!(
+        ask_new(&mut rig, &code, Ask::WhichLetter(&which.to_bytes())),
+        Status::NOT_YET
+    );
+    assert_eq!(
+        ask_new(&mut rig, &code, Ask::Letter(&letter(0, 1, true))),
+        Status::OK
+    );
+    for what in [
+        Ask::Info,
+        Ask::App,
+        Ask::Allowed,
+        Ask::Paper(&[]),
+        Ask::Letter(&letter(0, 1, false)),
+        Ask::WhichLetter(&theirs.to_bytes()),
+        Ask::Invite(&invite(9000)),
+    ] {
+        assert_eq!(ask_new(&mut rig, &code, what), Status::MAY_NOT, "{what:?}");
+    }
+    let told = rig.ask(0, &ANN, Ask::WhichLetter(&theirs.to_bytes()));
+    let read = Letter::decode(told!(Letter, &told)).unwrap();
+    assert_eq!(read.content, b"sealed");
+    assert_eq!(
+        status(&rig.ask(0, &ANN, Ask::Letter(&letter(1, 2, false)))),
+        Status::OK
+    );
+    assert_eq!(
+        ask_new(&mut rig, &code, Ask::WhichLetter(&which.to_bytes())),
+        Status::NOT_YET
+    );
+    rig.ask(0, &ANN, Ask::Letter(&letter(0, 2, false)));
+    assert_eq!(
+        ask_new(&mut rig, &code, Ask::WhichLetter(&which.to_bytes())),
+        Status::OK
+    );
     rig.run(61);
     assert!(!there(&rig));
 }
@@ -554,5 +572,4 @@ fn a_machine_finds_out_who_another_device_asks_for() {
     assert!(asker.may(FIRE) && !asker.is_admin());
     assert!(people.asker(Who::Owner, None).is_none());
     assert!(people.asker(Who::Person(CAT.identity), None).is_none());
-    let _ = (answer, <Allowed<'_> as Message>::decode);
 }

@@ -702,6 +702,7 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
             return Reply::Bytes(answer);
         }
     }
+    #[cfg(feature = "access")]
     if let RequestAsk::Paper(paper) = ask {
         return Reply::Bytes(access::paper(shared, paper));
     }
