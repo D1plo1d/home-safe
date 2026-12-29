@@ -38,6 +38,8 @@ pub const MAX_PICTURE: usize = 4 << 20;
 pub(crate) const AT_ONCE: usize = 8;
 /// A browser that says nothing for so long is not watching any more.
 const SILENCE_MICROS: u64 = 5_000_000;
+/// How often to see again whether somebody may still watch.
+const ASK_MICROS: u64 = 1_000_000;
 /// How many bytes pictures may save up, as a part of a second of what they may take.
 const SAVED: u64 = 20;
 /// Pictures that may be under way at once: the one that is going, and those that may still
@@ -134,6 +136,7 @@ pub(crate) struct Watcher {
     /// Pieces to send again: of which picture, from which to before which.
     again: VecDeque<(u32, usize, usize)>,
     heard: Option<Instant>,
+    asked: Option<Instant>,
     /// Bytes a second that got through, while there was something to send.
     gets: u32,
     /// Since when bytes that came are counted, how many, and whether many were under way.
@@ -151,10 +154,20 @@ impl Watcher {
             going: VecDeque::new(),
             again: VecDeque::new(),
             heard: None,
+            asked: None,
             gets: 0,
             counted: None,
             crowd: None,
         }
+    }
+
+    /// Whether it is time to see again whether they still may.
+    pub(crate) fn is_due(&mut self, now: Instant) -> bool {
+        let due = now.since(*self.asked.get_or_insert(now)) >= ASK_MICROS;
+        if due {
+            self.asked = Some(now);
+        }
+        due
     }
 
     pub(crate) fn is_gone(&mut self, now: Instant) -> bool {

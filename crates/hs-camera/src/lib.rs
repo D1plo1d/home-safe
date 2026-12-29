@@ -320,7 +320,7 @@ impl<E: Eye> Machine for Camera<E> {
         let ask = m::Request::decode(request).and_then(|request| request.ask);
         let may = match ask {
             Some(m::RequestAsk::Read(_)) => asker.may(RECORDINGS),
-            _ => asker.may(hs_device::CAMERA),
+            _ => asker.may(hs_device::CAMERA) && asker.thing().is_none(),
         };
         if asker.is_admin() || may {
             return self.request(asker.is_admin(), request);
@@ -337,7 +337,14 @@ impl<E: Eye> Machine for Camera<E> {
     }
 
     fn may_hear(&self, asker: &Asker<'_>, _event: &[u8]) -> bool {
-        asker.may(hs_device::CAMERA)
+        asker.may(hs_device::CAMERA) && asker.thing().is_none()
+    }
+
+    /// Who may watch one thing, a print say, sees it while a device that this camera looks at is
+    /// at work on that, and nothing before or after.
+    fn may_watch(&self, asker: &Asker<'_>) -> bool {
+        let at = |thing| self.shower.is_at(self.eye.now(), thing);
+        asker.may(hs_device::CAMERA) && asker.thing().is_none_or(at)
     }
 
     fn request(&mut self, owner: bool, request: &[u8]) -> Vec<u8> {

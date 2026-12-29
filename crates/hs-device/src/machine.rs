@@ -211,9 +211,10 @@ pub trait Machine {
     }
 
     /// Whether somebody may be shown its pictures now. Asked again and again while they
-    /// watch.
+    /// watch. Who may only watch one thing ([`Asker::thing`]) may not, unless the product
+    /// knows that this is what is to be seen.
     fn may_watch(&self, asker: &Asker<'_>) -> bool {
-        asker.may(crate::access::CAMERA)
+        asker.may(crate::access::CAMERA) && asker.thing().is_none()
     }
 
     /// The papers that say who may do what, for a machine that has to look something up in

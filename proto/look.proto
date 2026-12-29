@@ -42,6 +42,13 @@ message Said {
 message Stay {
   // Pictures are wanted at any moment now, not only later.
   bool awake = 1;
+  // What it is at work on now, as passes call it (`Pass.thing`). Somebody who may watch one of
+  // these, and nothing else, may see the camera meanwhile. What is not said again is over.
+  repeated Thing thing = 2;
+}
+
+message Thing {
+  bytes name = 1;
 }
 
 message Look {
