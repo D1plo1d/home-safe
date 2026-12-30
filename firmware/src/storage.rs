@@ -51,6 +51,8 @@ const REVOCATIONS_MAGIC: [u8; 4] = *b"HSV1";
 const UPDATES_MAGIC: [u8; 4] = *b"HSU1";
 const ACCESS_MAGIC: [u8; 4] = *b"HSA1";
 const PRODUCT_MAGIC: [u8; 4] = *b"HSP1";
+/// What a product keeps if that is longer than two bytes can say: how long it is comes first.
+const PRODUCT_LONG_MAGIC: [u8; 4] = *b"HSPA";
 /// Data of the device's own: the first sector and how many. The most a
 /// chip has of it (`board::ROOM`) fits half of that one and a half times.
 const OWN_DATA: (u32, u32) = (21, 64);
@@ -173,6 +175,8 @@ fn checksum(bytes: &[u8]) -> u32 {
 const fn unit(magic: [u8; 4]) -> usize {
     if magic[3] == ACCESS_MAGIC[3] && magic[2] == ACCESS_MAGIC[2] {
         4
+    } else if magic[3] == PRODUCT_LONG_MAGIC[3] {
+        16
     } else {
         1
     }
@@ -435,20 +439,49 @@ impl Storage {
         if !self.own {
             return None;
         }
-        self.newest_record(PRODUCT_MAGIC, slots)
-            .map(|record| record.contents)
+        let (record, is_long) = self.newest_product(slots)?;
+        let mut contents = record.contents;
+        if is_long {
+            let len = u32::from_le_bytes(*contents.first_chunk()?) as usize;
+            contents.drain(..4);
+            if len > contents.len() {
+                return None;
+            }
+            contents.truncate(len);
+        }
+        Some(contents)
     }
 
-    /// Stores something of a product's own there: at most 65,535 bytes, in
-    /// 22 bytes less than the slot has. A failure is not reported.
+    /// The newer of what a product keeps there, and whether it is a long one.
+    fn newest_product(&mut self, slots: [Slot; 2]) -> Option<(Record, bool)> {
+        let short = self.newest_record(PRODUCT_MAGIC, slots);
+        let long = self.newest_record(PRODUCT_LONG_MAGIC, slots);
+        match (short, long) {
+            (Some(short), Some(long)) if short.counter > long.counter => Some((short, false)),
+            (_, Some(long)) => Some((long, true)),
+            (short, None) => Some((short?, false)),
+        }
+    }
+
+    /// Stores something of a product's own there: in 48 bytes less than the
+    /// slot has, and at most a megabyte. A failure is not reported.
     pub fn save_product(&mut self, slots: [Slot; 2], contents: &[u8]) {
         if !self.own {
             return;
         }
         let newest = self
-            .newest_record(PRODUCT_MAGIC, slots)
-            .map(|record| (record.counter, record.slot));
-        self.write_record(PRODUCT_MAGIC, slots, newest, contents, None);
+            .newest_product(slots)
+            .map(|(record, _)| (record.counter, record.slot));
+        if contents.len() <= usize::from(u16::MAX) {
+            self.write_record(PRODUCT_MAGIC, slots, newest, contents, None);
+            return;
+        }
+        let unit = unit(PRODUCT_LONG_MAGIC);
+        let mut long = Vec::with_capacity((contents.len() + 4).next_multiple_of(unit));
+        long.extend_from_slice(&(contents.len() as u32).to_le_bytes());
+        long.extend_from_slice(contents);
+        long.resize(long.len().next_multiple_of(unit), 0);
+        self.write_record(PRODUCT_LONG_MAGIC, slots, newest, &long, None);
     }
 
     /// The flash for data of the device's own: none without an `hs`

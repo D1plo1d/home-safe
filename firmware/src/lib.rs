@@ -157,13 +157,15 @@ const WATCHED_TICK: Duration = Duration::from_millis(2);
 /// How long to wait for room for a packet before something else has its turn.
 const FULL: Duration = Duration::from_millis(5);
 
-/// Where what a machine keeps goes: two copies of 64 kB, or of 16 kB where the partition table has
-/// no room for more.
+/// Where what a machine keeps goes: two copies of 192 kB, or of 64 kB or 16 kB where the partition
+/// table has no room for more.
+const KEPT_LARGE: [Slot; 2] = [product_slot(48, 48), product_slot(96, 48)];
 const KEPT: [Slot; 2] = [product_slot(16, 16), product_slot(32, 16)];
 const KEPT_SMALL: [Slot; 2] = [product_slot(0, 4), product_slot(4, 4)];
 
 fn kept(storage: &mut Storage) -> [Slot; 2] {
     match storage.product_sectors() {
+        144.. => KEPT_LARGE,
         48.. => KEPT,
         _ => KEPT_SMALL,
     }
@@ -561,10 +563,13 @@ where
             let files = None;
             machine.files(files);
         }
-        // What was kept before there was room for more is in the small ones.
+        // What was kept before there was room for more is in the smaller ones.
         let slots = kept(&mut storage);
-        let kept = storage.load_product(slots);
-        if let Some(kept) = kept.or_else(|| storage.load_product(KEPT_SMALL)) {
+        let all = [slots, KEPT, KEPT_SMALL];
+        if let Some(kept) = all
+            .into_iter()
+            .find_map(|slots| storage.load_product(slots))
+        {
             machine.restore(&kept);
         }
         device.set_machine(machine);
