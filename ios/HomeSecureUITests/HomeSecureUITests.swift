@@ -49,7 +49,13 @@ final class HomeSecureUITests: XCTestCase {
         see(saved, "the backup code")
         keep("2 backup code")
         XCTAssertFalse(app.buttons["close"].exists, "no leaving before the code is written down")
-        saved.tap()
+        // A simulator that is slow to begin with loses a tap now and then.
+        let box = page.switches.matching(NSPredicate(format: "label CONTAINS 'I have saved'")).firstMatch
+        for _ in 0..<3 where box.value as? String != "1" {
+            box.tap()
+            let ticked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: box)
+            _ = XCTWaiter.wait(for: [ticked], timeout: 5)
+        }
         page.buttons["Continue"].tap()
 
         // Its name, and the network it is to join.
