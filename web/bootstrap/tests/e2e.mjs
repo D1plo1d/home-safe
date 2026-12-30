@@ -185,7 +185,10 @@ try {
   const settings = { picture: [...Buffer.from("[service::connect]\nport = 1\n")], name: "prusa_printer_settings", how: "save" };
   const [ini] = await Promise.all([page.waitForEvent("download"), lend(settings)]);
   check(ini.suggestedFilename() === "prusa_printer_settings.ini", `settings for a USB stick are saved (${ini.suggestedFilename()})`);
-  for (const other of ["#!/bin/sh\n", "[a]\n\u0007", "MZ"]) check(/^error/.test(await lend({ ...settings, picture: [...Buffer.from(other)] })), "and nothing that somebody could run");
+  await app.locator("#name").click();
+  const [table] = await Promise.all([page.waitForEvent("download"), lend({ picture: [...Buffer.from("#time,accel_x\n0.5,-1.25\n0.6,1.5e+03\n")], name: "raw_data_x_1", how: "save" })]);
+  check(table.suggestedFilename() === "raw_data_x_1.csv", `and a table of numbers (${table.suggestedFilename()})`);
+  for (const other of ["#!/bin/sh\n", "[a]\n\u0007", "MZ", "a,b\n1,=cmd()\n", "a,b\n1,c\n", "A1\n1\n"]) check(/^error/.test(await lend({ ...settings, picture: [...Buffer.from(other)] })), "and nothing that somebody could run");
   check(await app.locator("#switch").isVisible(), "and the app is still there");
   step("the page keeps large files for the app, and prints or saves a label for it");
 

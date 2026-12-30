@@ -521,7 +521,7 @@ messages:
 | page | `{homeSecure: 1, name}` | the device's name, once the app has loaded |
 | app | `{homeSecure: 1, id, keep}` | keep these bytes, by their SHA-256 |
 | app | `{homeSecure: 1, id, kept}` | give back the bytes with this SHA-256, in hexadecimal: `response` has them, or `null` |
-| app | `{homeSecure: 1, id, picture, width, height, name, how}` | put a PNG on paper of so many millimetres (`how`: `"print"`), or into a file (`"save"`, also a JPEG, an MP4, an INI file in plain ASCII, or a certificate in DER) |
+| app | `{homeSecure: 1, id, picture, width, height, name, how}` | put a PNG on paper of so many millimetres (`how`: `"print"`), or into a file (`"save"`, also a JPEG, an MP4, an INI file in plain ASCII, a certificate in DER, or a CSV table: a line of words of small letters, and then nothing but numbers) |
 | app | `{homeSecure: 1, id, watch}` | be shown what the device's camera sees, or no longer: [pictures](pictures.md) |
 
 **Keeping files.** For what is large and seldom changes, so that an app has to get it
