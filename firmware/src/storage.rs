@@ -14,7 +14,7 @@
 //! | 21–84 | data of the device's own ([`Storage::own_data`]) | 2 |
 //! | 85–148 | who may do what ([`hs_device::Device::access_bytes`], 128 kB a copy) | 2 |
 //! | 149–255 | kept for held shards and programs | |
-//! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them, and what a product's own table gives | as it likes |
+//! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them, and what a product's own table gives. What a machine keeps is in 48–143 of these, 192 kB a copy, if there are as many | 2 |
 //!
 //! Each kind is written to its copies in turn, each with a counter and a
 //! checksum, so a power cut during a write spoils at most the copy being
