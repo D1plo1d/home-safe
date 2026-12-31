@@ -13,8 +13,12 @@ said, and `<1>…</1>` for what is written otherwise, or `<1/>` for a name. In t
 back. The page itself knows nothing of that. `web/bootstrap/www/tongue.js` is where a language is chosen. An app of a device that has none of
 its own can have this one's (`docs/protocols/app.md`, "In other languages").
 
-In English everywhere are the settings of the iPhone app that are not part of the page, and what comes from elsewhere: names, and what
-Tailscale, Google and Apple say.
+The iPhone app's own screens, such as the list of devices, look for their sentences in the same files (`ios/HomeSecure/Words.swift`), in the
+language that was chosen in the page or in that list, and say as well that nobody has checked them. What iOS asks in the app's name, such as
+for the camera, iOS shows in the phone's own language; it is made from these files by `node tools/words/words.mjs --phone`, and says at its
+end that a machine has translated it.
+
+In English everywhere is what comes from elsewhere: names, and what Tailscale, Google and Apple say.
 
 ## To check a language
 
@@ -31,7 +35,7 @@ warned any more.
 
 ## Something new to say
 
-Write it in English in the page, and put it into all eight files. `node tools/words/words.mjs --left` lists what is missing, and CI does not
+Write it in English in the page, or in the iPhone app within `words("…")`, and put it into all eight files. `node tools/words/words.mjs --left` lists what is missing, and CI does not
 let a sentence through that is in none. Say things whole: what is put together from pieces cannot be said in every language.
 
 The tests in Chrome find what that cannot see in the source: with `MISSED=<file>`, what was on a page during a test and is in no other

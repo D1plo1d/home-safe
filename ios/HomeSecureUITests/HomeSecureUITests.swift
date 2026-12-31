@@ -117,5 +117,17 @@ final class HomeSecureUITests: XCTestCase {
         app.open(URL(string: "home-secure://open/0123456789abcdef")!)
         see(app.staticTexts["message"], "what came of the link", seconds: 60)
         XCTAssertTrue(app.staticTexts["message"].label.contains("not in your list"))
+
+        // In another language, which says that nobody has checked it, and back.
+        app.terminate()
+        app.launchEnvironment = ["HS_QUERY": query, "HS_TONGUE": "de"]
+        app.launch()
+        see(app.buttons["Einstellungen"], "the list in German", seconds: 60)
+        see(app.staticTexts["tongue"], "that nobody has checked it")
+        XCTAssertTrue(app.staticTexts["tongue"].label.contains("Maschine"), app.staticTexts["tongue"].label)
+        keep("8 german")
+        app.buttons["english"].tap()
+        see(app.buttons["Settings"], "the list in English again")
+        XCTAssertFalse(app.staticTexts["tongue"].exists)
     }
 }

@@ -4,6 +4,7 @@ import VisionKit
 /// Reads the QR code on a device, or on the screen of a phone or computer that is to be
 /// let in.
 struct ScannerView: View {
+    let words: Words
     let found: (Link) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var isOther = false
@@ -17,20 +18,20 @@ struct ScannerView: View {
                     }
                     .ignoresSafeArea()
                     .overlay(alignment: .bottom) {
-                        Text(isOther ? "That is not a Home Secure code." : "On the device, or on the other phone or computer")
+                        Text(isOther ? words("That is not a Home Secure code.") : words("On the device, or on the other phone or computer"))
                             .font(.subheadline.weight(.medium))
                             .padding(.horizontal, 18).padding(.vertical, 12)
                             .background(.regularMaterial, in: .capsule)
                             .padding(.bottom, 36)
                     }
                 } else {
-                    ContentUnavailableView("The camera is off", systemImage: "camera",
-                                           description: Text("Allow Home Secure to use it in the Settings app, under Privacy & Security, Camera."))
+                    ContentUnavailableView(words("The camera is off"), systemImage: "camera",
+                                           description: Text(words("Allow Home Secure to use it in the Settings app, under Privacy & Security, Camera.")))
                 }
             }
-            .navigationTitle("Scan a code")
+            .navigationTitle(words("Scan a code"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(words("Cancel")) { dismiss() } } }
         }
     }
 }

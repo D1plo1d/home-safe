@@ -82,13 +82,13 @@ enum Locks {
 
     /// The bytes of one of these. With a context that has just been used, nobody is
     /// asked again.
-    static func open(_ credentials: [String], with context: LAContext) async throws -> (credential: String, secret: Data) {
+    static func open(_ credentials: [String], with context: LAContext, saying reason: String = "Open your devices") async throws -> (credential: String, secret: Data) {
         guard let credential = here(credentials) else {
             throw Failure("This phone does not have the lock any more. Use your backup code, or have another phone or computer let it in.")
         }
         if !simulated {
             do {
-                try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open your devices")
+                try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
             } catch let error as LAError where [.userCancel, .appCancel, .systemCancel].contains(error.code) {
                 throw Failure("Still locked.")
             }

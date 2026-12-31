@@ -25,7 +25,8 @@ struct RootView: View {
         }
         .animation(.easeOut(duration: 0.22), value: model.screen)
         .tint(.accentColor)
-        .sheet(isPresented: $model.isScanning) { ScannerView { model.follow($0) } }
+        .sheet(isPresented: $model.isScanning) { ScannerView(words: model.words) { model.follow($0) } }
+        .environment(\.locale, model.words.locale)
     }
 
     private var onPage: Bool {
@@ -41,7 +42,7 @@ struct RootView: View {
             ZStack {
                 Text(name).font(.headline).lineLimit(1).padding(.horizontal, 96)
                 HStack {
-                    Button { model.close() } label: { Label("Devices", systemImage: "chevron.backward").labelStyle(.titleAndIcon) }
+                    Button { model.close() } label: { Label(model.words("Devices"), systemImage: "chevron.backward").labelStyle(.titleAndIcon) }
                         .accessibilityIdentifier("back")
                     Spacer()
                 }
@@ -52,7 +53,7 @@ struct RootView: View {
             HStack {
                 Spacer()
                 Button { model.close() } label: { Image(systemName: "xmark").fontWeight(.semibold).frame(width: 44, height: 44) }
-                    .accessibilityLabel("Close")
+                    .accessibilityLabel(model.words("Close"))
                     .accessibilityIdentifier("close")
             }
             .padding(.horizontal, 12)

@@ -91,6 +91,16 @@ export function rust(text, add) {
   for (const [, is, arm] of bare.matchAll(/"((?:[^"\\]|\\[\s\S])*)"(\s*=>)?/g)) if (!arm) add(is.replace(/\\\n\s*/g, "").replaceAll('\\"', '"').replace(/\{[^{}]*\}/g, HOLE));
 }
 
+/** The iPhone app's: what it looks for in `Words`, and what goes wrong, which the page says. Anything else that would get onto a screen is an error. */
+export function swift(text, add, file) {
+  const bare = text.replace(/^\s*\/\/.*$/gm, ""), plain = (is) => is.replace(/\\\([^()]*\)/g, HOLE).replaceAll('\\"', '"').replace(/\{\d+\}/g, HOLE);
+  for (const [, is] of bare.matchAll(/(?:\b[wW]ords|\boffer|\bFailure)\("((?:[^"\\]|\\.)*)"/g)) add(plain(is));
+  for (const [, , is] of bare.matchAll(/\bFailure\(([^"]*)\n?\s*\? "((?:[^"\\]|\\.)*)"/g)) add(plain(is));
+  for (const [, is] of bare.matchAll(/^\s*: "((?:[^"\\]|\\.)*)"\)$/gm)) add(plain(is));
+  const [english] = /\b(?:Text|Button|Label|Section|TextField|ContentUnavailableView|ShareLink|navigationTitle|accessibilityLabel|localizedReason:)\s*\(?"(?!Home Secure"|\\\()[^"]*"/.exec(bare) ?? [];
+  if (english) throw new Error(`${file} says something without looking for it in other languages: ${english}`);
+}
+
 /** What is said, as sentences, without what `not` says is something else. */
 export function gather(not = () => false) {
   const found = new Set();

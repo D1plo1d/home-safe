@@ -11,7 +11,7 @@ const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-
   .slice(0, 8).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
 // What a group is called until somebody names it: by who is in it.
-const among = (names) => (names.length === 2 ? names.join(" and ") : `${names[0]} and ${names.length - 1} others`);
+const among = (names) => (names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]} and ${names.length - 1} others`);
 
 // The places in the order of the list, a group where its first device is. An
 // id says nothing about the place and stays the same as long as it does, so
@@ -34,22 +34,23 @@ export async function places(devices) {
 }
 
 // What the app is told of them: no keys and no codes.
-const told = async (found, detail) => Promise.all(found.map(async ({ id, group, name, members }) => ({
-  id, group, name, devices: await Promise.all(members.map(async (device) => ({ id: await hash(device.pairing), name: device.name, detail: detail(device) || "" }))),
+const told = async (found, detail, words) => Promise.all(found.map(async ({ id, group, name, members }) => ({
+  // A name that somebody gave stays as it is.
+  id, group, name: group && !members.some((device) => device.place) ? words(name) : name, devices: await Promise.all(members.map(async (device) => ({ id: await hash(device.pairing), name: device.name, detail: words(detail(device) || "") }))),
 })));
 
 const ENTERED = "home-secure/entered/v1";
 
 // What the app asks of the page. `page` is boot.js's.
 export function landing(page) {
-  const { host, vault } = page;
+  const { host, vault, words = (english) => english } = page;
   const list = () => vault.data.devices;
   let undo = null;
   const entered = () => { try { return JSON.parse(host.store.getItem(ENTERED)) || {}; } catch { return {}; } };
   const find = async (id) => (await places(list())).find((place) => place.id === id);
   const save = async (changed) => { if (changed) await vault.save(); await show(); };
   async function show(message = "", isError = false, lost = false, undoable = false) {
-    host.home({ places: await told(await places(list()), page.detail), message, isError, lost, undo: undoable });
+    host.home({ places: await told(await places(list()), page.detail, words), message: words(message), isError, lost, undo: undoable });
   }
 
   // Any of a group will do to get in. The one that did last time first, and one

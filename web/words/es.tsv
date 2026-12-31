@@ -62,7 +62,7 @@ Lost the connection to {1}.	Se perdió la conexión con {1}.
 Show	Mostrar
 Hide	Ocultar
 Enter	Intro
-{1}{2} opens them, on this phone only.	{1}{2} los abre, solo en este teléfono.
+{1} opens them, on this phone only.	{1} los abre, solo en este teléfono.
 Lock with {1}	Bloquear con {1}
 Unlock with {1}	Abrir con {1}
 One last thing: lock it, so that {1} opens it on this phone.	Una última cosa: bloquearlo, para que {1} lo abra en este teléfono.
@@ -911,3 +911,39 @@ then {1}	entonces {1}
 {1}: a job went wrong	{1}: un trabajo ha salido mal
 {1}: make one more	{1}: hacer una más
 For a device that this phone does not know.	Para un dispositivo que este teléfono no conoce.
+Devices	Dispositivos
+Scan a code	Escanear un código
+Opens with the app	Se abre con la aplicación
+Don't open with the app	No abrir con la aplicación
+Open with the app	Abrir con la aplicación
+Share a link to it	Compartir un enlace
+Name and devices	Nombre y dispositivos
+Scan the QR code on a device to add it.	Escanea el código QR de un dispositivo para añadirlo.
+Removed	Quitado
+Name	Nombre
+They work together, so the app opens whichever answers.	Trabajan juntos, así que la aplicación abre el que responda.
+Tap one to open that one.	Toca uno para abrir ese.
+On the device, or on the other phone or computer	En el dispositivo, o en el otro teléfono u ordenador
+The camera is off	La cámara está desactivada
+Allow Home Secure to use it in the Settings app, under Privacy & Security, Camera.	Permite que Home Secure la use en la app Ajustes, en Privacidad y seguridad, Cámara.
+This phone gave no random numbers.	Este teléfono no dio números aleatorios.
+This phone cannot keep a lock.	Este teléfono no puede guardar un bloqueo.
+Set a passcode on this iPhone first: it is what protects your devices.	Primero configura un código en este iPhone: es lo que protege tus dispositivos.
+This phone did not keep the lock ({1}).	Este teléfono no guardó el bloqueo ({1}).
+This phone does not have the lock any more.	Este teléfono ya no tiene el bloqueo.
+Use your backup code, or have another phone or computer let it in.	Usa tu código de respaldo, o deja que otro teléfono u ordenador le dé acceso.
+Still locked.	Sigue bloqueado.
+The lock did not open ({1}).	El bloqueo no se abrió ({1}).
+Open your devices	Abrir tus dispositivos
+Lock your devices with this	Bloquear tus dispositivos con esto
+Not locked yet.	Todavía sin bloquear.
+The app does not know that.	La aplicación no conoce eso.
+Your passcode opens them, on this phone only.	Tu código los abre, solo en este teléfono.
+Lock with your passcode	Bloquear con tu código
+Unlock with your passcode	Desbloquear con tu código
+One last thing: lock it, so that your passcode opens it on this phone.	Una última cosa: bloquéalo, para que tu código lo abra en este teléfono.
+{1} and {2}	{1} y {2}
+To scan the QR code on a device, and to read its light.	Para escanear el código QR de un dispositivo y leer su luz.
+Face ID opens your devices.	Face ID abre tus dispositivos.
+To connect to your devices at home.	Para conectarse a tus dispositivos en casa.
+(Translated by a machine, and not checked.)	(Traducido por una máquina, sin revisar.)

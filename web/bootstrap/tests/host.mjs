@@ -186,6 +186,22 @@ try {
   await page.click("#others");
   await until("the list", () => app.on === "home");
   step("it says when a device is lost, and what to do when it cannot be reached");
+
+  // The list is the app's to draw, in the language that was chosen: its own sentences are in the same files.
+  const german = new Map(readFileSync(new URL("../../words/de.tsv", import.meta.url), "utf8").split("\n").map((line) => line.split("\t")));
+  await page.evaluate(() => window.homeSecureApp.tongue("de"));
+  check(app.kept["home-secure/tongue"] === "de" && app.kept["home-secure/tongue-warned"] === "de", "the app keeps the language");
+  await page.evaluate(() => window.homeSecureApp.scanned("nonsense"));
+  check(last().message === german.get("That is not a Home Secure code.") && last().places[0].name === "attic", `told in German (${JSON.stringify(last())})`);
+  await page.evaluate(() => window.homeSecureApp.settings());
+  await until("settings", () => app.on === "page");
+  await page.getByText(german.get("This translation was made by a machine, and nobody has checked it.")).waitFor();
+  await page.click("#done");
+  await until("the list", () => app.on === "home");
+  await page.evaluate(() => window.homeSecureApp.tongue(""));
+  await page.evaluate(() => window.homeSecureApp.scanned("nonsense"));
+  check(app.kept["home-secure/tongue"] === "" && last().message === "That is not a Home Secure code.", "and in English again");
+  step("the app and the page are in the same language");
 } catch (error) {
   failed = true;
   console.log(`\nFAILED after ${steps.length} steps: ${error.message}\nthe page says ${JSON.stringify(await page?.textContent("body").catch(() => "")).slice(0, 400)}`);

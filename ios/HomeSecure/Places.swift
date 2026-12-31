@@ -14,8 +14,8 @@ struct Place: Codable, Identifiable, Hashable {
     let name: String
     let devices: [Device]
 
-    var detail: String {
-        group ? devices.map(\.name).formatted(.list(type: .and)) : devices.first?.detail ?? ""
+    func detail(_ locale: Locale) -> String {
+        group ? devices.map(\.name).formatted(.list(type: .and).locale(locale)) : devices.first?.detail ?? ""
     }
 }
 

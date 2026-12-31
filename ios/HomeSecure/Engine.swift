@@ -10,6 +10,9 @@ import WebKit
     func showsPage(must: Bool)
     func shows(device: String)
     func restarted()
+    /// A language was chosen in the page: `Words.key`.
+    func speaks(_ code: String?)
+    var words: Words { get }
 }
 
 /// The page that connects to devices (`web/bootstrap`), in a web view: the same code as
@@ -64,6 +67,9 @@ import WebKit
         view.load(URLRequest(url: address.url!))
     }
 
+    /// For what iOS asks in the app's name. What goes wrong is said by the page, which has it in the same language.
+    private var words: Words { delegate?.words ?? Words() }
+
     var isUnlocked: Bool { unlocked != nil }
     /// Whether there is anything to unlock.
     var hasVault: Bool { keeper.all()["home-secure/vault/v1"] != nil }
@@ -99,6 +105,7 @@ import WebKit
         switch what {
         case "keep":
             try keeper.keep(text("name"), body["value"] as? String)
+            if text("name") == Words.key { delegate?.speaks(body["value"] as? String) }
         case "take":
             return keeper.take(text("shelf"), text("name"))?.base64EncodedString()
         case "put":
@@ -110,7 +117,7 @@ import WebKit
                 guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
                     throw Locks.Failure("Set a passcode on this iPhone first: it is what protects your devices.")
                 }
-                guard (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Lock your devices with this")) == true else {
+                guard (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: words("Lock your devices with this"))) == true else {
                     throw Locks.Failure("Not locked yet.")
                 }
             }
@@ -120,7 +127,7 @@ import WebKit
         case "openLock":
             let fresh = body["fresh"] as? Bool ?? true
             let context = fresh ? LAContext() : unlocked ?? LAContext()
-            let (credential, secret) = try await Locks.open(body["credentials"] as? [String] ?? [], with: context)
+            let (credential, secret) = try await Locks.open(body["credentials"] as? [String] ?? [], with: context, saying: words("Open your devices"))
             unlocked = context
             return ["credential": credential, "secret": secret.base64EncodedString()]
         case "signIn":

@@ -62,7 +62,7 @@ Lost the connection to {1}.	З’єднання з {1} втрачено.
 Show	Показати
 Hide	Сховати
 Enter	Enter
-{1}{2} opens them, on this phone only.	{1}{2} їх відкриває, лише на цьому телефоні.
+{1} opens them, on this phone only.	{1} їх відкриває, лише на цьому телефоні.
 Lock with {1}	Замкнути через {1}
 Unlock with {1}	Відкрити через {1}
 One last thing: lock it, so that {1} opens it on this phone.	Наостанок: замкніть, щоб {1} відкривав це на цьому телефоні.
@@ -911,3 +911,39 @@ then {1}	тоді {1}
 {1}: a job went wrong	{1}: завдання не вдалося
 {1}: make one more	{1}: зробити ще одне
 For a device that this phone does not know.	Для пристрою, якого цей телефон не знає.
+Devices	Пристрої
+Scan a code	Сканувати код
+Opens with the app	Відкривається разом із застосунком
+Don't open with the app	Не відкривати разом із застосунком
+Open with the app	Відкривати разом із застосунком
+Share a link to it	Поділитися посиланням
+Name and devices	Назва та пристрої
+Scan the QR code on a device to add it.	Відскануйте QR-код на пристрої, щоб додати його.
+Removed	Прибрано
+Name	Назва
+They work together, so the app opens whichever answers.	Вони працюють разом, тож застосунок відкриває той, що відповість.
+Tap one to open that one.	Торкніться одного, щоб відкрити саме його.
+On the device, or on the other phone or computer	На пристрої або на іншому телефоні чи комп'ютері
+The camera is off	Камеру вимкнено
+Allow Home Secure to use it in the Settings app, under Privacy & Security, Camera.	Дозвольте це Home Secure у програмі «Параметри», розділ «Приватність і безпека», «Камера».
+This phone gave no random numbers.	Цей телефон не видав випадкових чисел.
+This phone cannot keep a lock.	Цей телефон не може зберігати блокування.
+Set a passcode on this iPhone first: it is what protects your devices.	Спершу встановіть код-пароль на цьому iPhone: саме він захищає ваші пристрої.
+This phone did not keep the lock ({1}).	Цей телефон не зберіг блокування ({1}).
+This phone does not have the lock any more.	Цей телефон більше не має блокування.
+Use your backup code, or have another phone or computer let it in.	Скористайтеся резервним кодом або впустіть його з іншого телефону чи комп'ютера.
+Still locked.	Досі заблоковано.
+The lock did not open ({1}).	Блокування не відкрилося ({1}).
+Open your devices	Відкрити ваші пристрої
+Lock your devices with this	Заблокувати цим ваші пристрої
+Not locked yet.	Ще не заблоковано.
+The app does not know that.	Застосунок цього не знає.
+Your passcode opens them, on this phone only.	Їх відкриває ваш код-пароль, лише на цьому телефоні.
+Lock with your passcode	Заблокувати кодом-паролем
+Unlock with your passcode	Розблокувати кодом-паролем
+One last thing: lock it, so that your passcode opens it on this phone.	І останнє: заблокуйте, щоб на цьому телефоні відкривав ваш код-пароль.
+{1} and {2}	{1} і {2}
+To scan the QR code on a device, and to read its light.	Щоб відсканувати QR-код на пристрої та прочитати його світло.
+Face ID opens your devices.	Face ID відкриває ваші пристрої.
+To connect to your devices at home.	Щоб з'єднатися з вашими пристроями вдома.
+(Translated by a machine, and not checked.)	(Перекладено машиною, не перевірено.)
