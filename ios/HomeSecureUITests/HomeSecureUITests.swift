@@ -32,6 +32,22 @@ final class HomeSecureUITests: XCTestCase {
         XCTFail("never saw \(what). There is: \(there)", file: file, line: line)
     }
 
+    /// Presses something in the page as a person does: scrolls until it is on the screen, waits until that stands
+    /// still, and presses where it is then. XCTest scrolls by itself, but presses while the page still moves.
+    private func press(_ element: XCUIElement) {
+        let screen = app.frame.insetBy(dx: 0, dy: 40)
+        for _ in 0..<6 {
+            var was = CGRect.null
+            for _ in 0..<20 where element.frame != was {
+                was = element.frame
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            if screen.contains(element.frame) { break }
+            if element.frame.maxY > screen.maxY { app.swipeUp() } else { app.swipeDown() }
+        }
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
     func testFromACodeToADeviceAndBack() throws {
         let given = ProcessInfo.processInfo.environment
         let query = try XCTUnwrap(given["HS_QUERY"], "run this with ios/test.sh")
@@ -56,7 +72,7 @@ final class HomeSecureUITests: XCTestCase {
             let ticked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: box)
             _ = XCTWaiter.wait(for: [ticked], timeout: 5)
         }
-        page.buttons["Continue"].tap()
+        press(page.buttons["Continue"])
 
         // Its name, and the network it is to join.
         see(page.textFields.firstMatch, "the device's form")
@@ -94,9 +110,7 @@ final class HomeSecureUITests: XCTestCase {
         see(page.buttons["Done"], "settings")
         XCTAssertFalse(app.buttons["close"].exists, "one way back is enough")
         keep("6 settings")
-        page.buttons["Done"].tap()
-        // On a busy Mac the page can still be scrolling to it when the tap comes.
-        if !place.waitForExistence(timeout: 5), page.buttons["Done"].exists { page.buttons["Done"].tap() }
+        press(page.buttons["Done"])
         see(place, "the list after settings")
 
         // Started again: open without setting anything up, and by a link.
