@@ -62,7 +62,7 @@ Lost the connection to {1}.	{1} との接続が切れました。
 Show	表示
 Hide	隠す
 Enter	Enter
-{1}{2} opens them, on this phone only.	{1}{2} で開きます。この電話だけです。
+{1} opens them, on this phone only.	{1} で開きます。この電話だけです。
 Lock with {1}	{1} でロック
 Unlock with {1}	{1} で開く
 One last thing: lock it, so that {1} opens it on this phone.	最後に、この電話で {1} を使って開けるようにロックしてください。
@@ -911,3 +911,39 @@ then {1}	{1}
 {1}: a job went wrong	{1}: 作業がうまくいかない
 {1}: make one more	{1}: もう 1 つ作る
 For a device that this phone does not know.	この電話が知らない機器用。
+Devices	機器
+Scan a code	コードを読み取る
+Opens with the app	アプリと同時に開きます
+Don't open with the app	アプリと同時に開かない
+Open with the app	アプリと同時に開く
+Share a link to it	リンクを共有
+Name and devices	名前と機器
+Scan the QR code on a device to add it.	機器の QR コードを読み取ると追加できます。
+Removed	外しました
+Name	名前
+They work together, so the app opens whichever answers.	連携しているので、応答した機器をアプリが開きます。
+Tap one to open that one.	タップするとその機器を開きます。
+On the device, or on the other phone or computer	機器、またはもう一方の電話やコンピューターにあります
+The camera is off	カメラがオフです
+Allow Home Secure to use it in the Settings app, under Privacy & Security, Camera.	「設定」アプリの「プライバシーとセキュリティ」、「カメラ」で Home Secure に許可してください。
+This phone gave no random numbers.	この電話から乱数を得られませんでした。
+This phone cannot keep a lock.	この電話はロックを保存できません。
+Set a passcode on this iPhone first: it is what protects your devices.	先にこの iPhone にパスコードを設定してください。機器を守るのはそのパスコードです。
+This phone did not keep the lock ({1}).	この電話はロックを保存しませんでした ({1})。
+This phone does not have the lock any more.	この電話にはもうロックがありません。
+Use your backup code, or have another phone or computer let it in.	バックアップコードを使うか、別の電話やコンピューターから許可してください。
+Still locked.	まだロックされています。
+The lock did not open ({1}).	ロックが開きませんでした ({1})。
+Open your devices	機器を開きます
+Lock your devices with this	これで機器をロックします
+Not locked yet.	まだロックしていません。
+The app does not know that.	アプリはそれを知りません。
+Your passcode opens them, on this phone only.	あなたのパスコードで開きます。この電話だけです。
+Lock with your passcode	パスコードでロック
+Unlock with your passcode	パスコードで開く
+One last thing: lock it, so that your passcode opens it on this phone.	最後に、この電話であなたのパスコードを使って開けるようにロックしてください。
+{1} and {2}	{1} と {2}
+To scan the QR code on a device, and to read its light.	機器の QR コードを読み取り、そのライトの信号を読むためです。
+Face ID opens your devices.	Face ID で機器を開きます。
+To connect to your devices at home.	家の機器に接続するためです。
+(Translated by a machine, and not checked.)	（機械翻訳、未確認）

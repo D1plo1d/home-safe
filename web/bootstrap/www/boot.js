@@ -1953,7 +1953,7 @@ async function open(device, transport, connected = async () => {}, title = devic
   frame.hidden = false;
   $("shell").hidden = true;
   frame.srcdoc = await tongue.within(html, name || device.name);
-  HOST?.device(title);
+  HOST?.device(tongue.text(title));
   const close = (message) => {
     if (over.signal.aborted) return;
     over.abort();
@@ -2069,7 +2069,9 @@ function show(html, handlers = {}, step = 0) {
 }
 
 // What the lock is called.
-const LOCK = HOST ? { name: "lock", how: `${HOST.lock[0].toUpperCase()}${HOST.lock.slice(1)} opens them, on this phone only.`, make: `Lock with ${HOST.lock}`, open: `Unlock with ${HOST.lock}`,
+const LOCK = HOST?.lock === "your passcode" ? { name: "lock", how: "Your passcode opens them, on this phone only.", make: "Lock with your passcode", open: "Unlock with your passcode",
+  last: "One last thing: lock it, so that your passcode opens it on this phone." }
+  : HOST ? { name: "lock", how: `${HOST.lock} opens them, on this phone only.`, make: `Lock with ${HOST.lock}`, open: `Unlock with ${HOST.lock}`,
   last: `One last thing: lock it, so that ${HOST.lock} opens it on this phone.` }
   : { name: "passkey", how: "A passkey locks them with your face, fingerprint or screen lock.", make: "Create a passkey", open: "Unlock with passkey",
     last: "One last thing: a passkey, so that this one opens with your face, fingerprint or screen lock." };
@@ -3569,7 +3571,7 @@ let landing = null;
 async function inTheApp() {
   document.documentElement.classList.add("in-app");
   const { landing: make } = await import("./places.js");
-  landing = make({ host: HOST, vault, lost, detail: (device) => (vault.data.devices.some(onTailnet) ? (onTailnet(device) ? "Anywhere" : "Home only") : ""),
+  landing = make({ host: HOST, vault, lost, words: tongue.text, detail: (device) => (vault.data.devices.some(onTailnet) ? (onTailnet(device) ? "Anywhere" : "Home only") : ""),
     open: (device, title) => open(device, undefined, undefined, title) });
   const asked = (what) => async (...given) => {
     if (!vault.key) return;
@@ -3579,6 +3581,8 @@ async function inTheApp() {
     ...Object.fromEntries(["open", "rename", "remove", "undo", "order"].map((name) => [name, asked(landing[name])])),
     leave: asked(() => (opened ? opened.leave() : devices())),
     settings: asked(() => settings()),
+    // Another language, or "" for English: the list says that nobody has checked it, too.
+    tongue: async (code) => { await tongue.choose(code, true); if (vault.key) await landing.show(); },
     // A code that was scanned, or a link: what follows its "#".
     scanned: asked(async (code) => {
       if (code.startsWith("join.")) {

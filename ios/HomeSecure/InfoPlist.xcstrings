@@ -1,0 +1,183 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSFaceIDUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID opens your devices."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID otevírá vaše zařízení. (Přeloženo strojově, nezkontrolováno.)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID öffnet deine Geräte. (Maschinell übersetzt und nicht geprüft.)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID abre tus dispositivos. (Traducido por una máquina, sin revisar.)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID ouvre vos appareils. (Traduit par une machine, non vérifié.)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID apre i tuoi dispositivi. (Tradotto da una macchina, non verificato.)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID で機器を開きます。（機械翻訳、未確認）"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID otwiera twoje urządzenia. (Przetłumaczone maszynowo, niesprawdzone.)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID відкриває ваші пристрої. (Перекладено машиною, не перевірено.)"
+          }
+        }
+      }
+    },
+    "NSCameraUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To scan the QR code on a device, and to read its light."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "K naskenování QR kódu na zařízení a ke čtení jeho světla. (Přeloženo strojově, nezkontrolováno.)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um den QR-Code auf einem Gerät zu scannen und sein Licht zu lesen. (Maschinell übersetzt und nicht geprüft.)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para escanear el código QR de un dispositivo y leer su luz. (Traducido por una máquina, sin revisar.)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour scanner le code QR d'un appareil et lire sa lumière. (Traduit par une machine, non vérifié.)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per scansionare il codice QR di un dispositivo e leggere la sua luce. (Tradotto da una macchina, non verificato.)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "機器の QR コードを読み取り、そのライトの信号を読むためです。（機械翻訳、未確認）"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aby zeskanować kod QR na urządzeniu i odczytać jego światło. (Przetłumaczone maszynowo, niesprawdzone.)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Щоб відсканувати QR-код на пристрої та прочитати його світло. (Перекладено машиною, не перевірено.)"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To connect to your devices at home."
+          }
+        },
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pro připojení k vašim zařízením doma. (Přeloženo strojově, nezkontrolováno.)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um dich mit deinen Geräten zu Hause zu verbinden. (Maschinell übersetzt und nicht geprüft.)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para conectarse a tus dispositivos en casa. (Traducido por una máquina, sin revisar.)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour se connecter à vos appareils à la maison. (Traduit par une machine, non vérifié.)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per collegarsi ai tuoi dispositivi in casa. (Tradotto da una macchina, non verificato.)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "家の機器に接続するためです。（機械翻訳、未確認）"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aby połączyć się z twoimi urządzeniami w domu. (Przetłumaczone maszynowo, niesprawdzone.)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Щоб з'єднатися з вашими пристроями вдома. (Перекладено машиною, не перевірено.)"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

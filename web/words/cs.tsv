@@ -62,7 +62,7 @@ Lost the connection to {1}.	Spojení se ztratilo: {1}.
 Show	Ukázat
 Hide	Skrýt
 Enter	Enter
-{1}{2} opens them, on this phone only.	{1}{2} je otevře, jen na tomto telefonu.
+{1} opens them, on this phone only.	{1} je otevře, jen na tomto telefonu.
 Lock with {1}	Zamknout pomocí {1}
 Unlock with {1}	Otevřít pomocí {1}
 One last thing: lock it, so that {1} opens it on this phone.	Ještě poslední věc: zamkněte to, aby to {1} na tomto telefonu otevřel.
@@ -911,3 +911,39 @@ then {1}	pak {1}
 {1}: a job went wrong	{1}: úloha se nepovedla
 {1}: make one more	{1}: vyrobit ještě jeden
 For a device that this phone does not know.	Pro zařízení, které tento telefon nezná.
+Devices	Zařízení
+Scan a code	Naskenovat kód
+Opens with the app	Otevře se s aplikací
+Don't open with the app	Neotvírat s aplikací
+Open with the app	Otevírat s aplikací
+Share a link to it	Sdílet odkaz
+Name and devices	Název a zařízení
+Scan the QR code on a device to add it.	Zařízení přidáte naskenováním jeho QR kódu.
+Removed	Odebráno
+Name	Název
+They work together, so the app opens whichever answers.	Pracují společně, takže aplikace otevře to, které se ozve.
+Tap one to open that one.	Klepnutím na některé otevřete právě to.
+On the device, or on the other phone or computer	Na zařízení, nebo na druhém telefonu či počítači
+The camera is off	Fotoaparát je vypnutý
+Allow Home Secure to use it in the Settings app, under Privacy & Security, Camera.	Povolte ho pro Home Secure v aplikaci Nastavení, v části Soukromí a zabezpečení, Fotoaparát.
+This phone gave no random numbers.	Tento telefon nevydal náhodná čísla.
+This phone cannot keep a lock.	Tento telefon neumí uchovat zámek.
+Set a passcode on this iPhone first: it is what protects your devices.	Nejdřív na tomto iPhonu nastavte kód: právě ten chrání vaše zařízení.
+This phone did not keep the lock ({1}).	Tento telefon zámek neuchoval ({1}).
+This phone does not have the lock any more.	Tento telefon už zámek nemá.
+Use your backup code, or have another phone or computer let it in.	Použijte záložní kód, nebo ho nechte pustit dovnitř z jiného telefonu či počítače.
+Still locked.	Stále zamčeno.
+The lock did not open ({1}).	Zámek se neotevřel ({1}).
+Open your devices	Otevřít vaše zařízení
+Lock your devices with this	Zamknout tím vaše zařízení
+Not locked yet.	Zatím nezamčeno.
+The app does not know that.	To aplikace nezná.
+Your passcode opens them, on this phone only.	Otevírá je váš kód, jen na tomto telefonu.
+Lock with your passcode	Zamknout kódem
+Unlock with your passcode	Otevřít kódem
+One last thing: lock it, so that your passcode opens it on this phone.	Ještě poslední věc: zamkněte to, aby to na tomto telefonu otevíral váš kód.
+{1} and {2}	{1} a {2}
+To scan the QR code on a device, and to read its light.	K naskenování QR kódu na zařízení a ke čtení jeho světla.
+Face ID opens your devices.	Face ID otevírá vaše zařízení.
+To connect to your devices at home.	Pro připojení k vašim zařízením doma.
+(Translated by a machine, and not checked.)	(Přeloženo strojově, nezkontrolováno.)

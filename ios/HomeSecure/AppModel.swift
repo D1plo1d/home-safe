@@ -21,6 +21,10 @@ import SwiftUI
     /// A screen of the page has a way back once there is a list to go back to.
     private(set) var canClose = false
     var isScanning = false
+    /// What the app says things in. The page has the same.
+    private(set) var words = Words()
+    /// Another that it can be in, as long as nobody has said what they want.
+    private(set) var offered: Words?
     /// The place opened by itself when the app starts, if the person wants that.
     var startsWith: Place.ID? {
         didSet { UserDefaults.standard.set(startsWith, forKey: "startsWith") }
@@ -48,6 +52,7 @@ import SwiftUI
             Locks.forgetAll()
             UserDefaults.standard.removeObject(forKey: "startsWith")
         }
+        if let tongue = environment["HS_TONGUE"] { try? keeper.keep(Words.key, tongue) }
         engine = Engine(keeper: keeper, query: environment["HS_QUERY"] ?? "")
         waiting = environment["HS_LINK"].flatMap(Link.init)
         #else
@@ -55,6 +60,7 @@ import SwiftUI
         #endif
         startsWith = UserDefaults.standard.string(forKey: "startsWith")
         engine.delegate = self
+        speaks(keeper.all()[Words.key])
         start()
     }
 
@@ -97,6 +103,12 @@ import SwiftUI
         }
     }
 
+    /// Another language, or "" for English. The page keeps it, and says what it has said again.
+    func speak(_ code: String) {
+        speaks(code)
+        Task { await engine.ask("tongue", code) }
+    }
+
     func settings() { Task { await engine.ask("settings") } }
     func undo() { Task { await engine.ask("undo") } }
     func rename(_ place: Place, to name: String) { Task { await engine.ask("rename", place.id, name) } }
@@ -132,7 +144,7 @@ import SwiftUI
         waiting = nil
         switch link {
         case .open(let id):
-            if state.places.contains(where: { $0.id == id }) { open(id) } else { state.message = "That is not in your list any more." }
+            if state.places.contains(where: { $0.id == id }) { open(id) } else { state.message = words("That is not in your list any more.") }
         case .code(let code):
             Task { await engine.ask("scanned", code) }
         }
@@ -186,6 +198,11 @@ extension AppModel: EngineDelegate {
     }
 
     func shows(device: String) { screen = .device(device) }
+
+    func speaks(_ code: String?) {
+        words = Words(code ?? "")
+        offered = code == nil ? Words.offered() : nil
+    }
 
     /// iOS took the page's memory back.
     func restarted() { start() }

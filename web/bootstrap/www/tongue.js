@@ -40,7 +40,9 @@ export function tongues({ storage, names, changed }) {
     // Only this is in it as yet.
     if (offered) offered.page(place);
   }
-  async function choose(code) {
+  /** `isTold`: whoever has chosen it was told before that nobody has checked it. */
+  async function choose(code, isTold = false) {
+    if (isTold && code) keep(WARNED, warned = code);
     choice = code;
     keep(CHOICE, code);
     offered = null;
@@ -71,7 +73,7 @@ export function tongues({ storage, names, changed }) {
   place.addEventListener("click", ({ target }) => {
     const what = target.closest("[data-tongue]")?.dataset.tongue;
     if (what === "english") choose("");
-    if (what === "use") { keep(WARNED, warned = offered.code); choose(offered.code); }
+    if (what === "use") choose(offered.code, true);
     if (what === "understood") { keep(WARNED, warned = now.code); draw(); }
   });
 
@@ -88,6 +90,8 @@ document.documentElement.lang = "${now.code}"; { const given = ${given}; globalT
   speak();
   return {
     choose, within,
+    /** Something that is said elsewhere than on the page. */
+    text: (english) => now?.text(english) ?? english,
     /** What was chosen: a code, "" for English, or null as long as nobody has said. */
     get code() { return choice; },
     get name() { return now ? TONGUES[now.code] : "English"; },

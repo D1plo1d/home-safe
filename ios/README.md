@@ -39,6 +39,8 @@ same on every change (`.github/workflows/ios.yml`) and keeps pictures of the scr
 - `AppModel.swift`: what is on screen, and what brings it there.
 - `Keeper.swift`: what the page keeps. The vault arrives encrypted; iOS encrypts the file
   once more while the phone is locked.
+- `Words.swift`: the app's screens in other languages, from the page's files (`web/words`). Whatever a
+  view says goes through it, and CI does not let a sentence through that is in no other language.
 - Everything else is a view.
 
 ## App Store

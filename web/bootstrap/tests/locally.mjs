@@ -332,6 +332,7 @@ try {
     if (!phone) continue;
     console.error(who, (await phone.page.textContent("body").catch(() => "")).replace(/\s+/g, " ").slice(0, 600));
     console.error(who, await phone.page.evaluate(() => JSON.stringify(window.homeSecure?.counters)).catch(() => ""));
+    console.error(who, "left:", await phone.page.evaluate(() => localStorage.getItem("home-secure/left")).catch(() => ""));
   }
 }
 await browser.close();
