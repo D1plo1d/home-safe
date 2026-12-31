@@ -402,10 +402,12 @@ export async function putOut(page, { by, seed, out, keep }) {
   settle(vault);
   const now = await standing(vault, sign);
   const { id, turn: made, part } = await makeTurn(now, { by, seed, out, keep }, sign);
-  vault.data.facts = union(vault.data.facts, [made]);
+  const facts = union(vault.data.facts, [made]);
   const one = { id, key: base64.encode(part), at: Date.now(), about: aboutIt(made) };
-  const then = await look({ facts: vault.data.facts, accepted: [...now.counts, id], settled: settled(vault), signer: vault.header.backup.signer }, sign);
+  const then = await look({ facts, accepted: [...now.counts, id], settled: settled(vault), signer: vault.header.backup.signer }, sign);
+  // One that does not count is not kept, or others would hear of what this person was told did not happen.
   if (!then.counts.includes(id)) throw new Error("This one cannot do that.");
+  vault.data.facts = facts;
   page.now = then;
   await goOver(page, then, [...accepted(vault), one], [one]);
 }
