@@ -1968,6 +1968,7 @@ impl<A: Address> Device<A> {
             }
             return;
         }
+        let was_in = slot.wt.user.is_some();
         while let Some(event) = slot.conn.poll_event() {
             // Another device, dialling this one: the connection is for the
             // cluster's handshake, not for a browser.
@@ -2011,9 +2012,10 @@ impl<A: Address> Device<A> {
         if core::mem::take(&mut slot.wt.over) {
             slot.conn.close(now, 0, "the session ended");
         }
-        // A browser that has been let in knows where the device is. The
-        // light can stop saying so.
-        if slot.wt.user.is_some() {
+        // A browser that is let in knows where the device is. The light can stop
+        // saying so. One that was in before the device got another address knows
+        // only the old one.
+        if !was_in && slot.wt.user.is_some() {
             self.telling = None;
         }
         // A request to set the device up. The answer comes when the network

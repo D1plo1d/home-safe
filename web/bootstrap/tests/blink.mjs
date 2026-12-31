@@ -192,6 +192,10 @@ try {
   // use its name. The page cannot reach it, says so, and offers the
   // camera. The device, having joined again, is telling its new address.
   check((await fetch(`${room}/address?ipv4=127.0.0.2`, { method: "POST" })).ok, "the simulator takes another address");
+  // The page is still connected at the first. That does not count as having found it at this one.
+  await page.frameLocator("#app").locator("#switch").click();
+  await page.waitForTimeout(500);
+  check((await deviceState()).light === "address", "it tells where it is now, whoever is connected from before");
   check((await fetch(`${room}/address?drop=127.0.0.1`, { method: "POST" })).ok, "and gives up the first");
   await filmTheLight();
   await page.goto(`${origin}/`);
