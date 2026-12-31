@@ -1,0 +1,888 @@
+Stopped	Zastaveno
+A backup code is 32 letters and digits	Záložní kód má 32 písmen a číslic
+That passkey cannot protect stored data.	Tento přístupový klíč nemůže chránit uložená data.
+Use the one built into this phone or computer, or a security key.	Použijte ten, který je v tomto telefonu nebo počítači, nebo bezpečnostní klíč.
+That is not the code	To není ten kód
+Another one	Jiný
+That did not unlock the vault	Tím se trezor neotevřel
+That is not your backup code	To není váš záložní kód
+That is not this vault's backup code	To není záložní kód tohoto trezoru
+Another browser	Jiný prohlížeč
+There is nothing here to unlock	Tady není co otevřít
+That is not a Home Secure backup file	To není záložní soubor Home Secure
+This browser held the sound back.	Tento prohlížeč zvuk zadržel.
+Tap Send again.	Klepněte na Odeslat ještě jednou.
+Enter the network's name (up to 32 characters)	Zadejte název sítě (nejvýš 32 znaků)
+Wi-Fi passwords are 8 to 63 characters	Hesla Wi-Fi mají 8 až 63 znaků
+Name the device with letters, digits and hyphens	Pojmenujte zařízení písmeny, číslicemi a spojovníky
+Could not find the device on your network	Zařízení se ve vaší síti nenašlo
+Try through another device again	Zkusit to znovu přes jiné zařízení
+Use sound instead	Použít místo toho zvuk
+Use the device's own Wi-Fi instead	Použít místo toho vlastní Wi-Fi zařízení
+Use Bluetooth instead	Použít místo toho Bluetooth
+Look for it on the network instead	Hledat ho místo toho v síti
+The device's answer could not be read.	Odpověď zařízení nešla přečíst.
+Try again.	Zkuste to znovu.
+The device could not find that network.	Zařízení tuto síť nenašlo.
+Check its name, exactly as it is written.	Zkontrolujte její název, přesně jak je napsaný.
+That Wi-Fi password was refused.	Toto heslo Wi-Fi bylo odmítnuto.
+Check it and try again.	Zkontrolujte ho a zkuste to znovu.
+The device joined your Wi-Fi, but was given no address.	Zařízení se připojilo k vaší Wi-Fi, ale nedostalo adresu.
+Restart your router, or try again.	Restartujte router, nebo to zkuste znovu.
+This device already belongs to someone.	Toto zařízení už někomu patří.
+They can let you in, or reset it.	Dotyčný vás může pustit dovnitř, nebo ho resetovat.
+The connection closed early	Spojení se zavřelo příliš brzy
+More than expected	Víc, než se čekalo
+Allow this page to open a window, to sign in.	Povolte této stránce otevřít okno, abyste se mohli přihlásit.
+Not signed in.	Nepřihlášeno.
+the server said {1}	server řekl {1}
+Could not reach your account.	Váš účet není dostupný.
+Try again in a moment.	Zkuste to za chvíli znovu.
+Could not reach {1}.	{1} není v dosahu.
+Is this phone on the same network?	Je tento telefon ve stejné síti?
+The connection was lost	Spojení se ztratilo
+{1} failed ({2})	{1} selhalo ({2})
+Unexpected data after the handshake	Neočekávaná data po navázání spojení
+{1} did not let you in.	{1} vás nepustil dovnitř.
+Ask {1} whether you may still use it.	Zeptejte se, zda to ještě smíte používat: {1}.
+{1} is on the network, but did not let this phone in.	{1} je v síti, ale tento telefon nepustil dovnitř.
+It may already belong to someone else.	Možná už patří někomu jinému.
+Asking	Ptá se
+Hearing the answer	Poslouchá odpověď
+The device refused	Zařízení odmítlo
+The device's app does not match what it announced	Aplikace zařízení neodpovídá tomu, co ohlásilo
+This device's app does not work together with others	Aplikace tohoto zařízení nepracuje společně s jinými
+Connecting to {1}…	Připojování: {1}…
+The camera is not in this link	Kamera v tomto odkazu není
+This phone does not know that camera.	Tento telefon tu kameru nezná.
+Open it here once: its owner can let you in	Otevřete ji tu jednou: vlastník vás může pustit dovnitř
+{1} cannot be reached	{1} není v dosahu
+That is up to whoever let you in	O tom rozhoduje ten, kdo vás pustil dovnitř
+Lost the connection to {1}.	Spojení se ztratilo: {1}.
+Show	Ukázat
+Hide	Skrýt
+Enter	Enter
+{1}{2} opens them, on this phone only.	{1}{2} je otevře, jen na tomto telefonu.
+Lock with {1}	Zamknout pomocí {1}
+Unlock with {1}	Otevřít pomocí {1}
+One last thing: lock it, so that {1} opens it on this phone.	Ještě poslední věc: zamkněte to, aby to {1} na tomto telefonu otevřel.
+A passkey locks them with your face, fingerprint or screen lock.	Přístupový klíč je zamkne vaším obličejem, otiskem prstu nebo zámkem obrazovky.
+Create a passkey	Vytvořit přístupový klíč
+Unlock with passkey	Otevřít přístupovým klíčem
+One last thing: a passkey, so that this one opens with your face, fingerprint or screen lock.	Ještě poslední věc: přístupový klíč, aby se to tady otevíralo obličejem, otiskem prstu nebo zámkem obrazovky.
+That code is for a phone that already has your devices.	Ten kód je pro telefon, který už vaše zařízení má.
+Scan it with that one.	Naskenujte ho tím telefonem.
+Keep your keys on this phone	Vaše klíče zůstávají na tomto telefonu
+Your devices and your identity stay in this app, encrypted.	Vaše zařízení a vaše identita zůstávají v této aplikaci, zašifrované.
+Your devices and your identity stay in this browser, encrypted.	Vaše zařízení a vaše identita zůstávají v tomto prohlížeči, zašifrované.
+Restore from a backup	Obnovit ze zálohy
+Use the devices from your account	Použít zařízení z vašeho účtu
+This vault was locked with a passphrase, which is no longer supported.	Tento trezor byl zamčený heslovou frází, a ta už není podporovaná.
+Welcome back	Vítejte zpět
+Unlock to reach your devices.	Otevřete, abyste se dostali ke svým zařízením.
+Use backup code	Použít záložní kód
+If another of your phones or computers shares its devices through your account, sign in with the same account here.	Pokud jiný váš telefon nebo počítač sdílí svá zařízení přes váš účet, přihlaste se tu stejným účtem.
+Back	Zpět
+Your account has no devices yet.	Váš účet zatím nemá žádná zařízení.
+Set this phone up, then sign in to share them.	Nastavte tento telefon a pak se přihlaste, abyste je sdíleli.
+This page has no account server, so it cannot be let in by scanning.	Tato stránka nemá server účtů, takže sem nelze vpustit skenováním.
+This one already has your devices.	Tady už vaše zařízení jsou.
+That code is for a new phone.	Ten kód je pro nový telefon.
+Sign in first	Nejdřív se přihlaste
+With the same account as on the one you are letting in.	Stejným účtem jako na tom, který pouštíte dovnitř.
+Not now	Teď ne
+Enter your backup code	Zadejte svůj záložní kód
+The code you saved when you first set up.	Kód, který jste si uložili při prvním nastavení.
+Your account keeps your devices encrypted, and only this code (or a passkey that already opens them) can read them.	Váš účet uchovává vaše zařízení zašifrovaná a přečíst je může jen tento kód (nebo přístupový klíč, který je už otevírá).
+Backup code	Záložní kód
+Unlock and add a passkey	Otevřít a přidat přístupový klíč
+Save your backup code	Uložte si záložní kód
+It is the only way back in if you lose this phone.	Je to jediná cesta zpět, pokud tento telefon ztratíte.
+It will not be shown again.	Znovu se neukáže.
+Copy code	Kopírovat kód
+Save backup file	Uložit záložní soubor
+The backup file holds your devices and identity, still encrypted.	Záložní soubor obsahuje vaše zařízení a identitu, stále zašifrované.
+With the file and the code you can set up a new phone, so keep them in different places.	Se souborem a kódem můžete nastavit nový telefon, takže je mějte na různých místech.
+I have saved the backup code	Záložní kód mám uložený
+Continue	Pokračovat
+It is the only way back in if you lose your passkey.	Je to jediná cesta zpět, pokud přístupový klíč ztratíte.
+Copied.	Zkopírováno.
+Save the backup code first, then tick the box	Nejdřív uložte záložní kód, pak zaškrtněte políčko
+Choose the backup file you saved, and enter the backup code that goes with it.	Vyberte záložní soubor, který jste si uložili, a zadejte záložní kód, který k němu patří.
+Unlock	Otevřít
+Enter the backup code you saved when you set up.	Zadejte záložní kód, který jste si uložili při nastavení.
+Use your backup code	Použijte svůj záložní kód
+Backup file	Záložní soubor
+Choose the backup file	Vyberte záložní soubor
+Another phone or computer	Jiný telefon nebo počítač
+Add a passkey	Přidat přístupový klíč
+Once you open a device here, the lost one gets nothing you change any more.	Jakmile tu otevřete zařízení, ztracený už nedostane nic z toho, co změníte.
+Your others carry on by themselves.	Vaše ostatní pokračují samy.
+Your backup code stays the same.	Váš záložní kód zůstává stejný.
+This one then opens your devices, and your others stay in step.	Tento pak otevírá vaše zařízení a ostatní zůstávají sladěné.
+If somebody could unlock the lost one, reset your devices as well: it still opens them.	Pokud by někdo mohl ztracený odemknout, resetujte i svá zařízení: pořád je otevírá.
+I lost my other phone	Druhý telefon je ztracený
+I lost one of the others	Jeden z ostatních je ztracený
+my other phone	druhý telefon
+one of the others	jeden z ostatních
+Which do you no longer have?	Který už nemáte?
+They get nothing you change from now on.	Odteď nedostanou nic z toho, co změníte.
+Tick the ones you no longer have	Zaškrtněte ty, které už nemáte
+This one was removed with your backup code.	Tento byl odebrán vaším záložním kódem.
+{1} removed this one.	Tento odebral {1}.
+This one was removed with your backup code	Tento byl odebrán vaším záložním kódem
+{1} removed this one	Tento odebral {1}
+The one that let this one in was removed.	Ten, který tento pustil dovnitř, byl odebrán.
+Your others have a new key, and this one needs your backup code once.	Vaše ostatní mají nový klíč a tento potřebuje jednou váš záložní kód.
+Your others have a new key, and this one has not been given it yet.	Vaše ostatní mají nový klíč a tento ho ještě nedostal.
+Your phones and computers have removed each other.	Vaše telefony a počítače se odebraly navzájem.
+This one was left out.	Tento byl vynechán.
+Open one of your devices, and this one is back in step.	Otevřete jedno ze svých zařízení a tento bude zase sladěný.
+Which are not yours any more?	Které už nejsou vaše?
+Tick those you no longer have, or none.	Zaškrtněte ty, které už nemáte, nebo žádný.
+Your backup code settles it for all.	Váš záložní kód to vyřeší pro všechny.
+Bring this one back?	Vrátit tento zpět?
+Bring it back	Vrátit zpět
+That happens by itself once you have opened a device on one of them, and then here.	To se stane samo, jakmile otevřete zařízení na některém z nich a pak tady.
+Or enter your backup code.	Nebo zadejte svůj záložní kód.
+I did not remove it	Já to neodebral(a)
+It still opens your devices, but no longer hears what changes on the others.	Pořád otevírá vaše zařízení, ale už se nedozví, co se na ostatních mění.
+Take your devices back?	Vzít si zařízení zpět?
+While somebody can unlock it, it still opens your devices.	Dokud ho někdo může odemknout, pořád otevírá vaše zařízení.
+Reset them too.	Resetujte i je.
+Remove it	Odebrat
+Open one of your devices, and it is done.	Otevřete jedno ze svých zařízení a je hotovo.
+{1} is removed, and what it changed about your phones and computers is undone.	{1}: odebráno, a co to změnilo na vašich telefonech a počítačích, je vráceno.
+Sending your Wi-Fi details	Odesílají se údaje vaší Wi-Fi
+Stay close to the device.	Zůstaňte blízko zařízení.
+Joining your Wi-Fi	Připojuje se k vaší Wi-Fi
+Its light flickers yellow while it joins, then turns green.	Při připojování jeho světlo žlutě bliká, pak zezelená.
+Almost there	Skoro hotovo
+The device is on your Wi-Fi.	Zařízení je ve vaší Wi-Fi.
+Connecting to it.	Připojování k němu.
+Stay on this page.	Zůstaňte na této stránce.
+The device's own Wi-Fi is closing, and this phone goes back to yours by itself.	Vlastní Wi-Fi zařízení se zavírá a tento telefon se sám vrátí do vaší.
+Looking for your device	Hledá se vaše zařízení
+It is on your network by its cable.	Je ve vaší síti přes svůj kabel.
+Setting it up	Nastavuje se
+Its light turns green when it is ready.	Až bude připravené, jeho světlo zezelená.
+Your other devices are passing them on.	Předávají je vaše ostatní zařízení.
+This takes a few seconds.	Trvá to pár sekund.
+Keep the phone close while the music plays.	Držte telefon blízko, dokud hraje hudba.
+The device's light flashes white in time with it.	Světlo zařízení k tomu bíle bliká do rytmu.
+Its light flickers yellow while it joins your Wi-Fi, then turns green.	Při připojování k vaší Wi-Fi jeho světlo žlutě bliká, pak zezelená.
+Connected	Připojeno
+Your Wi-Fi details go to it through a device you already have nearby, sealed so that only this device can read them.	Údaje vaší Wi-Fi k němu jdou přes zařízení, které už máte poblíž, zapečetěné tak, že je přečte jen toto zařízení.
+Turn the volume up and hold this phone close to it.	Zesilte zvuk a držte tento telefon blízko něj.
+Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.	Údaje vaší Wi-Fi cestují v krátké skladbě, zapečetěné tak, že je přečte jen toto zařízení.
+Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.	Údaje vaší Wi-Fi k němu jdou přes Bluetooth, zapečetěné tak, že je přečte jen toto zařízení.
+Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.	Údaje vaší Wi-Fi k němu jdou přes jeho vlastní malou síť Wi-Fi, zapečetěné tak, že je přečte jen toto zařízení.
+Connect it to your router with its network cable.	Připojte ho k routeru jeho síťovým kabelem.
+This phone has to be on the same network, over Wi-Fi.	Tento telefon musí být ve stejné síti, přes Wi-Fi.
+is on your network	je ve vaší síti
+This phone cannot reach it yet.	Tento telefon se k němu ještě nedostane.
+Check that the phone is on <1/> too, and allow this page to connect to devices on your network if the browser asked.	Zkontrolujte, zda je v <1/> i telefon, a povolte této stránce připojení k zařízením ve vaší síti, pokud se prohlížeč ptal.
+If the phone uses a VPN, switch it off for a moment.	Pokud telefon používá VPN, na chvíli ji vypněte.
+Look again	Hledat znovu
+is on your Wi-Fi	je ve vaší Wi-Fi
+the same one	té samé
+{1} is on your network.	{1} je ve vaší síti.
+Its light is steady green.	Jeho světlo svítí stále zeleně.
+None of your devices could reach it.	Žádné z vašich zařízení se k němu nedostalo.
+Bring it closer to one of them, and check that its light gives a short blue blink every two seconds.	Přineste ho blíž k některému z nich a zkontrolujte, zda jeho světlo každé dvě sekundy krátce modře blikne.
+None of your other devices could reach it, so this phone will.	Žádné z vašich ostatních zařízení se k němu nedostalo, takže to udělá tento telefon.
+This phone could not find the device.	Tento telefon zařízení nenašel.
+Check that its cable is plugged in at both ends, that its light blinks blue, and that this phone is on the same network.	Zkontrolujte, zda je kabel zapojený na obou koncích, zda světlo modře bliká a zda je tento telefon ve stejné síti.
+Then try again.	Pak to zkuste znovu.
+Connecting to the device…	Připojování k zařízení…
+This phone is not on {1} yet.	Tento telefon ještě není v {1}.
+Join it in the Wi-Fi settings, and stay connected if the phone says it has no internet.	Připojte se k ní v nastavení Wi-Fi a zůstaňte připojeni, i když telefon říká, že nemá internet.
+Join the device's Wi-Fi	Připojte se k Wi-Fi zařízení
+For a moment, this phone connects straight to the device.	Na chvíli se tento telefon připojí přímo k zařízení.
+I've joined it	Jsem připojen(a)
+Open this phone's Wi-Fi settings	Otevřete nastavení Wi-Fi tohoto telefonu
+Join <1>{1}</1>	Připojte se k <1>{1}</1>
+It needs no password.	Nepotřebuje heslo.
+If the phone says there is no internet, choose to stay connected.	Pokud telefon říká, že tu není internet, zvolte zůstat připojený.
+Come back to this page	Vraťte se na tuto stránku
+It carries on by itself.	Pokračuje sama.
+Connect your device	Připojte své zařízení
+{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>Až bude připravené naslouchat, jeho světlo každé dvě sekundy krátce modře blikne.</1>
+Wi-Fi network	Síť Wi-Fi
+Use another	Použít jinou
+Wi-Fi password	Heslo Wi-Fi
+Name for the device	Název zařízení
+{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>Pořád bliká modře?<2>Pak neslyšelo hudbu. Klepněte a zkuste to znovu.</2></1>
+{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>Až bude připravené, jeho světlo každé dvě sekundy krátce modře blikne.</1>
+Connect	Připojit
+Send by sound	Poslat zvukem
+Use {1}	Použít {1}
+Blue: a short blink every two seconds	Modrá: krátké bliknutí každé dvě sekundy
+It did not hear the music	Neslyšelo hudbu
+Hold the phone within a hand's width of the device, turn the volume all the way up and keep the room quiet.	Držte telefon na šířku dlaně od zařízení, úplně zesilte zvuk a v místnosti buďte potichu.
+When the device can hear the music, its light flashes white in time with it.	Když zařízení hudbu slyší, jeho světlo bíle bliká do rytmu.
+Play the music again	Přehrát hudbu znovu
+Red: three quick flashes, then a pause	Červená: tři rychlá bliknutí, pak pauza
+The Wi-Fi password was wrong	Heslo Wi-Fi bylo špatné
+The device found your network and was turned away.	Zařízení našlo vaši síť a bylo odmítnuto.
+Check the password and send it again.	Zkontrolujte heslo a pošlete ho znovu.
+Change the password	Změnit heslo
+Pink: two long flashes, then a pause	Růžová: dvě dlouhá bliknutí, pak pauza
+It could not find that network	Tuto síť nenašlo
+Check the network's name, exactly as it is written, capitals included, and that the device is within reach of it.	Zkontrolujte název sítě, přesně jak je napsaný, včetně velkých písmen, a zda je zařízení v jejím dosahu.
+Change the network name	Změnit název sítě
+Light blue: one long flash, then a pause	Světle modrá: jedno dlouhé bliknutí, pak pauza
+It heard the music, but not all of it	Hudbu slyšelo, ale ne celou
+Hold the phone closer and keep it still until the music ends.	Držte telefon blíž a nehýbejte s ním, dokud hudba neskončí.
+Light blue: one long flash and two short ones	Světle modrá: jedno dlouhé bliknutí a dvě krátká
+It heard the music, and it was not for this device	Hudbu slyšelo a nebyla pro toto zařízení
+Either the code you scanned belongs to another device, or this device already belongs to someone.	Buď naskenovaný kód patří jinému zařízení, nebo toto zařízení už někomu patří.
+Scan the code on this device.	Naskenujte kód na tomto zařízení.
+If it already has an owner, they can let you in.	Pokud už vlastníka má, může vás pustit dovnitř.
+Yellow: flickering fast	Žlutá: rychle bliká
+It is still joining your Wi-Fi	Pořád se připojuje k vaší Wi-Fi
+That can take a little while on a busy network.	Ve vytížené síti to může chvíli trvat.
+Green: flickering or steady	Zelená: bliká, nebo svítí stále
+It is on your Wi-Fi, but this phone cannot find it by name	Je ve vaší Wi-Fi, ale tento telefon ho podle názvu nenajde
+Some phones cannot.	Některé telefony to neumějí.
+While its light flickers green, the device is telling its address, and this phone's camera can read it.	Dokud jeho světlo zeleně bliká, zařízení sděluje svou adresu a fotoaparát tohoto telefonu ji může přečíst.
+First check that this phone is on the same Wi-Fi network, and allow this page to connect to devices on your network if the browser asked.	Nejdřív zkontrolujte, zda je tento telefon ve stejné síti Wi-Fi, a povolte této stránce připojení k zařízením ve vaší síti, pokud se prohlížeč ptal.
+Use the camera	Použít fotoaparát
+Nothing, or something else	Nic, nebo něco jiného
+It may not be ready	Možná není připravené
+Check that it has power.	Zkontrolujte, zda má proud.
+To make it listen, hold its button for five seconds, until its light gives a short blue blink every two seconds.	Aby naslouchalo, držte jeho tlačítko pět sekund, dokud jeho světlo nezačne každé dvě sekundy krátce modře blikat.
+It is still waiting for your details	Pořád čeká na vaše údaje
+They did not reach it.	Nedostaly se k němu.
+Stay close to the device and send them again.	Zůstaňte blízko zařízení a pošlete je znovu.
+Send again	Poslat znovu
+That was not for this device	To nebylo pro toto zařízení
+To set it up, hold its button for five seconds, until its light gives a short blue blink every two seconds.	Chcete-li ho nastavit, držte jeho tlačítko pět sekund, dokud jeho světlo nezačne každé dvě sekundy krátce modře blikat.
+What is its light doing?	Co dělá jeho světlo?
+This phone could not find <1/> on your network.	Tento telefon nenašel <1/> ve vaší síti.
+The device's light says why.	Světlo zařízení říká proč.
+This phone could not find the device on your network.	Tento telefon nenašel zařízení ve vaší síti.
+The light is doing something else	Světlo dělá něco jiného
+Your account's list has a lock that this phone cannot open: it was locked anew on another one, or belongs to another setup.	Seznam vašeho účtu má zámek, který tento telefon neotevře: byl znovu zamčen na jiném, nebo patří k jinému nastavení.
+So this list stays here only.	Takže tento seznam zůstává jen tady.
+Your sign-in has run out: sign in again to share this list.	Vaše přihlášení vypršelo: přihlaste se znovu, abyste tento seznam sdíleli.
+Signed in: this list is shared with your other phones and computers, and they can find your devices from anywhere on your network.	Přihlášeno: tento seznam se sdílí s vašimi ostatními telefony a počítači a ty najdou vaše zařízení kdekoli ve vaší síti.
+Use the account's list here	Použít tu seznam z účtu
+Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Přihlaste se, abyste tento seznam sdíleli se svými ostatními telefony a počítači a aby našly vaše zařízení i tam, kde názvy nefungují:
+Test account	Zkušební účet
+Point the camera at its light	Namiřte fotoaparát na jeho světlo
+{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>Pět minut poté, co se připojí k vaší Wi-Fi, světlo zařízení zeleně bliká. To blikání je jeho adresa.</1>
+Hold the phone still, about a hand's length from the light.	Držte telefon v klidu, asi na délku dlaně od světla.
+It takes around ten seconds.	Trvá to asi deset sekund.
+Cancel	Zrušit
+Nothing yet.	Zatím nic.
+If its light is steady green, it has stopped telling its address: switch the device off and on again, wait for its light to flicker green, and point the camera at it.	Pokud jeho světlo svítí stále zeleně, už svou adresu nesděluje: zařízení vypněte a zapněte, počkejte, až světlo začne zeleně blikat, a namiřte na něj fotoaparát.
+Reading its address.	Čte se jeho adresa.
+Keep still.	Nehýbejte se.
+Looking for a flickering green light.	Hledá se blikající zelené světlo.
+Allow the camera, so that this phone can read the light.	Povolte fotoaparát, aby tento telefon mohl světlo přečíst.
+Turn on Tailscale to reach	Zapněte Tailscale, abyste se dostali k
+This phone isn't on the same network as <1/>, and can't reach it through Tailscale.	Tento telefon není ve stejné síti jako <1/> a přes Tailscale se k němu nedostane.
+Still nothing?	Pořád nic?
+Check that <1/> has power.	Zkontrolujte, zda má <1/> proud.
+Try again	Zkusit znovu
+Back to your devices	Zpět k vašim zařízením
+Open the Tailscale app.	Otevřete aplikaci Tailscale.
+Switch it on, then come back here.	Zapněte ji a pak se sem vraťte.
+I'm at home and my Wi-Fi is down	Jsem doma a Wi-Fi mi nejde
+Could not reach	Není v dosahu:
+Check that it has power and that this phone is on the same Wi-Fi network.	Zkontrolujte, zda má proud a zda je tento telefon ve stejné síti Wi-Fi.
+{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>Pokud se jeho adresa změnila, tento telefon může novou přečíst z jeho světla. Zařízení vypněte a zapněte; až jeho světlo začne zeleně blikat, použijte fotoaparát.</1>
+Is your Wi-Fi down?	Nejde vám Wi-Fi?
+Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Pak <1/> vytvoří vlastní síť Wi-Fi a tento telefon se k ní může připojit.
+My Wi-Fi is down	Wi-Fi mi nejde
+Read {1} from the light, and could not connect there.	Ze světla přečteno {1}, ale spojení tam se nepovedlo.
+Join its own Wi-Fi	Připojte se k jeho vlastní Wi-Fi
+When your Wi-Fi has been down for a minute, <1/> makes a network of its own.	Když vaše Wi-Fi minutu nejde, <1/> vytvoří vlastní síť.
+Copy the password	Kopírovat heslo
+Join	Připojit se k
+With the password above.	S heslem nahoře.
+Not in the list?	Není v seznamu?
+It takes a minute to appear after your Wi-Fi goes.	Objeví se do minuty poté, co vaše Wi-Fi vypadne.
+Backup Wi-Fi	Záložní Wi-Fi
+When your Wi-Fi has been down for a minute, a device can make a small Wi-Fi network of its own.	Když vaše Wi-Fi minutu nejde, zařízení může vytvořit vlastní malou síť Wi-Fi.
+Once this phone joins it, the device works as usual, without the internet.	Jakmile se k ní tento telefon připojí, zařízení funguje jako obvykle, bez internetu.
+Nothing to write down: when a device cannot be reached, this phone shows you the name and the password.	Nic si nemusíte psát: když se k zařízení nelze dostat, tento telefon vám ukáže název a heslo.
+Done	Hotovo
+Off	Vypnuto
+Backup Wi-Fi of {1}	Záložní Wi-Fi: {1}
+Only the person who set up {1} can change that.	To může změnit jen ten, kdo nastavil {1}.
+{1} cannot make a network of its own.	{1} nemůže vytvořit vlastní síť.
+It may need newer firmware.	Možná potřebuje novější firmware.
+{1} makes its own Wi-Fi when yours is down.	{1} vytvoří vlastní Wi-Fi, když vaše nejde.
+{1} makes no Wi-Fi of its own.	{1} vlastní Wi-Fi nevytváří.
+Try again when it is on.	Zkuste to znovu, až bude zapnuté.
+Only the person who set up {1} can change how it is reached.	Způsob přístupu může změnit jen ten, kdo nastavil {1}.
+{1} cannot use Tailscale.	{1} nemůže používat Tailscale.
+is set up	je nastavené
+How do you want to reach it?	Jak se k němu chcete dostat?
+Local access only	Jen místní přístup
+From phones and computers on your home network.	Z telefonů a počítačů ve vaší domácí síti.
+Access from anywhere with Tailscale	Přístup odkudkoli přes Tailscale
+For people who use Tailscale already.	Pro ty, kdo už Tailscale používají.
+Can be added later in Settings.	Lze přidat později v Nastavení.
+Set up Tailscale	Nastavit Tailscale
+Open {1}	Otevřít {1}
+Sign in to Tailscale	Přihlásit se k Tailscale
+Or make an account.	Nebo si založit účet.
+A Tailscale window opens.	Otevře se okno Tailscale.
+Approve {1}	Schválit {1}
+It asks to join.	Žádá o připojení.
+Nothing to copy or type.	Nic nekopírujete ani nepíšete.
+Use Tailscale on this phone	Používat Tailscale na tomto telefonu
+Signed in to the same account.	Přihlášeno ke stejnému účtu.
+Tailscale connects your devices privately, wherever they are.	Tailscale soukromě spojuje vaše zařízení, ať jsou kdekoli.
+It is free for personal use.	Pro osobní použití je zdarma.
+Continue with Tailscale	Pokračovat s Tailscale
+Use an auth key instead	Použít místo toho ověřovací klíč
+{1} is asking Tailscale to join…	{1} žádá Tailscale o připojení…
+{1} could not reach Tailscale.	{1} se nespojilo s Tailscale.
+Check that it is online, then try again.	Zkontrolujte, zda je online, a zkuste to znovu.
+This browser stopped the Tailscale window from opening.	Tento prohlížeč zabránil otevření okna Tailscale.
+Open it with the button below.	Otevřete ho tlačítkem níže.
+A Tailscale window has opened.	Otevřelo se okno Tailscale.
+Sign in there and approve the device.	Přihlaste se tam a schvalte zařízení.
+This screen moves on by itself.	Tato obrazovka pokračuje sama.
+Waiting for your approval	Čeká se na vaše schválení
+Checking this phone	Kontroluje se tento telefon
+Open the Tailscale window again	Otevřít okno Tailscale znovu
+Approved	Schváleno
+{1} was not approved.	{1} nebylo schváleno.
+Try again when you're ready.	Zkuste to znovu, až budete chtít.
+Add with an auth key	Přidat ověřovacím klíčem
+For a tailnet that tags its devices or asks an admin to approve them.	Pro tailnet, který svá zařízení označuje štítky nebo je nechává schválit správcem.
+Make a key in the Tailscale admin console, under Settings, then Keys.	Vytvořte klíč v administraci Tailscale, v části Settings a pak Keys.
+A one-off key is best.	Nejlepší je jednorázový klíč.
+Auth key	Ověřovací klíč
+Sign in to Tailscale instead	Přihlásit se místo toho k Tailscale
+That is not a Tailscale auth key.	To není ověřovací klíč Tailscale.
+They start with tskey-.	Začínají na tskey-.
+{1} is joining your tailnet…	{1} se připojuje do vašeho tailnetu…
+Tailscale did not accept that key.	Tailscale tento klíč nepřijal.
+Now this phone	Teď tento telefon
+Tailscale app	Aplikace Tailscale
+Install it, sign in, and switch it on.	Nainstalujte ji, přihlaste se a zapněte ji.
+Get	Získat
+Already on?	Už je zapnutá?
+Check, and this phone will use the Tailscale address from now on.	Zkontrolujte to a tento telefon bude odteď používat adresu Tailscale.
+Check this phone	Zkontrolovat tento telefon
+Only at home on this phone	Na tomto telefonu jen doma
+Checking…	Kontroluje se…
+This phone cannot reach it through Tailscale yet.	Tento telefon se k němu přes Tailscale zatím nedostane.
+Is Tailscale on, and signed in to the same account?	Je Tailscale zapnutý a přihlášený ke stejnému účtu?
+Reachable from anywhere	Dostupné odkudkoli
+On Tailscale as	V Tailscale jako
+Address	Adresa
+At home	Doma
+Away from home	Mimo domov
+Devices on your Tailscale network can be reached from anywhere this phone has Tailscale on.	Zařízení ve vaší síti Tailscale jsou dostupná odkudkoli, kde má tento telefon Tailscale zapnutý.
+This phone has reached your tailnet, so it tries Tailscale first.	Tento telefon se do vašeho tailnetu dostal, takže zkouší nejdřív Tailscale.
+Switching a device on runs the same three steps as at setup.	Zapnutí zařízení projde stejnými třemi kroky jako při nastavení.
+Switching it off takes it off your tailnet.	Vypnutí ho z vašeho tailnetu odebere.
+On your tailnet	Ve vašem tailnetu
+Home only.	Jen doma.
+Switch on to add it.	Zapněte, chcete-li ho přidat.
+Reach {1} from anywhere	Dostat se odkudkoli k {1}
+Taking {1} off your tailnet…	{1} se odebírá z vašeho tailnetu…
+{1} is reachable at home only.	{1} je dostupné jen doma.
+Try again at home.	Zkuste to znovu doma.
+{1} can now open your devices.	{1} teď může otevírat vaše zařízení.
+If that was not you, see Settings.	Pokud jste to nebyli vy, podívejte se do Nastavení.
+{1} can open your devices again: whoever removed it was removed too.	{1} může zase otevírat vaše zařízení: ten, kdo to odebral, byl odebrán také.
+If it should stay out, see Settings.	Pokud má zůstat venku, podívejte se do Nastavení.
+{1} was removed from your phones and computers.	{1} už není mezi vašimi telefony a počítači.
+See Settings.	Podívejte se do Nastavení.
+No devices yet	Zatím žádná zařízení
+Scan the QR code on a device with this phone's camera to add it.	Zařízení přidáte naskenováním jeho QR kódu fotoaparátem tohoto telefonu.
+Your devices	Vaše zařízení
+Edit	Upravit
+Undo	Zpět
+Anywhere	Odkudkoli
+Home only	Jen doma
+Hold a device to move it, or swipe it away.	Podržením zařízení přesunete, přejetím odeberete.
+all {1} devices	všechna zařízení ({1})
+{1} of {2} devices	{1} z {2} zařízení
+On for {1}	Zapnuto: {1}
+When your Wi-Fi is down	Když vám nejde Wi-Fi
+People	Lidé
+Who can use your devices	Kdo může používat vaše zařízení
+Together	Společně
+When something happens	Když se něco stane
+One device does something for another	Jedno zařízení udělá něco pro jiné
+What devices share	Co zařízení sdílejí
+And which ones may change it	A která to smějí měnit
+Wi-Fi for new devices	Wi-Fi pro nová zařízení
+Forget	Zapomenout
+In step through your devices	Sladěno přes vaše zařízení
+What you change here reaches the others when they next open one of your devices, with no internet needed.	Co tu změníte, se dostane k ostatním, až příště otevřou některé z vašich zařízení, i bez internetu.
+Your devices keep it encrypted and cannot read it.	Vaše zařízení to uchovávají zašifrované a přečíst to nemohou.
+Forgotten.	Zapomenuto.
+The next device will ask.	Příští zařízení se zeptá.
+Filled in when you set up the next one.	Vyplní se, až budete nastavovat další.
+This one is not in step	Tento není sladěný
+Your phones and computers	Vaše telefony a počítače
+Phones and computers	Telefony a počítače
+Only this one	Jen tento
+Settings	Nastavení
+Backup	Záloha
+A file that holds your devices and identity, encrypted.	Soubor s vašimi zařízeními a identitou, zašifrovaný.
+With it and your backup code you can set up a new phone.	S ním a se záložním kódem můžete nastavit nový telefon.
+One is enough: your devices tell the new phone what has changed since.	Stačí jeden: vaše zařízení novému telefonu řeknou, co se od té doby změnilo.
+Save a new one after adding devices.	Po přidání zařízení uložte nový.
+Your account	Váš účet
+No account server here: this list stays in this app.	Není tu server účtů: tento seznam zůstává v této aplikaci.
+No account server here: this list stays in this browser.	Není tu server účtů: tento seznam zůstává v tomto prohlížeči.
+Only you	Jen vy
+You and one other person	Vy a ještě jeden člověk
+You and {1} others	Vy a další lidé: {1}
+As of {1}	Stav k {1}
+This one cannot open the kind of connection devices need.	Tady nelze otevřít druh spojení, který zařízení potřebují.
+This one has no passkeys.	Tady nejsou přístupové klíče.
+This one's passkeys cannot protect stored data.	Přístupové klíče tu nemohou chránit uložená data.
+That is not a Home Secure code.	To není kód Home Secure.
+That device is set up over Bluetooth, which this app cannot use yet.	Toto zařízení se nastavuje přes Bluetooth, a to tato aplikace zatím neumí.
+That device is in your list already.	Toto zařízení už ve svém seznamu máte.
+This browser can't be used	Tento prohlížeč nelze použít
+Home Secure only runs where it can connect to your devices securely and keep your keys safe.	Home Secure běží jen tam, kde se může bezpečně spojit s vašimi zařízeními a chránit vaše klíče.
+The current Chrome on Android and Safari on an up-to-date iPhone both can.	Obojí umí aktuální Chrome na Androidu a Safari na aktuálním iPhonu.
+Set this device up in another browser	Nastavte toto zařízení v jiném prohlížeči
+It is set up over Bluetooth, which this browser cannot use.	Nastavuje se přes Bluetooth, a to tento prohlížeč neumí.
+Scan its code again with Chrome on an Android phone, or open Chrome on a computer that has Bluetooth.	Naskenujte jeho kód znovu v Chromu na telefonu s Androidem, nebo otevřete Chrome na počítači s Bluetooth.
+Only the person who first set up {1}'s group can change which devices are in it.	Která zařízení jsou ve skupině, může změnit jen ten, kdo skupinu nastavil první: {1}.
+Only the person who set up {1} can choose what it works with.	S čím to pracuje, může zvolit jen ten, kdo nastavil {1}.
+{1} did not take that.	{1} to nepřijalo.
+No more devices can work together.	Víc zařízení společně pracovat nemůže.
+{1} already works with as many devices as it can.	{1} už pracuje s tolika zařízeními, s kolika může.
+{1} is no {2}.	{1} není tohoto druhu: {2}.
+{1} is another kind of device.	{1} je jiný druh zařízení.
+It cannot share this one's work.	Nemůže sdílet práci s tímto.
+None of those that {1} agrees with could be reached.	Žádné z těch, se kterými se {1} dohaduje, nebylo v dosahu.
+Switch one of them on, and try again.	Zapněte některé z nich a zkuste to znovu.
+Which camera looks at <1/>?	Která kamera se dívá na <1/>?
+A Home Secure camera can film it, from wherever it stands.	Kamera Home Secure to může snímat, ať stojí kdekoli.
+There is none in your list yet.	Ve vašem seznamu zatím žádná není.
+Set it up first: scan the QR code on it with this phone's camera.	Nejdřív ji nastavte: naskenujte QR kód na ní fotoaparátem tohoto telefonu.
+Switch it on, and try again.	Zapněte ji a zkuste to znovu.
+This one, now	Tahle, teď
+Helps other devices now.	Teď pomáhá jiným zařízením.
+Choosing it takes it from them	Když ji zvolíte, přijdou o ni
+Telling {1}…	Oznamuje se: {1}…
+None	Žádná
+Work together	Pracovat společně
+Devices that work together share what there is to do.	Zařízení, která pracují společně, se dělí o to, co je třeba udělat.
+Whoever may use one of them can then use them all.	Kdo smí používat jedno z nich, může pak používat všechna.
+Advanced	Pokročilé
+Which one goes on if they lose touch?	Které pokračuje, když se ztratí z dosahu?
+You will rarely need this.	Budete to potřebovat jen zřídka.
+When two devices cannot reach each other, only one may go on alone, or both could make the same thing.	Když se dvě zařízení nemohou spojit, smí samo pokračovat jen jedno, jinak by obě mohla vyrobit totéž.
+The other starts nothing new until they are back in touch, or until you tell it here to go on.	Druhé nezačne nic nového, dokud se zase nespojí, nebo dokud mu tu neřeknete, ať pokračuje.
+Pick the one that is more often on.	Vyberte to, které je zapnuté častěji.
+While both are in touch it makes no difference: neither is faster, or gets more to do.	Dokud jsou obě ve spojení, nic to nemění: žádné není rychlejší ani nemá víc práce.
+There is no other device like this one in your list.	Ve vašem seznamu není jiné zařízení jako toto.
+Set the next one up first: scan the QR code on it with this phone's camera.	Nejdřív nastavte další: naskenujte QR kód na něm fotoaparátem tohoto telefonu.
+Only the person who set up {1} can choose that.	To může zvolit jen ten, kdo nastavil {1}.
+{1} needs newer firmware for that.	{1} k tomu potřebuje novější firmware.
+That could not be changed just now.	Teď to nešlo změnit.
+Both devices have to be on and in touch.	Obě zařízení musí být zapnutá a ve spojení.
+If they lose touch, {1} goes on and {2} waits, so that nothing is made twice.	Když se ztratí z dosahu, {1} pokračuje a {2} čeká, aby se nic nevyrobilo dvakrát.
+{1} goes on by itself.	{1} pokračuje samo.
+{1} joins in again when {2} back.	{1} se zase zapojí, až se vrátí: {2}.
+{1} join in again when {2} back.	{1} se zase zapojí, až se vrátí: {2}.
+{1} cannot be reached, and goes on by itself if it is only cut off.	{1} není v dosahu, a pokud je jen odříznuté, pokračuje samo.
+Until {1} back, {2} starts nothing that they share, so that nothing is made twice.	Dokud se nevrátí {1}, {2} nezačne nic ze společné práce, aby se nic nevyrobilo dvakrát.
+{1} cannot be reached.	{1} není v dosahu.
+, and goes on by itself if it is only cut off	, a pokud je jen odříznuté, pokračuje samo
+Go on without {1}	Pokračovat bez {1}
+Wait	Čekat
+Go on without {1}?	Pokračovat bez {1}?
+If {1} is still on, both go on, and something could be made twice.	Pokud je {1} pořád zapnuté, pokračují obě a něco by se mohlo vyrobit dvakrát.
+When {1} back, they put together what each has done; nothing is thrown away.	Až se vrátí {1}, dají dohromady, co které udělalo; nic se nezahodí.
+{1} does not know what {2} did since they lost touch, so something could be made twice.	{1} neví, co udělalo {2} od ztráty spojení, takže by se něco mohlo vyrobit dvakrát.
+Do this only if {1} is off or broken.	Udělejte to, jen pokud je {1} vypnuté nebo rozbité.
+Do this on one device only.	Udělejte to jen na jednom zařízení.
+Another that is told the same makes everything too.	Jiné, kterému se řekne totéž, vyrobí také všechno.
+Work together with {1}	Pracovat společně s {1}
+Works together with this one	Pracuje společně s tímto
+On its own	Samostatně
+{1} and {2} work together now.	{1} a {2} teď pracují společně.
+{1} is on its own again.	{1} je zase samostatně.
+Add all {1}	Přidat všechna ({1})
+Telling {1}, {2}{3} of {4}…	Oznamuje se: {1}, {2}{3} z {4}…
+{1} of them	{1} z nich
+Switch them on, and try again.	Zapněte je a zkuste to znovu.
+They all work together now.	Teď pracují všechna společně.
+Setting up	Nastavení zařízení
+Device	Zařízení
+Your sign-in has run out.	Vaše přihlášení vypršelo.
+Sign in again.	Přihlaste se znovu.
+That code belongs to another account.	Ten kód patří k jinému účtu.
+Sign in to the same one on both.	Na obou se přihlaste ke stejnému.
+That code has run out.	Ten kód vypršel.
+Show a new one.	Ukažte nový.
+That code has been used.	Ten kód už byl použitý.
+Too many tries.	Příliš mnoho pokusů.
+Wait a minute.	Počkejte minutu.
+QR code	QR kód
+Not let in	Nevpuštěno
+The other one said no. If that was a mistake, start again.	Druhý řekl ne. Pokud to byl omyl, začněte znovu.
+Start again	Začít znovu
+What came back was not from the one that scanned the code.	Co se vrátilo, nebylo od toho, kdo kód naskenoval.
+Start again.	Začněte znovu.
+You're in	Jste uvnitř
+Scan this with a phone you already use	Naskenujte to telefonem, který už používáte
+Point its camera here.	Namiřte sem jeho fotoaparát.
+It asks whether to let this {1} in.	Zeptá se, zda pustit dovnitř tento: {1}.
+Use your backup code instead	Použít místo toho svůj záložní kód
+That code has run out	Ten kód vypršel
+That did not work	To se nepovedlo
+A code is good for ten minutes.	Kód platí deset minut.
+Is this number on your other screen?	Je toto číslo na druhé obrazovce?
+If it is, say so there.	Pokud ano, řekněte to tam.
+Show a new code on the other one, and scan that.	Na druhém ukažte nový kód a naskenujte ho.
+That is not what the code said it would be.	To není to, co kód sliboval.
+Start again on the other one.	Začněte znovu na druhém.
+Let <1/> in?	Pustit dovnitř <1/>?
+It will open all your devices, as this {1} does.	Bude otevírat všechna vaše zařízení jako tento: {1}.
+Allow it only if the code you scanned is on your own screen, in front of you.	Povolte to, jen pokud je naskenovaný kód na vaší vlastní obrazovce, před vámi.
+Allow	Povolit
+Don't allow	Nepovolit
+{1} is in.	{1} je uvnitř.
+Finish there with a passkey.	Dokončete to tam přístupovým klíčem.
+Not let in.	Nevpuštěno.
+Point the new phone's camera here	Namiřte sem fotoaparát nového telefonu
+Its browser opens, and both screens show a number.	Otevře se jeho prohlížeč a obě obrazovky ukážou číslo.
+For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	U počítače na něm otevřete <1/>, zvolte „Použít zařízení z vašeho účtu“ a zobrazený kód naskenujte tímto: {1}.
+Does <1/> show this number?	Ukazuje <1/> toto číslo?
+If it does, it is yours: it will open all your devices, as this {1} does.	Pokud ano, je váš: bude otevírat všechna vaše zařízení jako tento: {1}.
+It does.	Ano.
+Allow it	Povolit
+It doesn't	Ne
+Each of these opens your devices, with a {1} of its own.	Každý z nich otevírá vaše zařízení po svém: {1}.
+Add a phone or computer	Přidat telefon nebo počítač
+Lock out all the others	Zamknout přede všemi ostatními
+Since {1}	Od {1}
+This {1}	Tento: {1}
+Remove	Odebrat
+Remove {1}	Odebrat {1}
+It let this one in.	Pustil dovnitř tento.
+Untick it if it is not yours.	Není-li váš, zrušte zaškrtnutí.
+It let these in.	Pustil dovnitř tyto.
+Untick any that are not yours.	Zrušte zaškrtnutí u těch, které nejsou vaše.
+Remove <1/>?	Odebrat <1/>?
+It gets nothing you change from now on.	Odteď nedostane nic z toho, co změníte.
+What it has, it keeps, and while somebody can unlock it, it still opens your devices.	Co má, to mu zůstane, a dokud ho někdo může odemknout, pořád otevírá vaše zařízení.
+If it was stolen, reset them too.	Pokud byl ukradený, resetujte i zařízení.
+{1} is removed.	{1} je odebraný.
+Lock out all the others?	Zamknout přede všemi ostatními?
+Your account's list gets a new lock that only this {1}'s passkey opens, and you get a new backup code.	Seznam vašeho účtu dostane nový zámek, který otevře jen zdejší přístupový klíč ({1}), a vy dostanete nový záložní kód.
+The others stop getting what changes.	Ostatní přestanou dostávat změny.
+Let the ones you still have back in by scanning.	Ty, které ještě máte, pusťte zpět skenováním.
+This cannot take back what they already hold.	To, co už mají, tím nelze vzít zpět.
+If one was stolen <1>unlocked</1>, reset your devices as well and set them up again.	Pokud byl některý ukradený <1>odemčený</1>, resetujte i svá zařízení a nastavte je znovu.
+Lock out the other one	Zamknout před druhým
+Lock out the other {1}	Zamknout před druhým: {1}
+the other one	druhý
+the other {1}	druhý: {1}
+Only this one is left.	Zbývá jen tento.
+That is too large to keep	To je na uložení příliš velké
+Nobody has asked for that	O to nikdo nežádal
+Paper is from 5 to 500 mm	Papír má 5 až 500 mm
+Something in the vault is too long for its log	Něco v trezoru je na jeho záznam příliš dlouhé
+There is too much in the vault for its log	V trezoru je toho na jeho záznam příliš mnoho
+This one cannot do that.	Tady to nejde.
+the devices did not take it	zařízení to nepřijala
+A browser	Prohlížeč
+The device did not accept that.	Zařízení to nepřijalo.
+Check that you scanned the code on this device, and that its light gives a short blue blink every two seconds.	Zkontrolujte, zda jste naskenovali kód na tomto zařízení a zda jeho světlo každé dvě sekundy krátce modře bliká.
+Choose {1} in the list.	Vyberte v seznamu {1}.
+Not there?	Není tam?
+Check that Bluetooth is on and that the device's light blinks blue.	Zkontrolujte, zda je Bluetooth zapnuté a světlo zařízení bliká modře.
+This browser did not allow Bluetooth.	Tento prohlížeč Bluetooth nepovolil.
+Allow it for this page, then try again.	Povolte ho pro tuto stránku a zkuste to znovu.
+The Bluetooth connection was lost.	Spojení přes Bluetooth se ztratilo.
+Bring this phone closer to the device and try again.	Přineste tento telefon blíž k zařízení a zkuste to znovu.
+Until	Do
+I end it	dokud to neukončím
+Tomorrow	zítra
+In a week	za týden
+In a month	za měsíc
+Who is it for?	Pro koho to je?
+Whoever you give something to sees it.	Komu něco dáte, ten to uvidí.
+Somebody close	Někdo blízký
+They use your devices with their own phone, as a member or an admin	Používá vaše zařízení vlastním telefonem, jako člen nebo správce
+A guest	Host
+Whoever has the link sees and does what you choose, until you end it	Kdo má odkaz, vidí a dělá, co zvolíte, dokud to neukončíte
+An agent	Agent
+Software that works for you, and never may more than you	Software, který pracuje pro vás a nikdy nesmí víc než vy
+A code for one thing	Kód pro jednu věc
+Whoever scans it can do that one thing	Kdo ho naskenuje, může udělat tu jednu věc
+Looking for {1}…	Hledá se {1}…
+{1} could not be reached.	{1} nebylo v dosahu.
+You and it have to be on the same network.	Vy i ono musíte být ve stejné síti.
+Telling {1} more devices…	Oznamuje se dalším zařízením ({1})…
+{1} more devices	další zařízení: {1}
+Make a link	Vytvořit odkaz
+What do they get to use?	Co mohou používat?
+Type who it is for	Napište, pro koho to je
+Choose at least one thing that they can do	Zvolte aspoň jednu věc, kterou mohou dělat
+An admin has to say first what agents can do.	Nejdřív musí správce říct, co agenti mohou dělat.
+What is it called?	Jak se jmenuje?
+It never may more than you, whatever this says, and less as soon as you do.	Nikdy nesmí víc než vy, ať tu stojí cokoli, a méně, jakmile smíte méně vy.
+What it can do	Co může dělat
+What agents can do	Co mohou dělat agenti
+Type what it is called	Napište, jak se jmenuje
+Choose at least one thing that agents can do	Zvolte aspoň jednu věc, kterou agenti mohou dělat
+Agent	Agent
+Nothing yet	Zatím nic
+Asking your devices…	Dotaz na vaše zařízení…
+Open your devices here once, and what a code can do appears.	Jednou tu otevřete svá zařízení a ukáže se, co kód může dělat.
+How many times	Kolikrát celkem
+What does it do?	Co dělá?
+How often	Kolikrát
+Once	Jednou
+A number of times	Určitý počet
+As often as they like	Kolikrát budou chtít
+Make the code	Vytvořit kód
+From 2 to 1000 times	Od 2 do 1000krát
+There is nothing to watch	Není na co se dívat
+Whoever watches sees it.	Kdo se dívá, uvidí to.
+Code, as often as they like	Kód, kolikrát budou chtít
+Code, used	Kód, použitý
+Code, to be used once	Kód, na jedno použití
+Code, used {1} of {2} times	Kód, použitý {1} z {2}krát
+Guest	Host
+{1}, until {2}, from {3}	{1}, do {2}, od {3}
+{1}, until {2}	{1}, do {2}
+{1}, from {2}	{1}, od {2}
+, until {1}	, do {1}
+, from {1}	, od {1}
+End it	Ukončit
+Give the agent this link: it opens your devices in any browser, as that agent.	Dejte agentovi tento odkaz: otevírá vaše zařízení v jakémkoli prohlížeči jako tento agent.
+Whoever has it can use it, so send it only to them.	Kdo ho má, může ho použít, takže ho pošlete jen té osobě.
+It works on the same network as your device.	Funguje ve stejné síti jako vaše zařízení.
+Only the phone that made it has the link.	Odkaz má jen telefon, který ho vytvořil.
+Send the link	Poslat odkaz
+Copy the link	Kopírovat odkaz
+{1} is over.	{1} skončilo.
+{1} is back.	{1} je zpět.
+For all your devices	Pro všechna vaše zařízení
+For {1}	Pro {1}
+For a device that this phone does not know	Pro zařízení, které tento telefon nezná
+a device that this phone does not know	zařízení, které tento telefon nezná
+A device	Zařízení
+Something happens on one device, and another does something.	Na jednom zařízení se něco stane a jiné něco udělá.
+Add	Přidat
+Removed.	Odebráno.
+It is back.	Je zpět.
+None of your devices has said yet what can happen there.	Žádné z vašich zařízení ještě neřeklo, co se na něm může stát.
+Open them here once.	Jednou je tu otevřete.
+When	Když
+Then	Pak
+Save	Uložit
+Saved.	Uloženo.
+Your devices keep some things together, such as settings.	Vaše zařízení uchovávají některé věci společně, třeba nastavení.
+One that you trust less can do with less: what it writes there then does not count, or it does not get to see any of it.	To, kterému věříte méně, vystačí s méně: co tam zapíše, se pak nepočítá, nebo z toho nic neuvidí.
+Only reads	Jen čte
+Nothing	Nic
+Reads and changes it	Čte a mění to
+Only reads it	Jen to čte
+Does not see it	Nevidí to
+As its role says	Podle své role
+Be on the same Wi-Fi as it, and try again.	Buďte ve stejné Wi-Fi jako ono a zkuste to znovu.
+This is over, or was changed.	Tohle skončilo, nebo se změnilo.
+Ask {1} for another one.	Požádejte o jiný: {1}.
+Watch	Dívat se
+{1} lets you watch it.	{1} vás nechává dívat se.
+Open	Otevřít
+Works for {1}.	Pracuje pro: {1}.
+{1} has given you this.	{1} vám to dal(a).
+{1} has given you this: {2}.	{1} vám to dal(a): {2}.
+Once more	Ještě jednou
+Do it	Udělat
+From {1}.	Od {1}.
+It has been used as often as it can be.	Už to bylo použito tolikrát, kolikrát to jde.
+{1} cannot do that now.	{1} to teď nemůže udělat.
+{1} may not do that any more, so this cannot either.	{1} to už nesmí, takže tohle také ne.
+Done.	Hotovo.
+You can do it once more.	Můžete to udělat ještě jednou.
+You can do it {1} more times.	Můžete to udělat ještě {1}krát.
+That was the last time.	To bylo naposledy.
+{1} more times	ještě {1}krát
+This device cannot hold more codes and guests.	Toto zařízení víc kódů a hostů neudrží.
+End one first.	Nejdřív některý ukončete.
+You may not give that to others here.	To tu jiným dát nesmíte.
+The device did not take what you changed.	Zařízení vaši změnu nepřijalo.
+That did not get through.	Nedošlo to.
+Somebody	Někdo
+They use your devices with their own phone, as far as you let them.	Používají vaše zařízení vlastním telefonem, nakolik jim to dovolíte.
+Let somebody else use your devices, with their own phone and as far as you say.	Nechte někoho jiného používat vaše zařízení, jeho vlastním telefonem a nakolik řeknete.
+Guests, agents and codes	Hosté, agenti a kódy
+What they can do	Co mohou dělat
+New role	Nová role
+You also use devices of {1}.	Používáte také zařízení, jejichž vlastníkem je {1}.
+Admin	Správce
+{1}, on one device	{1}, na jednom zařízení
+{1}, on {2} devices	{1}, zařízení: {2}
+Member, on one device	Člen, na jednom zařízení
+Member, on {1} devices	Člen, zařízení: {1}
+Member	Člen
+, on one device	, na jednom zařízení
+, on {1} devices	, zařízení: {1}
+{1} new thing to decide	{1} nová věc k rozhodnutí
+{1} new things to decide	Nové věci k rozhodnutí: {1}
+{1} of {2} things	{1} z {2} věcí
+Members	Členové
+Agents	Agenti
+Open it here once, so that it lets others in.	Jednou ho tu otevřete, aby pouštělo ostatní dovnitř.
+Open it here once, so that they let others in.	Jednou ho tu otevřete, aby pouštěla ostatní dovnitř.
+Open them here once, so that it lets others in.	Jednou je tu otevřete, aby pouštělo ostatní dovnitř.
+Open them here once, so that they let others in.	Jednou je tu otevřete, aby pouštěla ostatní dovnitř.
+Telling your devices…	Oznamuje se vašim zařízením…
+{1} could not be reached, so nothing was changed.	{1}: nebylo v dosahu, takže se nic nezměnilo.
+Are you on the same network?	Jste ve stejné síti?
+{1} could be reached, so nothing was changed.	{1}: nebylo v dosahu, takže se nic nezměnilo.
+None of your devices could not be reached, so nothing was changed.	Žádné z vašich zařízení nebylo v dosahu, takže se nic nezměnilo.
+None of your devices could be reached, so nothing was changed.	Žádné z vašich zařízení nebylo v dosahu, takže se nic nezměnilo.
+None of your devices	Žádné z vašich zařízení
+Where	Kde
+Choose at least one device, or remove them	Zvolte aspoň jedno zařízení, nebo ho odeberte
+{1} can no longer use your devices.	{1} už nemůže používat vaše zařízení.
+Uses your devices, as far as you say	Používá vaše zařízení, nakolik řeknete
+As far as you say	Nakolik řeknete
+Can do everything you can, and decides with you who else may	Může všechno, co vy, a s vámi rozhoduje, kdo další smí
+New	Nové
+An agent never may more than whoever it works for.	Agent nikdy nesmí víc než ten, pro koho pracuje.
+Everything else is up to admins.	O všem ostatním rozhodují správci.
+For people	Pro lidi
+For agents	Pro agenty
+Software that works for you	Software, který pracuje pro vás
+Open your devices here once, and what there is to choose from appears.	Jednou tu otevřete svá zařízení a ukáže se, z čeho lze vybírat.
+Remove this role	Odebrat tuto roli
+Type a name	Napište název
+{1} is gone.	{1} je pryč.
+What members can do	Co mohou dělat členové
+What “{1}” can do	Co může „{1}“
+The others see it on their list.	Ostatní to uvidí ve svém seznamu.
+What's your name?	Jak se jmenujete?
+Your name	Vaše jméno
+Next	Další
+Set up a device first.	Nejdřív nastavte zařízení.
+Looking for one of your devices…	Hledá se některé z vašich zařízení…
+None of your devices could be reached.	Žádné z vašich zařízení nebylo v dosahu.
+You and one of them have to be on the same network.	Vy a jedno z nich musíte být ve stejné síti.
+{1} needs newer firmware for this.	{1} k tomu potřebuje novější firmware.
+Only an admin can let somebody in.	Pustit někoho dovnitř může jen správce.
+Have them scan this	Nechte je to naskenovat
+With their own phone's camera, on this Wi-Fi.	Fotoaparátem vlastního telefonu, v této Wi-Fi.
+You are asked before they get in.	Než se dostanou dovnitř, budete dotázáni.
+That was not a Home Secure app	To nebyla aplikace Home Secure
+Say yes only if it is somebody who has just scanned the code in front of you.	Řekněte ano, jen pokud je to někdo, kdo právě před vámi naskenoval kód.
+Let them in	Pustit dovnitř
+No	Ne
+This phone already has that device.	Tento telefon to zařízení už má.
+has to say yes	musí říct ano
+A question has appeared on the phone that showed you the code.	Na telefonu, který vám kód ukázal, se objevila otázka.
+Could not reach their device.	Jejich zařízení nebylo v dosahu.
+Join the same Wi-Fi, and scan the code again.	Připojte se ke stejné Wi-Fi a naskenujte kód znovu.
+If that was a mistake, scan a new code.	Pokud to byl omyl, naskenujte nový kód.
+You can use {1}'s devices now.	Teď můžete používat zařízení, jejichž vlastníkem je {1}.
+So that {1} knows who you are.	Aby {1} věděl(a), kdo jste.
+{1} and {2} others	{1} a dalších {2}
+That is not in your list any more.	To už ve vašem seznamu není.
+Move {1}.	Přesunout {1}.
+Arrow keys move it up or down.	Šipkami nahoru nebo dolů.
+This device has no camera to show	Toto zařízení nemá kameru, kterou by ukázalo
+The camera did not understand that.	Kamera tomu nerozuměla.
+It may need an update.	Možná potřebuje aktualizaci.
+Only the owner can change that.	To může změnit jen vlastník.
+That recording is gone.	Ta nahrávka už není.
+Today	Dnes
+Yesterday	Včera
+Live	Živě
+Pause	Pozastavit
+Play	Přehrát
+The camera is off.	Kamera je vypnutá.
+No camera is plugged in.	Není připojená žádná kamera.
+The camera is starting…	Kamera se spouští…
+This camera does not work here.	Tato kamera tu nefunguje.
+One moment…	Okamžik…
+The card has failed or was taken out.	Karta selhala nebo byla vyjmuta.
+Put one in and start the camera again to record.	Chcete-li nahrávat, vložte kartu a spusťte kameru znovu.
+Nothing is being recorded.	Nic se nenahrává.
+Put an SD card in and start the camera again to record.	Chcete-li nahrávat, vložte SD kartu a spusťte kameru znovu.
+This part of the recording is damaged.	Tato část nahrávky je poškozená.
+Close	Zavřít
+Camera	Kamera
+Record<1>All the time, to the card</1>	Nahrávat<1>Pořád, na kartu</1>
+Keep recordings	Uchovávat nahrávky
+When the card is full, the oldest makes way for the newest.	Když je karta plná, nejstarší ustoupí nejnovějšímu.
+Only this camera can read what is on it.	Co na ní je, přečte jen tato kamera.
+Only the owner can change these.	Toto může změnit jen vlastník.
+Record<1>Needs an SD card</1>	Nahrávat<1>Potřebuje SD kartu</1>
+All the time, to the card	Pořád, na kartu
+Needs an SD card	Potřebuje SD kartu
+Until the card is full	Dokud není karta plná
+1 day	1 den
+3 days	3 dny
+1 week	1 týden
+30 days	30 dní
+On the card<1>{1}, {2}</1>	Na kartě<1>{1}, {2}</1>
+Yes, delete every recording	Ano, smazat všechny nahrávky
+Delete all recordings	Smazat všechny nahrávky
+The last	Posledních
+From {1}	Od {1}
+Save a video	Uložit video
+30 seconds	30 sekund
+1 minute	1 minuta
+5 minutes	5 minut
+Getting it…	Získává se…
+Getting it · {1}%	Získává se · {1}%
+There is nothing recorded there.	Tam se nic nenahrálo.
+Making the video…	Vytváří se video…
+Save it<1>{1}</1>	Uložit<1>{1}</1>
+What the camera sees	Co kamera vidí
+Full screen	Celá obrazovka
+Time	Čas
+Back ten seconds	Zpět o deset sekund
+Day	Den
+Home Secure device	Zařízení Home Secure
+On	Zapnuto
+the device refused	zařízení odmítlo
+Could not reach the device: {1}	Zařízení nebylo v dosahu: {1}
+Could not reach the device:	Zařízení nebylo v dosahu:
+phone	telefon
+computer	počítač
+tablet	tablet
+phone or computer	telefon nebo počítač
+app	aplikace
+browser	prohlížeč
+your device	vaše zařízení
+{1} is	{1}
+{1} are	{1}
+Switch it on and off	Zapínat a vypínat
+See what its camera sees	Vidět, co vidí jeho kamera
+Watch what it has recorded	Dívat se na to, co nahrálo
+Give agents and guests access	Dávat přístup agentům a hostům
+Read and change what devices share	Číst a měnit, co zařízení sdílejí
+Language	Jazyk
+Use it	Použít
+No, thanks	Ne, děkuji
+Show it in English	Ukázat v angličtině
+I understand	Rozumím
+This app can be in {1}, too.	Tato aplikace může být také v tomto jazyce: {1}.
+This translation was made by a machine, and nobody has checked it.	Tento překlad vytvořil stroj a nikdo ho nezkontroloval.
+Where it matters, go by the English.	Kde na tom záleží, řiďte se angličtinou.
+See the queue and the printers	Vidět frontu a tiskárny
+Add things to make	Přidávat věci k výrobě
+Change what is in the queue, and its order	Měnit, co je ve frontě, a pořadí
+Run the printers, and change filament	Obsluhovat tiskárny a měnit filament
+Take work back from other printers	Brát si práci zpět od jiných tiskáren
+Change how printers are set up	Měnit nastavení tiskáren
+A print or another job is done	Tisk nebo jiná úloha je hotová
+A job went wrong	Úloha se nepovedla
+Make one more	Vyrobit ještě jeden
