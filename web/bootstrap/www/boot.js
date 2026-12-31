@@ -13,6 +13,7 @@ import { Answer, Request, Status, TailscaleState } from "./messages.js";
 import { capture, compact, merge, stamper, union, view } from "./changes.js";
 import { rows } from "./rows.js";
 import { browserName } from "./names.js";
+import { TONGUES, tongues } from "./tongue.js";
 import { CONTROL as BUILT_IN_CONTROL } from "./tailscale.js";
 
 const OP = {
@@ -1948,10 +1949,10 @@ async function open(device, transport, connected = async () => {}, title = devic
       toApp({ id: e.data.id, error: String(error.message || error) });
     }
   }, { signal: over.signal });
-  frame.addEventListener("load", () => toApp({ name: name || device.name }), { once: true });
+  frame.addEventListener("load", () => toApp({ name: name || device.name, tongue: tongue.code ?? undefined }), { once: true });
   frame.hidden = false;
   $("shell").hidden = true;
-  frame.srcdoc = html;
+  frame.srcdoc = await tongue.within(html, name || device.name);
   HOST?.device(title);
   const close = (message) => {
     if (over.signal.aborted) return;
@@ -1977,6 +1978,19 @@ async function open(device, transport, connected = async () => {}, title = devic
 // One screen at a time: a heading, a sentence, what is asked for, and the
 // action at the bottom. Setting up for the first time is three of them
 // (lock, backup code, connect), counted off by the bars at the top.
+
+// What people call their things is the same in every language.
+function called() {
+  const all = new Set();
+  const look = (at) => {
+    if (!at || typeof at !== "object" || ArrayBuffer.isView(at)) return;
+    for (const [key, is] of Object.entries(at)) { if (typeof is !== "string") look(is); else if (/^(name|network|called|title|who)$/.test(key)) all.add(is); }
+  };
+  look(vault.data);
+  if (vault.data && vault.wifi) all.add(vault.wifi.network);
+  return all;
+}
+const tongue = tongues({ storage, names: called });
 
 // The app's own list is what is on screen.
 let atHome = false;
@@ -2005,6 +2019,7 @@ const stage = (phase) => `<div class="stage" id="stage" data-phase="${phase}"><s
 const whole = (element, name) => {
   const span = document.createElement("span");
   span.className = "whole";
+  span.translate = false;
   span.textContent = name;
   element.replaceChildren(span);
 };
@@ -3486,11 +3501,14 @@ function settings() {
   show(`<h1>Settings</h1>${left ? phones : ""}${who}${together}${tailscale}${down}${wifi}${left ? "" : phones}
     ${at && !LOOKUP ? "" : `<h2>Your account</h2>
     <div id="finding"><p class="note">No account server here: this list stays in this ${HOST ? "app" : "browser"}.</p></div>`}
+    <h2>Language</h2>
+    <button id="language" class="row" type="button"><span><b translate="no">${tongue.name}</b></span><span class="chevron" aria-hidden="true"></span></button>
     <h2>Backup</h2>
     <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. ${at ? "One is enough: your devices tell the new phone what has changed since." : "Save a new one after adding devices."}</p>
     <button id="download" class="quiet">Save backup file</button>
     <div class="actions"><button id="done">Done</button></div>`, {
     download: saveBackupFile,
+    language: () => languages(),
     done: () => devices(),
     ...(left ? { left: () => catchUp() } : {}),
     ...(tailscale ? { away: () => awayFromHome() } : {}),
@@ -3520,6 +3538,16 @@ function settings() {
   if (at) $("inStep").textContent = `As of ${new Date(at).toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}`;
   if (wifi) { whole($("wifiName"), known.network); forgotten(false); }
   offerSignIn($("finding"), () => settings());
+}
+
+// What the app says things in. Whether people have checked that is said above (tongue.js).
+function languages() {
+  const all = [["", "English"], ...Object.entries(TONGUES)];
+  show(`<h1>Language</h1><div>${all.map(([code, name]) => `<button id="tongue-${code || "en"}" class="row" type="button" lang="${code || "en"}" aria-pressed="${name === tongue.name}"><span><b translate="no">${name}</b></span></button>`).join("")}</div>
+    <div class="actions"><button id="done">Done</button></div>`, {
+    ...Object.fromEntries(all.map(([code]) => [`tongue-${code || "en"}`, async () => { await tongue.choose(code); languages(); }])),
+    done: () => settings(),
+  });
 }
 
 // What this browser lacks, in a sentence, or nothing. There is no lesser

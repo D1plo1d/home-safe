@@ -518,7 +518,7 @@ messages:
 | app | `{homeSecure: 1, id, request}` | send these bytes to the device as a request |
 | page | `{homeSecure: 1, id, response}` or `{…, id, error}` | the device's answer |
 | page | `{homeSecure: 1, event}` | a datagram from the device |
-| page | `{homeSecure: 1, name}` | the device's name, once the app has loaded |
+| page | `{homeSecure: 1, name, tongue}` | the device's name, once the app has loaded, and what the page says things in: `cs`, `de`, `es`, `fr`, `it`, `ja`, `pl`, `uk`, `""` for English, or nothing if nobody has chosen |
 | app | `{homeSecure: 1, id, keep}` | keep these bytes, by their SHA-256 |
 | app | `{homeSecure: 1, id, kept}` | give back the bytes with this SHA-256, in hexadecimal: `response` has them, or `null` |
 | app | `{homeSecure: 1, id, picture, width, height, name, how}` | put a PNG on paper of so many millimetres (`how`: `"print"`), or into a file (`"save"`, also a JPEG, an MP4, an INI file in plain ASCII, a certificate in DER, or a CSV table: a line of words of small letters, and then nothing but numbers) |
@@ -535,6 +535,11 @@ it knows the hash of. They are not encrypted: nothing private belongs there.
 on a phone means that its other apps are offered it. Only just after somebody has
 tapped something in the app, where the browser can tell. An older page asks the
 device with an empty request for each of these, and the answer is `01`.
+
+**In other languages.** An app that has its own goes by `tongue`. One that has none may have the page's
+([`web/words`](../../web/words/README.md)): with `<meta name="home-secure-tongue" content="page">` in it, the page puts a
+script in front of it that puts what it says into the language that was chosen, as far as the page knows how. That is after
+the app was checked against its hash, and in the same frame.
 
 The app never sees keys, the pairing code or other devices. Everything it
 sends travels inside the session the page holds.

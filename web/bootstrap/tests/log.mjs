@@ -482,8 +482,10 @@ const phoneOf = (phone) => phone.me().phone;
 }
 
 // The same in random courses: the thief lets others in and puts out whom they like at any time, also
-// after they are out. Until the backup code is used the phones may be apart; then they are not.
+// after they are out. What two have said of each other may leave one of them unable to, and that is said.
+// Until the backup code is used the phones may be apart; then they are not.
 let courses = 0;
+const cannot = (error) => { if (error.message !== "This one cannot do that.") throw error; };
 for (let round = 0; round < runs && !failures; round += 1) {
   const clusters = Array.from({ length: 1 + dice(2) }, () => new Cluster());
   const thief = await Phone.make("thief");
@@ -495,8 +497,8 @@ for (let round = 0; round < runs && !failures; round += 1) {
     const now = await standing(phone, sign);
     const others = all.filter((p) => p !== phone).map((p) => p.me().phone).filter((p) => now.trusted.has(p));
     if (what === 0 && theirs.length < 3) theirs.push(await Phone.make(`f${theirs.length}`, phone, phone));
-    else if (what === 1 && others.length && now.trusted.has(phone.me().phone)) await phone.putOut([some(others)], others.filter(() => dice(2)));
-    else if (what === 3 && now.trusted.has(phone.me().phone) && now.trusted.has(thief.me().phone)) await phone.putOut([thief.me().phone], mine.map((p) => p.me().phone));
+    else if (what === 1 && others.length && now.trusted.has(phone.me().phone)) await phone.putOut([some(others)], others.filter(() => dice(2))).catch(cannot);
+    else if (what === 3 && now.trusted.has(phone.me().phone) && now.trusted.has(thief.me().phone)) await phone.putOut([thief.me().phone], mine.map((p) => p.me().phone)).catch(cannot);
     else if (what === 4) phone.edit((list) => list.push(device()));
     else await phone.meet(some(clusters), dice(5) === 0 ? dice(12) : Infinity).catch(() => {});
   }

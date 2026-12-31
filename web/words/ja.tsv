@@ -1,0 +1,913 @@
+Stopped	停止しました
+A backup code is 32 letters and digits	バックアップコードは 32 文字の英数字です
+That passkey cannot protect stored data.	そのパスキーでは保存したデータを守れません。
+Use the one built into this phone or computer, or a security key.	この電話やコンピューターに内蔵のものか、セキュリティキーを使ってください。
+That is not the code	コードが違います
+Another one	別のもの
+That did not unlock the vault	それでは保管庫が開きませんでした
+That is not your backup code	それはあなたのバックアップコードではありません
+That is not this vault's backup code	それはこの保管庫のバックアップコードではありません
+Another browser	別のブラウザ
+There is nothing here to unlock	ここには開くものがありません
+That is not a Home Secure backup file	それは Home Secure のバックアップファイルではありません
+This browser held the sound back.	このブラウザが音を止めました。
+Tap Send again.	もう一度「送信」をタップしてください。
+Enter the network's name (up to 32 characters)	ネットワークの名前を入力してください (32 文字まで)
+Wi-Fi passwords are 8 to 63 characters	Wi-Fi のパスワードは 8 から 63 文字です
+Name the device with letters, digits and hyphens	機器の名前には英数字とハイフンを使ってください
+Could not find the device on your network	ネットワーク上に機器が見つかりませんでした
+Try through another device again	別の機器を通してもう一度試す
+Use sound instead	代わりに音を使う
+Use the device's own Wi-Fi instead	代わりに機器の Wi-Fi を使う
+Use Bluetooth instead	代わりに Bluetooth を使う
+Look for it on the network instead	代わりにネットワークで探す
+The device's answer could not be read.	機器の応答を読み取れませんでした。
+Try again.	もう一度試してください。
+The device could not find that network.	機器がそのネットワークを見つけられませんでした。
+Check its name, exactly as it is written.	書かれているとおりの名前か確認してください。
+That Wi-Fi password was refused.	その Wi-Fi パスワードは拒否されました。
+Check it and try again.	確認してもう一度試してください。
+The device joined your Wi-Fi, but was given no address.	機器は Wi-Fi に接続しましたが、アドレスを受け取れませんでした。
+Restart your router, or try again.	ルーターを再起動するか、もう一度試してください。
+This device already belongs to someone.	この機器にはすでに持ち主がいます。
+They can let you in, or reset it.	その人に入れてもらうか、リセットしてもらってください。
+The connection closed early	接続が途中で閉じられました
+More than expected	予想より多いデータです
+Allow this page to open a window, to sign in.	サインインするために、このページがウィンドウを開くことを許可してください。
+Not signed in.	サインインしていません。
+the server said {1}	サーバーの応答: {1}
+Could not reach your account.	アカウントに接続できませんでした。
+Try again in a moment.	少し待ってもう一度試してください。
+Could not reach {1}.	{1} に接続できませんでした。
+Is this phone on the same network?	この電話は同じネットワークにありますか?
+The connection was lost	接続が切れました
+{1} failed ({2})	{1} に失敗しました ({2})
+Unexpected data after the handshake	接続の確立後に予期しないデータがありました
+{1} did not let you in.	{1} に入れませんでした。
+Ask {1} whether you may still use it.	まだ使ってよいか {1} に尋ねてください。
+{1} is on the network, but did not let this phone in.	{1} はネットワーク上にありますが、この電話を受け入れませんでした。
+It may already belong to someone else.	すでにほかの人のものかもしれません。
+Asking	問い合わせています
+Hearing the answer	応答を聞いています
+The device refused	機器が拒否しました
+The device's app does not match what it announced	機器のアプリが、知らされたものと一致しません
+This device's app does not work together with others	この機器のアプリは、ほかの機器と一緒に働きません
+Connecting to {1}…	{1} に接続しています…
+The camera is not in this link	そのカメラはこのリンクに含まれていません
+This phone does not know that camera.	この電話はそのカメラを知りません。
+Open it here once: its owner can let you in	ここで一度開いてください。持ち主が入れてくれます
+{1} cannot be reached	{1} に接続できません
+That is up to whoever let you in	それを決めるのは、あなたを入れた人です
+Lost the connection to {1}.	{1} との接続が切れました。
+Show	表示
+Hide	隠す
+Enter	Enter
+{1}{2} opens them, on this phone only.	{1}{2} で開きます。この電話だけです。
+Lock with {1}	{1} でロック
+Unlock with {1}	{1} で開く
+One last thing: lock it, so that {1} opens it on this phone.	最後に、この電話で {1} を使って開けるようにロックしてください。
+A passkey locks them with your face, fingerprint or screen lock.	パスキーを使うと、顔、指紋、画面ロックで守られます。
+Create a passkey	パスキーを作る
+Unlock with passkey	パスキーで開く
+One last thing: a passkey, so that this one opens with your face, fingerprint or screen lock.	最後にパスキーを作ると、顔、指紋、画面ロックで開けます。
+That code is for a phone that already has your devices.	そのコードは、すでに機器が登録された電話用です。
+Scan it with that one.	そちらの電話で読み取ってください。
+Keep your keys on this phone	鍵はこの電話に残ります
+Your devices and your identity stay in this app, encrypted.	機器とあなたの ID は、暗号化されてこのアプリに残ります。
+Your devices and your identity stay in this browser, encrypted.	機器とあなたの ID は、暗号化されてこのブラウザに残ります。
+Restore from a backup	バックアップから復元
+Use the devices from your account	アカウントの機器を使う
+This vault was locked with a passphrase, which is no longer supported.	この保管庫はパスフレーズでロックされています。パスフレーズはもう使えません。
+Welcome back	おかえりなさい
+Unlock to reach your devices.	開くと機器を使えます。
+Use backup code	バックアップコードを使う
+If another of your phones or computers shares its devices through your account, sign in with the same account here.	ほかの電話やコンピューターがアカウントで機器を共有している場合は、ここで同じアカウントにサインインしてください。
+Back	戻る
+Your account has no devices yet.	アカウントにはまだ機器がありません。
+Set this phone up, then sign in to share them.	この電話を設定してから、サインインして共有してください。
+This page has no account server, so it cannot be let in by scanning.	このページにはアカウントサーバーがないため、読み取りで入れることはできません。
+This one already has your devices.	ここにはすでに機器が登録されています。
+That code is for a new phone.	そのコードは新しい電話用です。
+Sign in first	先にサインインしてください
+With the same account as on the one you are letting in.	入れる相手と同じアカウントを使ってください。
+Not now	今はしない
+Enter your backup code	バックアップコードを入力
+The code you saved when you first set up.	最初に設定したときに保存したコードです。
+Your account keeps your devices encrypted, and only this code (or a passkey that already opens them) can read them.	アカウントには機器が暗号化されて保存され、このコード (またはすでに開けるパスキー) でしか読めません。
+Backup code	バックアップコード
+Unlock and add a passkey	開いてパスキーを追加
+Save your backup code	バックアップコードを保存
+It is the only way back in if you lose this phone.	この電話をなくしたときに戻る唯一の方法です。
+It will not be shown again.	二度と表示されません。
+Copy code	コードをコピー
+Save backup file	バックアップファイルを保存
+The backup file holds your devices and identity, still encrypted.	バックアップファイルには、機器とあなたの ID が暗号化されたまま入っています。
+With the file and the code you can set up a new phone, so keep them in different places.	ファイルとコードがあれば新しい電話を設定できます。別々の場所に保管してください。
+I have saved the backup code	バックアップコードを保存しました
+Continue	続ける
+It is the only way back in if you lose your passkey.	パスキーをなくしたときに戻る唯一の方法です。
+Copied.	コピーしました。
+Save the backup code first, then tick the box	先にバックアップコードを保存してから、チェックを入れてください
+Choose the backup file you saved, and enter the backup code that goes with it.	保存したバックアップファイルを選び、そのバックアップコードを入力してください。
+Unlock	開く
+Enter the backup code you saved when you set up.	設定したときに保存したバックアップコードを入力してください。
+Use your backup code	バックアップコードを使ってください
+Backup file	バックアップファイル
+Choose the backup file	バックアップファイルを選んでください
+Another phone or computer	別の電話かコンピューター
+Add a passkey	パスキーを追加
+Once you open a device here, the lost one gets nothing you change any more.	ここで機器を開くと、なくしたものには今後の変更が届かなくなります。
+Your others carry on by themselves.	ほかのものは自動で続きます。
+Your backup code stays the same.	バックアップコードは変わりません。
+This one then opens your devices, and your others stay in step.	これで機器を開けるようになり、ほかのものとも同期したままです。
+If somebody could unlock the lost one, reset your devices as well: it still opens them.	なくしたもののロックを誰かが外せるなら、機器もリセットしてください。まだ機器を開けます。
+I lost my other phone	もう 1 台の電話をなくした
+I lost one of the others	ほかの 1 台をなくした
+my other phone	もう 1 台の電話
+one of the others	ほかの 1 台
+Which do you no longer have?	手元にないのはどれですか?
+They get nothing you change from now on.	これからの変更は届かなくなります。
+Tick the ones you no longer have	手元にないものにチェックを入れてください
+This one was removed with your backup code.	バックアップコードによって、これは外されました。
+{1} removed this one.	{1} がこれを外しました。
+This one was removed with your backup code	バックアップコードによって、これは外されました
+{1} removed this one	{1} がこれを外しました
+The one that let this one in was removed.	これを入れたものが外されました。
+Your others have a new key, and this one needs your backup code once.	ほかのものには新しい鍵があり、これには一度バックアップコードが必要です。
+Your others have a new key, and this one has not been given it yet.	ほかのものには新しい鍵がありますが、これはまだ受け取っていません。
+Your phones and computers have removed each other.	電話とコンピューターが互いに外し合いました。
+This one was left out.	これは除かれました。
+Open one of your devices, and this one is back in step.	機器を 1 つ開くと、また同期します。
+Which are not yours any more?	もうあなたのものでないのはどれですか?
+Tick those you no longer have, or none.	手元にないものにチェックを入れてください。なければそのままで。
+Your backup code settles it for all.	バックアップコードですべてが決まります。
+Bring this one back?	これを戻しますか?
+Bring it back	戻す
+That happens by itself once you have opened a device on one of them, and then here.	どれか 1 台で機器を開き、その後ここで開くと、自動で戻ります。
+Or enter your backup code.	または、バックアップコードを入力してください。
+I did not remove it	外したのは私ではない
+It still opens your devices, but no longer hears what changes on the others.	まだ機器を開けますが、ほかでの変更は届かなくなります。
+Take your devices back?	機器を取り戻しますか?
+While somebody can unlock it, it still opens your devices.	誰かがロックを外せる間は、まだ機器を開けます。
+Reset them too.	機器もリセットしてください。
+Remove it	外す
+Open one of your devices, and it is done.	機器を 1 つ開けば完了です。
+{1} is removed, and what it changed about your phones and computers is undone.	{1} を外し、それが電話やコンピューターに加えた変更を元に戻しました。
+Sending your Wi-Fi details	Wi-Fi の情報を送信しています
+Stay close to the device.	機器のそばにいてください。
+Joining your Wi-Fi	Wi-Fi に接続しています
+Its light flickers yellow while it joins, then turns green.	接続中はライトが黄色にちらつき、その後緑になります。
+Almost there	もう少しです
+The device is on your Wi-Fi.	機器が Wi-Fi に接続しました。
+Connecting to it.	機器に接続しています。
+Stay on this page.	このページを開いたままにしてください。
+The device's own Wi-Fi is closing, and this phone goes back to yours by itself.	機器の Wi-Fi が閉じ、この電話は自動で元の Wi-Fi に戻ります。
+Looking for your device	機器を探しています
+It is on your network by its cable.	ケーブルでネットワークにつながっています。
+Setting it up	設定しています
+Its light turns green when it is ready.	準備ができるとライトが緑になります。
+Your other devices are passing them on.	ほかの機器が受け渡しています。
+This takes a few seconds.	数秒かかります。
+Keep the phone close while the music plays.	音楽が鳴っている間、電話を近づけたままにしてください。
+The device's light flashes white in time with it.	機器のライトが音楽に合わせて白く点滅します。
+Its light flickers yellow while it joins your Wi-Fi, then turns green.	Wi-Fi に接続中はライトが黄色にちらつき、その後緑になります。
+Connected	接続しました
+Your Wi-Fi details go to it through a device you already have nearby, sealed so that only this device can read them.	Wi-Fi の情報は、近くにある登録済みの機器を通して届きます。この機器だけが読めるように封をしてあります。
+Turn the volume up and hold this phone close to it.	音量を上げ、この電話を機器に近づけてください。
+Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.	Wi-Fi の情報は短い音楽に入れて届けます。この機器だけが読めるように封をしてあります。
+Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.	Wi-Fi の情報は Bluetooth で届きます。この機器だけが読めるように封をしてあります。
+Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.	Wi-Fi の情報は機器専用の小さな Wi-Fi で届きます。この機器だけが読めるように封をしてあります。
+Connect it to your router with its network cable.	ネットワークケーブルでルーターにつないでください。
+This phone has to be on the same network, over Wi-Fi.	この電話も Wi-Fi で同じネットワークにある必要があります。
+is on your network	がネットワークにつながりました
+This phone cannot reach it yet.	この電話からはまだ接続できません。
+Check that the phone is on <1/> too, and allow this page to connect to devices on your network if the browser asked.	電話も <1/> にあるか確認し、ブラウザに尋ねられたら、このページがネットワークの機器に接続することを許可してください。
+If the phone uses a VPN, switch it off for a moment.	電話が VPN を使っている場合は、少しの間オフにしてください。
+Look again	もう一度探す
+is on your Wi-Fi	が Wi-Fi につながりました
+the same one	同じネットワーク
+{1} is on your network.	{1} がネットワークにつながりました。
+Its light is steady green.	ライトが緑に点灯しています。
+None of your devices could reach it.	どの機器からも接続できませんでした。
+Bring it closer to one of them, and check that its light gives a short blue blink every two seconds.	どれかの機器に近づけ、ライトが 2 秒ごとに短く青く点滅するか確認してください。
+None of your other devices could reach it, so this phone will.	ほかの機器からは接続できなかったので、この電話が行います。
+This phone could not find the device.	この電話は機器を見つけられませんでした。
+Check that its cable is plugged in at both ends, that its light blinks blue, and that this phone is on the same network.	ケーブルの両端が差し込まれているか、ライトが青く点滅しているか、この電話が同じネットワークにあるか確認してください。
+Then try again.	その後もう一度試してください。
+Connecting to the device…	機器に接続しています…
+This phone is not on {1} yet.	この電話はまだ {1} につながっていません。
+Join it in the Wi-Fi settings, and stay connected if the phone says it has no internet.	Wi-Fi の設定で接続し、インターネットがないと表示されても接続したままにしてください。
+Join the device's Wi-Fi	機器の Wi-Fi に接続する
+For a moment, this phone connects straight to the device.	少しの間、この電話が機器に直接つながります。
+I've joined it	接続しました
+Open this phone's Wi-Fi settings	この電話の Wi-Fi 設定を開く
+Join <1>{1}</1>	<1>{1}</1> に接続する
+It needs no password.	パスワードはいりません。
+If the phone says there is no internet, choose to stay connected.	インターネットがないと表示されたら、接続したままにするを選んでください。
+Come back to this page	このページに戻る
+It carries on by itself.	自動で続きます。
+Connect your device	機器を接続する
+Wi-Fi network	Wi-Fi ネットワーク
+Use another	別のものを使う
+Wi-Fi password	Wi-Fi のパスワード
+Name for the device	機器の名前
+Connect	接続
+Send by sound	音で送る
+Use {1}	{1} を使う
+Blue: a short blink every two seconds	青: 2 秒ごとに短く点滅
+It did not hear the music	音楽が聞こえませんでした
+Hold the phone within a hand's width of the device, turn the volume all the way up and keep the room quiet.	電話を機器から手のひらの幅以内に近づけ、音量を最大にして、部屋を静かにしてください。
+When the device can hear the music, its light flashes white in time with it.	機器に音楽が聞こえると、ライトが音楽に合わせて白く点滅します。
+Play the music again	もう一度音楽を鳴らす
+Red: three quick flashes, then a pause	赤: 速く 3 回光って休む
+The Wi-Fi password was wrong	Wi-Fi のパスワードが違いました
+The device found your network and was turned away.	機器はネットワークを見つけましたが、拒否されました。
+Check the password and send it again.	パスワードを確認してもう一度送ってください。
+Change the password	パスワードを変える
+Pink: two long flashes, then a pause	ピンク: 長く 2 回光って休む
+It could not find that network	そのネットワークが見つかりませんでした
+Check the network's name, exactly as it is written, capitals included, and that the device is within reach of it.	ネットワークの名前が大文字も含めて書かれているとおりか、機器が電波の届く所にあるか確認してください。
+Change the network name	ネットワークの名前を変える
+Light blue: one long flash, then a pause	水色: 長く 1 回光って休む
+It heard the music, but not all of it	音楽は聞こえましたが、途中まででした
+Hold the phone closer and keep it still until the music ends.	電話をもっと近づけ、音楽が終わるまで動かさないでください。
+Light blue: one long flash and two short ones	水色: 長く 1 回、短く 2 回光る
+It heard the music, and it was not for this device	音楽は聞こえましたが、この機器宛てではありませんでした
+Either the code you scanned belongs to another device, or this device already belongs to someone.	読み取ったコードが別の機器のものか、この機器にすでに持ち主がいます。
+Scan the code on this device.	この機器のコードを読み取ってください。
+If it already has an owner, they can let you in.	すでに持ち主がいる場合は、その人に入れてもらえます。
+Yellow: flickering fast	黄: 速くちらつく
+It is still joining your Wi-Fi	まだ Wi-Fi に接続中です
+That can take a little while on a busy network.	混んだネットワークでは少し時間がかかることがあります。
+Green: flickering or steady	緑: ちらつくか点灯
+It is on your Wi-Fi, but this phone cannot find it by name	Wi-Fi に接続していますが、この電話は名前で見つけられません
+Some phones cannot.	見つけられない電話もあります。
+While its light flickers green, the device is telling its address, and this phone's camera can read it.	ライトが緑にちらついている間、機器はアドレスを伝えています。この電話のカメラで読み取れます。
+First check that this phone is on the same Wi-Fi network, and allow this page to connect to devices on your network if the browser asked.	まずこの電話が同じ Wi-Fi にあるか確認し、ブラウザに尋ねられたら、このページがネットワークの機器に接続することを許可してください。
+Use the camera	カメラを使う
+Nothing, or something else	何もない、または別の光り方
+It may not be ready	準備ができていないかもしれません
+Check that it has power.	電源が入っているか確認してください。
+To make it listen, hold its button for five seconds, until its light gives a short blue blink every two seconds.	聞く状態にするには、ライトが 2 秒ごとに短く青く点滅するまで、ボタンを 5 秒押し続けてください。
+It is still waiting for your details	まだ情報を待っています
+They did not reach it.	情報が届きませんでした。
+Stay close to the device and send them again.	機器のそばでもう一度送ってください。
+Send again	もう一度送る
+That was not for this device	それはこの機器宛てではありませんでした
+To set it up, hold its button for five seconds, until its light gives a short blue blink every two seconds.	設定するには、ライトが 2 秒ごとに短く青く点滅するまで、ボタンを 5 秒押し続けてください。
+What is its light doing?	ライトはどうなっていますか?
+This phone could not find <1/> on your network.	この電話はネットワークで <1/> を見つけられませんでした。
+The device's light says why.	機器のライトが理由を示しています。
+This phone could not find the device on your network.	この電話はネットワークで機器を見つけられませんでした。
+The light is doing something else	ライトが別の光り方をしている
+Your account's list has a lock that this phone cannot open: it was locked anew on another one, or belongs to another setup.	アカウントのリストに、この電話では開けない鍵がかかっています。別のものでかけ直されたか、別の設定のものです。
+So this list stays here only.	そのため、このリストはここだけに残ります。
+Your sign-in has run out: sign in again to share this list.	サインインの期限が切れました。リストを共有するには、もう一度サインインしてください。
+Signed in: this list is shared with your other phones and computers, and they can find your devices from anywhere on your network.	サインイン済み: このリストはほかの電話やコンピューターと共有され、ネットワークのどこからでも機器を見つけられます。
+Use the account's list here	ここでアカウントのリストを使う
+Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	サインインすると、このリストをほかの電話やコンピューターと共有でき、名前が使えない所でも機器を見つけられます。
+Test account	テストアカウント
+Point the camera at its light	カメラをライトに向けてください
+Hold the phone still, about a hand's length from the light.	ライトから手のひらの長さほど離して、電話を動かさないでください。
+It takes around ten seconds.	10 秒ほどかかります。
+Cancel	キャンセル
+Nothing yet.	まだ何もありません。
+If its light is steady green, it has stopped telling its address: switch the device off and on again, wait for its light to flicker green, and point the camera at it.	ライトが緑に点灯している場合は、もうアドレスを伝えていません。機器の電源を入れ直し、緑にちらつくのを待ってから、カメラを向けてください。
+Reading its address.	アドレスを読み取っています。
+Keep still.	動かさないでください。
+Looking for a flickering green light.	緑にちらつくライトを探しています。
+Allow the camera, so that this phone can read the light.	この電話がライトを読み取れるように、カメラを許可してください。
+Turn on Tailscale to reach	Tailscale をオンにして接続:
+This phone isn't on the same network as <1/>, and can't reach it through Tailscale.	この電話は <1/> と同じネットワークになく、Tailscale でも接続できません。
+Still nothing?	まだつながりませんか?
+Check that <1/> has power.	<1/> の電源が入っているか確認してください。
+Try again	もう一度試す
+Back to your devices	機器の一覧に戻る
+Open the Tailscale app.	Tailscale アプリを開いてください。
+Switch it on, then come back here.	オンにしてから、ここに戻ってください。
+I'm at home and my Wi-Fi is down	家にいて、Wi-Fi が止まっている
+Could not reach	接続できませんでした:
+Check that it has power and that this phone is on the same Wi-Fi network.	電源が入っているか、この電話が同じ Wi-Fi にあるか確認してください。
+Is your Wi-Fi down?	Wi-Fi が止まっていますか?
+Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	その場合は <1/> が自分の Wi-Fi を作り、この電話から接続できます。
+My Wi-Fi is down	Wi-Fi が止まっている
+Read {1} from the light, and could not connect there.	ライトから {1} を読み取りましたが、そこには接続できませんでした。
+Join its own Wi-Fi	機器の Wi-Fi に接続する
+When your Wi-Fi has been down for a minute, <1/> makes a network of its own.	Wi-Fi が 1 分止まると、<1/> が自分のネットワークを作ります。
+Copy the password	パスワードをコピー
+Join	接続先:
+With the password above.	上のパスワードを使ってください。
+Not in the list?	一覧にありませんか?
+It takes a minute to appear after your Wi-Fi goes.	Wi-Fi が止まってから表示されるまで 1 分かかります。
+Backup Wi-Fi	予備の Wi-Fi
+When your Wi-Fi has been down for a minute, a device can make a small Wi-Fi network of its own.	Wi-Fi が 1 分止まると、機器が自分の小さな Wi-Fi を作れます。
+Once this phone joins it, the device works as usual, without the internet.	この電話が接続すれば、インターネットがなくても機器はいつもどおり動きます。
+Nothing to write down: when a device cannot be reached, this phone shows you the name and the password.	書き留める必要はありません。機器に接続できないとき、この電話が名前とパスワードを表示します。
+Done	完了
+Off	オフ
+Backup Wi-Fi of {1}	{1} の予備の Wi-Fi
+Only the person who set up {1} can change that.	それを変えられるのは {1} を設定した人だけです。
+{1} cannot make a network of its own.	{1} は自分のネットワークを作れません。
+It may need newer firmware.	新しいファームウェアが必要かもしれません。
+{1} makes its own Wi-Fi when yours is down.	{1} は、Wi-Fi が止まると自分の Wi-Fi を作ります。
+{1} makes no Wi-Fi of its own.	{1} は自分の Wi-Fi を作りません。
+Try again when it is on.	電源が入っているときにもう一度試してください。
+Only the person who set up {1} can change how it is reached.	{1} への接続方法を変えられるのは、設定した人だけです。
+{1} cannot use Tailscale.	{1} は Tailscale を使えません。
+is set up	の設定ができました
+How do you want to reach it?	どのように接続しますか?
+Local access only	家の中だけ
+From phones and computers on your home network.	家のネットワークにある電話やコンピューターから使えます。
+Access from anywhere with Tailscale	Tailscale でどこからでも
+For people who use Tailscale already.	すでに Tailscale を使っている人向けです。
+Can be added later in Settings.	後で設定から追加できます。
+Set up Tailscale	Tailscale を設定
+Open {1}	{1} を開く
+Sign in to Tailscale	Tailscale にサインイン
+Or make an account.	またはアカウントを作ります。
+A Tailscale window opens.	Tailscale のウィンドウが開きます。
+Approve {1}	{1} を承認
+It asks to join.	参加を求めてきます。
+Nothing to copy or type.	コピーも入力もいりません。
+Use Tailscale on this phone	この電話で Tailscale を使う
+Signed in to the same account.	同じアカウントにサインインします。
+Tailscale connects your devices privately, wherever they are.	Tailscale は、どこにあっても機器を非公開でつなぎます。
+It is free for personal use.	個人利用は無料です。
+Continue with Tailscale	Tailscale で続ける
+Use an auth key instead	代わりに認証キーを使う
+{1} is asking Tailscale to join…	{1} が Tailscale に参加を求めています…
+{1} could not reach Tailscale.	{1} が Tailscale に接続できませんでした。
+Check that it is online, then try again.	オンラインか確認してもう一度試してください。
+This browser stopped the Tailscale window from opening.	このブラウザが Tailscale のウィンドウを開かせませんでした。
+Open it with the button below.	下のボタンで開いてください。
+A Tailscale window has opened.	Tailscale のウィンドウが開きました。
+Sign in there and approve the device.	そこでサインインし、機器を承認してください。
+This screen moves on by itself.	この画面は自動で進みます。
+Waiting for your approval	承認を待っています
+Checking this phone	この電話を確認しています
+Open the Tailscale window again	Tailscale のウィンドウをもう一度開く
+Approved	承認されました
+{1} was not approved.	{1} は承認されませんでした。
+Try again when you're ready.	準備ができたらもう一度試してください。
+Add with an auth key	認証キーで追加
+For a tailnet that tags its devices or asks an admin to approve them.	機器にタグを付ける、または管理者の承認が必要な tailnet 向けです。
+Make a key in the Tailscale admin console, under Settings, then Keys.	Tailscale の管理画面の Settings、Keys でキーを作ってください。
+A one-off key is best.	1 回限りのキーがおすすめです。
+Auth key	認証キー
+Sign in to Tailscale instead	代わりに Tailscale にサインイン
+That is not a Tailscale auth key.	それは Tailscale の認証キーではありません。
+They start with tskey-.	tskey- で始まります。
+{1} is joining your tailnet…	{1} が tailnet に参加しています…
+Tailscale did not accept that key.	Tailscale がそのキーを受け付けませんでした。
+Now this phone	次はこの電話です
+Tailscale app	Tailscale アプリ
+Install it, sign in, and switch it on.	インストールしてサインインし、オンにしてください。
+Get	入手
+Already on?	もうオンですか?
+Check, and this phone will use the Tailscale address from now on.	確認すると、この電話は今後 Tailscale のアドレスを使います。
+Check this phone	この電話を確認
+Only at home on this phone	この電話では家の中だけ
+Checking…	確認中…
+This phone cannot reach it through Tailscale yet.	この電話はまだ Tailscale で接続できません。
+Is Tailscale on, and signed in to the same account?	Tailscale はオンで、同じアカウントにサインインしていますか?
+Reachable from anywhere	どこからでも接続できます
+On Tailscale as	Tailscale での名前
+Address	アドレス
+At home	家
+Away from home	外出先
+Devices on your Tailscale network can be reached from anywhere this phone has Tailscale on.	Tailscale ネットワークの機器には、この電話で Tailscale がオンならどこからでも接続できます。
+This phone has reached your tailnet, so it tries Tailscale first.	この電話は tailnet に接続できたので、先に Tailscale を試します。
+Switching a device on runs the same three steps as at setup.	機器をオンにする手順は、設定のときと同じ 3 つです。
+Switching it off takes it off your tailnet.	オフにすると tailnet から外れます。
+On your tailnet	tailnet に参加中
+Home only.	家の中だけです。
+Switch on to add it.	オンにすると追加します。
+Reach {1} from anywhere	どこからでも {1} に接続
+Taking {1} off your tailnet…	{1} を tailnet から外しています…
+{1} is reachable at home only.	{1} は家の中でだけ接続できます。
+Try again at home.	家でもう一度試してください。
+{1} can now open your devices.	{1} が機器を開けるようになりました。
+If that was not you, see Settings.	心当たりがなければ、設定を確認してください。
+{1} can open your devices again: whoever removed it was removed too.	{1} がまた機器を開けるようになりました。それを外したものも外されました。
+If it should stay out, see Settings.	外したままにする場合は、設定を確認してください。
+{1} was removed from your phones and computers.	{1} を電話とコンピューターから外しました。
+See Settings.	設定を確認してください。
+No devices yet	まだ機器がありません
+Scan the QR code on a device with this phone's camera to add it.	機器の QR コードをこの電話のカメラで読み取ると追加できます。
+Your devices	機器の一覧
+Edit	編集
+Undo	元に戻す
+Anywhere	どこでも
+Home only	家の中だけ
+Hold a device to move it, or swipe it away.	機器を長押しすると移動、横に払うと外せます。
+all {1} devices	全 {1} 台の機器
+{1} of {2} devices	{2} 台中 {1} 台の機器
+On for {1}	{1} でオン
+When your Wi-Fi is down	Wi-Fi が止まったとき
+People	人
+Who can use your devices	機器を使える人
+Together	連携
+When something happens	何かが起きたとき
+One device does something for another	ある機器が別の機器のために何かをします
+What devices share	機器が共有するもの
+And which ones may change it	それを変えられる機器
+Wi-Fi for new devices	新しい機器の Wi-Fi
+Forget	忘れる
+In step through your devices	機器を通して同期
+What you change here reaches the others when they next open one of your devices, with no internet needed.	ここでの変更は、ほかのものが次に機器を開いたときに届きます。インターネットはいりません。
+Your devices keep it encrypted and cannot read it.	機器には暗号化して保存され、機器はそれを読めません。
+Forgotten.	忘れました。
+The next device will ask.	次の機器で尋ねます。
+Filled in when you set up the next one.	次の機器を設定するときに入力されます。
+This one is not in step	これは同期していません
+Your phones and computers	あなたの電話とコンピューター
+Phones and computers	電話とコンピューター
+Only this one	これだけ
+Settings	設定
+Backup	バックアップ
+A file that holds your devices and identity, encrypted.	機器とあなたの ID を暗号化して入れたファイルです。
+With it and your backup code you can set up a new phone.	これとバックアップコードで新しい電話を設定できます。
+One is enough: your devices tell the new phone what has changed since.	1 つで足ります。その後の変更は、機器が新しい電話に伝えます。
+Save a new one after adding devices.	機器を追加したら新しく保存してください。
+Your account	アカウント
+No account server here: this list stays in this app.	ここにはアカウントサーバーがないため、このリストはこのアプリに残ります。
+No account server here: this list stays in this browser.	ここにはアカウントサーバーがないため、このリストはこのブラウザに残ります。
+Only you	あなただけ
+You and one other person	あなたとほか 1 人
+You and {1} others	あなたとほか {1} 人
+As of {1}	{1} 現在
+This one cannot open the kind of connection devices need.	ここでは、機器に必要な種類の接続を開けません。
+This one has no passkeys.	ここではパスキーが使えません。
+This one's passkeys cannot protect stored data.	ここのパスキーでは保存したデータを守れません。
+That is not a Home Secure code.	それは Home Secure のコードではありません。
+That device is set up over Bluetooth, which this app cannot use yet.	その機器は Bluetooth で設定しますが、このアプリはまだ対応していません。
+That device is in your list already.	その機器はすでに一覧にあります。
+This browser can't be used	このブラウザは使えません
+Home Secure only runs where it can connect to your devices securely and keep your keys safe.	Home Secure は、機器に安全に接続し、鍵を守れる所でだけ動きます。
+The current Chrome on Android and Safari on an up-to-date iPhone both can.	Android の最新の Chrome と、最新の iPhone の Safari ならどちらもできます。
+Set this device up in another browser	この機器は別のブラウザで設定してください
+It is set up over Bluetooth, which this browser cannot use.	Bluetooth で設定しますが、このブラウザは対応していません。
+Scan its code again with Chrome on an Android phone, or open Chrome on a computer that has Bluetooth.	Android の電話の Chrome でコードをもう一度読み取るか、Bluetooth のあるコンピューターで Chrome を開いてください。
+Only the person who first set up {1}'s group can change which devices are in it.	グループの機器を変えられるのは、{1} のグループを最初に設定した人だけです。
+Only the person who set up {1} can choose what it works with.	{1} が何と連携するかを選べるのは、設定した人だけです。
+{1} did not take that.	{1} が受け付けませんでした。
+No more devices can work together.	これ以上の機器は連携できません。
+{1} already works with as many devices as it can.	{1} はすでに上限までの機器と連携しています。
+{1} is no {2}.	{1} はこの種類ではありません: {2}。
+{1} is another kind of device.	{1} は別の種類の機器です。
+It cannot share this one's work.	この機器の作業を分担できません。
+None of those that {1} agrees with could be reached.	{1} と合意する機器のどれにも接続できませんでした。
+Switch one of them on, and try again.	どれかの電源を入れて、もう一度試してください。
+Which camera looks at <1/>?	<1/> を映すカメラはどれですか?
+A Home Secure camera can film it, from wherever it stands.	Home Secure のカメラなら、どこに置いてあっても撮影できます。
+There is none in your list yet.	一覧にはまだカメラがありません。
+Set it up first: scan the QR code on it with this phone's camera.	先に設定してください。カメラの QR コードをこの電話のカメラで読み取ります。
+Switch it on, and try again.	電源を入れて、もう一度試してください。
+This one, now	今はこれ
+Helps other devices now.	今はほかの機器を手伝っています。
+Choosing it takes it from them	選ぶとそちらでは使えなくなります
+Telling {1}…	{1} に伝えています…
+None	なし
+Work together	連携する
+Devices that work together share what there is to do.	連携する機器は、することを分け合います。
+Whoever may use one of them can then use them all.	どれか 1 つを使える人は、すべてを使えるようになります。
+Advanced	詳細
+Which one goes on if they lose touch?	連絡が途切れたとき、どちらが続けますか?
+You will rarely need this.	必要になることはめったにありません。
+When two devices cannot reach each other, only one may go on alone, or both could make the same thing.	2 台が連絡を取れないとき、単独で続けられるのは 1 台だけです。そうしないと両方が同じものを作るおそれがあります。
+The other starts nothing new until they are back in touch, or until you tell it here to go on.	もう 1 台は、連絡が戻るか、ここで続けるように指示されるまで、新しいことを始めません。
+Pick the one that is more often on.	電源が入っていることの多いほうを選んでください。
+While both are in touch it makes no difference: neither is faster, or gets more to do.	両方が連絡を取れている間は違いがありません。どちらかが速くなったり、作業が増えたりはしません。
+There is no other device like this one in your list.	一覧に同じ種類の機器がほかにありません。
+Set the next one up first: scan the QR code on it with this phone's camera.	先に次の機器を設定してください。機器の QR コードをこの電話のカメラで読み取ります。
+Only the person who set up {1} can choose that.	それを選べるのは {1} を設定した人だけです。
+{1} needs newer firmware for that.	{1} にはもっと新しいファームウェアが必要です。
+That could not be changed just now.	今は変更できませんでした。
+Both devices have to be on and in touch.	両方の機器の電源が入り、連絡を取れる必要があります。
+If they lose touch, {1} goes on and {2} waits, so that nothing is made twice.	連絡が途切れると、{1} が続け、{2} は待ちます。同じものが 2 つ作られることはありません。
+{1} goes on by itself.	{1} は単独で続けます。
+{1} joins in again when {2} back.	{1} は次のものが戻るとまた加わります: {2}。
+{1} join in again when {2} back.	{1} は次のものが戻るとまた加わります: {2}。
+{1} cannot be reached, and goes on by itself if it is only cut off.	{1} に接続できません。連絡が途切れただけなら、単独で続けています。
+Until {1} back, {2} starts nothing that they share, so that nothing is made twice.	{1} が戻るまで、{2} は分担する作業を始めません。同じものが 2 つ作られることはありません。
+{1} cannot be reached.	{1} に接続できません。
+, and goes on by itself if it is only cut off	、連絡が途切れただけなら、単独で続けています
+Go on without {1}	{1} なしで続ける
+Wait	待つ
+Go on without {1}?	{1} なしで続けますか?
+If {1} is still on, both go on, and something could be made twice.	{1} の電源がまだ入っていると、両方が続け、同じものが 2 つ作られるおそれがあります。
+When {1} back, they put together what each has done; nothing is thrown away.	{1} が戻ると、それぞれがしたことをまとめます。捨てられるものはありません。
+{1} does not know what {2} did since they lost touch, so something could be made twice.	連絡が途切れてから {2} がしたことを {1} は知らないため、同じものが 2 つ作られるおそれがあります。
+Do this only if {1} is off or broken.	{1} の電源が切れているか壊れているときだけにしてください。
+Do this on one device only.	1 台の機器だけで行ってください。
+Another that is told the same makes everything too.	同じ指示を受けた別の機器も、すべてを作ります。
+Work together with {1}	{1} と連携する
+Works together with this one	この機器と連携しています
+On its own	単独
+{1} and {2} work together now.	{1} と {2} が連携しました。
+{1} is on its own again.	{1} は単独に戻りました。
+Add all {1}	{1} 台すべてを追加
+Telling {1}, {2}{3} of {4}…	{1} に伝えています、{4} 台中 {2}{3}…
+{1} of them	そのうち {1} 台
+Switch them on, and try again.	電源を入れて、もう一度試してください。
+They all work together now.	すべてが連携しました。
+Setting up	設定中
+Device	機器
+Your sign-in has run out.	サインインの期限が切れました。
+Sign in again.	もう一度サインインしてください。
+That code belongs to another account.	そのコードは別のアカウントのものです。
+Sign in to the same one on both.	両方で同じアカウントにサインインしてください。
+That code has run out.	そのコードは期限切れです。
+Show a new one.	新しいコードを表示してください。
+That code has been used.	そのコードは使用済みです。
+Too many tries.	試行回数が多すぎます。
+Wait a minute.	1 分待ってください。
+QR code	QR コード
+Not let in	入れませんでした
+The other one said no. If that was a mistake, start again.	相手が「いいえ」と答えました。間違いなら、最初からやり直してください。
+Start again	最初から
+What came back was not from the one that scanned the code.	返ってきたものは、コードを読み取った相手からではありませんでした。
+Start again.	最初からやり直してください。
+You're in	入りました
+Scan this with a phone you already use	すでに使っている電話でこれを読み取ってください
+Point its camera here.	その電話のカメラをここに向けてください。
+It asks whether to let this {1} in.	これを入れてよいか尋ねられます: {1}。
+Use your backup code instead	代わりにバックアップコードを使う
+That code has run out	そのコードは期限切れです
+That did not work	うまくいきませんでした
+A code is good for ten minutes.	コードは 10 分間有効です。
+Is this number on your other screen?	もう一方の画面にこの番号がありますか?
+If it is, say so there.	あれば、そちらで答えてください。
+Show a new code on the other one, and scan that.	もう一方で新しいコードを表示し、それを読み取ってください。
+That is not what the code said it would be.	コードの内容と違います。
+Start again on the other one.	もう一方で最初からやり直してください。
+Let <1/> in?	<1/> を入れますか?
+It will open all your devices, as this {1} does.	これと同じく、すべての機器を開けるようになります: {1}。
+Allow it only if the code you scanned is on your own screen, in front of you.	読み取ったコードが目の前の自分の画面にあるときだけ許可してください。
+Allow	許可
+Don't allow	許可しない
+{1} is in.	{1} が入りました。
+Finish there with a passkey.	そちらでパスキーを作って完了してください。
+Not let in.	入れませんでした。
+Point the new phone's camera here	新しい電話のカメラをここに向けてください
+Its browser opens, and both screens show a number.	ブラウザが開き、両方の画面に番号が出ます。
+For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	コンピューターの場合は、そこで <1/> を開き、「アカウントの機器を使う」を選び、表示されたコードをこれで読み取ってください: {1}。
+Does <1/> show this number?	<1/> にこの番号が出ていますか?
+If it does, it is yours: it will open all your devices, as this {1} does.	出ていれば、あなたのものです。これと同じく、すべての機器を開けるようになります: {1}。
+It does.	はい。
+Allow it	許可する
+It doesn't	いいえ
+Each of these opens your devices, with a {1} of its own.	これらはそれぞれの方法で機器を開けます: {1}。
+Add a phone or computer	電話かコンピューターを追加
+Lock out all the others	ほかをすべて締め出す
+Since {1}	{1} から
+This {1}	これ: {1}
+Remove	外す
+Remove {1}	{1} を外す
+It let this one in.	これを入れた相手です。
+Untick it if it is not yours.	あなたのものでなければチェックを外してください。
+It let these in.	これらを入れた相手です。
+Untick any that are not yours.	あなたのものでないもののチェックを外してください。
+Remove <1/>?	<1/> を外しますか?
+It gets nothing you change from now on.	これからの変更は届かなくなります。
+What it has, it keeps, and while somebody can unlock it, it still opens your devices.	すでに持っているものは残り、誰かがロックを外せる間はまだ機器を開けます。
+If it was stolen, reset them too.	盗まれた場合は、機器もリセットしてください。
+{1} is removed.	{1} を外しました。
+Lock out all the others?	ほかをすべて締め出しますか?
+Your account's list gets a new lock that only this {1}'s passkey opens, and you get a new backup code.	アカウントのリストに、これのパスキーだけで開く新しい鍵がかかり ({1})、新しいバックアップコードが発行されます。
+The others stop getting what changes.	ほかには変更が届かなくなります。
+Let the ones you still have back in by scanning.	手元にあるものは、読み取って入れ直してください。
+This cannot take back what they already hold.	すでに持っているものは取り返せません。
+If one was stolen <1>unlocked</1>, reset your devices as well and set them up again.	<1>ロックが外れた</1>まま盗まれたものがある場合は、機器もリセットして設定し直してください。
+Lock out the other one	もう一方を締め出す
+Lock out the other {1}	もう一方を締め出す: {1}
+the other one	もう一方
+the other {1}	もう一方: {1}
+Only this one is left.	残っているのはこれだけです。
+That is too large to keep	大きすぎて保存できません
+Nobody has asked for that	それは求められていません
+Paper is from 5 to 500 mm	用紙は 5 から 500 mm です
+Something in the vault is too long for its log	保管庫に、記録には長すぎるものがあります
+There is too much in the vault for its log	保管庫の中身が記録には多すぎます
+This one cannot do that.	ここではできません。
+the devices did not take it	機器が受け付けませんでした
+A browser	ブラウザ
+The device did not accept that.	機器が受け付けませんでした。
+Check that you scanned the code on this device, and that its light gives a short blue blink every two seconds.	この機器のコードを読み取ったか、ライトが 2 秒ごとに短く青く点滅しているか確認してください。
+Choose {1} in the list.	一覧で {1} を選んでください。
+Not there?	ありませんか?
+Check that Bluetooth is on and that the device's light blinks blue.	Bluetooth がオンで、機器のライトが青く点滅しているか確認してください。
+This browser did not allow Bluetooth.	このブラウザが Bluetooth を許可しませんでした。
+Allow it for this page, then try again.	このページに許可してから、もう一度試してください。
+The Bluetooth connection was lost.	Bluetooth の接続が切れました。
+Bring this phone closer to the device and try again.	この電話を機器に近づけて、もう一度試してください。
+Until	期限
+I end it	自分で終えるまで
+Tomorrow	明日
+In a week	1 週間後
+In a month	1 か月後
+Who is it for?	誰に渡しますか?
+Whoever you give something to sees it.	渡した相手にも表示されます。
+Somebody close	身近な人
+They use your devices with their own phone, as a member or an admin	自分の電話で、メンバーか管理者として機器を使います
+A guest	ゲスト
+Whoever has the link sees and does what you choose, until you end it	リンクを持つ人は、あなたが終えるまで、選んだものを見たり行ったりできます
+An agent	エージェント
+Software that works for you, and never may more than you	あなたのために働くソフトウェアで、あなた以上のことはできません
+A code for one thing	1 つのことだけのコード
+Whoever scans it can do that one thing	読み取った人は、その 1 つのことだけできます
+Looking for {1}…	{1} を探しています…
+{1} could not be reached.	{1} に接続できませんでした。
+You and it have to be on the same network.	同じネットワークにいる必要があります。
+Telling {1} more devices…	ほか {1} 台の機器に伝えています…
+{1} more devices	ほか {1} 台の機器
+Make a link	リンクを作る
+What do they get to use?	何を使えるようにしますか?
+Type who it is for	誰に渡すか入力してください
+Choose at least one thing that they can do	できることを少なくとも 1 つ選んでください
+An admin has to say first what agents can do.	エージェントにできることを、先に管理者が決める必要があります。
+What is it called?	名前は何ですか?
+It never may more than you, whatever this says, and less as soon as you do.	ここに何と書いてあっても、あなた以上のことはできません。あなたの権限が減れば、すぐに減ります。
+What it can do	できること
+What agents can do	エージェントにできること
+Type what it is called	名前を入力してください
+Choose at least one thing that agents can do	エージェントにできることを少なくとも 1 つ選んでください
+Agent	エージェント
+Nothing yet	まだありません
+Asking your devices…	機器に問い合わせています…
+Open your devices here once, and what a code can do appears.	ここで機器を一度開くと、コードでできることが表示されます。
+How many times	合計の回数
+What does it do?	何をしますか?
+How often	回数
+Once	1 回
+A number of times	決まった回数
+As often as they like	何回でも
+Make the code	コードを作る
+From 2 to 1000 times	2 から 1000 回
+There is nothing to watch	見るものがありません
+Whoever watches sees it.	見る人にも表示されます。
+Code, as often as they like	コード、何回でも
+Code, used	コード、使用済み
+Code, to be used once	コード、1 回限り
+Code, used {1} of {2} times	コード、{2} 回中 {1} 回使用
+Guest	ゲスト
+{1}, until {2}, from {3}	{1}、期限 {2}、{3} から
+{1}, until {2}	{1}、期限 {2}
+{1}, from {2}	{1}、{2} から
+, until {1}	、期限 {1}
+, from {1}	、{1} から
+End it	終える
+Give the agent this link: it opens your devices in any browser, as that agent.	このリンクをエージェントに渡してください。どのブラウザでも、そのエージェントとして機器を開けます。
+Whoever has it can use it, so send it only to them.	持っている人は誰でも使えるので、その人だけに送ってください。
+It works on the same network as your device.	機器と同じネットワークで使えます。
+Only the phone that made it has the link.	リンクは、作った電話だけにあります。
+Send the link	リンクを送る
+Copy the link	リンクをコピー
+{1} is over.	{1} を終えました。
+{1} is back.	{1} が戻りました。
+For all your devices	すべての機器用
+For {1}	{1} 用
+For a device that this phone does not know	この電話が知らない機器用
+a device that this phone does not know	この電話が知らない機器
+A device	機器
+Something happens on one device, and another does something.	ある機器で何かが起きると、別の機器が何かをします。
+Add	追加
+Removed.	外しました。
+It is back.	戻りました。
+None of your devices has said yet what can happen there.	何が起きるかを伝えた機器がまだありません。
+Open them here once.	ここで一度開いてください。
+When	条件
+Then	動作
+Save	保存
+Saved.	保存しました。
+Your devices keep some things together, such as settings.	機器は、設定など一部のものを一緒に保存しています。
+One that you trust less can do with less: what it writes there then does not count, or it does not get to see any of it.	あまり信用していない機器は、もっと少なくても動きます。書いた内容を無効にするか、何も見せないようにできます。
+Only reads	読むだけ
+Nothing	なし
+Reads and changes it	読んで変える
+Only reads it	それを読むだけ
+Does not see it	それを見ない
+As its role says	役割のとおり
+Be on the same Wi-Fi as it, and try again.	同じ Wi-Fi につないで、もう一度試してください。
+This is over, or was changed.	これは終わったか、変更されました。
+Ask {1} for another one.	{1} に別のものを頼んでください。
+Watch	見る
+{1} lets you watch it.	{1} が見せてくれています。
+Open	開く
+Works for {1}.	{1} のために働いています。
+{1} has given you this.	{1} からもらいました。
+{1} has given you this: {2}.	{1} からもらいました: {2}。
+Once more	もう一度
+Do it	実行
+From {1}.	{1} から。
+It has been used as often as it can be.	使える回数を使い切りました。
+{1} cannot do that now.	{1} は今それができません。
+{1} may not do that any more, so this cannot either.	{1} にはもう権限がないため、これでもできません。
+Done.	完了しました。
+You can do it once more.	あと 1 回できます。
+You can do it {1} more times.	あと {1} 回できます。
+That was the last time.	これが最後でした。
+{1} more times	あと {1} 回
+This device cannot hold more codes and guests.	この機器には、これ以上コードやゲストを登録できません。
+End one first.	先にどれかを終えてください。
+You may not give that to others here.	ここではそれをほかの人に渡せません。
+The device did not take what you changed.	機器が変更を受け付けませんでした。
+That did not get through.	届きませんでした。
+Somebody	誰か
+They use your devices with their own phone, as far as you let them.	自分の電話で、許された範囲で機器を使います。
+Let somebody else use your devices, with their own phone and as far as you say.	ほかの人が、自分の電話で、あなたの決めた範囲で機器を使えるようにします。
+Guests, agents and codes	ゲスト、エージェント、コード
+What they can do	できること
+New role	新しい役割
+You also use devices of {1}.	{1} の機器も使っています。
+Admin	管理者
+{1}, on one device	{1}、1 台の機器
+{1}, on {2} devices	{1}、{2} 台の機器
+Member, on one device	メンバー、1 台の機器
+Member, on {1} devices	メンバー、{1} 台の機器
+Member	メンバー
+, on one device	、1 台の機器
+, on {1} devices	、{1} 台の機器
+{1} new thing to decide	新しく決めること {1} 件
+{1} new things to decide	新しく決めること {1} 件
+{1} of {2} things	{2} 件中 {1} 件
+Members	メンバー
+Agents	エージェント
+Open it here once, so that it lets others in.	ほかの人を入れられるように、ここで一度開いてください。
+Open it here once, so that they let others in.	ほかの人を入れられるように、ここで一度開いてください。
+Open them here once, so that it lets others in.	ほかの人を入れられるように、ここで一度開いてください。
+Open them here once, so that they let others in.	ほかの人を入れられるように、ここで一度開いてください。
+Telling your devices…	機器に伝えています…
+{1} could not be reached, so nothing was changed.	{1} に接続できなかったため、何も変更していません。
+Are you on the same network?	同じネットワークにいますか?
+{1} could be reached, so nothing was changed.	{1} には接続できたため、何も変更していません。
+None of your devices could not be reached, so nothing was changed.	どの機器にも接続できなかったため、何も変更していません。
+None of your devices could be reached, so nothing was changed.	どの機器にも接続できなかったため、何も変更していません。
+None of your devices	どの機器も
+Where	場所
+Choose at least one device, or remove them	少なくとも 1 台の機器を選ぶか、その人を外してください
+{1} can no longer use your devices.	{1} は機器を使えなくなりました。
+Uses your devices, as far as you say	あなたの決めた範囲で機器を使います
+As far as you say	あなたの決めた範囲で
+Can do everything you can, and decides with you who else may	あなたと同じことがすべてでき、ほかに誰ができるかを一緒に決めます
+New	新規
+An agent never may more than whoever it works for.	エージェントは、働く相手以上のことはできません。
+Everything else is up to admins.	それ以外はすべて管理者が決めます。
+For people	人用
+For agents	エージェント用
+Software that works for you	あなたのために働くソフトウェア
+Open your devices here once, and what there is to choose from appears.	ここで機器を一度開くと、選べるものが表示されます。
+Remove this role	この役割を削除
+Type a name	名前を入力してください
+{1} is gone.	{1} を削除しました。
+What members can do	メンバーにできること
+What “{1}” can do	「{1}」にできること
+The others see it on their list.	ほかの人の一覧に表示されます。
+What's your name?	お名前は?
+Your name	あなたの名前
+Next	次へ
+Set up a device first.	先に機器を設定してください。
+Looking for one of your devices…	機器を探しています…
+None of your devices could be reached.	どの機器にも接続できませんでした。
+You and one of them have to be on the same network.	どれかの機器と同じネットワークにいる必要があります。
+{1} needs newer firmware for this.	{1} にはもっと新しいファームウェアが必要です。
+Only an admin can let somebody in.	人を入れられるのは管理者だけです。
+Have them scan this	相手にこれを読み取ってもらってください
+With their own phone's camera, on this Wi-Fi.	この Wi-Fi で、相手の電話のカメラを使います。
+You are asked before they get in.	相手が入る前に、あなたに確認します。
+That was not a Home Secure app	それは Home Secure のアプリではありませんでした
+Say yes only if it is somebody who has just scanned the code in front of you.	目の前で今コードを読み取った人の場合だけ、「はい」と答えてください。
+Let them in	入れる
+No	いいえ
+This phone already has that device.	この電話にはその機器がすでにあります。
+has to say yes	の承認が必要です
+A question has appeared on the phone that showed you the code.	コードを見せた電話に質問が表示されています。
+Could not reach their device.	相手の機器に接続できませんでした。
+Join the same Wi-Fi, and scan the code again.	同じ Wi-Fi に接続して、もう一度コードを読み取ってください。
+If that was a mistake, scan a new code.	間違いなら、新しいコードを読み取ってください。
+You can use {1}'s devices now.	{1} の機器を使えるようになりました。
+So that {1} knows who you are.	{1} にあなたが誰かわかるようにします。
+{1} and {2} others	{1}、ほか {2} 件
+That is not in your list any more.	それはもう一覧にありません。
+Move {1}.	{1} を移動。
+Arrow keys move it up or down.	矢印キーで上下に動きます。
+This device has no camera to show	この機器には映せるカメラがありません
+The camera did not understand that.	カメラが理解できませんでした。
+It may need an update.	更新が必要かもしれません。
+Only the owner can change that.	それを変えられるのは持ち主だけです。
+That recording is gone.	その録画はもうありません。
+Today	今日
+Yesterday	昨日
+Live	ライブ
+Pause	一時停止
+Play	再生
+The camera is off.	カメラがオフです。
+No camera is plugged in.	カメラが接続されていません。
+The camera is starting…	カメラを起動中…
+This camera does not work here.	このカメラはここでは使えません。
+One moment…	少しお待ちください…
+The card has failed or was taken out.	カードが故障したか、取り出されました。
+Put one in and start the camera again to record.	録画するには、カードを入れてカメラを再起動してください。
+Nothing is being recorded.	何も録画していません。
+Put an SD card in and start the camera again to record.	録画するには、SD カードを入れてカメラを再起動してください。
+This part of the recording is damaged.	録画のこの部分は壊れています。
+Close	閉じる
+Camera	カメラ
+Record<1>All the time, to the card</1>	録画<1>常にカードへ</1>
+Keep recordings	録画を残す
+When the card is full, the oldest makes way for the newest.	カードがいっぱいになると、古いものから新しいものに置き換わります。
+Only this camera can read what is on it.	中身を読めるのはこのカメラだけです。
+Only the owner can change these.	これらを変えられるのは持ち主だけです。
+Record<1>Needs an SD card</1>	録画<1>SD カードが必要</1>
+All the time, to the card	常にカードへ
+Needs an SD card	SD カードが必要
+Until the card is full	カードがいっぱいになるまで
+1 day	1 日
+3 days	3 日
+1 week	1 週間
+30 days	30 日
+On the card<1>{1}, {2}</1>	カードの中<1>{1}、{2}</1>
+Yes, delete every recording	はい、すべての録画を削除します
+Delete all recordings	すべての録画を削除
+The last	直前の
+From {1}	{1} から
+Save a video	動画を保存
+30 seconds	30 秒
+1 minute	1 分
+5 minutes	5 分
+Getting it…	取得中…
+Getting it · {1}%	取得中 · {1}%
+There is nothing recorded there.	そこには録画がありません。
+Making the video…	動画を作成中…
+Save it<1>{1}</1>	保存<1>{1}</1>
+What the camera sees	カメラの映像
+Full screen	全画面
+Time	時刻
+Back ten seconds	10 秒戻る
+Day	日
+Home Secure device	Home Secure の機器
+On	オン
+the device refused	機器が拒否しました
+Could not reach the device: {1}	機器に接続できませんでした: {1}
+Could not reach the device:	機器に接続できませんでした:
+phone	電話
+computer	コンピューター
+tablet	タブレット
+phone or computer	電話かコンピューター
+app	アプリ
+browser	ブラウザ
+your device	あなたの機器
+{1} is	{1}
+{1} are	{1}
+Switch it on and off	オンとオフを切り替える
+See what its camera sees	カメラの映像を見る
+Watch what it has recorded	録画を見る
+Give agents and guests access	エージェントとゲストにアクセスを与える
+Read and change what devices share	機器が共有するものを読んで変える
+Language	言語
+Use it	使う
+No, thanks	いいえ
+Show it in English	英語で表示
+I understand	わかりました
+This app can be in {1}, too.	このアプリは{1}でも使えます。
+This translation was made by a machine, and nobody has checked it.	この翻訳は機械によるもので、誰も確認していません。
+Where it matters, go by the English.	大事なところでは、英語に従ってください。
+See the queue and the printers	待ち行列とプリンターを見る
+Add things to make	作るものを追加する
+Change what is in the queue, and its order	待ち行列の中身と順番を変える
+Run the printers, and change filament	プリンターを動かし、フィラメントを交換する
+Take work back from other printers	ほかのプリンターから作業を取り戻す
+Change how printers are set up	プリンターの設定を変える
+A print or another job is done	プリントやほかの作業が終わりました
+A job went wrong	作業がうまくいきませんでした
+Make one more	もう 1 つ作る
+When it is ready to listen, its light gives a short blue blink every two seconds.	聞く準備ができると、ライトが 2 秒ごとに短く青く点滅します。
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	まだ青く点滅していますか?<1>音楽が聞こえていません。タップしてもう一度試してください。</1>
+When it is ready, its light gives a short blue blink every two seconds.	準備ができると、ライトが 2 秒ごとに短く青く点滅します。
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Wi-Fi に接続してから 5 分間、機器のライトが緑にちらつきます。
+The flicker is its address.	そのちらつきがアドレスです。
+If its address has changed, this phone can read the new one from its light.	アドレスが変わった場合は、ライトから新しいアドレスを読み取れます。
+Switch the device off and on again; when its light flickers green, use the camera.	機器の電源を入れ直し、ライトが緑にちらついたらカメラを使ってください。
+For all your devices.	すべての機器用。
+For {1}.	{1} 用。
+Change the programs that run on it	その上で動くプログラムを変える
+It is switched on	オンになる
+It is switched off	オフになる
+Switch it on	オンにする
+Switch it off	オフにする
+it is switched on	オンになる
+it is switched off	オフになる
+switch it on	オンにする
+switch it off	オフにする
+a print or another job is done	プリントやほかの作業が終わる
+a job went wrong	作業がうまくいかない
+make one more	もう 1 つ作る
+then {1}	{1}
+{1}: it is switched on	{1}: オンになる
+{1}: it is switched off	{1}: オフになる
+{1}: switch it on	{1}: オンにする
+{1}: switch it off	{1}: オフにする
+{1}: a print or another job is done	{1}: プリントやほかの作業が終わる
+{1}: a job went wrong	{1}: 作業がうまくいかない
+{1}: make one more	{1}: もう 1 つ作る
+For a device that this phone does not know.	この電話が知らない機器用。

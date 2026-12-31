@@ -1,0 +1,913 @@
+Stopped	Зупинено
+A backup code is 32 letters and digits	Резервний код має 32 літери й цифри
+That passkey cannot protect stored data.	Цей ключ доступу не може захистити збережені дані.
+Use the one built into this phone or computer, or a security key.	Використайте вбудований у цей телефон чи комп’ютер або ключ безпеки.
+That is not the code	Це не той код
+Another one	Інший
+That did not unlock the vault	Це не відкрило сховище
+That is not your backup code	Це не ваш резервний код
+That is not this vault's backup code	Це не резервний код цього сховища
+Another browser	Інший браузер
+There is nothing here to unlock	Тут немає чого відкривати
+That is not a Home Secure backup file	Це не резервний файл Home Secure
+This browser held the sound back.	Цей браузер затримав звук.
+Tap Send again.	Торкніться «Надіслати» ще раз.
+Enter the network's name (up to 32 characters)	Введіть назву мережі (до 32 символів)
+Wi-Fi passwords are 8 to 63 characters	Паролі Wi-Fi мають від 8 до 63 символів
+Name the device with letters, digits and hyphens	Назвіть пристрій літерами, цифрами й дефісами
+Could not find the device on your network	Пристрій у вашій мережі не знайдено
+Try through another device again	Спробувати ще раз через інший пристрій
+Use sound instead	Скористатися натомість звуком
+Use the device's own Wi-Fi instead	Скористатися натомість власним Wi-Fi пристрою
+Use Bluetooth instead	Скористатися натомість Bluetooth
+Look for it on the network instead	Шукати його натомість у мережі
+The device's answer could not be read.	Відповідь пристрою не вдалося прочитати.
+Try again.	Спробуйте ще раз.
+The device could not find that network.	Пристрій не знайшов цієї мережі.
+Check its name, exactly as it is written.	Перевірте її назву, точно як її написано.
+That Wi-Fi password was refused.	Цей пароль Wi-Fi відхилено.
+Check it and try again.	Перевірте його й спробуйте ще раз.
+The device joined your Wi-Fi, but was given no address.	Пристрій приєднався до вашого Wi-Fi, але не отримав адреси.
+Restart your router, or try again.	Перезапустіть роутер або спробуйте ще раз.
+This device already belongs to someone.	Цей пристрій уже комусь належить.
+They can let you in, or reset it.	Ця людина може вас впустити або скинути його.
+The connection closed early	З’єднання закрилося зарано
+More than expected	Більше, ніж очікувалося
+Allow this page to open a window, to sign in.	Дозвольте цій сторінці відкрити вікно, щоб увійти.
+Not signed in.	Вхід не виконано.
+the server said {1}	сервер відповів {1}
+Could not reach your account.	Не вдається з’єднатися з вашим обліковим записом.
+Try again in a moment.	Спробуйте ще раз за мить.
+Could not reach {1}.	Не вдається з’єднатися з {1}.
+Is this phone on the same network?	Чи цей телефон у тій самій мережі?
+The connection was lost	З’єднання втрачено
+{1} failed ({2})	{1}: не вдалося ({2})
+Unexpected data after the handshake	Неочікувані дані після встановлення з’єднання
+{1} did not let you in.	{1} вас не впускає.
+Ask {1} whether you may still use it.	Запитайте, чи можна вам ще цим користуватися: {1}.
+{1} is on the network, but did not let this phone in.	{1} у мережі, але не впустив цей телефон.
+It may already belong to someone else.	Можливо, він уже належить комусь іншому.
+Asking	Запитує
+Hearing the answer	Слухає відповідь
+The device refused	Пристрій відмовив
+The device's app does not match what it announced	Застосунок пристрою не відповідає тому, що він оголосив
+This device's app does not work together with others	Застосунок цього пристрою не працює разом з іншими
+Connecting to {1}…	З’єднання з {1}…
+The camera is not in this link	Камери немає в цьому посиланні
+This phone does not know that camera.	Цей телефон не знає цієї камери.
+Open it here once: its owner can let you in	Відкрийте її тут один раз: її власник може вас впустити
+{1} cannot be reached	Не вдається з’єднатися з {1}
+That is up to whoever let you in	Це вирішує той, хто вас впустив
+Lost the connection to {1}.	З’єднання з {1} втрачено.
+Show	Показати
+Hide	Сховати
+Enter	Enter
+{1}{2} opens them, on this phone only.	{1}{2} їх відкриває, лише на цьому телефоні.
+Lock with {1}	Замкнути через {1}
+Unlock with {1}	Відкрити через {1}
+One last thing: lock it, so that {1} opens it on this phone.	Наостанок: замкніть, щоб {1} відкривав це на цьому телефоні.
+A passkey locks them with your face, fingerprint or screen lock.	Ключ доступу замикає їх вашим обличчям, відбитком пальця або блокуванням екрана.
+Create a passkey	Створити ключ доступу
+Unlock with passkey	Відкрити ключем доступу
+One last thing: a passkey, so that this one opens with your face, fingerprint or screen lock.	Наостанок: ключ доступу, щоб це відкривалося обличчям, відбитком пальця або блокуванням екрана.
+That code is for a phone that already has your devices.	Цей код для телефону, у якому вже є ваші пристрої.
+Scan it with that one.	Відскануйте його тим телефоном.
+Keep your keys on this phone	Ваші ключі лишаються на цьому телефоні
+Your devices and your identity stay in this app, encrypted.	Ваші пристрої та ваша особа лишаються в цьому застосунку, зашифровані.
+Your devices and your identity stay in this browser, encrypted.	Ваші пристрої та ваша особа лишаються в цьому браузері, зашифровані.
+Restore from a backup	Відновити з резервної копії
+Use the devices from your account	Узяти пристрої з вашого облікового запису
+This vault was locked with a passphrase, which is no longer supported.	Це сховище замкнули парольною фразою, а її більше не підтримують.
+Welcome back	З поверненням
+Unlock to reach your devices.	Відкрийте, щоб дістатися своїх пристроїв.
+Use backup code	Скористатися резервним кодом
+If another of your phones or computers shares its devices through your account, sign in with the same account here.	Якщо інший ваш телефон чи комп’ютер ділиться пристроями через ваш обліковий запис, увійдіть тут у той самий.
+Back	Назад
+Your account has no devices yet.	У вашому обліковому записі ще немає пристроїв.
+Set this phone up, then sign in to share them.	Налаштуйте цей телефон, а потім увійдіть, щоб ними ділитися.
+This page has no account server, so it cannot be let in by scanning.	Ця сторінка не має сервера облікових записів, тож сюди не можна впустити скануванням.
+This one already has your devices.	Тут уже є ваші пристрої.
+That code is for a new phone.	Цей код для нового телефону.
+Sign in first	Спершу увійдіть
+With the same account as on the one you are letting in.	У той самий обліковий запис, що й на тому, який ви впускаєте.
+Not now	Не зараз
+Enter your backup code	Введіть свій резервний код
+The code you saved when you first set up.	Код, який ви зберегли під час першого налаштування.
+Your account keeps your devices encrypted, and only this code (or a passkey that already opens them) can read them.	Ваш обліковий запис зберігає ваші пристрої зашифрованими, і прочитати їх може лише цей код (або ключ доступу, що вже їх відкриває).
+Backup code	Резервний код
+Unlock and add a passkey	Відкрити й додати ключ доступу
+Save your backup code	Збережіть свій резервний код
+It is the only way back in if you lose this phone.	Це єдиний шлях назад, якщо ви загубите цей телефон.
+It will not be shown again.	Більше його не покажуть.
+Copy code	Копіювати код
+Save backup file	Зберегти резервний файл
+The backup file holds your devices and identity, still encrypted.	Резервний файл містить ваші пристрої та вашу особу, і далі зашифровані.
+With the file and the code you can set up a new phone, so keep them in different places.	З файлом і кодом можна налаштувати новий телефон, тож тримайте їх у різних місцях.
+I have saved the backup code	Резервний код збережено
+Continue	Далі
+It is the only way back in if you lose your passkey.	Це єдиний шлях назад, якщо ви втратите ключ доступу.
+Copied.	Скопійовано.
+Save the backup code first, then tick the box	Спершу збережіть резервний код, потім поставте позначку
+Choose the backup file you saved, and enter the backup code that goes with it.	Виберіть збережений резервний файл і введіть резервний код до нього.
+Unlock	Відкрити
+Enter the backup code you saved when you set up.	Введіть резервний код, який ви зберегли під час налаштування.
+Use your backup code	Скористайтеся своїм резервним кодом
+Backup file	Резервний файл
+Choose the backup file	Виберіть резервний файл
+Another phone or computer	Інший телефон чи комп’ютер
+Add a passkey	Додати ключ доступу
+Once you open a device here, the lost one gets nothing you change any more.	Щойно ви відкриєте тут пристрій, загублений більше не отримує нічого з того, що ви змінюєте.
+Your others carry on by themselves.	Решта працюють далі самі.
+Your backup code stays the same.	Ваш резервний код лишається той самий.
+This one then opens your devices, and your others stay in step.	Цей тоді відкриває ваші пристрої, а решта лишаються узгодженими.
+If somebody could unlock the lost one, reset your devices as well: it still opens them.	Якщо хтось міг би розблокувати загублений, скиньте й свої пристрої: він досі їх відкриває.
+I lost my other phone	Мій інший телефон загубився
+I lost one of the others	Один з інших загубився
+my other phone	мій інший телефон
+one of the others	один з інших
+Which do you no longer have?	Якого у вас більше немає?
+They get nothing you change from now on.	Відтепер вони не отримують нічого з того, що ви змінюєте.
+Tick the ones you no longer have	Позначте ті, яких у вас більше немає
+This one was removed with your backup code.	Цей прибрано вашим резервним кодом.
+{1} removed this one.	{1} прибрав цей.
+This one was removed with your backup code	Цей прибрано вашим резервним кодом
+{1} removed this one	{1} прибрав цей
+The one that let this one in was removed.	Той, що впустив цей, прибрано.
+Your others have a new key, and this one needs your backup code once.	Решта мають новий ключ, і цьому один раз потрібен ваш резервний код.
+Your others have a new key, and this one has not been given it yet.	Решта мають новий ключ, а цей його ще не отримав.
+Your phones and computers have removed each other.	Ваші телефони й комп’ютери прибрали одне одного.
+This one was left out.	Цей пропустили.
+Open one of your devices, and this one is back in step.	Відкрийте один зі своїх пристроїв, і цей знову буде узгоджений.
+Which are not yours any more?	Які вже не ваші?
+Tick those you no longer have, or none.	Позначте ті, яких у вас більше немає, або жодного.
+Your backup code settles it for all.	Ваш резервний код вирішує це для всіх.
+Bring this one back?	Повернути цей?
+Bring it back	Повернути
+That happens by itself once you have opened a device on one of them, and then here.	Це станеться само, щойно ви відкриєте пристрій на одному з них, а потім тут.
+Or enter your backup code.	Або введіть свій резервний код.
+I did not remove it	Це не я його прибираю
+It still opens your devices, but no longer hears what changes on the others.	Він досі відкриває ваші пристрої, але більше не дізнається, що змінюється на інших.
+Take your devices back?	Повернути собі пристрої?
+While somebody can unlock it, it still opens your devices.	Доки хтось може його розблокувати, він досі відкриває ваші пристрої.
+Reset them too.	Скиньте і їх.
+Remove it	Прибрати
+Open one of your devices, and it is done.	Відкрийте один зі своїх пристроїв, і готово.
+{1} is removed, and what it changed about your phones and computers is undone.	{1} прибрано, а те, що він змінив на ваших телефонах і комп’ютерах, скасовано.
+Sending your Wi-Fi details	Надсилаються дані вашого Wi-Fi
+Stay close to the device.	Будьте біля пристрою.
+Joining your Wi-Fi	Приєднується до вашого Wi-Fi
+Its light flickers yellow while it joins, then turns green.	Під час приєднання його світло блимає жовтим, потім стає зеленим.
+Almost there	Майже готово
+The device is on your Wi-Fi.	Пристрій у вашому Wi-Fi.
+Connecting to it.	З’єднання з ним.
+Stay on this page.	Лишайтеся на цій сторінці.
+The device's own Wi-Fi is closing, and this phone goes back to yours by itself.	Власний Wi-Fi пристрою закривається, і цей телефон сам повертається до вашого.
+Looking for your device	Пошук вашого пристрою
+It is on your network by its cable.	Він у вашій мережі через кабель.
+Setting it up	Налаштовується
+Its light turns green when it is ready.	Коли він буде готовий, його світло стане зеленим.
+Your other devices are passing them on.	Їх передають ваші інші пристрої.
+This takes a few seconds.	Це триває кілька секунд.
+Keep the phone close while the music plays.	Тримайте телефон близько, доки грає музика.
+The device's light flashes white in time with it.	Світло пристрою блимає білим у такт.
+Its light flickers yellow while it joins your Wi-Fi, then turns green.	Під час приєднання до вашого Wi-Fi його світло блимає жовтим, потім стає зеленим.
+Connected	З’єднано
+Your Wi-Fi details go to it through a device you already have nearby, sealed so that only this device can read them.	Дані вашого Wi-Fi потрапляють до нього через пристрій, який уже є поруч, запечатані так, що прочитати їх може лише цей пристрій.
+Turn the volume up and hold this phone close to it.	Збільште гучність і тримайте цей телефон близько до нього.
+Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.	Дані вашого Wi-Fi мандрують у короткому музичному творі, запечатані так, що прочитати їх може лише цей пристрій.
+Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.	Дані вашого Wi-Fi потрапляють до нього через Bluetooth, запечатані так, що прочитати їх може лише цей пристрій.
+Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.	Дані вашого Wi-Fi потрапляють до нього через його власну маленьку мережу Wi-Fi, запечатані так, що прочитати їх може лише цей пристрій.
+Connect it to your router with its network cable.	Під’єднайте його до роутера мережевим кабелем.
+This phone has to be on the same network, over Wi-Fi.	Цей телефон має бути в тій самій мережі, через Wi-Fi.
+is on your network	у вашій мережі
+This phone cannot reach it yet.	Цей телефон ще не може з ним з’єднатися.
+Check that the phone is on <1/> too, and allow this page to connect to devices on your network if the browser asked.	Перевірте, чи телефон теж у <1/>, і дозвольте цій сторінці з’єднуватися з пристроями у вашій мережі, якщо браузер питав.
+If the phone uses a VPN, switch it off for a moment.	Якщо телефон користується VPN, вимкніть його на мить.
+Look again	Шукати ще раз
+is on your Wi-Fi	у вашому Wi-Fi
+the same one	тій самій
+{1} is on your network.	{1} у вашій мережі.
+Its light is steady green.	Його світло постійно зелене.
+None of your devices could reach it.	Жоден із ваших пристроїв не зміг із ним з’єднатися.
+Bring it closer to one of them, and check that its light gives a short blue blink every two seconds.	Піднесіть його ближче до одного з них і перевірте, чи його світло коротко блимає синім що дві секунди.
+None of your other devices could reach it, so this phone will.	Жоден з інших ваших пристроїв не зміг із ним з’єднатися, тож це зробить цей телефон.
+This phone could not find the device.	Цей телефон не знайшов пристрою.
+Check that its cable is plugged in at both ends, that its light blinks blue, and that this phone is on the same network.	Перевірте, чи кабель вставлено з обох кінців, чи світло блимає синім і чи цей телефон у тій самій мережі.
+Then try again.	Потім спробуйте ще раз.
+Connecting to the device…	З’єднання з пристроєм…
+This phone is not on {1} yet.	Цей телефон ще не в {1}.
+Join it in the Wi-Fi settings, and stay connected if the phone says it has no internet.	Приєднайтеся до неї в налаштуваннях Wi-Fi і лишайтеся на зв’язку, якщо телефон каже, що немає інтернету.
+Join the device's Wi-Fi	Приєднайтеся до Wi-Fi пристрою
+For a moment, this phone connects straight to the device.	На мить цей телефон з’єднується просто з пристроєм.
+I've joined it	Готово, приєднано
+Open this phone's Wi-Fi settings	Відкрийте налаштування Wi-Fi цього телефону
+Join <1>{1}</1>	Приєднайтеся до <1>{1}</1>
+It needs no password.	Пароль не потрібен.
+If the phone says there is no internet, choose to stay connected.	Якщо телефон каже, що немає інтернету, виберіть лишитися на зв’язку.
+Come back to this page	Поверніться на цю сторінку
+It carries on by itself.	Далі вона йде сама.
+Connect your device	З’єднайте свій пристрій
+Wi-Fi network	Мережа Wi-Fi
+Use another	Узяти іншу
+Wi-Fi password	Пароль Wi-Fi
+Name for the device	Назва пристрою
+Connect	З’єднати
+Send by sound	Надіслати звуком
+Use {1}	Скористатися {1}
+Blue: a short blink every two seconds	Синє: коротке блимання що дві секунди
+It did not hear the music	Він не почув музики
+Hold the phone within a hand's width of the device, turn the volume all the way up and keep the room quiet.	Тримайте телефон на ширину долоні від пристрою, увімкніть гучність на повну й подбайте про тишу в кімнаті.
+When the device can hear the music, its light flashes white in time with it.	Коли пристрій чує музику, його світло блимає білим у такт.
+Play the music again	Програти музику ще раз
+Red: three quick flashes, then a pause	Червоне: три швидкі спалахи, потім пауза
+The Wi-Fi password was wrong	Пароль Wi-Fi був неправильний
+The device found your network and was turned away.	Пристрій знайшов вашу мережу, і його не впустили.
+Check the password and send it again.	Перевірте пароль і надішліть його ще раз.
+Change the password	Змінити пароль
+Pink: two long flashes, then a pause	Рожеве: два довгі спалахи, потім пауза
+It could not find that network	Він не знайшов цієї мережі
+Check the network's name, exactly as it is written, capitals included, and that the device is within reach of it.	Перевірте назву мережі, точно як її написано, з великими літерами, і чи пристрій у її зоні дії.
+Change the network name	Змінити назву мережі
+Light blue: one long flash, then a pause	Блакитне: один довгий спалах, потім пауза
+It heard the music, but not all of it	Він почув музику, але не всю
+Hold the phone closer and keep it still until the music ends.	Тримайте телефон ближче й нерухомо, доки музика не скінчиться.
+Light blue: one long flash and two short ones	Блакитне: один довгий спалах і два короткі
+It heard the music, and it was not for this device	Він почув музику, і вона була не для цього пристрою
+Either the code you scanned belongs to another device, or this device already belongs to someone.	Або відсканований код від іншого пристрою, або цей пристрій уже комусь належить.
+Scan the code on this device.	Відскануйте код на цьому пристрої.
+If it already has an owner, they can let you in.	Якщо він уже має власника, той може вас впустити.
+Yellow: flickering fast	Жовте: швидко блимає
+It is still joining your Wi-Fi	Він досі приєднується до вашого Wi-Fi
+That can take a little while on a busy network.	У завантаженій мережі це може трохи тривати.
+Green: flickering or steady	Зелене: блимає або світить постійно
+It is on your Wi-Fi, but this phone cannot find it by name	Він у вашому Wi-Fi, але цей телефон не знаходить його за назвою
+Some phones cannot.	Деякі телефони не можуть.
+While its light flickers green, the device is telling its address, and this phone's camera can read it.	Доки його світло блимає зеленим, пристрій повідомляє свою адресу, і камера цього телефону може її прочитати.
+First check that this phone is on the same Wi-Fi network, and allow this page to connect to devices on your network if the browser asked.	Спершу перевірте, чи цей телефон у тій самій мережі Wi-Fi, і дозвольте цій сторінці з’єднуватися з пристроями у вашій мережі, якщо браузер питав.
+Use the camera	Скористатися камерою
+Nothing, or something else	Нічого або щось інше
+It may not be ready	Можливо, він не готовий
+Check that it has power.	Перевірте, чи є живлення.
+To make it listen, hold its button for five seconds, until its light gives a short blue blink every two seconds.	Щоб він слухав, тримайте його кнопку п’ять секунд, доки його світло не почне коротко блимати синім що дві секунди.
+It is still waiting for your details	Він досі чекає на ваші дані
+They did not reach it.	Вони до нього не дійшли.
+Stay close to the device and send them again.	Будьте біля пристрою й надішліть їх ще раз.
+Send again	Надіслати ще раз
+That was not for this device	Це було не для цього пристрою
+To set it up, hold its button for five seconds, until its light gives a short blue blink every two seconds.	Щоб налаштувати його, тримайте його кнопку п’ять секунд, доки його світло не почне коротко блимати синім що дві секунди.
+What is its light doing?	Що робить його світло?
+This phone could not find <1/> on your network.	Цей телефон не знайшов <1/> у вашій мережі.
+The device's light says why.	Світло пристрою каже чому.
+This phone could not find the device on your network.	Цей телефон не знайшов пристрою у вашій мережі.
+The light is doing something else	Світло робить щось інше
+Your account's list has a lock that this phone cannot open: it was locked anew on another one, or belongs to another setup.	Список вашого облікового запису має замок, якого цей телефон не може відкрити: його замкнули наново на іншому, або він від іншого налаштування.
+So this list stays here only.	Тож цей список лишається тільки тут.
+Your sign-in has run out: sign in again to share this list.	Термін вашого входу минув: увійдіть ще раз, щоб ділитися цим списком.
+Signed in: this list is shared with your other phones and computers, and they can find your devices from anywhere on your network.	Вхід виконано: цей список спільний із вашими іншими телефонами й комп’ютерами, і вони знаходять ваші пристрої будь-де у вашій мережі.
+Use the account's list here	Узяти тут список з облікового запису
+Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Увійдіть, щоб ділитися цим списком з вашими іншими телефонами й комп’ютерами і щоб вони знаходили ваші пристрої навіть там, де назви не працюють:
+Test account	Пробний обліковий запис
+Point the camera at its light	Наведіть камеру на його світло
+Hold the phone still, about a hand's length from the light.	Тримайте телефон нерухомо, приблизно на довжину долоні від світла.
+It takes around ten seconds.	Це триває близько десяти секунд.
+Cancel	Скасувати
+Nothing yet.	Ще нічого.
+If its light is steady green, it has stopped telling its address: switch the device off and on again, wait for its light to flicker green, and point the camera at it.	Якщо його світло постійно зелене, він уже не повідомляє адреси: вимкніть і ввімкніть пристрій, зачекайте, доки світло почне блимати зеленим, і наведіть на нього камеру.
+Reading its address.	Читається його адреса.
+Keep still.	Не рухайтеся.
+Looking for a flickering green light.	Пошук зеленого світла, що блимає.
+Allow the camera, so that this phone can read the light.	Дозвольте камеру, щоб цей телефон міг прочитати світло.
+Turn on Tailscale to reach	Увімкніть Tailscale, щоб дістатися до
+This phone isn't on the same network as <1/>, and can't reach it through Tailscale.	Цей телефон не в тій самій мережі, що <1/>, і не може дістатися до нього через Tailscale.
+Still nothing?	Досі нічого?
+Check that <1/> has power.	Перевірте, чи має <1/> живлення.
+Try again	Спробувати ще раз
+Back to your devices	Назад до ваших пристроїв
+Open the Tailscale app.	Відкрийте застосунок Tailscale.
+Switch it on, then come back here.	Увімкніть його, а потім поверніться сюди.
+I'm at home and my Wi-Fi is down	Я вдома, і мій Wi-Fi не працює
+Could not reach	Не вдалося з’єднатися з
+Check that it has power and that this phone is on the same Wi-Fi network.	Перевірте, чи є живлення і чи цей телефон у тій самій мережі Wi-Fi.
+Is your Wi-Fi down?	Ваш Wi-Fi не працює?
+Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Тоді <1/> створює власну мережу Wi-Fi, і цей телефон може до неї приєднатися.
+My Wi-Fi is down	Мій Wi-Fi не працює
+Read {1} from the light, and could not connect there.	Зі світла прочитано {1}, але з’єднатися там не вдалося.
+Join its own Wi-Fi	Приєднайтеся до його власного Wi-Fi
+When your Wi-Fi has been down for a minute, <1/> makes a network of its own.	Коли ваш Wi-Fi не працює хвилину, <1/> створює власну мережу.
+Copy the password	Копіювати пароль
+Join	Приєднатися до
+With the password above.	З паролем угорі.
+Not in the list?	Немає в списку?
+It takes a minute to appear after your Wi-Fi goes.	Вона з’являється за хвилину після того, як зник ваш Wi-Fi.
+Backup Wi-Fi	Запасний Wi-Fi
+When your Wi-Fi has been down for a minute, a device can make a small Wi-Fi network of its own.	Коли ваш Wi-Fi не працює хвилину, пристрій може створити власну маленьку мережу Wi-Fi.
+Once this phone joins it, the device works as usual, without the internet.	Щойно цей телефон до неї приєднається, пристрій працює як завжди, без інтернету.
+Nothing to write down: when a device cannot be reached, this phone shows you the name and the password.	Записувати нічого не треба: коли з пристроєм не вдається з’єднатися, цей телефон показує вам назву й пароль.
+Done	Готово
+Off	Вимкнено
+Backup Wi-Fi of {1}	Запасний Wi-Fi: {1}
+Only the person who set up {1} can change that.	Це може змінити лише той, хто налаштував {1}.
+{1} cannot make a network of its own.	{1} не може створити власну мережу.
+It may need newer firmware.	Можливо, потрібна новіша прошивка.
+{1} makes its own Wi-Fi when yours is down.	{1} створює власний Wi-Fi, коли ваш не працює.
+{1} makes no Wi-Fi of its own.	{1} не створює власного Wi-Fi.
+Try again when it is on.	Спробуйте ще раз, коли його ввімкнуть.
+Only the person who set up {1} can change how it is reached.	Спосіб доступу може змінити лише той, хто налаштував {1}.
+{1} cannot use Tailscale.	{1} не може користуватися Tailscale.
+is set up	налаштовано
+How do you want to reach it?	Як ви хочете до нього діставатися?
+Local access only	Лише місцевий доступ
+From phones and computers on your home network.	З телефонів і комп’ютерів у вашій домашній мережі.
+Access from anywhere with Tailscale	Доступ звідусіль через Tailscale
+For people who use Tailscale already.	Для тих, хто вже користується Tailscale.
+Can be added later in Settings.	Можна додати пізніше в налаштуваннях.
+Set up Tailscale	Налаштувати Tailscale
+Open {1}	Відкрити {1}
+Sign in to Tailscale	Увійти в Tailscale
+Or make an account.	Або створити обліковий запис.
+A Tailscale window opens.	Відкриється вікно Tailscale.
+Approve {1}	Схвалити {1}
+It asks to join.	Він просить приєднатися.
+Nothing to copy or type.	Нічого копіювати чи вводити.
+Use Tailscale on this phone	Користуватися Tailscale на цьому телефоні
+Signed in to the same account.	Вхід у той самий обліковий запис.
+Tailscale connects your devices privately, wherever they are.	Tailscale приватно з’єднує ваші пристрої, де б вони не були.
+It is free for personal use.	Для особистого користування це безкоштовно.
+Continue with Tailscale	Продовжити з Tailscale
+Use an auth key instead	Скористатися натомість ключем автентифікації
+{1} is asking Tailscale to join…	{1} просить Tailscale про приєднання…
+{1} could not reach Tailscale.	{1} не зміг з’єднатися з Tailscale.
+Check that it is online, then try again.	Перевірте, чи він онлайн, і спробуйте ще раз.
+This browser stopped the Tailscale window from opening.	Цей браузер не дав відкритися вікну Tailscale.
+Open it with the button below.	Відкрийте його кнопкою нижче.
+A Tailscale window has opened.	Відкрилося вікно Tailscale.
+Sign in there and approve the device.	Увійдіть там і схваліть пристрій.
+This screen moves on by itself.	Цей екран іде далі сам.
+Waiting for your approval	Очікування вашого схвалення
+Checking this phone	Перевіряється цей телефон
+Open the Tailscale window again	Відкрити вікно Tailscale ще раз
+Approved	Схвалено
+{1} was not approved.	{1} не схвалено.
+Try again when you're ready.	Спробуйте ще раз, коли будете готові.
+Add with an auth key	Додати ключем автентифікації
+For a tailnet that tags its devices or asks an admin to approve them.	Для tailnet, що позначає пристрої тегами або просить адміністратора їх схвалити.
+Make a key in the Tailscale admin console, under Settings, then Keys.	Створіть ключ у консолі адміністратора Tailscale, у розділі Settings, потім Keys.
+A one-off key is best.	Найкраще одноразовий ключ.
+Auth key	Ключ автентифікації
+Sign in to Tailscale instead	Увійти натомість у Tailscale
+That is not a Tailscale auth key.	Це не ключ автентифікації Tailscale.
+They start with tskey-.	Вони починаються з tskey-.
+{1} is joining your tailnet…	{1} приєднується до вашої tailnet…
+Tailscale did not accept that key.	Tailscale не прийняв цього ключа.
+Now this phone	Тепер цей телефон
+Tailscale app	Застосунок Tailscale
+Install it, sign in, and switch it on.	Установіть його, увійдіть і ввімкніть.
+Get	Отримати
+Already on?	Уже ввімкнено?
+Check, and this phone will use the Tailscale address from now on.	Перевірте, і цей телефон відтепер користуватиметься адресою Tailscale.
+Check this phone	Перевірити цей телефон
+Only at home on this phone	На цьому телефоні лише вдома
+Checking…	Перевіряється…
+This phone cannot reach it through Tailscale yet.	Цей телефон ще не може дістатися до нього через Tailscale.
+Is Tailscale on, and signed in to the same account?	Чи Tailscale увімкнено і чи вхід у той самий обліковий запис?
+Reachable from anywhere	Доступний звідусіль
+On Tailscale as	У Tailscale як
+Address	Адреса
+At home	Удома
+Away from home	Поза домом
+Devices on your Tailscale network can be reached from anywhere this phone has Tailscale on.	До пристроїв у вашій мережі Tailscale можна дістатися звідусіль, де на цьому телефоні ввімкнено Tailscale.
+This phone has reached your tailnet, so it tries Tailscale first.	Цей телефон дістався вашої tailnet, тож спершу пробує Tailscale.
+Switching a device on runs the same three steps as at setup.	Щоб увімкнути пристрій, треба пройти ті самі три кроки, що й під час налаштування.
+Switching it off takes it off your tailnet.	Вимкнення прибирає його з вашої tailnet.
+On your tailnet	У вашій tailnet
+Home only.	Лише вдома.
+Switch on to add it.	Увімкніть, щоб додати його.
+Reach {1} from anywhere	Діставатися до {1} звідусіль
+Taking {1} off your tailnet…	{1} прибирається з вашої tailnet…
+{1} is reachable at home only.	{1} доступний лише вдома.
+Try again at home.	Спробуйте ще раз удома.
+{1} can now open your devices.	{1} тепер може відкривати ваші пристрої.
+If that was not you, see Settings.	Якщо це були не ви, гляньте в налаштування.
+{1} can open your devices again: whoever removed it was removed too.	{1} знову може відкривати ваші пристрої: того, хто його прибрав, теж прибрано.
+If it should stay out, see Settings.	Якщо він має лишитися зовні, гляньте в налаштування.
+{1} was removed from your phones and computers.	{1} прибрано з ваших телефонів і комп’ютерів.
+See Settings.	Гляньте в налаштування.
+No devices yet	Пристроїв ще немає
+Scan the QR code on a device with this phone's camera to add it.	Щоб додати пристрій, відскануйте його QR-код камерою цього телефону.
+Your devices	Ваші пристрої
+Edit	Змінити
+Undo	Скасувати
+Anywhere	Усюди
+Home only	Лише вдома
+Hold a device to move it, or swipe it away.	Утримуйте пристрій, щоб перемістити, або змахніть, щоб прибрати.
+all {1} devices	усі пристрої ({1})
+{1} of {2} devices	{1} із {2} пристроїв
+On for {1}	Увімкнено: {1}
+When your Wi-Fi is down	Коли ваш Wi-Fi не працює
+People	Люди
+Who can use your devices	Хто може користуватися вашими пристроями
+Together	Разом
+When something happens	Коли щось стається
+One device does something for another	Один пристрій робить щось для іншого
+What devices share	Чим діляться пристрої
+And which ones may change it	І які можуть це змінювати
+Wi-Fi for new devices	Wi-Fi для нових пристроїв
+Forget	Забути
+In step through your devices	Узгоджено через ваші пристрої
+What you change here reaches the others when they next open one of your devices, with no internet needed.	Те, що ви тут змінюєте, дійде до інших, коли вони наступного разу відкриють один із ваших пристроїв, без інтернету.
+Your devices keep it encrypted and cannot read it.	Ваші пристрої зберігають це зашифрованим і прочитати не можуть.
+Forgotten.	Забуто.
+The next device will ask.	Наступний пристрій запитає.
+Filled in when you set up the next one.	Заповниться, коли ви налаштовуватимете наступний.
+This one is not in step	Цей не узгоджений
+Your phones and computers	Ваші телефони й комп’ютери
+Phones and computers	Телефони й комп’ютери
+Only this one	Лише цей
+Settings	Налаштування
+Backup	Резервна копія
+A file that holds your devices and identity, encrypted.	Файл із вашими пристроями та вашою особою, зашифрований.
+With it and your backup code you can set up a new phone.	З ним і резервним кодом можна налаштувати новий телефон.
+One is enough: your devices tell the new phone what has changed since.	Одного досить: ваші пристрої скажуть новому телефону, що відтоді змінилося.
+Save a new one after adding devices.	Після додавання пристроїв збережіть новий.
+Your account	Ваш обліковий запис
+No account server here: this list stays in this app.	Тут немає сервера облікових записів: цей список лишається в цьому застосунку.
+No account server here: this list stays in this browser.	Тут немає сервера облікових записів: цей список лишається в цьому браузері.
+Only you	Лише ви
+You and one other person	Ви та ще одна людина
+You and {1} others	Ви та ще людей: {1}
+As of {1}	Станом на {1}
+This one cannot open the kind of connection devices need.	Тут не можна відкрити з’єднання, якого потребують пристрої.
+This one has no passkeys.	Тут немає ключів доступу.
+This one's passkeys cannot protect stored data.	Тутешні ключі доступу не можуть захистити збережені дані.
+That is not a Home Secure code.	Це не код Home Secure.
+That device is set up over Bluetooth, which this app cannot use yet.	Цей пристрій налаштовують через Bluetooth, а цього застосунок ще не вміє.
+That device is in your list already.	Цей пристрій уже у вашому списку.
+This browser can't be used	Цим браузером не можна скористатися
+Home Secure only runs where it can connect to your devices securely and keep your keys safe.	Home Secure працює лише там, де може безпечно з’єднатися з вашими пристроями й уберегти ваші ключі.
+The current Chrome on Android and Safari on an up-to-date iPhone both can.	Поточний Chrome на Android і Safari на оновленому iPhone вміють і те, і те.
+Set this device up in another browser	Налаштуйте цей пристрій в іншому браузері
+It is set up over Bluetooth, which this browser cannot use.	Його налаштовують через Bluetooth, а цього браузер не вміє.
+Scan its code again with Chrome on an Android phone, or open Chrome on a computer that has Bluetooth.	Відскануйте його код ще раз у Chrome на телефоні з Android або відкрийте Chrome на комп’ютері з Bluetooth.
+Only the person who first set up {1}'s group can change which devices are in it.	Змінити, які пристрої в групі, може лише той, хто першим її налаштував: {1}.
+Only the person who set up {1} can choose what it works with.	Вибрати, з чим він працює, може лише той, хто налаштував {1}.
+{1} did not take that.	{1} цього не прийняв.
+No more devices can work together.	Більше пристроїв разом працювати не можуть.
+{1} already works with as many devices as it can.	{1} уже працює з такою кількістю пристроїв, з якою може.
+{1} is no {2}.	{1} не такого виду: {2}.
+{1} is another kind of device.	{1} — пристрій іншого виду.
+It cannot share this one's work.	Він не може ділити роботу з цим.
+None of those that {1} agrees with could be reached.	Не вдалося з’єднатися з жодним із тих, з ким узгоджується {1}.
+Switch one of them on, and try again.	Увімкніть один із них і спробуйте ще раз.
+Which camera looks at <1/>?	Яка камера дивиться на <1/>?
+A Home Secure camera can film it, from wherever it stands.	Камера Home Secure може це знімати, де б вона не стояла.
+There is none in your list yet.	У вашому списку ще немає жодної.
+Set it up first: scan the QR code on it with this phone's camera.	Спершу налаштуйте її: відскануйте QR-код на ній камерою цього телефону.
+Switch it on, and try again.	Увімкніть її і спробуйте ще раз.
+This one, now	Ця, зараз
+Helps other devices now.	Зараз допомагає іншим пристроям.
+Choosing it takes it from them	Якщо вибрати її, вони її втратять
+Telling {1}…	Повідомляється: {1}…
+None	Жодна
+Work together	Працювати разом
+Devices that work together share what there is to do.	Пристрої, що працюють разом, ділять між собою те, що треба зробити.
+Whoever may use one of them can then use them all.	Хто може користуватися одним із них, той зможе користуватися всіма.
+Advanced	Додатково
+Which one goes on if they lose touch?	Який продовжує, якщо вони втратять зв’язок?
+You will rarely need this.	Це рідко знадобиться.
+When two devices cannot reach each other, only one may go on alone, or both could make the same thing.	Коли два пристрої не можуть зв’язатися, продовжувати сам може лише один, інакше обидва могли б зробити те саме.
+The other starts nothing new until they are back in touch, or until you tell it here to go on.	Інший не починає нічого нового, доки вони знову не зв’яжуться або доки ви тут не скажете йому продовжувати.
+Pick the one that is more often on.	Виберіть той, що частіше ввімкнений.
+While both are in touch it makes no difference: neither is faster, or gets more to do.	Доки обидва на зв’язку, різниці немає: жоден не швидший і не має більше роботи.
+There is no other device like this one in your list.	У вашому списку немає іншого такого пристрою.
+Set the next one up first: scan the QR code on it with this phone's camera.	Спершу налаштуйте наступний: відскануйте QR-код на ньому камерою цього телефону.
+Only the person who set up {1} can choose that.	Це може вибрати лише той, хто налаштував {1}.
+{1} needs newer firmware for that.	{1} потребує для цього новішої прошивки.
+That could not be changed just now.	Зараз це змінити не вдалося.
+Both devices have to be on and in touch.	Обидва пристрої мають бути ввімкнені й на зв’язку.
+If they lose touch, {1} goes on and {2} waits, so that nothing is made twice.	Якщо вони втратять зв’язок, {1} продовжує, а {2} чекає, щоб нічого не зробити двічі.
+{1} goes on by itself.	{1} продовжує сам.
+{1} joins in again when {2} back.	{1} знову долучиться, коли повернеться: {2}.
+{1} join in again when {2} back.	{1} знову долучаться, коли повернеться: {2}.
+{1} cannot be reached, and goes on by itself if it is only cut off.	Не вдається з’єднатися з {1}; якщо він лише відрізаний, то продовжує сам.
+Until {1} back, {2} starts nothing that they share, so that nothing is made twice.	Доки не повернеться {1}, {2} не починає нічого зі спільного, щоб нічого не зробити двічі.
+{1} cannot be reached.	Не вдається з’єднатися з {1}.
+, and goes on by itself if it is only cut off	, а якщо він лише відрізаний, то продовжує сам
+Go on without {1}	Продовжити без {1}
+Wait	Чекати
+Go on without {1}?	Продовжити без {1}?
+If {1} is still on, both go on, and something could be made twice.	Якщо {1} досі ввімкнений, продовжують обидва, і щось могло б бути зроблено двічі.
+When {1} back, they put together what each has done; nothing is thrown away.	Коли повернеться {1}, вони зведуть докупи зроблене кожним; нічого не викинуть.
+{1} does not know what {2} did since they lost touch, so something could be made twice.	{1} не знає, що зробив {2}, відколи вони втратили зв’язок, тож щось могло б бути зроблено двічі.
+Do this only if {1} is off or broken.	Робіть це, лише якщо {1} вимкнений або зламаний.
+Do this on one device only.	Робіть це лише на одному пристрої.
+Another that is told the same makes everything too.	Інший, якому скажуть те саме, теж зробить усе.
+Work together with {1}	Працювати разом із {1}
+Works together with this one	Працює разом із цим
+On its own	Сам по собі
+{1} and {2} work together now.	{1} і {2} тепер працюють разом.
+{1} is on its own again.	{1} знову сам по собі.
+Add all {1}	Додати всі ({1})
+Telling {1}, {2}{3} of {4}…	Повідомляється: {1}, {2}{3} із {4}…
+{1} of them	{1} із них
+Switch them on, and try again.	Увімкніть їх і спробуйте ще раз.
+They all work together now.	Тепер усі вони працюють разом.
+Setting up	Налаштовується
+Device	Пристрій
+Your sign-in has run out.	Термін вашого входу минув.
+Sign in again.	Увійдіть ще раз.
+That code belongs to another account.	Цей код від іншого облікового запису.
+Sign in to the same one on both.	Увійдіть на обох у той самий.
+That code has run out.	Термін цього коду минув.
+Show a new one.	Покажіть новий.
+That code has been used.	Цей код уже використано.
+Too many tries.	Забагато спроб.
+Wait a minute.	Зачекайте хвилину.
+QR code	QR-код
+Not let in	Не впущено
+The other one said no. If that was a mistake, start again.	Інший сказав «ні». Якщо це помилка, почніть знову.
+Start again	Почати знову
+What came back was not from the one that scanned the code.	Те, що повернулося, не від того, хто сканував код.
+Start again.	Почніть знову.
+You're in	Ви всередині
+Scan this with a phone you already use	Відскануйте це телефоном, яким уже користуєтеся
+Point its camera here.	Наведіть сюди його камеру.
+It asks whether to let this {1} in.	Він запитає, чи впустити цей: {1}.
+Use your backup code instead	Скористатися натомість резервним кодом
+That code has run out	Термін цього коду минув
+That did not work	Це не вдалося
+A code is good for ten minutes.	Код чинний десять хвилин.
+Is this number on your other screen?	Чи є це число на вашому іншому екрані?
+If it is, say so there.	Якщо є, скажіть про це там.
+Show a new code on the other one, and scan that.	Покажіть на іншому новий код і відскануйте його.
+That is not what the code said it would be.	Це не те, що обіцяв код.
+Start again on the other one.	Почніть знову на іншому.
+Let <1/> in?	Впустити <1/>?
+It will open all your devices, as this {1} does.	Він відкриватиме всі ваші пристрої, як цей: {1}.
+Allow it only if the code you scanned is on your own screen, in front of you.	Дозвольте, лише якщо відсканований код на вашому власному екрані, перед вами.
+Allow	Дозволити
+Don't allow	Не дозволяти
+{1} is in.	{1} усередині.
+Finish there with a passkey.	Завершіть там ключем доступу.
+Not let in.	Не впущено.
+Point the new phone's camera here	Наведіть сюди камеру нового телефону
+Its browser opens, and both screens show a number.	Відкриється його браузер, і обидва екрани покажуть число.
+For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	Для комп’ютера відкрийте на ньому <1/>, виберіть «Узяти пристрої з вашого облікового запису» і відскануйте показаний код цим: {1}.
+Does <1/> show this number?	Чи показує <1/> це число?
+If it does, it is yours: it will open all your devices, as this {1} does.	Якщо показує, він ваш: він відкриватиме всі ваші пристрої, як цей: {1}.
+It does.	Так.
+Allow it	Дозволити
+It doesn't	Ні
+Each of these opens your devices, with a {1} of its own.	Кожен із них відкриває ваші пристрої по-своєму: {1}.
+Add a phone or computer	Додати телефон чи комп’ютер
+Lock out all the others	Не пускати всіх інших
+Since {1}	З {1}
+This {1}	Цей: {1}
+Remove	Прибрати
+Remove {1}	Прибрати {1}
+It let this one in.	Він впустив цей.
+Untick it if it is not yours.	Зніміть позначку, якщо він не ваш.
+It let these in.	Він впустив ці.
+Untick any that are not yours.	Зніміть позначки з тих, що не ваші.
+Remove <1/>?	Прибрати <1/>?
+It gets nothing you change from now on.	Відтепер він не отримує нічого з того, що ви змінюєте.
+What it has, it keeps, and while somebody can unlock it, it still opens your devices.	Те, що він має, лишається в нього, і доки хтось може його розблокувати, він досі відкриває ваші пристрої.
+If it was stolen, reset them too.	Якщо його вкрали, скиньте й пристрої.
+{1} is removed.	{1} прибрано.
+Lock out all the others?	Не пускати всіх інших?
+Your account's list gets a new lock that only this {1}'s passkey opens, and you get a new backup code.	Список вашого облікового запису отримає новий замок, який відкриває лише тутешній ключ доступу ({1}), а ви отримаєте новий резервний код.
+The others stop getting what changes.	Інші більше не отримуватимуть змін.
+Let the ones you still have back in by scanning.	Ті, що у вас лишилися, впустіть назад скануванням.
+This cannot take back what they already hold.	Забрати те, що вони вже мають, так не можна.
+If one was stolen <1>unlocked</1>, reset your devices as well and set them up again.	Якщо якийсь украли <1>розблокованим</1>, скиньте й свої пристрої та налаштуйте їх знову.
+Lock out the other one	Не пускати іншого
+Lock out the other {1}	Не пускати іншого: {1}
+the other one	інший
+the other {1}	інший: {1}
+Only this one is left.	Лишився тільки цей.
+That is too large to keep	Це завелике, щоб зберегти
+Nobody has asked for that	Про це ніхто не просив
+Paper is from 5 to 500 mm	Папір від 5 до 500 мм
+Something in the vault is too long for its log	Щось у сховищі задовге для його журналу
+There is too much in the vault for its log	У сховищі забагато для його журналу
+This one cannot do that.	Тут цього не можна.
+the devices did not take it	пристрої цього не прийняли
+A browser	Браузер
+The device did not accept that.	Пристрій цього не прийняв.
+Check that you scanned the code on this device, and that its light gives a short blue blink every two seconds.	Перевірте, чи ви відсканували код на цьому пристрої і чи його світло коротко блимає синім що дві секунди.
+Choose {1} in the list.	Виберіть {1} у списку.
+Not there?	Немає?
+Check that Bluetooth is on and that the device's light blinks blue.	Перевірте, чи ввімкнено Bluetooth і чи світло пристрою блимає синім.
+This browser did not allow Bluetooth.	Цей браузер не дозволив Bluetooth.
+Allow it for this page, then try again.	Дозвольте його для цієї сторінки і спробуйте ще раз.
+The Bluetooth connection was lost.	З’єднання Bluetooth втрачено.
+Bring this phone closer to the device and try again.	Піднесіть цей телефон ближче до пристрою і спробуйте ще раз.
+Until	До
+I end it	доки я не завершу
+Tomorrow	завтра
+In a week	за тиждень
+In a month	за місяць
+Who is it for?	Для кого це?
+Whoever you give something to sees it.	Кому ви щось даєте, той це бачить.
+Somebody close	Хтось близький
+They use your devices with their own phone, as a member or an admin	Користується вашими пристроями зі свого телефону, як учасник або адміністратор
+A guest	Гість
+Whoever has the link sees and does what you choose, until you end it	Хто має посилання, бачить і робить те, що ви виберете, доки ви це не завершите
+An agent	Агент
+Software that works for you, and never may more than you	Програма, що працює на вас і ніколи не може більше за вас
+A code for one thing	Код для однієї речі
+Whoever scans it can do that one thing	Хто його відсканує, може зробити цю одну річ
+Looking for {1}…	Пошук {1}…
+{1} could not be reached.	Не вдалося з’єднатися з {1}.
+You and it have to be on the same network.	Ви й він маєте бути в тій самій мережі.
+Telling {1} more devices…	Повідомляються ще пристрої ({1})…
+{1} more devices	ще пристроїв: {1}
+Make a link	Створити посилання
+What do they get to use?	Чим їм можна користуватися?
+Type who it is for	Введіть, для кого це
+Choose at least one thing that they can do	Виберіть принаймні одну річ, яку їм можна робити
+An admin has to say first what agents can do.	Спершу адміністратор має сказати, що можуть агенти.
+What is it called?	Як він називається?
+It never may more than you, whatever this says, and less as soon as you do.	Він ніколи не може більше за вас, хай що тут написано, і менше, щойно ви можете менше.
+What it can do	Що він може
+What agents can do	Що можуть агенти
+Type what it is called	Введіть, як він називається
+Choose at least one thing that agents can do	Виберіть принаймні одну річ, яку можуть агенти
+Agent	Агент
+Nothing yet	Ще нічого
+Asking your devices…	Запит до ваших пристроїв…
+Open your devices here once, and what a code can do appears.	Відкрийте тут один раз свої пристрої, і з’явиться те, що може код.
+How many times	Скільки разів загалом
+What does it do?	Що він робить?
+How often	Скільки разів
+Once	Один раз
+A number of times	Певну кількість разів
+As often as they like	Скільки завгодно
+Make the code	Створити код
+From 2 to 1000 times	Від 2 до 1000 разів
+There is nothing to watch	Немає на що дивитися
+Whoever watches sees it.	Хто дивиться, той це бачить.
+Code, as often as they like	Код, скільки завгодно разів
+Code, used	Код, використаний
+Code, to be used once	Код, на один раз
+Code, used {1} of {2} times	Код, використано {1} із {2} разів
+Guest	Гість
+{1}, until {2}, from {3}	{1}, до {2}, від {3}
+{1}, until {2}	{1}, до {2}
+{1}, from {2}	{1}, від {2}
+, until {1}	, до {1}
+, from {1}	, від {1}
+End it	Завершити
+Give the agent this link: it opens your devices in any browser, as that agent.	Дайте агентові це посилання: воно відкриває ваші пристрої в будь-якому браузері як цей агент.
+Whoever has it can use it, so send it only to them.	Хто його має, може ним скористатися, тож надсилайте лише цій людині.
+It works on the same network as your device.	Воно працює в тій самій мережі, що й ваш пристрій.
+Only the phone that made it has the link.	Посилання є лише в телефоні, що його створив.
+Send the link	Надіслати посилання
+Copy the link	Копіювати посилання
+{1} is over.	{1} завершено.
+{1} is back.	{1} знову тут.
+For all your devices	Для всіх ваших пристроїв
+For {1}	Для {1}
+For a device that this phone does not know	Для пристрою, якого цей телефон не знає
+a device that this phone does not know	пристрій, якого цей телефон не знає
+A device	Пристрій
+Something happens on one device, and another does something.	На одному пристрої щось стається, а інший щось робить.
+Add	Додати
+Removed.	Прибрано.
+It is back.	Знову тут.
+None of your devices has said yet what can happen there.	Жоден із ваших пристроїв ще не сказав, що на ньому може статися.
+Open them here once.	Відкрийте їх тут один раз.
+When	Коли
+Then	Тоді
+Save	Зберегти
+Saved.	Збережено.
+Your devices keep some things together, such as settings.	Ваші пристрої дещо зберігають спільно, як-от налаштування.
+One that you trust less can do with less: what it writes there then does not count, or it does not get to see any of it.	Той, якому ви менше довіряєте, обійдеться меншим: те, що він там пише, не враховується, або він нічого з того не бачить.
+Only reads	Лише читає
+Nothing	Нічого
+Reads and changes it	Читає й змінює
+Only reads it	Лише читає це
+Does not see it	Не бачить цього
+As its role says	Відповідно до ролі
+Be on the same Wi-Fi as it, and try again.	Будьте в тому самому Wi-Fi, що й він, і спробуйте ще раз.
+This is over, or was changed.	Це завершилося або змінилося.
+Ask {1} for another one.	Попросіть інше: {1}.
+Watch	Дивитися
+{1} lets you watch it.	{1} дозволяє вам це дивитися.
+Open	Відкрити
+Works for {1}.	Працює на: {1}.
+{1} has given you this.	{1} дає вам це.
+{1} has given you this: {2}.	{1} дає вам це: {2}.
+Once more	Ще раз
+Do it	Зробити
+From {1}.	Від {1}.
+It has been used as often as it can be.	Цим скористалися стільки разів, скільки можна.
+{1} cannot do that now.	{1} зараз не може цього зробити.
+{1} may not do that any more, so this cannot either.	{1} більше не має на це права, тож і це не може.
+Done.	Готово.
+You can do it once more.	Ви можете зробити це ще раз.
+You can do it {1} more times.	Ви можете зробити це ще стільки разів: {1}.
+That was the last time.	Це був останній раз.
+{1} more times	ще разів: {1}
+This device cannot hold more codes and guests.	Цей пристрій не вмістить більше кодів і гостей.
+End one first.	Спершу завершіть якийсь.
+You may not give that to others here.	Тут ви не можете дати це іншим.
+The device did not take what you changed.	Пристрій не прийняв вашої зміни.
+That did not get through.	Це не дійшло.
+Somebody	Хтось
+They use your devices with their own phone, as far as you let them.	Користується вашими пристроями зі свого телефону, наскільки ви дозволите.
+Let somebody else use your devices, with their own phone and as far as you say.	Дозвольте комусь іншому користуватися вашими пристроями, зі свого телефону й наскільки ви скажете.
+Guests, agents and codes	Гості, агенти й коди
+What they can do	Що вони можуть
+New role	Нова роль
+You also use devices of {1}.	Ви також користуєтеся пристроями, власник яких {1}.
+Admin	Адміністратор
+{1}, on one device	{1}, на одному пристрої
+{1}, on {2} devices	{1}, пристроїв: {2}
+Member, on one device	Учасник, на одному пристрої
+Member, on {1} devices	Учасник, пристроїв: {1}
+Member	Учасник
+, on one device	, на одному пристрої
+, on {1} devices	, пристроїв: {1}
+{1} new thing to decide	{1} нова річ на розгляд
+{1} new things to decide	Нових речей на розгляд: {1}
+{1} of {2} things	{1} із {2} речей
+Members	Учасники
+Agents	Агенти
+Open it here once, so that it lets others in.	Відкрийте його тут один раз, щоб він впускав інших.
+Open it here once, so that they let others in.	Відкрийте його тут один раз, щоб вони впускали інших.
+Open them here once, so that it lets others in.	Відкрийте їх тут один раз, щоб він впускав інших.
+Open them here once, so that they let others in.	Відкрийте їх тут один раз, щоб вони впускали інших.
+Telling your devices…	Повідомляються ваші пристрої…
+{1} could not be reached, so nothing was changed.	Не вдалося з’єднатися: {1}, тож нічого не змінено.
+Are you on the same network?	Чи ви в тій самій мережі?
+{1} could be reached, so nothing was changed.	Вдалося з’єднатися: {1}, тож нічого не змінено.
+None of your devices could not be reached, so nothing was changed.	Не вдалося з’єднатися з жодним із ваших пристроїв, тож нічого не змінено.
+None of your devices could be reached, so nothing was changed.	Не вдалося з’єднатися з жодним із ваших пристроїв, тож нічого не змінено.
+None of your devices	Жоден із ваших пристроїв
+Where	Де
+Choose at least one device, or remove them	Виберіть принаймні один пристрій або приберіть цю людину
+{1} can no longer use your devices.	{1} більше не може користуватися вашими пристроями.
+Uses your devices, as far as you say	Користується вашими пристроями, наскільки ви скажете
+As far as you say	Наскільки ви скажете
+Can do everything you can, and decides with you who else may	Може все, що й ви, і разом із вами вирішує, хто ще може
+New	Нове
+An agent never may more than whoever it works for.	Агент ніколи не може більше за того, на кого працює.
+Everything else is up to admins.	Усе інше вирішують адміністратори.
+For people	Для людей
+For agents	Для агентів
+Software that works for you	Програма, що працює на вас
+Open your devices here once, and what there is to choose from appears.	Відкрийте тут один раз свої пристрої, і з’явиться, з чого вибирати.
+Remove this role	Прибрати цю роль
+Type a name	Введіть назву
+{1} is gone.	{1} більше немає.
+What members can do	Що можуть учасники
+What “{1}” can do	Що може «{1}»
+The others see it on their list.	Інші бачать його у своєму списку.
+What's your name?	Як вас звати?
+Your name	Ваше ім’я
+Next	Далі
+Set up a device first.	Спершу налаштуйте пристрій.
+Looking for one of your devices…	Пошук одного з ваших пристроїв…
+None of your devices could be reached.	Не вдалося з’єднатися з жодним із ваших пристроїв.
+You and one of them have to be on the same network.	Ви й один із них маєте бути в тій самій мережі.
+{1} needs newer firmware for this.	{1} потребує для цього новішої прошивки.
+Only an admin can let somebody in.	Впустити когось може лише адміністратор.
+Have them scan this	Нехай ця людина це відсканує
+With their own phone's camera, on this Wi-Fi.	Камерою свого телефону, у цьому Wi-Fi.
+You are asked before they get in.	Перш ніж вона увійде, вас запитають.
+That was not a Home Secure app	Це був не застосунок Home Secure
+Say yes only if it is somebody who has just scanned the code in front of you.	Погоджуйтеся, лише якщо це хтось, хто щойно відсканував код перед вами.
+Let them in	Впустити
+No	Ні
+This phone already has that device.	Цей телефон уже має цей пристрій.
+has to say yes	має погодитися
+A question has appeared on the phone that showed you the code.	На телефоні, що показав вам код, з’явилося запитання.
+Could not reach their device.	Не вдалося з’єднатися з пристроєм цієї людини.
+Join the same Wi-Fi, and scan the code again.	Приєднайтеся до того самого Wi-Fi і відскануйте код ще раз.
+If that was a mistake, scan a new code.	Якщо це помилка, відскануйте новий код.
+You can use {1}'s devices now.	Тепер ви можете користуватися пристроями, власник яких {1}.
+So that {1} knows who you are.	Щоб {1} знав(-ла), хто ви.
+{1} and {2} others	{1} та ще {2}
+That is not in your list any more.	Цього більше немає у вашому списку.
+Move {1}.	Перемістити {1}.
+Arrow keys move it up or down.	Стрілки переміщують угору чи вниз.
+This device has no camera to show	Цей пристрій не має камери, щоб показати
+The camera did not understand that.	Камера цього не зрозуміла.
+It may need an update.	Можливо, їй потрібне оновлення.
+Only the owner can change that.	Це може змінити лише власник.
+That recording is gone.	Цього запису більше немає.
+Today	Сьогодні
+Yesterday	Учора
+Live	Наживо
+Pause	Призупинити
+Play	Відтворити
+The camera is off.	Камеру вимкнено.
+No camera is plugged in.	Камеру не під’єднано.
+The camera is starting…	Камера запускається…
+This camera does not work here.	Ця камера тут не працює.
+One moment…	Хвилинку…
+The card has failed or was taken out.	Картка вийшла з ладу або її вийняли.
+Put one in and start the camera again to record.	Щоб записувати, вставте картку й перезапустіть камеру.
+Nothing is being recorded.	Нічого не записується.
+Put an SD card in and start the camera again to record.	Щоб записувати, вставте SD-картку й перезапустіть камеру.
+This part of the recording is damaged.	Ця частина запису пошкоджена.
+Close	Закрити
+Camera	Камера
+Record<1>All the time, to the card</1>	Записувати<1>Постійно, на картку</1>
+Keep recordings	Зберігати записи
+When the card is full, the oldest makes way for the newest.	Коли картка повна, найстаріше поступається найновішому.
+Only this camera can read what is on it.	Те, що на ній, може прочитати лише ця камера.
+Only the owner can change these.	Ці налаштування може змінити лише власник.
+Record<1>Needs an SD card</1>	Записувати<1>Потрібна SD-картка</1>
+All the time, to the card	Постійно, на картку
+Needs an SD card	Потрібна SD-картка
+Until the card is full	Доки картка не заповниться
+1 day	1 день
+3 days	3 дні
+1 week	1 тиждень
+30 days	30 днів
+On the card<1>{1}, {2}</1>	На картці<1>{1}, {2}</1>
+Yes, delete every recording	Так, видалити кожен запис
+Delete all recordings	Видалити всі записи
+The last	Останні
+From {1}	Від {1}
+Save a video	Зберегти відео
+30 seconds	30 секунд
+1 minute	1 хвилина
+5 minutes	5 хвилин
+Getting it…	Отримується…
+Getting it · {1}%	Отримується · {1}%
+There is nothing recorded there.	Там нічого не записано.
+Making the video…	Створюється відео…
+Save it<1>{1}</1>	Зберегти<1>{1}</1>
+What the camera sees	Що бачить камера
+Full screen	На весь екран
+Time	Час
+Back ten seconds	На десять секунд назад
+Day	День
+Home Secure device	Пристрій Home Secure
+On	Увімкнено
+the device refused	пристрій відмовив
+Could not reach the device: {1}	Не вдалося з’єднатися з пристроєм: {1}
+Could not reach the device:	Не вдалося з’єднатися з пристроєм:
+phone	телефон
+computer	комп’ютер
+tablet	планшет
+phone or computer	телефон чи комп’ютер
+app	застосунок
+browser	браузер
+your device	ваш пристрій
+{1} is	{1}
+{1} are	{1}
+Switch it on and off	Вмикати й вимикати
+See what its camera sees	Бачити те, що бачить його камера
+Watch what it has recorded	Дивитися те, що він записав
+Give agents and guests access	Давати доступ агентам і гостям
+Read and change what devices share	Читати й змінювати те, чим діляться пристрої
+Language	Мова
+Use it	Скористатися
+No, thanks	Ні, дякую
+Show it in English	Показати англійською
+I understand	Зрозуміло
+This app can be in {1}, too.	Цей застосунок може бути й цією мовою: {1}.
+This translation was made by a machine, and nobody has checked it.	Цей переклад зробила машина, і ніхто його не перевіряв.
+Where it matters, go by the English.	Де це важливо, зважайте на англійську.
+See the queue and the printers	Бачити чергу й принтери
+Add things to make	Додавати речі для виготовлення
+Change what is in the queue, and its order	Змінювати те, що в черзі, та її порядок
+Run the printers, and change filament	Керувати принтерами й міняти філамент
+Take work back from other printers	Забирати роботу назад з інших принтерів
+Change how printers are set up	Змінювати налаштування принтерів
+A print or another job is done	Друк або інше завдання завершено
+A job went wrong	Завдання не вдалося
+Make one more	Зробити ще одне
+When it is ready to listen, its light gives a short blue blink every two seconds.	Коли він готовий слухати, його світло коротко блимає синім що дві секунди.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	Досі блимає синім?<1>Тоді він не почув музики. Торкніться, щоб спробувати ще раз.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Коли він готовий, його світло коротко блимає синім що дві секунди.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	П’ять хвилин після приєднання до вашого Wi-Fi світло пристрою блимає зеленим.
+The flicker is its address.	Це блимання — його адреса.
+If its address has changed, this phone can read the new one from its light.	Якщо його адреса змінилася, цей телефон може прочитати нову з його світла.
+Switch the device off and on again; when its light flickers green, use the camera.	Вимкніть і ввімкніть пристрій; коли його світло почне блимати зеленим, скористайтеся камерою.
+For all your devices.	Для всіх ваших пристроїв.
+For {1}.	Для {1}.
+Change the programs that run on it	Змінювати програми, що на ньому працюють
+It is switched on	Його вмикають
+It is switched off	Його вимикають
+Switch it on	Увімкнути
+Switch it off	Вимкнути
+it is switched on	його вмикають
+it is switched off	його вимикають
+switch it on	увімкнути
+switch it off	вимкнути
+a print or another job is done	друк або інше завдання завершено
+a job went wrong	завдання не вдалося
+make one more	зробити ще одне
+then {1}	тоді {1}
+{1}: it is switched on	{1}: його вмикають
+{1}: it is switched off	{1}: його вимикають
+{1}: switch it on	{1}: увімкнути
+{1}: switch it off	{1}: вимкнути
+{1}: a print or another job is done	{1}: друк або інше завдання завершено
+{1}: a job went wrong	{1}: завдання не вдалося
+{1}: make one more	{1}: зробити ще одне
+For a device that this phone does not know.	Для пристрою, якого цей телефон не знає.

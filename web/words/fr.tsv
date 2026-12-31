@@ -1,0 +1,913 @@
+Stopped	Arrêté
+A backup code is 32 letters and digits	Un code de secours compte 32 lettres et chiffres
+That passkey cannot protect stored data.	Cette clé d'accès ne peut pas protéger des données enregistrées.
+Use the one built into this phone or computer, or a security key.	Utiliser celle intégrée à ce téléphone ou ordinateur, ou une clé de sécurité.
+That is not the code	Ce n'est pas le code
+Another one	Un autre
+That did not unlock the vault	Cela n'a pas ouvert le coffre
+That is not your backup code	Ce n'est pas votre code de secours
+That is not this vault's backup code	Ce n'est pas le code de secours de ce coffre
+Another browser	Un autre navigateur
+There is nothing here to unlock	Il n'y a rien à ouvrir ici
+That is not a Home Secure backup file	Ce n'est pas un fichier de sauvegarde de Home Secure
+This browser held the sound back.	Ce navigateur a retenu le son.
+Tap Send again.	Toucher Envoyer encore une fois.
+Enter the network's name (up to 32 characters)	Saisir le nom du réseau (32 caractères au plus)
+Wi-Fi passwords are 8 to 63 characters	Un mot de passe Wi-Fi compte de 8 à 63 caractères
+Name the device with letters, digits and hyphens	Nommer l'appareil avec des lettres, des chiffres et des tirets
+Could not find the device on your network	Appareil introuvable sur votre réseau
+Try through another device again	Réessayer par un autre appareil
+Use sound instead	Utiliser le son à la place
+Use the device's own Wi-Fi instead	Utiliser le Wi-Fi de l'appareil à la place
+Use Bluetooth instead	Utiliser le Bluetooth à la place
+Look for it on the network instead	Le chercher sur le réseau à la place
+The device's answer could not be read.	La réponse de l'appareil était illisible.
+Try again.	Réessayer.
+The device could not find that network.	L'appareil n'a pas trouvé ce réseau.
+Check its name, exactly as it is written.	Vérifier son nom, exactement comme il est écrit.
+That Wi-Fi password was refused.	Ce mot de passe Wi-Fi a été refusé.
+Check it and try again.	Le vérifier et réessayer.
+The device joined your Wi-Fi, but was given no address.	L'appareil a rejoint votre Wi-Fi, mais n'a pas reçu d'adresse.
+Restart your router, or try again.	Redémarrer le routeur, ou réessayer.
+This device already belongs to someone.	Cet appareil appartient déjà à quelqu'un.
+They can let you in, or reset it.	Cette personne peut vous laisser entrer, ou le réinitialiser.
+The connection closed early	La connexion s'est fermée trop tôt
+More than expected	Plus que prévu
+Allow this page to open a window, to sign in.	Autoriser cette page à ouvrir une fenêtre, pour se connecter.
+Not signed in.	Non connecté.
+the server said {1}	le serveur a dit {1}
+Could not reach your account.	Votre compte est injoignable.
+Try again in a moment.	Réessayer dans un instant.
+Could not reach {1}.	{1} est injoignable.
+Is this phone on the same network?	Ce téléphone est-il sur le même réseau ?
+The connection was lost	La connexion a été perdue
+{1} failed ({2})	{1} a échoué ({2})
+Unexpected data after the handshake	Données inattendues après l'établissement de la connexion
+{1} did not let you in.	{1} ne vous a pas laissé entrer.
+Ask {1} whether you may still use it.	Demandez à {1} si vous pouvez encore l'utiliser.
+{1} is on the network, but did not let this phone in.	{1} est sur le réseau, mais n'a pas laissé entrer ce téléphone.
+It may already belong to someone else.	Il appartient peut-être déjà à quelqu'un d'autre.
+Asking	Demande
+Hearing the answer	Écoute la réponse
+The device refused	L'appareil a refusé
+The device's app does not match what it announced	L'application de l'appareil ne correspond pas à ce qu'il a annoncé
+This device's app does not work together with others	L'application de cet appareil ne travaille pas avec d'autres
+Connecting to {1}…	Connexion à {1}…
+The camera is not in this link	La caméra n'est pas dans ce lien
+This phone does not know that camera.	Ce téléphone ne connaît pas cette caméra.
+Open it here once: its owner can let you in	L'ouvrir ici une fois : son propriétaire peut vous laisser entrer
+{1} cannot be reached	{1} est injoignable
+That is up to whoever let you in	C'est à la personne qui vous a laissé entrer d'en décider
+Lost the connection to {1}.	La connexion à {1} a été perdue.
+Show	Montrer
+Hide	Cacher
+Enter	Entrée
+{1}{2} opens them, on this phone only.	{1}{2} les ouvre, sur ce téléphone seulement.
+Lock with {1}	Verrouiller avec {1}
+Unlock with {1}	Ouvrir avec {1}
+One last thing: lock it, so that {1} opens it on this phone.	Une dernière chose : verrouiller, pour que {1} l'ouvre sur ce téléphone.
+A passkey locks them with your face, fingerprint or screen lock.	Une clé d'accès les verrouille avec votre visage, votre empreinte ou le verrouillage de l'écran.
+Create a passkey	Créer une clé d'accès
+Unlock with passkey	Ouvrir avec la clé d'accès
+One last thing: a passkey, so that this one opens with your face, fingerprint or screen lock.	Une dernière chose : une clé d'accès, pour que celui-ci s'ouvre avec votre visage, votre empreinte ou le verrouillage de l'écran.
+That code is for a phone that already has your devices.	Ce code est pour un téléphone qui a déjà vos appareils.
+Scan it with that one.	Le scanner avec celui-là.
+Keep your keys on this phone	Vos clés restent sur ce téléphone
+Your devices and your identity stay in this app, encrypted.	Vos appareils et votre identité restent dans cette application, chiffrés.
+Your devices and your identity stay in this browser, encrypted.	Vos appareils et votre identité restent dans ce navigateur, chiffrés.
+Restore from a backup	Restaurer depuis une sauvegarde
+Use the devices from your account	Utiliser les appareils de votre compte
+This vault was locked with a passphrase, which is no longer supported.	Ce coffre a été verrouillé avec une phrase secrète, ce qui n'est plus pris en charge.
+Welcome back	Bon retour
+Unlock to reach your devices.	Ouvrir pour accéder à vos appareils.
+Use backup code	Utiliser le code de secours
+If another of your phones or computers shares its devices through your account, sign in with the same account here.	Si un autre de vos téléphones ou ordinateurs partage ses appareils par votre compte, se connecter ici avec le même compte.
+Back	Retour
+Your account has no devices yet.	Votre compte n'a pas encore d'appareils.
+Set this phone up, then sign in to share them.	Configurer ce téléphone, puis se connecter pour les partager.
+This page has no account server, so it cannot be let in by scanning.	Cette page n'a pas de serveur de comptes, on ne peut donc pas laisser entrer celui-ci en scannant.
+This one already has your devices.	Celui-ci a déjà vos appareils.
+That code is for a new phone.	Ce code est pour un nouveau téléphone.
+Sign in first	D'abord se connecter
+With the same account as on the one you are letting in.	Avec le même compte que sur celui que vous laissez entrer.
+Not now	Pas maintenant
+Enter your backup code	Saisir votre code de secours
+The code you saved when you first set up.	Le code enregistré lors de la première configuration.
+Your account keeps your devices encrypted, and only this code (or a passkey that already opens them) can read them.	Votre compte garde vos appareils chiffrés, et seul ce code (ou une clé d'accès qui les ouvre déjà) peut les lire.
+Backup code	Code de secours
+Unlock and add a passkey	Ouvrir et ajouter une clé d'accès
+Save your backup code	Enregistrer votre code de secours
+It is the only way back in if you lose this phone.	C'est le seul moyen de revenir si vous perdez ce téléphone.
+It will not be shown again.	Il ne sera plus affiché.
+Copy code	Copier le code
+Save backup file	Enregistrer le fichier de sauvegarde
+The backup file holds your devices and identity, still encrypted.	Le fichier de sauvegarde contient vos appareils et votre identité, toujours chiffrés.
+With the file and the code you can set up a new phone, so keep them in different places.	Avec le fichier et le code, vous pouvez configurer un nouveau téléphone : les garder à des endroits différents.
+I have saved the backup code	J'ai enregistré le code de secours
+Continue	Continuer
+It is the only way back in if you lose your passkey.	C'est le seul moyen de revenir si vous perdez votre clé d'accès.
+Copied.	Copié.
+Save the backup code first, then tick the box	Enregistrer d'abord le code de secours, puis cocher la case
+Choose the backup file you saved, and enter the backup code that goes with it.	Choisir le fichier de sauvegarde enregistré, et saisir le code de secours qui va avec.
+Unlock	Ouvrir
+Enter the backup code you saved when you set up.	Saisir le code de secours enregistré lors de la configuration.
+Use your backup code	Utiliser votre code de secours
+Backup file	Fichier de sauvegarde
+Choose the backup file	Choisir le fichier de sauvegarde
+Another phone or computer	Un autre téléphone ou ordinateur
+Add a passkey	Ajouter une clé d'accès
+Once you open a device here, the lost one gets nothing you change any more.	Dès que vous ouvrez un appareil ici, celui qui est perdu ne reçoit plus rien de ce que vous changez.
+Your others carry on by themselves.	Vos autres continuent tout seuls.
+Your backup code stays the same.	Votre code de secours reste le même.
+This one then opens your devices, and your others stay in step.	Celui-ci ouvre alors vos appareils, et vos autres restent synchronisés.
+If somebody could unlock the lost one, reset your devices as well: it still opens them.	Si quelqu'un pouvait déverrouiller celui qui est perdu, réinitialiser aussi vos appareils : il les ouvre encore.
+I lost my other phone	J'ai perdu mon autre téléphone
+I lost one of the others	J'ai perdu un des autres
+my other phone	mon autre téléphone
+one of the others	un des autres
+Which do you no longer have?	Lequel n'avez-vous plus ?
+They get nothing you change from now on.	Ils ne reçoivent plus rien de ce que vous changez.
+Tick the ones you no longer have	Cocher ceux que vous n'avez plus
+This one was removed with your backup code.	Celui-ci a été retiré avec votre code de secours.
+{1} removed this one.	{1} a retiré celui-ci.
+This one was removed with your backup code	Celui-ci a été retiré avec votre code de secours
+{1} removed this one	{1} a retiré celui-ci
+The one that let this one in was removed.	Celui qui a laissé entrer celui-ci a été retiré.
+Your others have a new key, and this one needs your backup code once.	Vos autres ont une nouvelle clé, et celui-ci a besoin une fois de votre code de secours.
+Your others have a new key, and this one has not been given it yet.	Vos autres ont une nouvelle clé, et celui-ci ne l'a pas encore reçue.
+Your phones and computers have removed each other.	Vos téléphones et ordinateurs se sont retirés les uns les autres.
+This one was left out.	Celui-ci a été laissé de côté.
+Open one of your devices, and this one is back in step.	Ouvrir un de vos appareils, et celui-ci est de nouveau synchronisé.
+Which are not yours any more?	Lesquels ne sont plus à vous ?
+Tick those you no longer have, or none.	Cocher ceux que vous n'avez plus, ou aucun.
+Your backup code settles it for all.	Votre code de secours tranche pour tous.
+Bring this one back?	Faire revenir celui-ci ?
+Bring it back	Le faire revenir
+That happens by itself once you have opened a device on one of them, and then here.	Cela se fait tout seul une fois que vous avez ouvert un appareil sur l'un d'eux, puis ici.
+Or enter your backup code.	Ou saisir votre code de secours.
+I did not remove it	Je ne l'ai pas retiré
+It still opens your devices, but no longer hears what changes on the others.	Il ouvre encore vos appareils, mais n'apprend plus ce qui change sur les autres.
+Take your devices back?	Reprendre vos appareils ?
+While somebody can unlock it, it still opens your devices.	Tant que quelqu'un peut le déverrouiller, il ouvre encore vos appareils.
+Reset them too.	Les réinitialiser aussi.
+Remove it	Le retirer
+Open one of your devices, and it is done.	Ouvrir un de vos appareils, et c'est fait.
+{1} is removed, and what it changed about your phones and computers is undone.	{1} est retiré, et ce qu'il a changé sur vos téléphones et ordinateurs est annulé.
+Sending your Wi-Fi details	Envoi des informations de votre Wi-Fi
+Stay close to the device.	Rester près de l'appareil.
+Joining your Wi-Fi	Connexion à votre Wi-Fi
+Its light flickers yellow while it joins, then turns green.	Son voyant vacille en jaune pendant la connexion, puis passe au vert.
+Almost there	Presque fini
+The device is on your Wi-Fi.	L'appareil est sur votre Wi-Fi.
+Connecting to it.	Connexion à l'appareil.
+Stay on this page.	Rester sur cette page.
+The device's own Wi-Fi is closing, and this phone goes back to yours by itself.	Le Wi-Fi de l'appareil se ferme, et ce téléphone revient tout seul au vôtre.
+Looking for your device	Recherche de votre appareil
+It is on your network by its cable.	Il est sur votre réseau par son câble.
+Setting it up	Configuration en cours
+Its light turns green when it is ready.	Son voyant passe au vert quand il est prêt.
+Your other devices are passing them on.	Vos autres appareils les transmettent.
+This takes a few seconds.	Cela prend quelques secondes.
+Keep the phone close while the music plays.	Garder le téléphone tout près tant que la musique joue.
+The device's light flashes white in time with it.	Le voyant de l'appareil clignote en blanc en rythme.
+Its light flickers yellow while it joins your Wi-Fi, then turns green.	Son voyant vacille en jaune pendant la connexion à votre Wi-Fi, puis passe au vert.
+Connected	Connecté
+Your Wi-Fi details go to it through a device you already have nearby, sealed so that only this device can read them.	Les informations de votre Wi-Fi lui parviennent par un appareil que vous avez déjà à proximité, scellées pour que seul cet appareil puisse les lire.
+Turn the volume up and hold this phone close to it.	Monter le volume et tenir ce téléphone tout près.
+Your Wi-Fi details travel inside a short piece of music, sealed so that only this device can read them.	Les informations de votre Wi-Fi voyagent dans un court morceau de musique, scellées pour que seul cet appareil puisse les lire.
+Your Wi-Fi details go to it over Bluetooth, sealed so that only this device can read them.	Les informations de votre Wi-Fi lui parviennent par Bluetooth, scellées pour que seul cet appareil puisse les lire.
+Your Wi-Fi details go to it over a small Wi-Fi network of its own, sealed so that only this device can read them.	Les informations de votre Wi-Fi lui parviennent par un petit réseau Wi-Fi à lui, scellées pour que seul cet appareil puisse les lire.
+Connect it to your router with its network cable.	Le brancher à votre routeur avec son câble réseau.
+This phone has to be on the same network, over Wi-Fi.	Ce téléphone doit être sur le même réseau, en Wi-Fi.
+is on your network	est sur votre réseau
+This phone cannot reach it yet.	Ce téléphone ne peut pas encore le joindre.
+Check that the phone is on <1/> too, and allow this page to connect to devices on your network if the browser asked.	Vérifier que le téléphone est aussi sur <1/>, et autoriser cette page à se connecter aux appareils de votre réseau si le navigateur l'a demandé.
+If the phone uses a VPN, switch it off for a moment.	Si le téléphone utilise un VPN, le couper un moment.
+Look again	Chercher encore
+is on your Wi-Fi	est sur votre Wi-Fi
+the same one	le même
+{1} is on your network.	{1} est sur votre réseau.
+Its light is steady green.	Son voyant est vert fixe.
+None of your devices could reach it.	Aucun de vos appareils n'a pu le joindre.
+Bring it closer to one of them, and check that its light gives a short blue blink every two seconds.	Le rapprocher de l'un d'eux, et vérifier que son voyant donne un bref clignotement bleu toutes les deux secondes.
+None of your other devices could reach it, so this phone will.	Aucun de vos autres appareils n'a pu le joindre, ce téléphone va donc le faire.
+This phone could not find the device.	Ce téléphone n'a pas trouvé l'appareil.
+Check that its cable is plugged in at both ends, that its light blinks blue, and that this phone is on the same network.	Vérifier que son câble est branché aux deux bouts, que son voyant clignote en bleu, et que ce téléphone est sur le même réseau.
+Then try again.	Puis réessayer.
+Connecting to the device…	Connexion à l'appareil…
+This phone is not on {1} yet.	Ce téléphone n'est pas encore sur {1}.
+Join it in the Wi-Fi settings, and stay connected if the phone says it has no internet.	Le rejoindre dans les réglages Wi-Fi, et rester connecté si le téléphone dit qu'il n'y a pas d'internet.
+Join the device's Wi-Fi	Rejoindre le Wi-Fi de l'appareil
+For a moment, this phone connects straight to the device.	Pour un moment, ce téléphone se connecte directement à l'appareil.
+I've joined it	Je l'ai rejoint
+Open this phone's Wi-Fi settings	Ouvrir les réglages Wi-Fi de ce téléphone
+Join <1>{1}</1>	Rejoindre <1>{1}</1>
+It needs no password.	Il ne faut pas de mot de passe.
+If the phone says there is no internet, choose to stay connected.	Si le téléphone dit qu'il n'y a pas d'internet, choisir de rester connecté.
+Come back to this page	Revenir à cette page
+It carries on by itself.	Cela continue tout seul.
+Connect your device	Connecter votre appareil
+Wi-Fi network	Réseau Wi-Fi
+Use another	En utiliser un autre
+Wi-Fi password	Mot de passe Wi-Fi
+Name for the device	Nom de l'appareil
+Connect	Connecter
+Send by sound	Envoyer par le son
+Use {1}	Utiliser {1}
+Blue: a short blink every two seconds	Bleu : un bref clignotement toutes les deux secondes
+It did not hear the music	Il n'a pas entendu la musique
+Hold the phone within a hand's width of the device, turn the volume all the way up and keep the room quiet.	Tenir le téléphone à une largeur de main de l'appareil, monter le volume au maximum et garder la pièce silencieuse.
+When the device can hear the music, its light flashes white in time with it.	Quand l'appareil entend la musique, son voyant clignote en blanc en rythme.
+Play the music again	Rejouer la musique
+Red: three quick flashes, then a pause	Rouge : trois éclats rapides, puis une pause
+The Wi-Fi password was wrong	Le mot de passe Wi-Fi était faux
+The device found your network and was turned away.	L'appareil a trouvé votre réseau et a été refusé.
+Check the password and send it again.	Vérifier le mot de passe et le renvoyer.
+Change the password	Changer le mot de passe
+Pink: two long flashes, then a pause	Rose : deux longs éclats, puis une pause
+It could not find that network	Il n'a pas trouvé ce réseau
+Check the network's name, exactly as it is written, capitals included, and that the device is within reach of it.	Vérifier le nom du réseau, exactement comme il est écrit, majuscules comprises, et que l'appareil est à sa portée.
+Change the network name	Changer le nom du réseau
+Light blue: one long flash, then a pause	Bleu clair : un long éclat, puis une pause
+It heard the music, but not all of it	Il a entendu la musique, mais pas en entier
+Hold the phone closer and keep it still until the music ends.	Rapprocher le téléphone et ne plus le bouger jusqu'à la fin de la musique.
+Light blue: one long flash and two short ones	Bleu clair : un long éclat et deux courts
+It heard the music, and it was not for this device	Il a entendu la musique, et elle n'était pas pour cet appareil
+Either the code you scanned belongs to another device, or this device already belongs to someone.	Soit le code scanné est celui d'un autre appareil, soit cet appareil appartient déjà à quelqu'un.
+Scan the code on this device.	Scanner le code de cet appareil.
+If it already has an owner, they can let you in.	S'il a déjà un propriétaire, cette personne peut vous laisser entrer.
+Yellow: flickering fast	Jaune : vacille rapidement
+It is still joining your Wi-Fi	Il se connecte encore à votre Wi-Fi
+That can take a little while on a busy network.	Cela peut prendre un moment sur un réseau chargé.
+Green: flickering or steady	Vert : vacillant ou fixe
+It is on your Wi-Fi, but this phone cannot find it by name	Il est sur votre Wi-Fi, mais ce téléphone ne le trouve pas par son nom
+Some phones cannot.	Certains téléphones ne peuvent pas.
+While its light flickers green, the device is telling its address, and this phone's camera can read it.	Tant que son voyant vacille en vert, l'appareil donne son adresse, et la caméra de ce téléphone peut la lire.
+First check that this phone is on the same Wi-Fi network, and allow this page to connect to devices on your network if the browser asked.	Vérifier d'abord que ce téléphone est sur le même réseau Wi-Fi, et autoriser cette page à se connecter aux appareils de votre réseau si le navigateur l'a demandé.
+Use the camera	Utiliser la caméra
+Nothing, or something else	Rien, ou autre chose
+It may not be ready	Il n'est peut-être pas prêt
+Check that it has power.	Vérifier qu'il est alimenté.
+To make it listen, hold its button for five seconds, until its light gives a short blue blink every two seconds.	Pour qu'il écoute, maintenir son bouton cinq secondes, jusqu'à ce que son voyant donne un bref clignotement bleu toutes les deux secondes.
+It is still waiting for your details	Il attend encore vos informations
+They did not reach it.	Elles ne lui sont pas parvenues.
+Stay close to the device and send them again.	Rester près de l'appareil et les renvoyer.
+Send again	Renvoyer
+That was not for this device	Ce n'était pas pour cet appareil
+To set it up, hold its button for five seconds, until its light gives a short blue blink every two seconds.	Pour le configurer, maintenir son bouton cinq secondes, jusqu'à ce que son voyant donne un bref clignotement bleu toutes les deux secondes.
+What is its light doing?	Que fait son voyant ?
+This phone could not find <1/> on your network.	Ce téléphone n'a pas trouvé <1/> sur votre réseau.
+The device's light says why.	Le voyant de l'appareil dit pourquoi.
+This phone could not find the device on your network.	Ce téléphone n'a pas trouvé l'appareil sur votre réseau.
+The light is doing something else	Le voyant fait autre chose
+Your account's list has a lock that this phone cannot open: it was locked anew on another one, or belongs to another setup.	La liste de votre compte a un verrou que ce téléphone ne peut pas ouvrir : elle a été reverrouillée sur un autre, ou vient d'une autre configuration.
+So this list stays here only.	Cette liste reste donc ici seulement.
+Your sign-in has run out: sign in again to share this list.	Votre session a expiré : se reconnecter pour partager cette liste.
+Signed in: this list is shared with your other phones and computers, and they can find your devices from anywhere on your network.	Connecté : cette liste est partagée avec vos autres téléphones et ordinateurs, et ils trouvent vos appareils partout sur votre réseau.
+Use the account's list here	Utiliser ici la liste du compte
+Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Se connecter pour partager cette liste avec vos autres téléphones et ordinateurs, et pour qu'ils trouvent vos appareils même là où les noms ne marchent pas :
+Test account	Compte de test
+Point the camera at its light	Pointer la caméra vers son voyant
+Hold the phone still, about a hand's length from the light.	Tenir le téléphone immobile, à environ une longueur de main du voyant.
+It takes around ten seconds.	Cela prend une dizaine de secondes.
+Cancel	Annuler
+Nothing yet.	Encore rien.
+If its light is steady green, it has stopped telling its address: switch the device off and on again, wait for its light to flicker green, and point the camera at it.	Si son voyant est vert fixe, il ne donne plus son adresse : éteindre et rallumer l'appareil, attendre que son voyant vacille en vert, et pointer la caméra dessus.
+Reading its address.	Lecture de son adresse.
+Keep still.	Ne pas bouger.
+Looking for a flickering green light.	Recherche d'un voyant vert qui vacille.
+Allow the camera, so that this phone can read the light.	Autoriser la caméra, pour que ce téléphone puisse lire le voyant.
+Turn on Tailscale to reach	Activer Tailscale pour joindre
+This phone isn't on the same network as <1/>, and can't reach it through Tailscale.	Ce téléphone n'est pas sur le même réseau que <1/>, et ne peut pas le joindre par Tailscale.
+Still nothing?	Toujours rien ?
+Check that <1/> has power.	Vérifier que <1/> est alimenté.
+Try again	Réessayer
+Back to your devices	Retour à vos appareils
+Open the Tailscale app.	Ouvrir l'application Tailscale.
+Switch it on, then come back here.	L'activer, puis revenir ici.
+I'm at home and my Wi-Fi is down	Je suis chez moi et mon Wi-Fi est en panne
+Could not reach	Injoignable :
+Check that it has power and that this phone is on the same Wi-Fi network.	Vérifier qu'il est alimenté et que ce téléphone est sur le même réseau Wi-Fi.
+Is your Wi-Fi down?	Votre Wi-Fi est-il en panne ?
+Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Alors <1/> crée son propre réseau Wi-Fi, et ce téléphone peut le rejoindre.
+My Wi-Fi is down	Mon Wi-Fi est en panne
+Read {1} from the light, and could not connect there.	{1} lu sur le voyant, mais la connexion n'a pas abouti à cette adresse.
+Join its own Wi-Fi	Rejoindre son propre Wi-Fi
+When your Wi-Fi has been down for a minute, <1/> makes a network of its own.	Quand votre Wi-Fi est en panne depuis une minute, <1/> crée son propre réseau.
+Copy the password	Copier le mot de passe
+Join	Rejoindre
+With the password above.	Avec le mot de passe ci-dessus.
+Not in the list?	Pas dans la liste ?
+It takes a minute to appear after your Wi-Fi goes.	Il met une minute à apparaître après la panne de votre Wi-Fi.
+Backup Wi-Fi	Wi-Fi de secours
+When your Wi-Fi has been down for a minute, a device can make a small Wi-Fi network of its own.	Quand votre Wi-Fi est en panne depuis une minute, un appareil peut créer son propre petit réseau Wi-Fi.
+Once this phone joins it, the device works as usual, without the internet.	Une fois ce téléphone connecté, l'appareil marche comme d'habitude, sans internet.
+Nothing to write down: when a device cannot be reached, this phone shows you the name and the password.	Rien à noter : quand un appareil est injoignable, ce téléphone vous montre le nom et le mot de passe.
+Done	Terminé
+Off	Désactivé
+Backup Wi-Fi of {1}	Wi-Fi de secours de {1}
+Only the person who set up {1} can change that.	Seule la personne qui a configuré {1} peut changer cela.
+{1} cannot make a network of its own.	{1} ne peut pas créer son propre réseau.
+It may need newer firmware.	Il lui faut peut-être un firmware plus récent.
+{1} makes its own Wi-Fi when yours is down.	{1} crée son propre Wi-Fi quand le vôtre est en panne.
+{1} makes no Wi-Fi of its own.	{1} ne crée pas de Wi-Fi.
+Try again when it is on.	Réessayer quand il est allumé.
+Only the person who set up {1} can change how it is reached.	Seule la personne qui a configuré {1} peut changer la façon de le joindre.
+{1} cannot use Tailscale.	{1} ne peut pas utiliser Tailscale.
+is set up	est configuré
+How do you want to reach it?	Comment voulez-vous le joindre ?
+Local access only	Accès local seulement
+From phones and computers on your home network.	Depuis les téléphones et ordinateurs de votre réseau.
+Access from anywhere with Tailscale	Accès de partout avec Tailscale
+For people who use Tailscale already.	Pour qui utilise déjà Tailscale.
+Can be added later in Settings.	Peut être ajouté plus tard dans les réglages.
+Set up Tailscale	Configurer Tailscale
+Open {1}	Ouvrir {1}
+Sign in to Tailscale	Se connecter à Tailscale
+Or make an account.	Ou créer un compte.
+A Tailscale window opens.	Une fenêtre Tailscale s'ouvre.
+Approve {1}	Approuver {1}
+It asks to join.	Il demande à se joindre.
+Nothing to copy or type.	Rien à copier ni à saisir.
+Use Tailscale on this phone	Utiliser Tailscale sur ce téléphone
+Signed in to the same account.	Connecté au même compte.
+Tailscale connects your devices privately, wherever they are.	Tailscale relie vos appareils en privé, où qu'ils soient.
+It is free for personal use.	C'est gratuit pour un usage personnel.
+Continue with Tailscale	Continuer avec Tailscale
+Use an auth key instead	Utiliser plutôt une clé d'authentification
+{1} is asking Tailscale to join…	{1} demande à Tailscale de se joindre…
+{1} could not reach Tailscale.	{1} n'a pas pu joindre Tailscale.
+Check that it is online, then try again.	Vérifier qu'il est en ligne, puis réessayer.
+This browser stopped the Tailscale window from opening.	Ce navigateur a empêché la fenêtre Tailscale de s'ouvrir.
+Open it with the button below.	L'ouvrir avec le bouton ci-dessous.
+A Tailscale window has opened.	Une fenêtre Tailscale s'est ouverte.
+Sign in there and approve the device.	S'y connecter et approuver l'appareil.
+This screen moves on by itself.	Cet écran avance tout seul.
+Waiting for your approval	En attente de votre approbation
+Checking this phone	Vérification de ce téléphone
+Open the Tailscale window again	Rouvrir la fenêtre Tailscale
+Approved	Approuvé
+{1} was not approved.	{1} n'a pas été approuvé.
+Try again when you're ready.	Réessayer quand vous serez prêt.
+Add with an auth key	Ajouter avec une clé d'authentification
+For a tailnet that tags its devices or asks an admin to approve them.	Pour un tailnet qui étiquette ses appareils ou les fait approuver par un administrateur.
+Make a key in the Tailscale admin console, under Settings, then Keys.	Créer une clé dans la console d'administration de Tailscale, sous Settings, puis Keys.
+A one-off key is best.	Une clé à usage unique est préférable.
+Auth key	Clé d'authentification
+Sign in to Tailscale instead	Se connecter plutôt à Tailscale
+That is not a Tailscale auth key.	Ce n'est pas une clé d'authentification Tailscale.
+They start with tskey-.	Elles commencent par tskey-.
+{1} is joining your tailnet…	{1} rejoint votre tailnet…
+Tailscale did not accept that key.	Tailscale n'a pas accepté cette clé.
+Now this phone	Maintenant, ce téléphone
+Tailscale app	Application Tailscale
+Install it, sign in, and switch it on.	L'installer, se connecter, et l'activer.
+Get	Obtenir
+Already on?	Déjà activé ?
+Check, and this phone will use the Tailscale address from now on.	Vérifier, et ce téléphone utilisera désormais l'adresse Tailscale.
+Check this phone	Vérifier ce téléphone
+Only at home on this phone	Seulement à la maison sur ce téléphone
+Checking…	Vérification…
+This phone cannot reach it through Tailscale yet.	Ce téléphone ne peut pas encore le joindre par Tailscale.
+Is Tailscale on, and signed in to the same account?	Tailscale est-il activé, et connecté au même compte ?
+Reachable from anywhere	Joignable de partout
+On Tailscale as	Sur Tailscale en tant que
+Address	Adresse
+At home	À la maison
+Away from home	Loin de la maison
+Devices on your Tailscale network can be reached from anywhere this phone has Tailscale on.	Les appareils de votre réseau Tailscale sont joignables de partout où ce téléphone a Tailscale activé.
+This phone has reached your tailnet, so it tries Tailscale first.	Ce téléphone a joint votre tailnet, il essaie donc d'abord Tailscale.
+Switching a device on runs the same three steps as at setup.	Activer un appareil passe par les trois mêmes étapes que la configuration.
+Switching it off takes it off your tailnet.	Le désactiver le retire de votre tailnet.
+On your tailnet	Sur votre tailnet
+Home only.	À la maison seulement.
+Switch on to add it.	Activer pour l'ajouter.
+Reach {1} from anywhere	Joindre {1} de partout
+Taking {1} off your tailnet…	Retrait de {1} de votre tailnet…
+{1} is reachable at home only.	{1} n'est joignable qu'à la maison.
+Try again at home.	Réessayer à la maison.
+{1} can now open your devices.	{1} peut maintenant ouvrir vos appareils.
+If that was not you, see Settings.	Si ce n'était pas vous, voir les réglages.
+{1} can open your devices again: whoever removed it was removed too.	{1} peut de nouveau ouvrir vos appareils : celui qui l'avait retiré a été retiré aussi.
+If it should stay out, see Settings.	S'il doit rester dehors, voir les réglages.
+{1} was removed from your phones and computers.	{1} a été retiré de vos téléphones et ordinateurs.
+See Settings.	Voir les réglages.
+No devices yet	Pas encore d'appareils
+Scan the QR code on a device with this phone's camera to add it.	Scanner le QR code d'un appareil avec la caméra de ce téléphone pour l'ajouter.
+Your devices	Vos appareils
+Edit	Modifier
+Undo	Annuler
+Anywhere	Partout
+Home only	À la maison seulement
+Hold a device to move it, or swipe it away.	Maintenir un appareil pour le déplacer, ou le balayer pour l'enlever.
+all {1} devices	les {1} appareils
+{1} of {2} devices	{1} appareils sur {2}
+On for {1}	Activé pour {1}
+When your Wi-Fi is down	Quand votre Wi-Fi est en panne
+People	Personnes
+Who can use your devices	Qui peut utiliser vos appareils
+Together	Ensemble
+When something happens	Quand quelque chose se passe
+One device does something for another	Un appareil fait quelque chose pour un autre
+What devices share	Ce que les appareils partagent
+And which ones may change it	Et lesquels peuvent le changer
+Wi-Fi for new devices	Wi-Fi pour les nouveaux appareils
+Forget	Oublier
+In step through your devices	Synchronisé par vos appareils
+What you change here reaches the others when they next open one of your devices, with no internet needed.	Ce que vous changez ici parvient aux autres la prochaine fois qu'ils ouvrent un de vos appareils, sans internet.
+Your devices keep it encrypted and cannot read it.	Vos appareils le gardent chiffré et ne peuvent pas le lire.
+Forgotten.	Oublié.
+The next device will ask.	Le prochain appareil le demandera.
+Filled in when you set up the next one.	Rempli quand vous configurez le prochain.
+This one is not in step	Celui-ci n'est pas synchronisé
+Your phones and computers	Vos téléphones et ordinateurs
+Phones and computers	Téléphones et ordinateurs
+Only this one	Seulement celui-ci
+Settings	Réglages
+Backup	Sauvegarde
+A file that holds your devices and identity, encrypted.	Un fichier qui contient vos appareils et votre identité, chiffré.
+With it and your backup code you can set up a new phone.	Avec lui et votre code de secours, vous pouvez configurer un nouveau téléphone.
+One is enough: your devices tell the new phone what has changed since.	Un seul suffit : vos appareils disent au nouveau téléphone ce qui a changé depuis.
+Save a new one after adding devices.	En enregistrer un nouveau après avoir ajouté des appareils.
+Your account	Votre compte
+No account server here: this list stays in this app.	Pas de serveur de comptes ici : cette liste reste dans cette application.
+No account server here: this list stays in this browser.	Pas de serveur de comptes ici : cette liste reste dans ce navigateur.
+Only you	Vous seul
+You and one other person	Vous et une autre personne
+You and {1} others	Vous et {1} autres
+As of {1}	État du {1}
+This one cannot open the kind of connection devices need.	Celui-ci ne peut pas ouvrir le type de connexion dont les appareils ont besoin.
+This one has no passkeys.	Celui-ci n'a pas de clés d'accès.
+This one's passkeys cannot protect stored data.	Les clés d'accès de celui-ci ne peuvent pas protéger des données enregistrées.
+That is not a Home Secure code.	Ce n'est pas un code Home Secure.
+That device is set up over Bluetooth, which this app cannot use yet.	Cet appareil se configure en Bluetooth, ce que cette application ne sait pas encore faire.
+That device is in your list already.	Cet appareil est déjà dans votre liste.
+This browser can't be used	Ce navigateur ne peut pas être utilisé
+Home Secure only runs where it can connect to your devices securely and keep your keys safe.	Home Secure ne marche que là où il peut se connecter à vos appareils en sécurité et protéger vos clés.
+The current Chrome on Android and Safari on an up-to-date iPhone both can.	La version actuelle de Chrome sur Android et Safari sur un iPhone à jour savent faire les deux.
+Set this device up in another browser	Configurer cet appareil dans un autre navigateur
+It is set up over Bluetooth, which this browser cannot use.	Il se configure en Bluetooth, ce que ce navigateur ne sait pas faire.
+Scan its code again with Chrome on an Android phone, or open Chrome on a computer that has Bluetooth.	Scanner encore une fois son code avec Chrome sur un téléphone Android, ou ouvrir Chrome sur un ordinateur qui a le Bluetooth.
+Only the person who first set up {1}'s group can change which devices are in it.	Seule la personne qui a d'abord configuré le groupe de {1} peut changer quels appareils en font partie.
+Only the person who set up {1} can choose what it works with.	Seule la personne qui a configuré {1} peut choisir avec quoi il travaille.
+{1} did not take that.	{1} ne l'a pas accepté.
+No more devices can work together.	Davantage d'appareils ne peuvent pas travailler ensemble.
+{1} already works with as many devices as it can.	{1} travaille déjà avec autant d'appareils que possible.
+{1} is no {2}.	{1} n'est pas de ce type : {2}.
+{1} is another kind of device.	{1} est un autre type d'appareil.
+It cannot share this one's work.	Il ne peut pas partager le travail de celui-ci.
+None of those that {1} agrees with could be reached.	Aucun de ceux avec qui {1} se met d'accord n'a pu être joint.
+Switch one of them on, and try again.	En allumer un, et réessayer.
+Which camera looks at <1/>?	Quelle caméra regarde <1/> ?
+A Home Secure camera can film it, from wherever it stands.	Une caméra Home Secure peut le filmer, où qu'elle soit.
+There is none in your list yet.	Il n'y en a pas encore dans votre liste.
+Set it up first: scan the QR code on it with this phone's camera.	La configurer d'abord : scanner le QR code dessus avec la caméra de ce téléphone.
+Switch it on, and try again.	L'allumer, et réessayer.
+This one, now	Celle-ci, actuellement
+Helps other devices now.	Aide d'autres appareils actuellement.
+Choosing it takes it from them	La choisir la leur enlève
+Telling {1}…	Envoi à {1}…
+None	Aucune
+Work together	Travailler ensemble
+Devices that work together share what there is to do.	Les appareils qui travaillent ensemble partagent ce qu'il y a à faire.
+Whoever may use one of them can then use them all.	Qui peut utiliser l'un d'eux peut alors les utiliser tous.
+Advanced	Avancé
+Which one goes on if they lose touch?	Lequel continue s'ils se perdent de vue ?
+You will rarely need this.	Vous en aurez rarement besoin.
+When two devices cannot reach each other, only one may go on alone, or both could make the same thing.	Quand deux appareils ne peuvent pas se joindre, un seul peut continuer, sinon les deux pourraient fabriquer la même chose.
+The other starts nothing new until they are back in touch, or until you tell it here to go on.	L'autre ne commence rien de nouveau jusqu'à ce qu'ils soient de nouveau en contact, ou jusqu'à ce que vous lui disiez ici de continuer.
+Pick the one that is more often on.	Choisir celui qui est le plus souvent allumé.
+While both are in touch it makes no difference: neither is faster, or gets more to do.	Tant que les deux sont en contact, cela ne change rien : aucun n'est plus rapide, ni n'a plus à faire.
+There is no other device like this one in your list.	Il n'y a pas d'autre appareil comme celui-ci dans votre liste.
+Set the next one up first: scan the QR code on it with this phone's camera.	Configurer d'abord le suivant : scanner le QR code dessus avec la caméra de ce téléphone.
+Only the person who set up {1} can choose that.	Seule la personne qui a configuré {1} peut choisir cela.
+{1} needs newer firmware for that.	{1} a besoin d'un firmware plus récent pour cela.
+That could not be changed just now.	Cela n'a pas pu être changé pour l'instant.
+Both devices have to be on and in touch.	Les deux appareils doivent être allumés et en contact.
+If they lose touch, {1} goes on and {2} waits, so that nothing is made twice.	S'ils se perdent de vue, {1} continue et {2} attend, pour que rien ne soit fabriqué deux fois.
+{1} goes on by itself.	{1} continue tout seul.
+{1} joins in again when {2} back.	{1} se joint de nouveau au retour de : {2}.
+{1} join in again when {2} back.	{1} se joignent de nouveau au retour de : {2}.
+{1} cannot be reached, and goes on by itself if it is only cut off.	{1} est injoignable, et continue tout seul s'il est seulement coupé des autres.
+Until {1} back, {2} starts nothing that they share, so that nothing is made twice.	Jusqu'au retour de {1}, {2} ne commence rien de ce qu'ils partagent, pour que rien ne soit fabriqué deux fois.
+{1} cannot be reached.	{1} est injoignable.
+, and goes on by itself if it is only cut off	, et continue tout seul s'il est seulement coupé des autres
+Go on without {1}	Continuer sans {1}
+Wait	Attendre
+Go on without {1}?	Continuer sans {1} ?
+If {1} is still on, both go on, and something could be made twice.	Si {1} est encore allumé, les deux continuent, et quelque chose pourrait être fabriqué deux fois.
+When {1} back, they put together what each has done; nothing is thrown away.	Au retour de {1}, ils réunissent ce que chacun a fait ; rien n'est jeté.
+{1} does not know what {2} did since they lost touch, so something could be made twice.	{1} ne sait pas ce que {2} a fait depuis qu'ils se sont perdus de vue, quelque chose pourrait donc être fabriqué deux fois.
+Do this only if {1} is off or broken.	Ne le faire que si {1} est éteint ou en panne.
+Do this on one device only.	Ne le faire que sur un seul appareil.
+Another that is told the same makes everything too.	Un autre à qui on dit la même chose fabrique tout aussi.
+Work together with {1}	Travailler avec {1}
+Works together with this one	Travaille avec celui-ci
+On its own	Tout seul
+{1} and {2} work together now.	{1} et {2} travaillent maintenant ensemble.
+{1} is on its own again.	{1} est de nouveau tout seul.
+Add all {1}	Ajouter les {1}
+Telling {1}, {2}{3} of {4}…	Envoi à {1}, {2}{3} sur {4}…
+{1} of them	{1} d'entre eux
+Switch them on, and try again.	Les allumer, et réessayer.
+They all work together now.	Ils travaillent tous ensemble maintenant.
+Setting up	Configuration
+Device	Appareil
+Your sign-in has run out.	Votre session a expiré.
+Sign in again.	Se reconnecter.
+That code belongs to another account.	Ce code appartient à un autre compte.
+Sign in to the same one on both.	Se connecter au même sur les deux.
+That code has run out.	Ce code a expiré.
+Show a new one.	En afficher un nouveau.
+That code has been used.	Ce code a déjà été utilisé.
+Too many tries.	Trop de tentatives.
+Wait a minute.	Attendre une minute.
+QR code	QR code
+Not let in	Entrée refusée
+The other one said no. If that was a mistake, start again.	L'autre a dit non. Si c'était une erreur, recommencer.
+Start again	Recommencer
+What came back was not from the one that scanned the code.	Ce qui est revenu ne venait pas de celui qui a scanné le code.
+Start again.	Recommencer.
+You're in	Vous êtes entré
+Scan this with a phone you already use	Scanner ceci avec un téléphone que vous utilisez déjà
+Point its camera here.	Pointer sa caméra ici.
+It asks whether to let this {1} in.	Il demande s'il faut laisser entrer celui-ci : {1}.
+Use your backup code instead	Utiliser plutôt votre code de secours
+That code has run out	Ce code a expiré
+That did not work	Cela n'a pas marché
+A code is good for ten minutes.	Un code est valable dix minutes.
+Is this number on your other screen?	Ce nombre est-il sur votre autre écran ?
+If it is, say so there.	Si oui, le dire là-bas.
+Show a new code on the other one, and scan that.	Afficher un nouveau code sur l'autre, et le scanner.
+That is not what the code said it would be.	Ce n'est pas ce que le code annonçait.
+Start again on the other one.	Recommencer sur l'autre.
+Let <1/> in?	Laisser entrer <1/> ?
+It will open all your devices, as this {1} does.	Il ouvrira tous vos appareils, comme celui-ci : {1}.
+Allow it only if the code you scanned is on your own screen, in front of you.	N'autoriser que si le code scanné est sur votre propre écran, devant vous.
+Allow	Autoriser
+Don't allow	Ne pas autoriser
+{1} is in.	{1} est entré.
+Finish there with a passkey.	Terminer là-bas avec une clé d'accès.
+Not let in.	Entrée refusée.
+Point the new phone's camera here	Pointer la caméra du nouveau téléphone ici
+Its browser opens, and both screens show a number.	Son navigateur s'ouvre, et les deux écrans affichent un nombre.
+For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	Pour un ordinateur, y ouvrir <1/>, choisir « Utiliser les appareils de votre compte », et scanner le code affiché avec celui-ci : {1}.
+Does <1/> show this number?	<1/> affiche-t-il ce nombre ?
+If it does, it is yours: it will open all your devices, as this {1} does.	Si oui, il est à vous : il ouvrira tous vos appareils, comme celui-ci : {1}.
+It does.	Oui.
+Allow it	L'autoriser
+It doesn't	Non
+Each of these opens your devices, with a {1} of its own.	Chacun d'eux ouvre vos appareils, à sa façon : {1}.
+Add a phone or computer	Ajouter un téléphone ou un ordinateur
+Lock out all the others	Exclure tous les autres
+Since {1}	Depuis {1}
+This {1}	Celui-ci : {1}
+Remove	Retirer
+Remove {1}	Retirer {1}
+It let this one in.	Il a laissé entrer celui-ci.
+Untick it if it is not yours.	Le décocher s'il n'est pas à vous.
+It let these in.	Il a laissé entrer ceux-ci.
+Untick any that are not yours.	Décocher ceux qui ne sont pas à vous.
+Remove <1/>?	Retirer <1/> ?
+It gets nothing you change from now on.	Il ne reçoit plus rien de ce que vous changez.
+What it has, it keeps, and while somebody can unlock it, it still opens your devices.	Ce qu'il a, il le garde, et tant que quelqu'un peut le déverrouiller, il ouvre encore vos appareils.
+If it was stolen, reset them too.	S'il a été volé, les réinitialiser aussi.
+{1} is removed.	{1} est retiré.
+Lock out all the others?	Exclure tous les autres ?
+Your account's list gets a new lock that only this {1}'s passkey opens, and you get a new backup code.	La liste de votre compte reçoit un nouveau verrou que seule la clé d'accès de celui-ci ouvre ({1}), et vous recevez un nouveau code de secours.
+The others stop getting what changes.	Les autres n'apprennent plus ce qui change.
+Let the ones you still have back in by scanning.	Laisser revenir ceux que vous avez encore en les scannant.
+This cannot take back what they already hold.	Cela ne peut pas reprendre ce qu'ils ont déjà.
+If one was stolen <1>unlocked</1>, reset your devices as well and set them up again.	Si l'un d'eux a été volé <1>déverrouillé</1>, réinitialiser aussi vos appareils et les configurer de nouveau.
+Lock out the other one	Exclure l'autre
+Lock out the other {1}	Exclure l'autre : {1}
+the other one	l'autre
+the other {1}	l'autre : {1}
+Only this one is left.	Il ne reste que celui-ci.
+That is too large to keep	C'est trop grand pour être gardé
+Nobody has asked for that	Personne ne l'a demandé
+Paper is from 5 to 500 mm	Le papier fait de 5 à 500 mm
+Something in the vault is too long for its log	Quelque chose dans le coffre est trop long pour son journal
+There is too much in the vault for its log	Il y en a trop dans le coffre pour son journal
+This one cannot do that.	Celui-ci ne peut pas le faire.
+the devices did not take it	les appareils ne l'ont pas pris
+A browser	Un navigateur
+The device did not accept that.	L'appareil ne l'a pas accepté.
+Check that you scanned the code on this device, and that its light gives a short blue blink every two seconds.	Vérifier que vous avez scanné le code de cet appareil, et que son voyant donne un bref clignotement bleu toutes les deux secondes.
+Choose {1} in the list.	Choisir {1} dans la liste.
+Not there?	Il n'y est pas ?
+Check that Bluetooth is on and that the device's light blinks blue.	Vérifier que le Bluetooth est activé et que le voyant de l'appareil clignote en bleu.
+This browser did not allow Bluetooth.	Ce navigateur n'a pas autorisé le Bluetooth.
+Allow it for this page, then try again.	L'autoriser pour cette page, puis réessayer.
+The Bluetooth connection was lost.	La connexion Bluetooth a été perdue.
+Bring this phone closer to the device and try again.	Rapprocher ce téléphone de l'appareil et réessayer.
+Until	Jusqu'à
+I end it	ce que j'y mette fin
+Tomorrow	demain
+In a week	dans une semaine
+In a month	dans un mois
+Who is it for?	Pour qui est-ce ?
+Whoever you give something to sees it.	La personne à qui vous donnez quelque chose le voit.
+Somebody close	Un proche
+They use your devices with their own phone, as a member or an admin	Il utilise vos appareils avec son propre téléphone, comme membre ou administrateur
+A guest	Un invité
+Whoever has the link sees and does what you choose, until you end it	Qui a le lien voit et fait ce que vous choisissez, jusqu'à ce que vous y mettiez fin
+An agent	Un agent
+Software that works for you, and never may more than you	Un logiciel qui travaille pour vous, et n'a jamais plus de droits que vous
+A code for one thing	Un code pour une seule chose
+Whoever scans it can do that one thing	Qui le scanne peut faire cette seule chose
+Looking for {1}…	Recherche de {1}…
+{1} could not be reached.	{1} est injoignable.
+You and it have to be on the same network.	Vous et lui devez être sur le même réseau.
+Telling {1} more devices…	Envoi à {1} appareils de plus…
+{1} more devices	{1} appareils de plus
+Make a link	Créer un lien
+What do they get to use?	Que peut-on utiliser ?
+Type who it is for	Saisir pour qui c'est
+Choose at least one thing that they can do	Choisir au moins une chose à autoriser
+An admin has to say first what agents can do.	Un administrateur doit d'abord dire ce que les agents peuvent faire.
+What is it called?	Comment s'appelle-t-il ?
+It never may more than you, whatever this says, and less as soon as you do.	Il n'a jamais plus de droits que vous, quoi que dise ceci, et en a moins dès que vous en avez moins.
+What it can do	Ce qu'il peut faire
+What agents can do	Ce que les agents peuvent faire
+Type what it is called	Saisir son nom
+Choose at least one thing that agents can do	Choisir au moins une chose que les agents peuvent faire
+Agent	Agent
+Nothing yet	Encore rien
+Asking your devices…	Demande à vos appareils…
+Open your devices here once, and what a code can do appears.	Ouvrir vos appareils ici une fois, et ce qu'un code peut faire apparaît.
+How many times	Nombre de fois
+What does it do?	Que fait-il ?
+How often	Combien de fois
+Once	Une fois
+A number of times	Un certain nombre de fois
+As often as they like	Autant de fois que voulu
+Make the code	Créer le code
+From 2 to 1000 times	De 2 à 1000 fois
+There is nothing to watch	Il n'y a rien à regarder
+Whoever watches sees it.	Qui regarde le voit.
+Code, as often as they like	Code, autant de fois que voulu
+Code, used	Code, utilisé
+Code, to be used once	Code, à utiliser une fois
+Code, used {1} of {2} times	Code, utilisé {1} fois sur {2}
+Guest	Invité
+{1}, until {2}, from {3}	{1}, jusqu'à {2}, de {3}
+{1}, until {2}	{1}, jusqu'à {2}
+{1}, from {2}	{1}, de {2}
+, until {1}	, jusqu'à {1}
+, from {1}	, de {1}
+End it	Y mettre fin
+Give the agent this link: it opens your devices in any browser, as that agent.	Donner ce lien à l'agent : il ouvre vos appareils dans n'importe quel navigateur, en tant que cet agent.
+Whoever has it can use it, so send it only to them.	Qui l'a peut l'utiliser, ne l'envoyer donc qu'à cette personne.
+It works on the same network as your device.	Il marche sur le même réseau que votre appareil.
+Only the phone that made it has the link.	Seul le téléphone qui l'a créé a le lien.
+Send the link	Envoyer le lien
+Copy the link	Copier le lien
+{1} is over.	{1} est terminé.
+{1} is back.	{1} est de retour.
+For all your devices	Pour tous vos appareils
+For {1}	Pour {1}
+For a device that this phone does not know	Pour un appareil que ce téléphone ne connaît pas
+a device that this phone does not know	un appareil que ce téléphone ne connaît pas
+A device	Un appareil
+Something happens on one device, and another does something.	Quelque chose se passe sur un appareil, et un autre fait quelque chose.
+Add	Ajouter
+Removed.	Retiré.
+It is back.	Il est de retour.
+None of your devices has said yet what can happen there.	Aucun de vos appareils n'a encore dit ce qui peut s'y passer.
+Open them here once.	Les ouvrir ici une fois.
+When	Quand
+Then	Alors
+Save	Enregistrer
+Saved.	Enregistré.
+Your devices keep some things together, such as settings.	Vos appareils gardent certaines choses ensemble, comme des réglages.
+One that you trust less can do with less: what it writes there then does not count, or it does not get to see any of it.	Celui à qui vous faites moins confiance peut se contenter de moins : ce qu'il y écrit ne compte alors pas, ou il n'en voit rien.
+Only reads	Lit seulement
+Nothing	Rien
+Reads and changes it	Le lit et le change
+Only reads it	Le lit seulement
+Does not see it	Ne le voit pas
+As its role says	Selon son rôle
+Be on the same Wi-Fi as it, and try again.	Se mettre sur le même Wi-Fi que lui, et réessayer.
+This is over, or was changed.	C'est terminé, ou cela a été changé.
+Ask {1} for another one.	En demander un autre à {1}.
+Watch	Regarder
+{1} lets you watch it.	{1} vous laisse le regarder.
+Open	Ouvrir
+Works for {1}.	Travaille pour {1}.
+{1} has given you this.	{1} vous a donné ceci.
+{1} has given you this: {2}.	{1} vous a donné ceci : {2}.
+Once more	Encore une fois
+Do it	Le faire
+From {1}.	De {1}.
+It has been used as often as it can be.	Il a été utilisé autant de fois que possible.
+{1} cannot do that now.	{1} ne peut pas le faire maintenant.
+{1} may not do that any more, so this cannot either.	{1} n'a plus le droit de le faire, ceci ne le peut donc plus non plus.
+Done.	C'est fait.
+You can do it once more.	Vous pouvez le faire encore une fois.
+You can do it {1} more times.	Vous pouvez le faire encore {1} fois.
+That was the last time.	C'était la dernière fois.
+{1} more times	encore {1} fois
+This device cannot hold more codes and guests.	Cet appareil ne peut pas contenir plus de codes et d'invités.
+End one first.	En terminer un d'abord.
+You may not give that to others here.	Vous ne pouvez pas donner cela à d'autres ici.
+The device did not take what you changed.	L'appareil n'a pas accepté votre changement.
+That did not get through.	Cela n'est pas passé.
+Somebody	Quelqu'un
+They use your devices with their own phone, as far as you let them.	Il utilise vos appareils avec son propre téléphone, dans la mesure où vous le permettez.
+Let somebody else use your devices, with their own phone and as far as you say.	Laisser quelqu'un d'autre utiliser vos appareils, avec son propre téléphone et dans la mesure que vous fixez.
+Guests, agents and codes	Invités, agents et codes
+What they can do	Ce qu'ils peuvent faire
+New role	Nouveau rôle
+You also use devices of {1}.	Vous utilisez aussi des appareils de {1}.
+Admin	Administrateur
+{1}, on one device	{1}, sur un appareil
+{1}, on {2} devices	{1}, sur {2} appareils
+Member, on one device	Membre, sur un appareil
+Member, on {1} devices	Membre, sur {1} appareils
+Member	Membre
+, on one device	, sur un appareil
+, on {1} devices	, sur {1} appareils
+{1} new thing to decide	{1} nouvelle chose à décider
+{1} new things to decide	{1} nouvelles choses à décider
+{1} of {2} things	{1} choses sur {2}
+Members	Membres
+Agents	Agents
+Open it here once, so that it lets others in.	L'ouvrir ici une fois, pour qu'il laisse entrer les autres.
+Open it here once, so that they let others in.	L'ouvrir ici une fois, pour qu'ils laissent entrer les autres.
+Open them here once, so that it lets others in.	Les ouvrir ici une fois, pour qu'il laisse entrer les autres.
+Open them here once, so that they let others in.	Les ouvrir ici une fois, pour qu'ils laissent entrer les autres.
+Telling your devices…	Envoi à vos appareils…
+{1} could not be reached, so nothing was changed.	{1} est injoignable, rien n'a donc été changé.
+Are you on the same network?	Êtes-vous sur le même réseau ?
+{1} could be reached, so nothing was changed.	{1} était joignable, rien n'a donc été changé.
+None of your devices could not be reached, so nothing was changed.	Aucun de vos appareils n'est joignable, rien n'a donc été changé.
+None of your devices could be reached, so nothing was changed.	Aucun de vos appareils n'est joignable, rien n'a donc été changé.
+None of your devices	Aucun de vos appareils
+Where	Où
+Choose at least one device, or remove them	Choisir au moins un appareil, ou retirer la personne
+{1} can no longer use your devices.	{1} ne peut plus utiliser vos appareils.
+Uses your devices, as far as you say	Utilise vos appareils, dans la mesure que vous fixez
+As far as you say	Dans la mesure que vous fixez
+Can do everything you can, and decides with you who else may	Peut faire tout ce que vous pouvez, et décide avec vous qui d'autre le peut
+New	Nouveau
+An agent never may more than whoever it works for.	Un agent n'a jamais plus de droits que la personne pour qui il travaille.
+Everything else is up to admins.	Tout le reste dépend des administrateurs.
+For people	Pour des personnes
+For agents	Pour des agents
+Software that works for you	Un logiciel qui travaille pour vous
+Open your devices here once, and what there is to choose from appears.	Ouvrir vos appareils ici une fois, et ce qu'on peut choisir apparaît.
+Remove this role	Supprimer ce rôle
+Type a name	Saisir un nom
+{1} is gone.	{1} a disparu.
+What members can do	Ce que les membres peuvent faire
+What “{1}” can do	Ce que « {1} » peut faire
+The others see it on their list.	Les autres le voient dans leur liste.
+What's your name?	Comment vous appelez-vous ?
+Your name	Votre nom
+Next	Suivant
+Set up a device first.	Configurer d'abord un appareil.
+Looking for one of your devices…	Recherche d'un de vos appareils…
+None of your devices could be reached.	Aucun de vos appareils n'est joignable.
+You and one of them have to be on the same network.	Vous et l'un d'eux devez être sur le même réseau.
+{1} needs newer firmware for this.	{1} a besoin d'un firmware plus récent pour cela.
+Only an admin can let somebody in.	Seul un administrateur peut laisser entrer quelqu'un.
+Have them scan this	Lui faire scanner ceci
+With their own phone's camera, on this Wi-Fi.	Avec la caméra de son propre téléphone, sur ce Wi-Fi.
+You are asked before they get in.	On vous demande avant qu'il n'entre.
+That was not a Home Secure app	Ce n'était pas une application Home Secure
+Say yes only if it is somebody who has just scanned the code in front of you.	Ne dire oui que si c'est quelqu'un qui vient de scanner le code devant vous.
+Let them in	Laisser entrer
+No	Non
+This phone already has that device.	Ce téléphone a déjà cet appareil.
+has to say yes	doit dire oui
+A question has appeared on the phone that showed you the code.	Une question est apparue sur le téléphone qui vous a montré le code.
+Could not reach their device.	Son appareil est injoignable.
+Join the same Wi-Fi, and scan the code again.	Rejoindre le même Wi-Fi, et scanner le code encore une fois.
+If that was a mistake, scan a new code.	Si c'était une erreur, scanner un nouveau code.
+You can use {1}'s devices now.	Vous pouvez maintenant utiliser les appareils de {1}.
+So that {1} knows who you are.	Pour que {1} sache qui vous êtes.
+{1} and {2} others	{1} et {2} autres
+That is not in your list any more.	Ce n'est plus dans votre liste.
+Move {1}.	Déplacer {1}.
+Arrow keys move it up or down.	Les flèches le déplacent vers le haut ou le bas.
+This device has no camera to show	Cet appareil n'a pas de caméra à montrer
+The camera did not understand that.	La caméra n'a pas compris cela.
+It may need an update.	Il lui faut peut-être une mise à jour.
+Only the owner can change that.	Seul le propriétaire peut changer cela.
+That recording is gone.	Cet enregistrement n'existe plus.
+Today	Aujourd'hui
+Yesterday	Hier
+Live	En direct
+Pause	Pause
+Play	Lire
+The camera is off.	La caméra est éteinte.
+No camera is plugged in.	Aucune caméra n'est branchée.
+The camera is starting…	La caméra démarre…
+This camera does not work here.	Cette caméra ne marche pas ici.
+One moment…	Un instant…
+The card has failed or was taken out.	La carte est en panne ou a été retirée.
+Put one in and start the camera again to record.	En mettre une et redémarrer la caméra pour enregistrer.
+Nothing is being recorded.	Rien n'est enregistré.
+Put an SD card in and start the camera again to record.	Mettre une carte SD et redémarrer la caméra pour enregistrer.
+This part of the recording is damaged.	Cette partie de l'enregistrement est abîmée.
+Close	Fermer
+Camera	Caméra
+Record<1>All the time, to the card</1>	Enregistrer<1>En permanence, sur la carte</1>
+Keep recordings	Garder les enregistrements
+When the card is full, the oldest makes way for the newest.	Quand la carte est pleine, le plus ancien laisse la place au plus récent.
+Only this camera can read what is on it.	Seule cette caméra peut lire ce qui est dessus.
+Only the owner can change these.	Seul le propriétaire peut changer ceci.
+Record<1>Needs an SD card</1>	Enregistrer<1>Demande une carte SD</1>
+All the time, to the card	En permanence, sur la carte
+Needs an SD card	Demande une carte SD
+Until the card is full	Jusqu'à ce que la carte soit pleine
+1 day	1 jour
+3 days	3 jours
+1 week	1 semaine
+30 days	30 jours
+On the card<1>{1}, {2}</1>	Sur la carte<1>{1}, {2}</1>
+Yes, delete every recording	Oui, supprimer tous les enregistrements
+Delete all recordings	Supprimer tous les enregistrements
+The last	Les dernières
+From {1}	À partir de {1}
+Save a video	Enregistrer une vidéo
+30 seconds	30 secondes
+1 minute	1 minute
+5 minutes	5 minutes
+Getting it…	Récupération…
+Getting it · {1}%	Récupération · {1}%
+There is nothing recorded there.	Rien n'est enregistré à cet endroit.
+Making the video…	Création de la vidéo…
+Save it<1>{1}</1>	L'enregistrer<1>{1}</1>
+What the camera sees	Ce que voit la caméra
+Full screen	Plein écran
+Time	Heure
+Back ten seconds	Dix secondes en arrière
+Day	Jour
+Home Secure device	Appareil Home Secure
+On	Activé
+the device refused	l'appareil a refusé
+Could not reach the device: {1}	L'appareil est injoignable : {1}
+Could not reach the device:	L'appareil est injoignable :
+phone	téléphone
+computer	ordinateur
+tablet	tablette
+phone or computer	téléphone ou ordinateur
+app	application
+browser	navigateur
+your device	votre appareil
+{1} is	{1}
+{1} are	{1}
+Switch it on and off	L'allumer et l'éteindre
+See what its camera sees	Voir ce que voit sa caméra
+Watch what it has recorded	Regarder ce qu'il a enregistré
+Give agents and guests access	Donner accès à des agents et des invités
+Read and change what devices share	Lire et changer ce que les appareils partagent
+Language	Langue
+Use it	L'utiliser
+No, thanks	Non, merci
+Show it in English	L'afficher en anglais
+I understand	J'ai compris
+This app can be in {1}, too.	Cette application existe aussi en {1}.
+This translation was made by a machine, and nobody has checked it.	Cette traduction a été faite par une machine, et personne ne l'a vérifiée.
+Where it matters, go by the English.	Quand c'est important, se fier à l'anglais.
+See the queue and the printers	Voir la file et les imprimantes
+Add things to make	Ajouter des choses à fabriquer
+Change what is in the queue, and its order	Changer le contenu de la file, et son ordre
+Run the printers, and change filament	Conduire les imprimantes, et changer de filament
+Take work back from other printers	Reprendre du travail à d'autres imprimantes
+Change how printers are set up	Changer la configuration des imprimantes
+A print or another job is done	Une impression ou une autre tâche est finie
+A job went wrong	Une tâche a mal tourné
+Make one more	En fabriquer une de plus
+When it is ready to listen, its light gives a short blue blink every two seconds.	Quand il est prêt à écouter, son voyant donne un bref clignotement bleu toutes les deux secondes.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	Il clignote encore en bleu ?<1>Alors il n'a pas entendu la musique. Toucher pour réessayer.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Quand il est prêt, son voyant donne un bref clignotement bleu toutes les deux secondes.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Pendant cinq minutes après sa connexion à votre Wi-Fi, le voyant de l'appareil vacille en vert.
+The flicker is its address.	Ce vacillement est son adresse.
+If its address has changed, this phone can read the new one from its light.	Si son adresse a changé, ce téléphone peut lire la nouvelle sur son voyant.
+Switch the device off and on again; when its light flickers green, use the camera.	Éteindre et rallumer l'appareil ; quand son voyant vacille en vert, utiliser la caméra.
+For all your devices.	Pour tous vos appareils.
+For {1}.	Pour {1}.
+Change the programs that run on it	Changer les programmes qui y tournent
+It is switched on	Il est allumé
+It is switched off	Il est éteint
+Switch it on	L'allumer
+Switch it off	L'éteindre
+it is switched on	il est allumé
+it is switched off	il est éteint
+switch it on	l'allumer
+switch it off	l'éteindre
+a print or another job is done	une impression ou une autre tâche est finie
+a job went wrong	une tâche a mal tourné
+make one more	en fabriquer une de plus
+then {1}	alors {1}
+{1}: it is switched on	{1} : il est allumé
+{1}: it is switched off	{1} : il est éteint
+{1}: switch it on	{1} : l'allumer
+{1}: switch it off	{1} : l'éteindre
+{1}: a print or another job is done	{1} : une impression ou une autre tâche est finie
+{1}: a job went wrong	{1} : une tâche a mal tourné
+{1}: make one more	{1} : en fabriquer une de plus
+For a device that this phone does not know.	Pour un appareil que ce téléphone ne connaît pas.
