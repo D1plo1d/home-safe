@@ -62,6 +62,12 @@ const PULLS: usize = 64;
 /// Entries held in memory: up to 8 kB each.
 const LOOSE: usize = if cfg!(feature = "compact") { 1 } else { 4 };
 const LOOSE_FOR: u64 = 60_000;
+/// For how long an entry is not fetched again that no device could give, though they said that
+/// they have it; and one from a device that did not answer, which may be starting. A browser
+/// that waits for it hears of it in that time. Until it is over, browsers are not told of the
+/// entry, and what they do not know of they take not to be there.
+const NOT_THERE: u64 = 30_000;
+const NO_ANSWER: u64 = 2_000;
 /// Questions of other devices kept until there is time for them.
 const QUESTIONS: usize = 8;
 /// What is said lately to be on a card, or of no use, by its id.
@@ -414,6 +420,8 @@ struct Pull {
     have: u16,
     asked: Vec<(u32, u64)>,
     heard: u64,
+    /// One that should have it did not answer.
+    unheard: bool,
 }
 
 impl Pull {
@@ -667,6 +675,7 @@ impl Vaults {
             have: 0,
             asked: Vec::new(),
             heard: now,
+            unheard: false,
         };
         // A browser is not to wait for what this device wants for itself.
         if wanted && self.pulls.front().is_some_and(|front| !front.wanted) {
@@ -1011,12 +1020,14 @@ impl Vaults {
             if up.contains(from) && now < pull.heard + SILENT {
                 break;
             }
+            pull.unheard = true;
             pull.leave_source(now);
         }
         let Some(from) = pull.from.first().copied() else {
             let pull = self.pulls.pop_front().expect("it is there");
             if pull.wanted {
-                remember(&mut self.useless, (pull.id, now + LOOSE_FOR / 2));
+                let wait = if pull.unheard { NO_ANSWER } else { NOT_THERE };
+                remember(&mut self.useless, (pull.id, now + wait));
             }
             return;
         };

@@ -437,6 +437,27 @@ fn what_one_browser_leaves_another_finds_with_two_devices_unplugged() {
 
 /// Two devices that each got something the other did not are the same again once they meet,
 /// and what puts a log together takes what it replaces away on all of them.
+/// The device with the card was starting when a browser wanted an entry from it. The next
+/// browser is told of that entry all the same: it takes what it is told for all there is.
+#[test]
+fn an_entry_that_could_not_be_had_for_a_moment_is_still_told_of() {
+    let mut rig = Rig::new(2, &[1]);
+    let entries = [change(1, 1, 1), change(1, 1, 2)];
+    let log = Entry::read(&entries[0]).unwrap().log;
+    for entry in &entries {
+        assert_eq!(rig.add(0, entry), Status::OK);
+    }
+    let all = sorted(&[&entries[0], &entries[1]]);
+    rig.run(60_000);
+    assert_eq!(rig.log(0, &log), (1, all.clone()));
+    rig.on[1] = false;
+    assert_eq!(rig.get(0, &log, &id(&entries[0])), None);
+    rig.on[1] = true;
+    rig.run(12_000);
+    assert_eq!(rig.log(0, &log), (1, all));
+    assert_eq!(rig.get(0, &log, &id(&entries[0])), Some(entries[0].clone()));
+}
+
 #[test]
 fn copies_that_went_apart_come_together() {
     let mut rig = Rig::new(3, &[0, 1]);
