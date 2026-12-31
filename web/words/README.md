@@ -33,3 +33,6 @@ warned any more.
 
 Write it in English in the page, and put it into all eight files. `node tools/words/words.mjs --left` lists what is missing, and CI does not
 let a sentence through that is in none. Say things whole: what is put together from pieces cannot be said in every language.
+
+The tests in Chrome find what that cannot see in the source: with `MISSED=<file>`, what was on a page during a test and is in no other
+language is added to that file. Names that people gave are in there, too.

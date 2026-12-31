@@ -207,13 +207,10 @@ If the phone says there is no internet, choose to stay connected.	Si le téléph
 Come back to this page	Revenir à cette page
 It carries on by itself.	Cela continue tout seul.
 Connect your device	Connecter votre appareil
-{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>Quand il est prêt à écouter, son voyant donne un bref clignotement bleu toutes les deux secondes.</1>
 Wi-Fi network	Réseau Wi-Fi
 Use another	En utiliser un autre
 Wi-Fi password	Mot de passe Wi-Fi
 Name for the device	Nom de l'appareil
-{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>Il clignote encore en bleu ?<2>Alors il n'a pas entendu la musique. Toucher pour réessayer.</2></1>
-{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>Quand il est prêt, son voyant donne un bref clignotement bleu toutes les deux secondes.</1>
 Connect	Connecter
 Send by sound	Envoyer par le son
 Use {1}	Utiliser {1}
@@ -271,7 +268,6 @@ Use the account's list here	Utiliser ici la liste du compte
 Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Se connecter pour partager cette liste avec vos autres téléphones et ordinateurs, et pour qu'ils trouvent vos appareils même là où les noms ne marchent pas :
 Test account	Compte de test
 Point the camera at its light	Pointer la caméra vers son voyant
-{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>Pendant cinq minutes après sa connexion à votre Wi-Fi, le voyant de l'appareil vacille en vert. Ce vacillement est son adresse.</1>
 Hold the phone still, about a hand's length from the light.	Tenir le téléphone immobile, à environ une longueur de main du voyant.
 It takes around ten seconds.	Cela prend une dizaine de secondes.
 Cancel	Annuler
@@ -292,7 +288,6 @@ Switch it on, then come back here.	L'activer, puis revenir ici.
 I'm at home and my Wi-Fi is down	Je suis chez moi et mon Wi-Fi est en panne
 Could not reach	Injoignable :
 Check that it has power and that this phone is on the same Wi-Fi network.	Vérifier qu'il est alimenté et que ce téléphone est sur le même réseau Wi-Fi.
-{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>Si son adresse a changé, ce téléphone peut lire la nouvelle sur son voyant. Éteindre et rallumer l'appareil ; quand son voyant vacille en vert, utiliser la caméra.</1>
 Is your Wi-Fi down?	Votre Wi-Fi est-il en panne ?
 Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Alors <1/> crée son propre réseau Wi-Fi, et ce téléphone peut le rejoindre.
 My Wi-Fi is down	Mon Wi-Fi est en panne
@@ -886,3 +881,33 @@ Change how printers are set up	Changer la configuration des imprimantes
 A print or another job is done	Une impression ou une autre tâche est finie
 A job went wrong	Une tâche a mal tourné
 Make one more	En fabriquer une de plus
+When it is ready to listen, its light gives a short blue blink every two seconds.	Quand il est prêt à écouter, son voyant donne un bref clignotement bleu toutes les deux secondes.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	Il clignote encore en bleu ?<1>Alors il n'a pas entendu la musique. Toucher pour réessayer.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Quand il est prêt, son voyant donne un bref clignotement bleu toutes les deux secondes.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Pendant cinq minutes après sa connexion à votre Wi-Fi, le voyant de l'appareil vacille en vert.
+The flicker is its address.	Ce vacillement est son adresse.
+If its address has changed, this phone can read the new one from its light.	Si son adresse a changé, ce téléphone peut lire la nouvelle sur son voyant.
+Switch the device off and on again; when its light flickers green, use the camera.	Éteindre et rallumer l'appareil ; quand son voyant vacille en vert, utiliser la caméra.
+For all your devices.	Pour tous vos appareils.
+For {1}.	Pour {1}.
+Change the programs that run on it	Changer les programmes qui y tournent
+It is switched on	Il est allumé
+It is switched off	Il est éteint
+Switch it on	L'allumer
+Switch it off	L'éteindre
+it is switched on	il est allumé
+it is switched off	il est éteint
+switch it on	l'allumer
+switch it off	l'éteindre
+a print or another job is done	une impression ou une autre tâche est finie
+a job went wrong	une tâche a mal tourné
+make one more	en fabriquer une de plus
+then {1}	alors {1}
+{1}: it is switched on	{1} : il est allumé
+{1}: it is switched off	{1} : il est éteint
+{1}: switch it on	{1} : l'allumer
+{1}: switch it off	{1} : l'éteindre
+{1}: a print or another job is done	{1} : une impression ou une autre tâche est finie
+{1}: a job went wrong	{1} : une tâche a mal tourné
+{1}: make one more	{1} : en fabriquer une de plus
+For a device that this phone does not know.	Pour un appareil que ce téléphone ne connaît pas.

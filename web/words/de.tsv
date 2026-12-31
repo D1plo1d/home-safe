@@ -207,13 +207,10 @@ If the phone says there is no internet, choose to stay connected.	Wenn das Telef
 Come back to this page	Zu dieser Seite zurückkommen
 It carries on by itself.	Es geht von selbst weiter.
 Connect your device	Dein Gerät verbinden
-{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>Wenn es bereit ist zuzuhören, blinkt sein Licht alle zwei Sekunden kurz blau.</1>
 Wi-Fi network	WLAN-Netzwerk
 Use another	Ein anderes verwenden
 Wi-Fi password	WLAN-Passwort
 Name for the device	Name des Geräts
-{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>Blinkt es noch blau?<2>Dann hat es die Musik nicht gehört. Tippen, um es noch einmal zu versuchen.</2></1>
-{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>Wenn es bereit ist, blinkt sein Licht alle zwei Sekunden kurz blau.</1>
 Connect	Verbinden
 Send by sound	Als Ton senden
 Use {1}	{1} verwenden
@@ -271,7 +268,6 @@ Use the account's list here	Die Liste des Kontos hier verwenden
 Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Anmelden, um diese Liste mit deinen anderen Telefonen und Computern zu teilen, und damit sie deine Geräte auch dort finden, wo Namen nicht funktionieren:
 Test account	Testkonto
 Point the camera at its light	Die Kamera auf sein Licht richten
-{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>Fünf Minuten lang, nachdem es deinem WLAN beigetreten ist, flackert das Licht des Geräts grün. Das Flackern ist seine Adresse.</1>
 Hold the phone still, about a hand's length from the light.	Das Telefon ruhig halten, etwa eine Handlänge vom Licht entfernt.
 It takes around ten seconds.	Es dauert etwa zehn Sekunden.
 Cancel	Abbrechen
@@ -292,7 +288,6 @@ Switch it on, then come back here.	Einschalten, dann hierher zurückkommen.
 I'm at home and my Wi-Fi is down	Ich bin zu Hause, und mein WLAN ist ausgefallen
 Could not reach	Nicht zu erreichen:
 Check that it has power and that this phone is on the same Wi-Fi network.	Prüfen, ob es Strom hat und ob dieses Telefon im selben WLAN ist.
-{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>Wenn sich seine Adresse geändert hat, kann dieses Telefon die neue von seinem Licht lesen. Das Gerät aus- und wieder einschalten; wenn sein Licht grün flackert, die Kamera verwenden.</1>
 Is your Wi-Fi down?	Ist dein WLAN ausgefallen?
 Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Dann macht <1/> ein eigenes WLAN, und dieses Telefon kann dem beitreten.
 My Wi-Fi is down	Mein WLAN ist ausgefallen
@@ -886,3 +881,33 @@ Change how printers are set up	Ändern, wie Drucker eingerichtet sind
 A print or another job is done	Ein Druck oder ein anderer Auftrag ist fertig
 A job went wrong	Ein Auftrag ist schiefgegangen
 Make one more	Noch eins herstellen
+When it is ready to listen, its light gives a short blue blink every two seconds.	Wenn es bereit ist zuzuhören, blinkt sein Licht alle zwei Sekunden kurz blau.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	Blinkt es noch blau?<1>Dann hat es die Musik nicht gehört. Tippen, um es noch einmal zu versuchen.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Wenn es bereit ist, blinkt sein Licht alle zwei Sekunden kurz blau.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Fünf Minuten lang, nachdem es deinem WLAN beigetreten ist, flackert das Licht des Geräts grün.
+The flicker is its address.	Das Flackern ist seine Adresse.
+If its address has changed, this phone can read the new one from its light.	Wenn sich seine Adresse geändert hat, kann dieses Telefon die neue von seinem Licht lesen.
+Switch the device off and on again; when its light flickers green, use the camera.	Das Gerät aus- und wieder einschalten; wenn sein Licht grün flackert, die Kamera verwenden.
+For all your devices.	Für alle deine Geräte.
+For {1}.	Für {1}.
+Change the programs that run on it	Die Programme ändern, die darauf laufen
+It is switched on	Es wird eingeschaltet
+It is switched off	Es wird ausgeschaltet
+Switch it on	Einschalten
+Switch it off	Ausschalten
+it is switched on	wird eingeschaltet
+it is switched off	wird ausgeschaltet
+switch it on	einschalten
+switch it off	ausschalten
+a print or another job is done	ein Druck oder ein anderer Auftrag ist fertig
+a job went wrong	ein Auftrag ist schiefgegangen
+make one more	noch eins herstellen
+then {1}	dann {1}
+{1}: it is switched on	{1}: wird eingeschaltet
+{1}: it is switched off	{1}: wird ausgeschaltet
+{1}: switch it on	{1}: einschalten
+{1}: switch it off	{1}: ausschalten
+{1}: a print or another job is done	{1}: ein Druck oder ein anderer Auftrag ist fertig
+{1}: a job went wrong	{1}: ein Auftrag ist schiefgegangen
+{1}: make one more	{1}: noch eins herstellen
+For a device that this phone does not know.	Für ein Gerät, das dieses Telefon nicht kennt.

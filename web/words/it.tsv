@@ -207,13 +207,10 @@ If the phone says there is no internet, choose to stay connected.	Se il telefono
 Come back to this page	Torna a questa pagina
 It carries on by itself.	Prosegue da sola.
 Connect your device	Collega il tuo dispositivo
-{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>Quando è pronto ad ascoltare, la sua luce dà un breve lampo blu ogni due secondi.</1>
 Wi-Fi network	Rete Wi-Fi
 Use another	Usane un'altra
 Wi-Fi password	Password Wi-Fi
 Name for the device	Nome del dispositivo
-{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>Lampeggia ancora blu?<2>Allora non ha sentito la musica. Tocca per riprovare.</2></1>
-{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>Quando è pronto, la sua luce dà un breve lampo blu ogni due secondi.</1>
 Connect	Collega
 Send by sound	Invia con il suono
 Use {1}	Usa {1}
@@ -271,7 +268,6 @@ Use the account's list here	Usa qui l'elenco dell'account
 Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Accedi per condividere questo elenco con gli altri tuoi telefoni e computer, e perché trovino i tuoi dispositivi anche dove i nomi non funzionano:
 Test account	Account di prova
 Point the camera at its light	Punta la fotocamera sulla sua luce
-{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>Per cinque minuti dopo essere entrato nel tuo Wi-Fi, la luce del dispositivo tremola verde. Quel tremolio è il suo indirizzo.</1>
 Hold the phone still, about a hand's length from the light.	Tieni fermo il telefono, a circa un palmo dalla luce.
 It takes around ten seconds.	Ci vogliono circa dieci secondi.
 Cancel	Annulla
@@ -292,7 +288,6 @@ Switch it on, then come back here.	Attivala, poi torna qui.
 I'm at home and my Wi-Fi is down	Sono a casa e il mio Wi-Fi non funziona
 Could not reach	Non raggiungibile:
 Check that it has power and that this phone is on the same Wi-Fi network.	Controlla che abbia corrente e che questo telefono sia sulla stessa rete Wi-Fi.
-{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>Se il suo indirizzo è cambiato, questo telefono può leggere quello nuovo dalla sua luce. Spegni e riaccendi il dispositivo; quando la luce tremola verde, usa la fotocamera.</1>
 Is your Wi-Fi down?	Il tuo Wi-Fi non funziona?
 Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Allora <1/> crea una rete Wi-Fi tutta sua, e questo telefono può entrarci.
 My Wi-Fi is down	Il mio Wi-Fi non funziona
@@ -886,3 +881,33 @@ Change how printers are set up	Cambiare come sono configurate le stampanti
 A print or another job is done	Una stampa o un altro lavoro è finito
 A job went wrong	Un lavoro è andato storto
 Make one more	Fanne uno in più
+When it is ready to listen, its light gives a short blue blink every two seconds.	Quando è pronto ad ascoltare, la sua luce dà un breve lampo blu ogni due secondi.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	Lampeggia ancora blu?<1>Allora non ha sentito la musica. Tocca per riprovare.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Quando è pronto, la sua luce dà un breve lampo blu ogni due secondi.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Per cinque minuti dopo essere entrato nel tuo Wi-Fi, la luce del dispositivo tremola verde.
+The flicker is its address.	Quel tremolio è il suo indirizzo.
+If its address has changed, this phone can read the new one from its light.	Se il suo indirizzo è cambiato, questo telefono può leggere quello nuovo dalla sua luce.
+Switch the device off and on again; when its light flickers green, use the camera.	Spegni e riaccendi il dispositivo; quando la luce tremola verde, usa la fotocamera.
+For all your devices.	Per tutti i tuoi dispositivi.
+For {1}.	Per {1}.
+Change the programs that run on it	Cambiare i programmi che ci girano
+It is switched on	Viene acceso
+It is switched off	Viene spento
+Switch it on	Accenderlo
+Switch it off	Spegnerlo
+it is switched on	viene acceso
+it is switched off	viene spento
+switch it on	accenderlo
+switch it off	spegnerlo
+a print or another job is done	una stampa o un altro lavoro è finito
+a job went wrong	un lavoro è andato storto
+make one more	fanne uno in più
+then {1}	allora {1}
+{1}: it is switched on	{1}: viene acceso
+{1}: it is switched off	{1}: viene spento
+{1}: switch it on	{1}: accenderlo
+{1}: switch it off	{1}: spegnerlo
+{1}: a print or another job is done	{1}: una stampa o un altro lavoro è finito
+{1}: a job went wrong	{1}: un lavoro è andato storto
+{1}: make one more	{1}: fanne uno in più
+For a device that this phone does not know.	Per un dispositivo che questo telefono non conosce.

@@ -207,13 +207,10 @@ If the phone says there is no internet, choose to stay connected.	Якщо те�
 Come back to this page	Поверніться на цю сторінку
 It carries on by itself.	Далі вона йде сама.
 Connect your device	З’єднайте свій пристрій
-{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>Коли він готовий слухати, його світло коротко блимає синім що дві секунди.</1>
 Wi-Fi network	Мережа Wi-Fi
 Use another	Узяти іншу
 Wi-Fi password	Пароль Wi-Fi
 Name for the device	Назва пристрою
-{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>Досі блимає синім?<2>Тоді він не почув музики. Торкніться, щоб спробувати ще раз.</2></1>
-{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>Коли він готовий, його світло коротко блимає синім що дві секунди.</1>
 Connect	З’єднати
 Send by sound	Надіслати звуком
 Use {1}	Скористатися {1}
@@ -271,7 +268,6 @@ Use the account's list here	Узяти тут список з обліковог
 Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Увійдіть, щоб ділитися цим списком з вашими іншими телефонами й комп’ютерами і щоб вони знаходили ваші пристрої навіть там, де назви не працюють:
 Test account	Пробний обліковий запис
 Point the camera at its light	Наведіть камеру на його світло
-{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>П’ять хвилин після приєднання до вашого Wi-Fi світло пристрою блимає зеленим. Це блимання — його адреса.</1>
 Hold the phone still, about a hand's length from the light.	Тримайте телефон нерухомо, приблизно на довжину долоні від світла.
 It takes around ten seconds.	Це триває близько десяти секунд.
 Cancel	Скасувати
@@ -292,7 +288,6 @@ Switch it on, then come back here.	Увімкніть його, а потім п
 I'm at home and my Wi-Fi is down	Я вдома, і мій Wi-Fi не працює
 Could not reach	Не вдалося з’єднатися з
 Check that it has power and that this phone is on the same Wi-Fi network.	Перевірте, чи є живлення і чи цей телефон у тій самій мережі Wi-Fi.
-{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>Якщо його адреса змінилася, цей телефон може прочитати нову з його світла. Вимкніть і ввімкніть пристрій; коли його світло почне блимати зеленим, скористайтеся камерою.</1>
 Is your Wi-Fi down?	Ваш Wi-Fi не працює?
 Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Тоді <1/> створює власну мережу Wi-Fi, і цей телефон може до неї приєднатися.
 My Wi-Fi is down	Мій Wi-Fi не працює
@@ -886,3 +881,33 @@ Change how printers are set up	Змінювати налаштування пр�
 A print or another job is done	Друк або інше завдання завершено
 A job went wrong	Завдання не вдалося
 Make one more	Зробити ще одне
+When it is ready to listen, its light gives a short blue blink every two seconds.	Коли він готовий слухати, його світло коротко блимає синім що дві секунди.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	Досі блимає синім?<1>Тоді він не почув музики. Торкніться, щоб спробувати ще раз.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Коли він готовий, його світло коротко блимає синім що дві секунди.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	П’ять хвилин після приєднання до вашого Wi-Fi світло пристрою блимає зеленим.
+The flicker is its address.	Це блимання — його адреса.
+If its address has changed, this phone can read the new one from its light.	Якщо його адреса змінилася, цей телефон може прочитати нову з його світла.
+Switch the device off and on again; when its light flickers green, use the camera.	Вимкніть і ввімкніть пристрій; коли його світло почне блимати зеленим, скористайтеся камерою.
+For all your devices.	Для всіх ваших пристроїв.
+For {1}.	Для {1}.
+Change the programs that run on it	Змінювати програми, що на ньому працюють
+It is switched on	Його вмикають
+It is switched off	Його вимикають
+Switch it on	Увімкнути
+Switch it off	Вимкнути
+it is switched on	його вмикають
+it is switched off	його вимикають
+switch it on	увімкнути
+switch it off	вимкнути
+a print or another job is done	друк або інше завдання завершено
+a job went wrong	завдання не вдалося
+make one more	зробити ще одне
+then {1}	тоді {1}
+{1}: it is switched on	{1}: його вмикають
+{1}: it is switched off	{1}: його вимикають
+{1}: switch it on	{1}: увімкнути
+{1}: switch it off	{1}: вимкнути
+{1}: a print or another job is done	{1}: друк або інше завдання завершено
+{1}: a job went wrong	{1}: завдання не вдалося
+{1}: make one more	{1}: зробити ще одне
+For a device that this phone does not know.	Для пристрою, якого цей телефон не знає.

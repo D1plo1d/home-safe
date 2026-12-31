@@ -1952,7 +1952,7 @@ async function open(device, transport, connected = async () => {}, title = devic
   frame.addEventListener("load", () => toApp({ name: name || device.name, tongue: tongue.code ?? undefined }), { once: true });
   frame.hidden = false;
   $("shell").hidden = true;
-  frame.srcdoc = await tongue.within(html);
+  frame.srcdoc = await tongue.within(html, name || device.name);
   HOST?.device(title);
   const close = (message) => {
     if (over.signal.aborted) return;
@@ -1987,7 +1987,7 @@ function called() {
     for (const [key, is] of Object.entries(at)) { if (typeof is !== "string") look(is); else if (/^(name|network|called|title|who)$/.test(key)) all.add(is); }
   };
   look(vault.data);
-  if (vault.wifi) all.add(vault.wifi.network);
+  if (vault.data && vault.wifi) all.add(vault.wifi.network);
   return all;
 }
 const tongue = tongues({ storage, names: called });

@@ -21,7 +21,8 @@ const isChecked = ([english, is, by]) => by?.split(" ").at(-1) === seen(english,
 const NOT = /^tongue-|^(English|Deutsch|Italiano|Polski|Home Secure|Google|Apple|Android|Chromebook|Mac|Windows|Linux|Edge|Firefox|Samsung Internet|Chrome|Safari|Tailscale|tskey|Bearer \{1\})$|^https?:|^meet\.|^home-secure |^\(pointer|^@page|^translate|^500 |^That is not a (SHA-256|PNG picture)$|^(is|are|no names here|the vault's keys lead nowhere|Add \{name\}|It is not here)$/;
 /** What is put into the middle of others, or comes from a device. */
 const WORDS = ["phone", "computer", "tablet", "phone or computer", "app", "browser", "your device", "{1} is", "{1} are", "the same one", "Switch it on and off", "See what its camera sees", "Watch what it has recorded", "Give agents and guests access", "Read and change what devices share",
-  "See the queue and the printers", "Add things to make", "Change what is in the queue, and its order", "Run the printers, and change filament", "Take work back from other printers", "Change how printers are set up", "A print or another job is done", "A job went wrong", "Make one more"];
+  "See the queue and the printers", "Add things to make", "Change what is in the queue, and its order", "Run the printers, and change filament", "Take work back from other printers", "Change how printers are set up", "A print or another job is done", "A job went wrong", "Make one more",
+  "Change the programs that run on it", ...["it is switched on", "it is switched off", "switch it on", "switch it off", "a print or another job is done", "a job went wrong", "make one more"].flatMap((it) => [it, `{1}: ${it}`]), "It is switched on", "It is switched off", "Switch it on", "Switch it off", "then {1}", "For all your devices."];
 function all() {
   const { found, add } = gather((is) => NOT.test(is));
   WORDS.forEach(add);

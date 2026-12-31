@@ -207,13 +207,10 @@ If the phone says there is no internet, choose to stay connected.	Si el teléfon
 Come back to this page	Volver a esta página
 It carries on by itself.	Sigue solo.
 Connect your device	Conectar tu dispositivo
-{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>Cuando está listo para escuchar, su luz da un breve destello azul cada dos segundos.</1>
 Wi-Fi network	Red wifi
 Use another	Usar otra
 Wi-Fi password	Contraseña wifi
 Name for the device	Nombre del dispositivo
-{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>¿Sigue parpadeando en azul?<2>Entonces no oyó la música. Tocar para volver a intentarlo.</2></1>
-{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>Cuando está listo, su luz da un breve destello azul cada dos segundos.</1>
 Connect	Conectar
 Send by sound	Enviar por sonido
 Use {1}	Usar {1}
@@ -271,7 +268,6 @@ Use the account's list here	Usar aquí la lista de la cuenta
 Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Iniciar sesión para compartir esta lista con tus otros teléfonos y ordenadores, y para que encuentren tus dispositivos incluso donde los nombres no funcionan:
 Test account	Cuenta de prueba
 Point the camera at its light	Apuntar la cámara a su luz
-{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>Durante cinco minutos tras unirse a tu wifi, la luz del dispositivo parpadea en verde. El parpadeo es su dirección.</1>
 Hold the phone still, about a hand's length from the light.	Mantener el teléfono quieto, a un palmo de la luz.
 It takes around ten seconds.	Tarda unos diez segundos.
 Cancel	Cancelar
@@ -292,7 +288,6 @@ Switch it on, then come back here.	Activarla, y volver aquí.
 I'm at home and my Wi-Fi is down	Estoy en casa y mi wifi no funciona
 Could not reach	No se pudo acceder a
 Check that it has power and that this phone is on the same Wi-Fi network.	Comprobar que tiene corriente y que este teléfono está en la misma red wifi.
-{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>Si su dirección ha cambiado, este teléfono puede leer la nueva en su luz. Apagar y encender el dispositivo; cuando su luz parpadee en verde, usar la cámara.</1>
 Is your Wi-Fi down?	¿Tu wifi no funciona?
 Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Entonces <1/> crea una red wifi propia, y este teléfono puede unirse a ella.
 My Wi-Fi is down	Mi wifi no funciona
@@ -886,3 +881,33 @@ Change how printers are set up	Cambiar cómo están configuradas las impresoras
 A print or another job is done	Ha terminado una impresión u otro trabajo
 A job went wrong	Un trabajo ha salido mal
 Make one more	Hacer una más
+When it is ready to listen, its light gives a short blue blink every two seconds.	Cuando está listo para escuchar, su luz da un breve destello azul cada dos segundos.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	¿Sigue parpadeando en azul?<1>Entonces no oyó la música. Tocar para volver a intentarlo.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Cuando está listo, su luz da un breve destello azul cada dos segundos.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Durante cinco minutos tras unirse a tu wifi, la luz del dispositivo parpadea en verde.
+The flicker is its address.	El parpadeo es su dirección.
+If its address has changed, this phone can read the new one from its light.	Si su dirección ha cambiado, este teléfono puede leer la nueva en su luz.
+Switch the device off and on again; when its light flickers green, use the camera.	Apagar y encender el dispositivo; cuando su luz parpadee en verde, usar la cámara.
+For all your devices.	Para todos tus dispositivos.
+For {1}.	Para {1}.
+Change the programs that run on it	Cambiar los programas que se ejecutan en él
+It is switched on	Se enciende
+It is switched off	Se apaga
+Switch it on	Encenderlo
+Switch it off	Apagarlo
+it is switched on	se enciende
+it is switched off	se apaga
+switch it on	encenderlo
+switch it off	apagarlo
+a print or another job is done	ha terminado una impresión u otro trabajo
+a job went wrong	un trabajo ha salido mal
+make one more	hacer una más
+then {1}	entonces {1}
+{1}: it is switched on	{1}: se enciende
+{1}: it is switched off	{1}: se apaga
+{1}: switch it on	{1}: encenderlo
+{1}: switch it off	{1}: apagarlo
+{1}: a print or another job is done	{1}: ha terminado una impresión u otro trabajo
+{1}: a job went wrong	{1}: un trabajo ha salido mal
+{1}: make one more	{1}: hacer una más
+For a device that this phone does not know.	Para un dispositivo que este teléfono no conoce.

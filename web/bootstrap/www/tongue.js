@@ -58,6 +58,8 @@ export function tongues({ storage, names, changed }) {
         document.documentElement.lang = want || "en";
         draw();
         stop = now?.watch(document.body) ?? null;
+        // For the tests: what is in no other language is in `missed`.
+        globalThis.hsTongue = now;
         changed?.();
         return;
       }
@@ -73,14 +75,14 @@ export function tongues({ storage, names, changed }) {
     if (what === "understood") { keep(WARNED, warned = now.code); draw(); }
   });
 
-  /** A device's app, with what puts it into this language if it has none of its own and says that it may be: only such ones
+  /** The app of a device with this name, with what puts it into this language if it has none of its own and says that it may be: only such ones
    *  are changed, and only after what the device said of them was checked. */
-  async function within(html) {
+  async function within(html, name) {
     if (!now || !/<meta name="home-secure-tongue" content="page">/.test(html)) return html;
     const [units, words] = await Promise.all(["units.js", "words.js"].map(async (name) => (await fetch(name)).text()));
-    const given = JSON.stringify({ words: now.words, joins: now.joins }).replaceAll("<", "\\u003c");
+    const given = JSON.stringify({ words: now.words, joins: now.joins, name }).replaceAll("<", "\\u003c");
     const script = `<script>${`${units}\n${words}`.replaceAll("</script", "<\\/script")}
-document.documentElement.lang = "${now.code}"; hsWords({ ...${given}, names: () => new Set() }).watch(document);</script>`;
+document.documentElement.lang = "${now.code}"; { const given = ${given}; globalThis.hsTongue = hsWords({ ...given, names: () => new Set([given.name]) }); hsTongue.watch(document); }</script>`;
     return html.replace(/^(\s*<!doctype html>)?/i, (doctype) => doctype + script);
   }
   speak();

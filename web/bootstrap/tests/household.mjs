@@ -4,7 +4,7 @@
 import { decode, encode } from "../www/proto.js";
 import { Answer, Request, Status } from "../www/messages.js";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -61,8 +61,17 @@ export const origin = `http://localhost:${site.address().port}`;
 export const browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome", args: ["--no-sandbox"] });
 
 // Somebody with a phone of their own.
-export async function somebody(name) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+export async function somebody(name, locale = "en-US") {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale });
+  // With MISSED=<file>, what is on the page and in no other language is added to that file: web/words/README.md.
+  if (process.env.MISSED) {
+    const read = (file) => readFileSync(join(import.meta.dirname, "../../words", file), "utf8"), told = new Set();
+    const words = Object.fromEntries(read("de.tsv").split("\n").filter(Boolean).map((line) => line.split("\t")));
+    await context.exposeBinding("hsMissed", (_, text) => { if (!told.has(text)) appendFileSync(process.env.MISSED, `${text}\n`); told.add(text); });
+    await context.addInitScript(`${read("units.js")}\n${read("words.js")}
+      { const into = hsWords({ words: ${JSON.stringify(words)}, names: () => new Set() }), told = new Set();
+      setInterval(() => { into.page(document.documentElement.cloneNode(true)); for (const it of into.missed) if (!told.has(it)) { told.add(it); hsMissed(it); } }, 200); }`);
+  }
   const page = await context.newPage();
   page.on("pageerror", (e) => console.log(`    ${name}: page exception: ${e.message}`));
   const cdp = await context.newCDPSession(page);

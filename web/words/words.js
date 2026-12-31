@@ -33,6 +33,8 @@ globalThis.hsWords = ({ words, names, joins = " " }) => {
       const found = of.exec(is);
       if (found && found.slice(1).every((it, k) => fits(it, parts[k]) && (!slight || settled(it)))) return back(to.replace(/\{(\d+)\}/g, (_, k) => within(found[k])));
     }
+    // `Agent.`, where what is before the stop came from elsewhere.
+    if (/[^.]\.$/.test(is) && exact.has(is.slice(0, -1))) return `${back(exact.get(is.slice(0, -1)))}${joins ? "." : "。"}`;
     // `silk black PLA`: what it is made of comes first in all of them.
     const all = text.split(" "), looks = all.findIndex((word) => !COLOURS.has(word));
     if (looks > 0 && all.length - looks <= 2) return [...all.slice(looks), ...all.slice(0, looks).reverse().map((word) => exact.get(word) ?? word)].join(" ");
@@ -61,7 +63,7 @@ globalThis.hsWords = ({ words, names, joins = " " }) => {
   }
 
   // What has been put here already, and what it was then: it is not looked at again.
-  const done = new WeakMap(), isDone = (node) => (node.nodeType === Node.TEXT_NODE ? done.get(node) === node.data || !/\S/.test(node.data) : [...node.childNodes].every(isDone));
+  const attributes = new WeakMap(), done = new WeakMap(), isDone = (node) => (node.nodeType === Node.TEXT_NODE ? done.get(node) === node.data || !/\S/.test(node.data) : [...node.childNodes].every(isDone));
   // Where a sentence can go on: what is around these is looked at, too.
   const INLINE = "strong,b,em,i,span,a,small,sup,sub,mark,br";
   // What is not to be translated is a thing in the middle of a sentence, or by itself.
@@ -103,7 +105,10 @@ globalThis.hsWords = ({ words, names, joins = " " }) => {
     const now = names();
     if (now.size !== leave.size || [...now].some((name) => !leave.has(name))) { leave = now; known = new Map(); }
     for (const at of root.querySelectorAll("[placeholder],[title],[aria-label],[alt]")) {
-      for (const name of ["placeholder", "title", "aria-label", "alt"]) { const was = at.getAttribute(name), is = was && put(was); if (is && is !== was) { changes.push({ at, name, was }); at.setAttribute(name, is); } }
+      for (const name of ["placeholder", "title", "aria-label", "alt"]) {
+        const was = at.getAttribute(name), mine = attributes.get(at) ?? {}, is = was && was !== mine[name] ? put(was) : null;
+        if (is && is !== was) { changes.push({ at, name, was }); attributes.set(at, { ...mine, [name]: is }); at.setAttribute(name, is); }
+      }
     }
     // What is chosen is told by what it says, if nothing else is there for that.
     for (const at of root.querySelectorAll("option:not([value])")) at.setAttribute("value", at.textContent);

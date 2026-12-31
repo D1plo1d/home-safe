@@ -423,6 +423,11 @@ jobs:
       - name: Install Playwright
         working-directory: web/bootstrap
         run: npm install --no-save playwright-core
+      # Every sentence is in all eight languages, and says the same in the middle.
+      - name: The languages have all that the app says
+        run: |
+          npm install --no-save --no-audit --no-fund acorn
+          node tools/words/words.mjs
       # Messages with anything in them, written by another library.
       - name: The page reads and writes messages as others do
         run: |
@@ -484,6 +489,10 @@ jobs:
       - name: People who use somebody else's devices
         run: |
           timeout 390 node web/bootstrap/tests/people.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The app in other languages
+        run: |
+          timeout 290 node web/bootstrap/tests/tongue.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # Two phones with one vault and no server: what one changes reaches the other
       # through devices, one of which has an SD card.

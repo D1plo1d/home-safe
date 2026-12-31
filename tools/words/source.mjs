@@ -65,7 +65,7 @@ export function script(text, add) {
     const bare = text.replace(/\u0001|<\/?\d+\/?>/g, " ").trim();
     if (!/ /.test(bare) && !/^[A-Z][a-z]+[.:?…]?$/.test(bare)) return;
     if (/^[a-z-]+(:|;)|[{};]\s|=>|^[.#[]|^--|var\(--|^\p{Ll}[\w-]* [\w-]+$/u.test(bare) && !text.includes(HOLE)) return;
-    if (/^[.#[<{]|\w=|,\.\w|\w,application\//.test(bare)) return;
+    if (/^[.#[<{]/.test(text.replace(/<\/?\d+\/?>/g, " ").trim()) || /\w=|,\.\w|\w,application\//.test(bare)) return;
     add(text);
   };
   const piece = (html) => split(tree(html, say), (run) => say(said(run).text));
@@ -99,6 +99,9 @@ export function gather(not = () => false) {
       let k = 0;
       // What stands before or after a sentence of its own is one by itself.
       const bare = /[.?!…]/.test(one) ? one.replace(/^\u0001 (?=\p{Lu})/u, "").replace(/(?<=[.?!…])[ \u0001]+$/, "") : one;
+      // `${light}<span>It is on.</span>`: what is within is by itself, as there is only a picture before it.
+      const [, inside] = /^\u0001 ?<(?:\d+)>(.*)<\/\d+>$/.exec(bare) ?? [];
+      if (inside) { add(inside); continue; }
       const is = counted(bare).is.replace(/\u0001/g, () => `{${++k}}`);
       if (!not(is) && /\p{L}{2,}/u.test(is.replace(/\{\d+\}|<\/?\d+\/?>/g, " "))) found.add(is);
     }

@@ -207,13 +207,10 @@ If the phone says there is no internet, choose to stay connected.	Pokud telefon 
 Come back to this page	Vraťte se na tuto stránku
 It carries on by itself.	Pokračuje sama.
 Connect your device	Připojte své zařízení
-{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>Až bude připravené naslouchat, jeho světlo každé dvě sekundy krátce modře blikne.</1>
 Wi-Fi network	Síť Wi-Fi
 Use another	Použít jinou
 Wi-Fi password	Heslo Wi-Fi
 Name for the device	Název zařízení
-{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>Pořád bliká modře?<2>Pak neslyšelo hudbu. Klepněte a zkuste to znovu.</2></1>
-{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>Až bude připravené, jeho světlo každé dvě sekundy krátce modře blikne.</1>
 Connect	Připojit
 Send by sound	Poslat zvukem
 Use {1}	Použít {1}
@@ -271,7 +268,6 @@ Use the account's list here	Použít tu seznam z účtu
 Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	Přihlaste se, abyste tento seznam sdíleli se svými ostatními telefony a počítači a aby našly vaše zařízení i tam, kde názvy nefungují:
 Test account	Zkušební účet
 Point the camera at its light	Namiřte fotoaparát na jeho světlo
-{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>Pět minut poté, co se připojí k vaší Wi-Fi, světlo zařízení zeleně bliká. To blikání je jeho adresa.</1>
 Hold the phone still, about a hand's length from the light.	Držte telefon v klidu, asi na délku dlaně od světla.
 It takes around ten seconds.	Trvá to asi deset sekund.
 Cancel	Zrušit
@@ -292,7 +288,6 @@ Switch it on, then come back here.	Zapněte ji a pak se sem vraťte.
 I'm at home and my Wi-Fi is down	Jsem doma a Wi-Fi mi nejde
 Could not reach	Není v dosahu:
 Check that it has power and that this phone is on the same Wi-Fi network.	Zkontrolujte, zda má proud a zda je tento telefon ve stejné síti Wi-Fi.
-{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>Pokud se jeho adresa změnila, tento telefon může novou přečíst z jeho světla. Zařízení vypněte a zapněte; až jeho světlo začne zeleně blikat, použijte fotoaparát.</1>
 Is your Wi-Fi down?	Nejde vám Wi-Fi?
 Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	Pak <1/> vytvoří vlastní síť Wi-Fi a tento telefon se k ní může připojit.
 My Wi-Fi is down	Wi-Fi mi nejde
@@ -886,3 +881,33 @@ Change how printers are set up	Měnit nastavení tiskáren
 A print or another job is done	Tisk nebo jiná úloha je hotová
 A job went wrong	Úloha se nepovedla
 Make one more	Vyrobit ještě jeden
+When it is ready to listen, its light gives a short blue blink every two seconds.	Až bude připravené naslouchat, jeho světlo každé dvě sekundy krátce modře blikne.
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	Pořád bliká modře?<1>Pak neslyšelo hudbu. Klepněte a zkuste to znovu.</1>
+When it is ready, its light gives a short blue blink every two seconds.	Až bude připravené, jeho světlo každé dvě sekundy krátce modře blikne.
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Pět minut poté, co se připojí k vaší Wi-Fi, světlo zařízení zeleně bliká.
+The flicker is its address.	To blikání je jeho adresa.
+If its address has changed, this phone can read the new one from its light.	Pokud se jeho adresa změnila, tento telefon může novou přečíst z jeho světla.
+Switch the device off and on again; when its light flickers green, use the camera.	Zařízení vypněte a zapněte; až jeho světlo začne zeleně blikat, použijte fotoaparát.
+For all your devices.	Pro všechna vaše zařízení.
+For {1}.	Pro {1}.
+Change the programs that run on it	Měnit programy, které na něm běží
+It is switched on	Zapne se
+It is switched off	Vypne se
+Switch it on	Zapnout
+Switch it off	Vypnout
+it is switched on	zapne se
+it is switched off	vypne se
+switch it on	zapnout
+switch it off	vypnout
+a print or another job is done	tisk nebo jiná úloha je hotová
+a job went wrong	úloha se nepovedla
+make one more	vyrobit ještě jeden
+then {1}	pak {1}
+{1}: it is switched on	{1}: zapne se
+{1}: it is switched off	{1}: vypne se
+{1}: switch it on	{1}: zapnout
+{1}: switch it off	{1}: vypnout
+{1}: a print or another job is done	{1}: tisk nebo jiná úloha je hotová
+{1}: a job went wrong	{1}: úloha se nepovedla
+{1}: make one more	{1}: vyrobit ještě jeden
+For a device that this phone does not know.	Pro zařízení, které tento telefon nezná.

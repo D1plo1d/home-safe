@@ -207,13 +207,10 @@ If the phone says there is no internet, choose to stay connected.	インター�
 Come back to this page	このページに戻る
 It carries on by itself.	自動で続きます。
 Connect your device	機器を接続する
-{1}<1>When it is ready to listen, its light gives a short blue blink every two seconds.</1>	{1}<1>聞く準備ができると、ライトが 2 秒ごとに短く青く点滅します。</1>
 Wi-Fi network	Wi-Fi ネットワーク
 Use another	別のものを使う
 Wi-Fi password	Wi-Fi のパスワード
 Name for the device	機器の名前
-{1}<1>Still blinking blue?<2>Then it did not hear the music. Tap to try again.</2></1>	{1}<1>まだ青く点滅していますか?<2>音楽が聞こえていません。タップしてもう一度試してください。</2></1>
-{1}<1>When it is ready, its light gives a short blue blink every two seconds.</1>	{1}<1>準備ができると、ライトが 2 秒ごとに短く青く点滅します。</1>
 Connect	接続
 Send by sound	音で送る
 Use {1}	{1} を使う
@@ -271,7 +268,6 @@ Use the account's list here	ここでアカウントのリストを使う
 Sign in to share this list with your other phones and computers, and so that they can find your devices even where names do not work:	サインインすると、このリストをほかの電話やコンピューターと共有でき、名前が使えない所でも機器を見つけられます。
 Test account	テストアカウント
 Point the camera at its light	カメラをライトに向けてください
-{1}<1>For five minutes after it joins your Wi-Fi, the device's light flickers green. The flicker is its address.</1>	{1}<1>Wi-Fi に接続してから 5 分間、機器のライトが緑にちらつきます。そのちらつきがアドレスです。</1>
 Hold the phone still, about a hand's length from the light.	ライトから手のひらの長さほど離して、電話を動かさないでください。
 It takes around ten seconds.	10 秒ほどかかります。
 Cancel	キャンセル
@@ -292,7 +288,6 @@ Switch it on, then come back here.	オンにしてから、ここに戻ってく
 I'm at home and my Wi-Fi is down	家にいて、Wi-Fi が止まっている
 Could not reach	接続できませんでした:
 Check that it has power and that this phone is on the same Wi-Fi network.	電源が入っているか、この電話が同じ Wi-Fi にあるか確認してください。
-{1}<1>If its address has changed, this phone can read the new one from its light. Switch the device off and on again; when its light flickers green, use the camera.</1>	{1}<1>アドレスが変わった場合は、ライトから新しいアドレスを読み取れます。機器の電源を入れ直し、ライトが緑にちらついたらカメラを使ってください。</1>
 Is your Wi-Fi down?	Wi-Fi が止まっていますか?
 Then <1/> makes a Wi-Fi network of its own, and this phone can join that.	その場合は <1/> が自分の Wi-Fi を作り、この電話から接続できます。
 My Wi-Fi is down	Wi-Fi が止まっている
@@ -886,3 +881,33 @@ Change how printers are set up	プリンターの設定を変える
 A print or another job is done	プリントやほかの作業が終わりました
 A job went wrong	作業がうまくいきませんでした
 Make one more	もう 1 つ作る
+When it is ready to listen, its light gives a short blue blink every two seconds.	聞く準備ができると、ライトが 2 秒ごとに短く青く点滅します。
+Still blinking blue?<1>Then it did not hear the music. Tap to try again.</1>	まだ青く点滅していますか?<1>音楽が聞こえていません。タップしてもう一度試してください。</1>
+When it is ready, its light gives a short blue blink every two seconds.	準備ができると、ライトが 2 秒ごとに短く青く点滅します。
+For five minutes after it joins your Wi-Fi, the device's light flickers green.	Wi-Fi に接続してから 5 分間、機器のライトが緑にちらつきます。
+The flicker is its address.	そのちらつきがアドレスです。
+If its address has changed, this phone can read the new one from its light.	アドレスが変わった場合は、ライトから新しいアドレスを読み取れます。
+Switch the device off and on again; when its light flickers green, use the camera.	機器の電源を入れ直し、ライトが緑にちらついたらカメラを使ってください。
+For all your devices.	すべての機器用。
+For {1}.	{1} 用。
+Change the programs that run on it	その上で動くプログラムを変える
+It is switched on	オンになる
+It is switched off	オフになる
+Switch it on	オンにする
+Switch it off	オフにする
+it is switched on	オンになる
+it is switched off	オフになる
+switch it on	オンにする
+switch it off	オフにする
+a print or another job is done	プリントやほかの作業が終わる
+a job went wrong	作業がうまくいかない
+make one more	もう 1 つ作る
+then {1}	{1}
+{1}: it is switched on	{1}: オンになる
+{1}: it is switched off	{1}: オフになる
+{1}: switch it on	{1}: オンにする
+{1}: switch it off	{1}: オフにする
+{1}: a print or another job is done	{1}: プリントやほかの作業が終わる
+{1}: a job went wrong	{1}: 作業がうまくいかない
+{1}: make one more	{1}: もう 1 つ作る
+For a device that this phone does not know.	この電話が知らない機器用。

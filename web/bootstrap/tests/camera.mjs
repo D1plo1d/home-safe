@@ -170,6 +170,22 @@ try {
   const [hours, minutes, seconds] = (await when.textContent()).match(/\d+/g) ?? [];
   check(await when.textContent() === "Live" || seconds !== undefined, `only what was seen since is there (${hours}:${minutes}:${seconds})`);
   step("it is turned off and on, and forgets");
+
+  // Its app is in the language that the page is in: web/words/README.md.
+  await page.evaluate(() => localStorage.setItem("home-secure/tongue", "de"));
+  await page.reload();
+  await page.click("#unlock");
+  await page.locator(".devices li .open").first().click({ timeout: 20000 });
+  await app.locator("#gear").waitFor({ timeout: 60000 });
+  await when.filter({ hasText: "Live" }).waitFor({ timeout: 20000 });
+  await app.locator("#gear").click();
+  await app.locator("#on").waitFor();
+  await pause(500);
+  await shot("german");
+  const frame = page.frames().find((it) => it.url() === "about:srcdoc");
+  const left = await frame.evaluate(() => [...globalThis.hsTongue?.missed ?? ["it is in English"]].filter((it) => / /.test(it) && !/^\d+ (min|MB)$/.test(it)));
+  check(await frame.evaluate(() => document.documentElement.lang) === "de" && !left.length, `all of it is in German: ${left.join(" | ")}`);
+  step("its app is in German when the page is");
 } catch (error) {
   failed = true;
   console.log(`FAILED: ${error.message}`);
