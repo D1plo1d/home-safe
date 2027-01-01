@@ -113,6 +113,9 @@ code](provisioning.md) with zeros in place of the 64 bytes that set it up (`Setu
 anybody: it says which device this is, and no more than that. No request can be sealed to it, and the page
 says that the device has an owner when somebody scans it who has not lost anything.
 
+A printer with [PrintSpool](https://github.com/D1plo1d/home-secure-cnc) has it on its screen behind a **?**, also while
+its buttons are locked.
+
 ## Finding the device
 
 The new phone has a code and no name. So a device answers on the network also to the name that it had
@@ -163,7 +166,5 @@ it right.
 
 ## Not built
 
-- The screen of a printer ([home-secure-cnc](https://github.com/D1plo1d/home-secure-cnc)) does not show the code with no
-  secret in it yet.
 - More than 16 devices, or more than fit: the rest are in the vault's log.
 - Vaults from before 2027 have no `way` until their backup code is next entered somewhere.
