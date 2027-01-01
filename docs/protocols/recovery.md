@@ -87,9 +87,9 @@ Each device is given its own `key` and no other's. So a device takes from anothe
 itself, from somebody who has opened it before, and that comes after what it has.
 
 In the cell's [packets](cluster.md#messages) (`PeerMessage.recovery`) they say `have` (the first 8 bytes of
-whose it is, the code's number and the time), when that changes, to whoever is newly linked, and every two minutes.
+whose it is, the code's number and the time), a few times when that changes or somebody is newly linked, and every two minutes.
 Whoever has an older one asks for the newer in pieces of 1,000 bytes. A device that said it had something newer and gave
-nothing that is right is not asked for the next two minutes, so that it cannot keep the others from it.
+nothing that is right is not asked for that again in the next two minutes, nor for more than three such things, so that it cannot keep the others from it.
 
 It does not go from one cell to another. They are a person's separate groups of devices, and the phone says which of them
 have yet to hear of it.

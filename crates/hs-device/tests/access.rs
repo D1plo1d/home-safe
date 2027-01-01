@@ -1116,12 +1116,24 @@ fn taken(rig: &Rig) -> Vec<u8> {
     rig.devices.iter().map(way).collect()
 }
 
+/// Waits for that, as links take long to come about where packets are lost.
+fn until(rig: &mut Rig, want: [u8; 5], what: &str) {
+    for _ in 0..100 {
+        if taken(rig) == want {
+            return;
+        }
+        rig.run(10);
+    }
+    assert_eq!(taken(rig), want, "{what}");
+}
+
 #[test]
 fn a_new_backup_code_reaches_the_whole_cell_by_one_device() {
     for loses_one_in in [0, 5] {
         let mut rig = Rig::new(&[1, 1, 1, 1, 2]);
         rig.loses_one_in = loses_one_in;
-        rig.run(20);
+        // Until all have met: they only know each other by the first.
+        rig.run(if loses_one_in == 0 { 20 } else { 300 });
         // All but the fourth have been opened once.
         for i in [0, 1, 2, 4] {
             assert_eq!(leaves(&mut rig, i, 1, 1, UNIX + i as u64, &[]), Status::OK);
@@ -1131,13 +1143,11 @@ fn a_new_backup_code_reaches_the_whole_cell_by_one_device() {
         rig.on[2] = false;
         let all = [0, 1, 2, 3];
         assert_eq!(leaves(&mut rig, 0, 2, 2, UNIX + 50, &all), Status::OK);
-        rig.run(20);
-        assert_eq!(taken(&rig), [2, 2, 1, 0, 1], "not one that is off");
+        until(&mut rig, [2, 2, 1, 0, 1], "not one that is off");
         // It hears of it from the second, also if the first is gone by then.
         rig.on[0] = false;
         rig.on[2] = true;
-        rig.run(180);
-        assert_eq!(taken(&rig), [2, 2, 2, 0, 1]);
+        until(&mut rig, [2, 2, 2, 0, 1], "all that were opened before");
         let way = Fingerprint([102; 32]);
         let given = rig.devices[2].request_from(Some(&way), &ask(Ask::Recovery));
         assert_eq!(told!(Recovery, &given).sealed, [2; 2600], "all of it");

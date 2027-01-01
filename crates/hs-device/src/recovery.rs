@@ -276,13 +276,20 @@ const PIECE: usize = 1000;
 const PIECES: usize = MAX_LEFT.div_ceil(PIECE);
 /// How long to wait for a piece, and how often to ask for it.
 #[cfg(not(feature = "no-fleet"))]
-const ASK_AGAIN_MS: u64 = 1_500;
+const ASK_AGAIN_MS: u64 = 700;
 #[cfg(not(feature = "no-fleet"))]
-const TRIES: u8 = 5;
+const TRIES: u8 = 10;
 /// What they have is told when that changes, to whoever is new, and every two minutes, in
 /// case a packet was lost or somebody was away for a moment.
 #[cfg(not(feature = "no-fleet"))]
 const TELL_MS: u64 = 120_000;
+/// After something new, or somebody new, it is told a few times more at this interval.
+#[cfg(not(feature = "no-fleet"))]
+const TELL_SOON_MS: u64 = 4_000;
+#[cfg(not(feature = "no-fleet"))]
+const TELL_SOON: u8 = 3;
+#[cfg(not(feature = "no-fleet"))]
+const IDLE: usize = 3;
 
 #[cfg(not(feature = "no-fleet"))]
 #[derive(Default)]
@@ -290,10 +297,13 @@ pub(crate) struct Passing {
     /// Members of the cell that have been told what is here.
     told: Vec<Fingerprint>,
     tell_at: u64,
+    /// How many times more soon.
+    soon: u8,
     fetching: Option<Fetching>,
-    /// Those that said they had something newer, and it was nothing, or never came. They are
-    /// not asked again for a while, so that one of them cannot keep the others from it.
-    idle: Vec<Fingerprint>,
+    /// Those that said they had something newer, which, and it was nothing, or never came. They
+    /// are not asked for that again for a while, and for no more than [`IDLE`] such things, so
+    /// that one of them cannot keep the others from it.
+    idle: Vec<(Fingerprint, [u8; WHICH])>,
     out: Vec<(Fingerprint, Vec<u8>)>,
 }
 
@@ -316,6 +326,10 @@ fn message(say: Say<'_>) -> Vec<u8> {
 impl Passing {
     fn news(&mut self) {
         self.told.clear();
+    }
+
+    fn tell_soon(&mut self, now: u64) {
+        (self.soon, self.tell_at) = (TELL_SOON, now + TELL_SOON_MS);
     }
 }
 
@@ -361,8 +375,17 @@ impl Recoveries {
             return;
         }
         if now >= self.passing.tell_at {
-            self.passing.tell_at = now + TELL_MS;
-            self.passing.idle.clear();
+            let passing = &mut self.passing;
+            if passing.soon == 0 {
+                passing.idle.clear();
+            }
+            passing.soon = passing.soon.saturating_sub(1);
+            passing.tell_at = now
+                + if passing.soon == 0 {
+                    TELL_MS
+                } else {
+                    TELL_SOON_MS
+                };
             for who in &self.passing.told {
                 self.passing.out.push((*who, self.have(true)));
             }
@@ -370,6 +393,7 @@ impl Recoveries {
         for who in up {
             if !self.passing.told.contains(who) {
                 self.passing.told.push(*who);
+                self.passing.tell_soon(now);
                 let have = self.have(true);
                 self.passing.out.push((*who, have));
             }
@@ -378,7 +402,7 @@ impl Recoveries {
             && now >= fetching.ask_at
         {
             if fetching.tries == TRIES || !up.contains(&fetching.from) {
-                self.passing.idle.push(fetching.from);
+                self.passing.idle.push((fetching.from, fetching.which));
                 self.passing.fetching = None;
                 // Somebody else may have it.
                 self.passing.told.clear();
@@ -410,7 +434,10 @@ impl Recoveries {
                     };
                     let ours = Self::which(ours);
                     let passing = &self.passing;
-                    let asks = passing.fetching.is_none() && !passing.idle.contains(&from);
+                    let idle = passing.idle.iter().filter(|(who, _)| *who == from).count();
+                    let asks = passing.fetching.is_none()
+                        && idle < IDLE
+                        && !passing.idle.contains(&(from, *which));
                     if ours < *which && asks {
                         self.passing.fetching = Some(Fetching {
                             from,
@@ -488,7 +515,7 @@ impl Recoveries {
             let taken = |left: &Left| left.user != user && left.way() == new.way();
             !self.all.iter().any(taken)
         }) else {
-            self.passing.idle.push(from);
+            self.passing.idle.push((from, fetched.which));
             self.passing.told.clear();
             return false;
         };
