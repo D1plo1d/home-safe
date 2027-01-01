@@ -148,7 +148,6 @@ try {
   await home(phone);
   await phone.page.click("#settings");
   await phone.page.waitForSelector('[data-sign-in="dev"]');
-  check(!(await phone.page.isVisible("#others")), "nobody to let in before signing in");
   await popup(phone, '[data-sign-in="dev"]', "robin");
   await phone.page.waitForSelector("#others");
   check((await phone.page.textContent("#others")).includes("Only this one"), "only this one so far");
@@ -194,7 +193,7 @@ try {
   step("the phone is told of the new one, and lists both");
 
   // 4. The other way round: this one shows a code, and a new phone scans it,
-  // signing in to nothing. Both show the same number.
+  // signing in to nothing. Both show the same number. They meet at the device (meet.mjs).
   await phone.page.click("#add");
   await phone.page.waitForSelector(".qr svg");
   await shot(phone, "6-invite");

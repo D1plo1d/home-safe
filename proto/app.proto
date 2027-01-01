@@ -167,6 +167,18 @@ message Request {
     // Leaves that here, in place of what the same person has left before; nothing in it
     // takes that away. TOO_MANY: others have taken all the room.
     Recovery set_recovery = 117;
+
+    // Lets another phone in (docs/protocols/join.md). Opens a place where two phones leave
+    // each other letters, for ten minutes and in place of the last one of the same person:
+    // the fingerprint of the identity that follows from the QR code between them. Whoever
+    // opens a session with it can use that place, and ask nothing else. Nothing in it
+    // closes the place. TOO_MANY: others have one.
+    bytes meet = 118;
+    // Leaves a letter there, if there is one in it, and reads the next: Answer.letters.
+    // NOT_FOUND: there is no such place any more. NOT_YET: the other one has to read some of
+    // the letters first, and this one is to be left again. TAKEN: somebody else has left
+    // another one with this number.
+    Letters letters = 119;
   }
 }
 
@@ -219,6 +231,7 @@ message Answer {
     // For each `id[16] ‖ how often it has been used[4]`.
     bytes passes = 112;
     Recovery recovery = 116;
+    Letters letters = 119;
   }
 }
 
@@ -569,6 +582,17 @@ message Recovery {
   // For each device of the cell, at most 16: the first 8 bytes of its fingerprint, and the
   // first 16 of the HMAC of all this with its `key`.
   bytes tags = 7;
+}
+
+// Between two phones of which one lets the other in. They are sealed.
+message Letters {
+  // At most 3,500 bytes. Counted from 1, by each of the two for theirs.
+  bytes letter = 1;
+  uint32 number = 2;
+  // In a request: the last one that it has read. In an answer: that the other one has.
+  uint32 read = 3;
+  // In an answer: the device has room for both of them at once, so they can stay connected.
+  bool stay = 4;
 }
 
 message VaultLog {

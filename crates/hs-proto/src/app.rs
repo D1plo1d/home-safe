@@ -248,6 +248,17 @@ pub enum RequestAsk<'a> {
     /// Leaves that here, in place of what the same person has left before; nothing in it
     /// takes that away. TOO_MANY: others have taken all the room.
     SetRecovery(Recovery<'a>),
+    /// Lets another phone in (docs/protocols/join.md). Opens a place where two phones leave
+    /// each other letters, for ten minutes and in place of the last one of the same person:
+    /// the fingerprint of the identity that follows from the QR code between them. Whoever
+    /// opens a session with it can use that place, and ask nothing else. Nothing in it
+    /// closes the place. TOO_MANY: others have one.
+    Meet(&'a [u8]),
+    /// Leaves a letter there, if there is one in it, and reads the next: Answer.letters.
+    /// NOT_FOUND: there is no such place any more. NOT_YET: the other one has to read some of
+    /// the letters first, and this one is to be left again. TAKEN: somebody else has left
+    /// another one with this number.
+    Letters(Letters<'a>),
 }
 
 impl RequestAsk<'_> {
@@ -312,6 +323,8 @@ impl RequestAsk<'_> {
     pub const PASSES: u32 = 112;
     pub const RECOVERY: u32 = 116;
     pub const SET_RECOVERY: u32 = 117;
+    pub const MEET: u32 = 118;
+    pub const LETTERS: u32 = 119;
 }
 
 /// One request, on a stream of its own.
@@ -323,7 +336,7 @@ pub struct Request<'a> {
 
 impl<'a> Message<'a> for Request<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true), bytes(104, true), bytes(105, true), bytes(106, true), bytes(107, true), bytes(108, true), bytes(109, true), bytes(111, true), bytes(112, true), bytes(116, true), bytes(117, true)];
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true), bytes(104, true), bytes(105, true), bytes(106, true), bytes(107, true), bytes(108, true), bytes(109, true), bytes(111, true), bytes(112, true), bytes(116, true), bytes(117, true), bytes(118, true), bytes(119, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -389,6 +402,8 @@ impl<'a> Message<'a> for Request<'a> {
                 112 => Some(RequestAsk::Passes),
                 116 => Some(RequestAsk::Recovery),
                 117 => Some(RequestAsk::SetRecovery(Recovery::decode(found[0].bytes)?)),
+                118 => Some(RequestAsk::Meet(found[0].bytes)),
+                119 => Some(RequestAsk::Letters(Letters::decode(found[0].bytes)?)),
                 _ => None,
             },
         })
@@ -458,6 +473,8 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::Passes) => put_length(out, 112, 0),
             Some(RequestAsk::Recovery) => put_length(out, 116, 0),
             Some(RequestAsk::SetRecovery(v)) => { let at = begin(out, 117); v.encode(out); end(out, at); }
+            Some(RequestAsk::Meet(v)) => { put_bytes(out, 118, v); }
+            Some(RequestAsk::Letters(v)) => { let at = begin(out, 119); v.encode(out); end(out, at); }
         }
     }
 }
@@ -507,6 +524,7 @@ pub enum AnswerResult<'a> {
     /// For each `id[16] ‖ how often it has been used[4]`.
     Passes(&'a [u8]),
     Recovery(Recovery<'a>),
+    Letters(Letters<'a>),
 }
 
 impl AnswerResult<'_> {
@@ -542,6 +560,7 @@ impl AnswerResult<'_> {
     pub const LETTER: u32 = 109;
     pub const PASSES: u32 = 112;
     pub const RECOVERY: u32 = 116;
+    pub const LETTERS: u32 = 119;
 }
 
 /// The answer to a request. An empty one says that it was done.
@@ -556,7 +575,7 @@ pub struct Answer<'a> {
 
 impl<'a> Message<'a> for Answer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true), bytes(104, true), bytes(106, true), bytes(109, true), bytes(112, true), bytes(116, true)];
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true), bytes(104, true), bytes(106, true), bytes(109, true), bytes(112, true), bytes(116, true), bytes(119, true)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -594,6 +613,7 @@ impl<'a> Message<'a> for Answer<'a> {
                 109 => Some(AnswerResult::Letter(found[1].bytes)),
                 112 => Some(AnswerResult::Passes(found[1].bytes)),
                 116 => Some(AnswerResult::Recovery(Recovery::decode(found[1].bytes)?)),
+                119 => Some(AnswerResult::Letters(Letters::decode(found[1].bytes)?)),
                 _ => None,
             },
         })
@@ -635,6 +655,7 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Letter(v)) => { put_bytes(out, 109, v); }
             Some(AnswerResult::Passes(v)) => { put_bytes(out, 112, v); }
             Some(AnswerResult::Recovery(v)) => { let at = begin(out, 116); v.encode(out); end(out, at); }
+            Some(AnswerResult::Letters(v)) => { let at = begin(out, 119); v.encode(out); end(out, at); }
         }
     }
 }
@@ -1641,6 +1662,39 @@ impl<'a> Message<'a> for Recovery<'a> {
         some_u64(out, 5, self.at);
         some_bytes(out, 6, self.key);
         some_bytes(out, 7, self.tags);
+    }
+}
+
+/// Between two phones of which one lets the other in. They are sealed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Letters<'a> {
+    /// At most 3,500 bytes. Counted from 1, by each of the two for theirs.
+    pub letter: &'a [u8],
+    pub number: u32,
+    /// In a request: the last one that it has read. In an answer: that the other one has.
+    pub read: u32,
+    /// In an answer: the device has room for both of them at once, so they can stay connected.
+    pub stay: bool,
+}
+
+impl<'a> Message<'a> for Letters<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), number(3, false), number(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            letter: found[0].bytes,
+            number: found[1].number as u32,
+            read: found[2].number as u32,
+            stay: found[3].number != 0,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.letter);
+        some_u64(out, 2, u64::from(self.number));
+        some_u64(out, 3, u64::from(self.read));
+        some_u64(out, 4, u64::from(self.stay));
     }
 }
 

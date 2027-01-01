@@ -205,10 +205,9 @@ async function vault(request, env, headers) {
 
 const JOIN_MS = 10 * 60_000;
 // "code": a new browser shows the code, and both are signed in to the same
-// account. "invite": a browser that has the vault shows it, and whoever
-// holds the id in it may ask.
-const JOIN_KINDS = ["code", "invite"];
-const JOIN_PARTS = { ask: 8 * 1024, nonce: 256, answer: MAX_VAULT_BYTES + 8 * 1024 };
+// account. (Where a browser that has the vault shows it, the two meet at a device.)
+const JOIN_KINDS = ["code"];
+const JOIN_PARTS = { ask: 8 * 1024, answer: MAX_VAULT_BYTES + 8 * 1024 };
 const JOIN_WAIT_MS = 20_000;
 
 export class Join {
@@ -227,10 +226,8 @@ export class Join {
       return empty(201);
     }
     if (!kept.size) return empty(404);
-    // The account it was made under does everything. Nobody else may do more
-    // than ask to be let in, where it is an invitation, and hear the answer.
-    const guest = kept.get("kind") === "invite" && (method === "GET" || method === "DELETE" || part === "ask");
-    if (who !== kept.get("who") && !guest) return empty(403);
+    // Only the account it was made under may do anything.
+    if (who !== kept.get("who")) return empty(403);
     if (method === "PUT") {
       if (kept.has(part)) return empty(409);
       await this.state.storage.put(part, body);
@@ -530,7 +527,7 @@ export default {
       }
       return vault(request, env, headers);
     }
-    if ((match = /^\/joins\/([0-9a-f]{32})(?:\/(ask|nonce|answer))?$/.exec(path))) {
+    if ((match = /^\/joins\/([0-9a-f]{32})(?:\/(ask|answer))?$/.exec(path))) {
       const headers = cors(request, env, false);
       if (request.method === "OPTIONS") {
         return empty(204, { ...headers, "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400" });

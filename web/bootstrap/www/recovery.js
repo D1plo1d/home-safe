@@ -60,8 +60,8 @@ export async function unseal(bytes, seed, sign) {
 
 // A device's code is 161 bytes or one more. The 64 from the second on are for setting it up: a device that
 // has an owner can show its code without them, as zeros. The 96 after that say which device it is.
-const bytesOf = (pairing) => base64.decode(pairing.replaceAll("-", "+").replaceAll("_", "/"));
-const inner = (pairing) => bytesOf(pairing).slice(65, 161);
+export const bytesOf = (pairing) => base64.decode(pairing.replaceAll("-", "+").replaceAll("_", "/"));
+export const inner = (pairing) => bytesOf(pairing).slice(65, 161);
 export const codeOf = (identity) => base64.encode(new Uint8Array([1, ...new Uint8Array(64), ...base64.decode(identity)])).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 // Those that pass it on to each other: the devices of a group, or one that is in none.
 export const groupOf = (vault, device) => (device.cell ? vault.data.devices.filter((d) => d.fleet === device.fleet && d.cell === device.cell) : [device]);

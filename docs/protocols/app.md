@@ -273,7 +273,8 @@ was done says that it was asked for; `standing` says when it is so.
 
 `vault_log`, `vault_entry` and `vault_add` are how a person's browsers leave changes to
 their vault for each other: [the vault's log](vault.md#requests). `recovery` and `set_recovery` are for
-when they have lost all of them: [coming back](recovery.md#requests).
+when they have lost all of them: [coming back](recovery.md#requests). `meet` and `letters` are for letting another
+phone in: [the meeting place](join.md#the-meeting-place-at-a-device).
 
 ## Without the network
 

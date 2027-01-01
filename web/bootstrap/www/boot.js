@@ -589,6 +589,14 @@ const vault = {
     await this.save();
   },
 
+  // One that this phone has let in has made its passkey, which goes on the list here.
+  async meets(lock, about) {
+    this.absorb({ browsers: about ? { [lock.credential]: about } : {} }, { locks: [lock] });
+    // Its person was there.
+    this.news = [];
+    await this.save();
+  },
+
   // What another copy of this vault holds, if it is this vault (sealed
   // with the same key, or with `raw`), or null.
   async read(record, raw) {
@@ -2144,9 +2152,10 @@ function lock(pairing, joining = null, message = "", meeting = null) {
     if (joining) return lock("", null, "That code is for a phone that already has your devices. Scan it with that one.");
     return chooseLock("Keep your keys on this phone", `Your devices and your identity stay in this ${HOST ? "app" : "browser"}, encrypted.`,
       (lock) => vault.create(lock), after, pairing ? 1 : 0,
-      `${LOOKUP ? `<button id="fromAccount" class="quiet">Use the devices from your account</button>` : ""}
+ `<button id="fromAnother" class="quiet">I already use another phone</button>
+      ${LOOKUP ? `<button id="fromAccount" class="quiet">Use the devices from your account</button>` : ""}
       <button id="restore" class="quiet">Restore from a backup</button>`,
-      { restore: () => returning(pairing, after, () => lock(pairing), true), ...(LOOKUP ? { fromAccount: () => fromAccount(after, () => lock(pairing)) } : {}) });
+      { fromAnother: () => fromAnother(() => lock(pairing)), restore: () => returning(pairing, after, () => lock(pairing), true), ...(LOOKUP ? { fromAccount: () => fromAccount(after, () => lock(pairing)) } : {}) });
   }
   // A vault from before passphrases were dropped opens with its backup
   // code, and gets a passkey then.
@@ -2195,7 +2204,24 @@ async function joinPage(back, done) {
   let over = new AbortController();
   const page = {
     api: LOOKUP?.api, address: ADDRESS, query: TRIAL ? `?${ASKED}` : "", lock: LOCK, vault, $, show, say, stage, whole, random, concat, hex, utf8, text, backup, back, done,
-    module: () => loadModule("hs_join.wasm"),
+    module: (file = "hs_join.wasm") => loadModule(file),
+    // Where two phones meet: this person's own devices first, then those that others share with them.
+    status: Status,
+    devices: () => [...vault.data?.devices || []].sort((a, b) => Number(Boolean(a.shared)) - Number(Boolean(b.shared))),
+    open: async (device, seed = vault.identity()) => connect(device, () => {}, undefined, await loadModule(), seed),
+    identityOf: (seed) => call(OP.identity, seed),
+    // Asked, as it may have moved since this phone last heard.
+    whereItIs: async (device, there) => {
+      const { addresses: told } = await there.ask({ addresses: {} });
+      if (rememberAddresses(device, told ? reportedAddresses(told) : [])) await vault.save();
+    },
+    link: () => counters.joinLink,
+    // Whether the system took it: else it is copied.
+    send: async (link) => {
+      if (!HOST && navigator.share) try { await navigator.share({ url: link }); return true; } catch (error) { if (error.name === "AbortError") return true; }
+      await copyText(link);
+      return false;
+    },
     sync: () => sync.run().then(() => sync.state),
     replace: () => { storage.setItem(REPLACES, "1"); sync.run(); },
     settings: () => settings(),
@@ -2223,9 +2249,16 @@ async function askToJoin(record, signed, after, back) {
 
 // This browser is new, and scanned a code that another shows.
 async function joinByScanning(joining) {
-  if (!LOOKUP) return lock("", null, "This page has no account server, so it cannot be let in by scanning.");
   const { join, page } = await joinPage((message) => lock("", null, message), () => { sync.soon(0); devices(); });
   await join.askByScanning(page, joining);
+}
+
+// This browser is new, and its person has another that shows a code.
+async function fromAnother(back) {
+  if (HOST) return HOST.scan();
+  const { join, page } = await joinPage((message) => { back(); if (message) say(message, true); }, () => {});
+  page.scanned = (joining) => joinByScanning(joining);
+  await join.lookForCode(page);
 }
 
 // This browser has the vault, and scanned a new one's code.
@@ -3696,7 +3729,7 @@ function settings() {
     $("forget").textContent = gone ? "Undo" : "Forget";
   };
   const left = wasLeftOut() ? `<button id="left" class="row" type="button"><span><b>This one is not in step</b><small id="whyLeft"></small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
-  const several = sharing || at || vault.locks().length > 1;
+  const several = sharing || at || vault.locks().length > 1 || vault.data.devices.length > 0;
   const stale = oldGroups();
   const phones = left || several ? `<h2>Your phones and computers</h2>${left}
     ${several ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}${copies}` : "";

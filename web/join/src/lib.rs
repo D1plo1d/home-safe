@@ -394,6 +394,12 @@ mod tests {
         let side = usize::from(drawn[0]);
         assert_eq!(drawn.len(), 1 + side * side);
         assert!(side <= 57, "small enough to scan from a screen: {side}");
+        // With the device where they meet, and three places to look for it.
+        let link = alloc::format!(
+            "https://d1plo1d.github.io/home-safe/#join.{}",
+            "A".repeat(320)
+        );
+        assert!(call(8, link.as_bytes()).unwrap()[0] <= 69);
         // The corner's square.
         assert_eq!(drawn[1..8], [1; 7]);
     }
