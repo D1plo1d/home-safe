@@ -57,6 +57,8 @@ message PeerMessage {
     Vault vault = 20 [lazy = true];
     // Who may do what, and what devices have each other do.
     Access access = 21 [lazy = true];
+    // What brings people back who have lost all their phones. Within a cell.
+    Recovery recovery = 22 [lazy = true];
   }
 }
 
@@ -723,6 +725,36 @@ message VaultPart {
   uint32 part = 2;
   // Of the whole entry. Zero: "I do not have that".
   uint32 length = 3;
+  bytes content = 4;
+}
+
+// docs/protocols/recovery.md, "From device to device".
+message Recovery {
+  oneof say {
+    RecoveryHave have = 1;
+    RecoveryWhich ask = 2;
+    RecoveryPart part = 3;
+  }
+}
+
+message RecoveryHave {
+  // For each person who has left something: the first 8 bytes of their fingerprint, the
+  // number of their backup code (4) and the time (8).
+  bytes all = 1;
+  // "Tell me the same."
+  bool answer = 2;
+}
+
+message RecoveryWhich {
+  // As in `all`.
+  bytes which = 1;
+  uint32 piece = 2;
+}
+
+message RecoveryPart {
+  bytes which = 1;
+  uint32 piece = 2;
+  uint32 pieces = 3;
   bytes content = 4;
 }
 

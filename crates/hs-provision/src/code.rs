@@ -111,6 +111,17 @@ impl PairingCode {
         })
     }
 
+    /// The same device's code without what it takes to set it up: zeros, which
+    /// is a key that [`seal_request`](crate::seal_request) refuses. What is
+    /// left says how to know the device and is no secret.
+    pub fn without_secret(&self) -> Self {
+        Self {
+            provision_key: DhPublic([0; 32]),
+            pairing_secret: [0; 32],
+            ..self.clone()
+        }
+    }
+
     /// URL-safe text encoding (unpadded base64url), for the QR code.
     pub fn to_text(&self) -> PairingText {
         let (len, mut bytes) = self.encode();

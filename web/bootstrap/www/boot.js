@@ -321,7 +321,7 @@ const vault = {
     for (const { credential } of this.locks().filter((lock) => !stays(lock))) this.gone.push(this.data.browsers?.[credential]?.name || "Another one");
     const locks = this.locks().filter(stays).map(({ wrapped: old, ...lock }) => (lock.credential === this.mine ? { ...lock, wrapped } : lock));
     await this.saving?.catch(() => {});
-    await this.hold(vaultKey, { locks, backup: { signer: backup.signer, kem: backup.kem, ...(backup.way ? { way: backup.way } : {}), sealed } });
+    await this.hold(vaultKey, { locks, backup: { signer: backup.signer, kem: backup.kem, round: backup.round, ...(backup.way ? { way: backup.way } : {}), sealed } });
     this.data.browsers = Object.fromEntries(locks.map(({ credential }) => [credential, this.data.browsers?.[credential]]).filter(([, name]) => name));
     Object.assign(this.data, { turned, former });
     storage.removeItem(LEFT);
@@ -363,8 +363,11 @@ const vault = {
     const code = this.code(shown);
     const header = {
       locks: [{ ...lock.about, wrapped: await this.seal(lock.key, vaultKey, vaultAad) }],
-      backup: await code.backup(vaultKey),
+      // Which of this vault's codes it is: devices that have heard of it take no older one.
+      backup: { ...await code.backup(vaultKey), round: (this.header?.backup?.round || 0) + 1 },
     };
+    // Where the one before still counts.
+    if (this.header) storage.setItem(OLD_CODE, JSON.stringify(this.data.devices.map(({ pairing }) => idOf(pairing))));
     this.lock = lock.lock;
     await this.hold(vaultKey, header);
     for (const over of [BACK, LEFT]) storage.removeItem(over);
@@ -637,6 +640,11 @@ const vault = {
       if (!kept) return device;
       for (const f of Object.keys(kept)) if (!(f in device)) delete kept[f];
       return Object.assign(kept, device);
+    }).filter((device, _, all) => {
+      // Got to know by a code that cannot set it up, and now there is the whole one.
+      const whole = !canSetUp(device.pairing) && all.find((d) => d !== device && canSetUp(d.pairing) && sameDevice(d.pairing, device.pairing));
+      if (whole) for (const f of ["addresses", "key"]) whole[f] ??= device[f];
+      return !whole;
     });
     list.splice(0, list.length, ...next);
     return true;
@@ -849,7 +857,12 @@ const ON_A_CABLE = "cable";
 
 // Two codes of one device: its keys are the same, whatever ways to set it up
 // the code goes on to list.
-const sameDevice = (a, b) => a.slice(4, 212) === b.slice(4, 212);
+// A device that has an owner may show its code without what it takes to set it up, as zeros
+// (recovery.js): so only what says which device it is counts.
+const idOf = (pairing) => pairing.slice(88, 212);
+const sameDevice = (a, b) => idOf(a) === idOf(b);
+const canSetUp = (pairing) => !/^A+$/.test(pairing.slice(4, 84));
+const HAS_AN_OWNER = "That device has an owner already. Reset it first, then scan the code that it shows.";
 
 // What the device says came of a request, as something to act on: where it
 // is, or an error saying which field to put right.
@@ -1137,6 +1150,8 @@ function redraw() {
 const SHARED_AT = "home-secure/shared-at";
 // And when a device last had what brings this person back (recovery.js).
 const KEPT_AT = "home-secure/kept-at";
+// Devices that have yet to hear of a new backup code, and take the one before.
+const OLD_CODE = "home-secure/old-code";
 const locally = {
   timer: null,
   connection: null,
@@ -1177,10 +1192,16 @@ const locally = {
   async leave(connection) {
     const device = connection?.device;
     if (!device || !vault.key || wasLeftOut() || !vault.data.devices.includes(device)) return;
-    const { leave } = await import("./recovery.js");
-    const there = await leave({ vault, sign: await loadModule("hs_fleet.wasm"), status: Status, ask: (request) => connection.ask(request) }, device);
-    if (there) storage.setItem(KEPT_AT, String(Date.now()));
-    counters.recovery = there;
+    const { leave, groupOf } = await import("./recovery.js");
+    const how = await leave({ vault, sign: await loadModule("hs_fleet.wasm"), status: Status, ask: (request) => connection.ask(request), me: call(OP.identity, vault.identity()) }, device);
+    counters.recovery = how;
+    // Another of this person's phones has made a new backup code, and with it a new vault.
+    if (how === "old") storage.setItem(LEFT, JSON.stringify({ why: "code", by: idOf(device.pairing) }));
+    if (how !== "there") return;
+    storage.setItem(KEPT_AT, String(Date.now()));
+    const told = groupOf(vault, device).map(({ pairing }) => idOf(pairing));
+    const rest = oldCode().filter((id) => !told.includes(id));
+    if (rest.length) storage.setItem(OLD_CODE, JSON.stringify(rest)); else storage.removeItem(OLD_CODE);
   },
   async once(connection) {
     if (!connection || !vault.key) return "lost";
@@ -1211,7 +1232,8 @@ const logPage = async (ask) => ({
 });
 const leftOut = ({ left }, how) => {
   if (left) storage.setItem(LEFT, JSON.stringify(left));
-  else if (how === "shared" || how === "ours") storage.removeItem(LEFT);
+  // What the log of the vault before says does not change that there is another one.
+  else if ((how === "shared" || how === "ours") && wasLeftOut()?.why !== "code") storage.removeItem(LEFT);
 };
 const wasLeftOut = () => { try { return JSON.parse(storage.getItem(LEFT)); } catch { return null; } };
 
@@ -2112,9 +2134,11 @@ function chooseLock(title, text, lockVault, after, step, more = "", moreHandlers
 function lock(pairing, joining = null, message = "", meeting = null) {
   if (message) say(message);
   const adding = pairing && !vault.record();
-  const after = () => (meeting ? people((it, page) => it.arrive(page, meeting)).catch((error) => devices(String(error.message || error), true)) : joining ? letIn(joining) : pairing && !vault.data.devices.some((d) => sameDevice(d.pairing, pairing)) ? add(pairing, adding ? 3 : 0) : devices());
+  const after = () => (meeting ? people((it, page) => it.arrive(page, meeting)).catch((error) => devices(String(error.message || error), true)) : joining ? letIn(joining) : !pairing || vault.data.devices.some((d) => sameDevice(d.pairing, pairing)) ? devices() : canSetUp(pairing) ? add(pairing, adding ? 3 : 0) : devices(HAS_AN_OWNER, true));
   const record = vault.record();
   if (!record) {
+    // The code of a device that has an owner: theirs, who has lost their phones, or it is of no use.
+    if (pairing && !canSetUp(pairing)) return returning(pairing, after, () => lock(""), true);
     if (pairing && storage.getItem("home-secure/returning")) return returning(pairing, after, () => lock(pairing));
     if (joining && !joining.byTheNew) return joinByScanning(joining);
     if (joining) return lock("", null, "That code is for a phone that already has your devices. Scan it with that one.");
@@ -2175,6 +2199,7 @@ async function joinPage(back, done) {
     sync: () => sync.run().then(() => sync.state),
     replace: () => { storage.setItem(REPLACES, "1"); sync.run(); },
     settings: () => settings(),
+    tell: (after) => tellNewCode(after),
     shown: (link) => { counters.joinLink = link; },
     get over() { return over.signal; },
     stop: () => over.abort(),
@@ -2279,17 +2304,13 @@ async function returning(pairing, after, back, chosen = false) {
   const it = await import("./recovery.js");
   if (!chosen && !it.isScanned(storage)) return back();
   it.comeBack({
-    $, show, say, stage, storage, vault, vaultAad, back,
+    ...recoveryPage(),
+    $, show, say, stage, storage, back,
     scan: HOST?.scan,
-    sign: () => loadModule("hs_fleet.wasm"),
     check: (typed) => backupCode.parse(typed),
     file: () => recover(after, true),
     // At the name that follows from its code: nobody here knows yet what it is called.
     places: () => { const { host, port } = setup.placeOnACable(); return [{ host, port }]; },
-    reachAs: async (device, seed, run) => {
-      const there = await connect(device, () => {}, undefined, await loadModule(), seed);
-      try { return await run((request) => there.ask(request)); } finally { there.close(); }
-    },
     readTheLight: (how) => readTheLight(0, how),
     found: async (record, code) => {
       vault.imported = record;
@@ -2379,6 +2400,7 @@ const whyLeftOut = ({ why, by }) => ({
   unknown: "Your others have a new key, and this one needs your backup code once.",
   wait: "Your others have a new key, and this one has not been given it yet.",
   open: "Your phones and computers have removed each other.",
+  code: "Another of your phones or computers made a new backup code.",
 }[why] || "This one was left out.");
 async function catchUp() {
   const left = wasLeftOut();
@@ -2386,6 +2408,7 @@ async function catchUp() {
   const byPhone = left.why === "out" && left.by !== "code";
   const { join, page } = await joinPage(() => settings(), (message) => devices(message));
   const next = async (how) => {
+    if (left.why === "code") return toNewCode($("code").value, left.by);
     await vault.bringBack($("code").value, how);
     devices("Open one of your devices, and this one is back in step.");
   };
@@ -2412,13 +2435,130 @@ async function catchUp() {
   }
   show(`<h1>Bring this one back?</h1>
     <p id="why"></p>${left.why === "wait" ? "<p>That happens by itself once you have opened a device on one of them, and then here. Or enter your backup code.</p>" : ""}
-    ${code}
+    ${left.why === "code" ? code.replace("Backup code", "New backup code") : code}
     <div class="actions"><button id="catchUp">Bring it back</button>${byPhone ? `<button id="notMe" class="quiet">I did not remove it</button>` : ""}<button id="back" class="quiet">Back</button></div>`, {
     catchUp: () => next(),
     ...(byPhone ? { notMe: () => takeBack(join, page, left.by, $("code").value) } : {}),
     back: () => settings(),
   });
   $("why").textContent = `${whyLeftOut(left)} ${left.why === "wait" ? "" : "It still opens your devices, but no longer hears what changes on the others."}`;
+}
+
+// What somebody who comes back works with (recovery.js).
+const recoveryPage = () => ({
+  vault, vaultAad,
+  sign: () => loadModule("hs_fleet.wasm"),
+  reachAs: async (device, seed, run) => {
+    const there = await connect(device, () => {}, undefined, await loadModule(), seed);
+    try { return await run((request) => there.ask(request)); } finally { there.close(); }
+  },
+});
+
+// Goes over to the vault that another of this person's phones has made with a new backup code: a device that
+// has heard of it has it. This phone keeps its passkey, and what it knows of devices.
+async function toNewCode(typed, by) {
+  backupCode.parse(typed);
+  const { fetchFrom } = await import("./recovery.js");
+  say("Asking the device…");
+  // The one that told this phone first.
+  const list = [...vault.data.devices].sort((a, b) => Number(idOf(b.pairing) === by) - Number(idOf(a.pairing) === by));
+  let found, why = new Error("Could not reach any of your devices. Try again at home.");
+  for (const device of list) {
+    try { found = await fetchFrom(recoveryPage(), { ...device }, typed); break; } catch (error) {
+      if (error.refused && idOf(device.pairing) === by) throw new Error("That is not your new backup code.");
+      if (!error.unreachable && !error.refused) why = error;
+    }
+  }
+  if (!found) throw why;
+  say("");
+  await vault.mayDecide();
+  const { wrapped, ...about } = vault.me(), { changes, facts = [], wifi } = vault.data;
+  const lock = { about, lock: vault.lock, key: vault.lock.key, facts: facts.filter((fact) => fact.phone === about.phone) };
+  await vault.join(found, typed, lock);
+  vault.absorb({ changes, wifi }, {});
+  await vault.comeBack({ code: typed, at: Date.now(), turn: "with all", lost: [], known: [] });
+  await vault.save();
+  devices("This one is back in step.");
+}
+
+// Which groups of devices, or devices on their own, still take the backup code from before.
+function oldCode() { try { return JSON.parse(storage.getItem(OLD_CODE)) || []; } catch { return []; } }
+function oldGroups() {
+  const groups = new Map();
+  for (const device of vault.data.devices.filter(({ pairing }) => oldCode().includes(idOf(pairing)))) {
+    const group = device.cell ? `${device.fleet}/${device.cell}` : device.pairing;
+    groups.set(group, [...(groups.get(group) || []), device]);
+  }
+  return [...groups.values()];
+}
+const inWords = (list) => (list.length < 3 ? list.join(" and ") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
+
+// Right after a new backup code was made, and from the settings until all have heard of it: tells one
+// device of each group, which tells the rest.
+function tellNewCode(after) {
+  const groups = oldGroups();
+  if (!groups.length) return after();
+  const names = (group) => inWords(group.map(({ name }) => name));
+  say("");
+  show(`<h1 id="title">Telling your devices</h1>
+    <p id="until">Until they have heard of your new backup code, they take the old one.</p>
+    <div id="groups">${groups.map((_, i) => `<div class="row"><span><b id="group${i}"></b><small id="how${i}"></small></span></div>`).join("")}</div>
+    <p id="later" class="note"></p>
+    <div class="actions"><button id="done" data-meanwhile>Done</button><button id="again" class="quiet" hidden>Try again</button></div>`, {
+    done: () => { over = true; return after(); },
+    again: () => tell(),
+  });
+  groups.forEach((group, i) => whole($(`group${i}`), names(group)));
+  let over = false;
+  const done = new Set();
+  const tell = async () => {
+    $("again").hidden = true;
+    for (const [i, group] of groups.entries()) {
+      if (done.has(i)) continue;
+      if (over) return;
+      $(`how${i}`).textContent = "Telling…";
+      // One after the other, as browsers hold it against a page when it cannot connect.
+      for (const device of group) {
+        const there = await connect(device, () => {}).catch(() => null);
+        if (!there) continue;
+        await locally.leave(there).catch(() => {});
+        there.close();
+        break;
+      }
+      const heard = !group.some(({ pairing }) => oldCode().includes(idOf(pairing)));
+      if (heard) done.add(i);
+      if (!over) $(`how${i}`).textContent = heard ? "Takes only the new one" : "Could not be reached. Still takes the old one";
+    }
+    if (over) return;
+    const rest = groups.filter((_, i) => !done.has(i));
+    $("again").hidden = !rest.length;
+    $("title").textContent = rest.length ? "Your old code still works on some" : "Your old code is off";
+    $("until").textContent = "";
+    $("later").textContent = rest.flat().length === 1 ? "Open it here when you can." : rest.length === 1 ? "Open one of them here when you can. It tells the others."
+      : rest.length ? "Open them here when you can. Of those that work together, one is enough."
+      : groups.some((group) => group.length > 1) ? "Devices that are switched off hear of it from the others once they are on again." : "";
+  };
+  tell().catch((error) => { if (!over) say(String(error.message || error), true); });
+}
+
+// A new backup code, for somebody whose old one may have been seen. The vault gets a new key with it, which
+// the person's other phones do not have: they enter the new code once.
+function newBackupCode() {
+  const others = vault.locks().length - 1;
+  say("");
+  show(`<h1>Make a new backup code?</h1>
+    <p>Do this if somebody may have seen the old one. Your devices then stop taking it.</p>
+    ${others ? `<p>Your other phones and computers no longer hear what changes, until you enter the new code on them.</p>` : ""}
+    <div class="actions"><button id="yes">Make a new one</button><button id="back" class="quiet">Back</button></div>`, {
+    yes: async () => {
+      const shares = signedIn() && sync.state !== "other";
+      if (shares && await sync.run().then(() => sync.state) !== "shared") throw new Error("Could not reach your account. Try again in a moment.");
+      const code = await vault.lockOthersOut();
+      if (shares) { storage.setItem(REPLACES, "1"); sync.run(); }
+      backup(code, () => tellNewCode(() => settings()));
+    },
+    back: () => settings(),
+  });
 }
 
 // Somebody else can unlock the phone that removed this one. With the backup code it is out, and what it
@@ -3458,6 +3598,8 @@ function devices(message = "", isError = false, lost = false) {
   if (vault.again.length) message ||= `${vault.again.splice(0).join(" and ")} can open your devices again: whoever removed it was removed too. If it should stay out, see Settings.`;
   if (vault.gone.length) message ||= `${vault.gone.splice(0).join(" and ")} was removed from your phones and computers.`;
   if (wasLeftOut()) message ||= `${whyLeftOut(wasLeftOut())} See Settings.`;
+  const stale = oldGroups();
+  if (stale.length) message ||= `Your old backup code still works with ${inWords(stale.flat().map(({ name }) => name))}. ${stale.flat().length === 1 ? "Open it here once." : stale.length === 1 ? "Open one of them here once." : "Open them here once."}`;
   if (HOST) {
     atHome = true;
     say("");
@@ -3555,6 +3697,7 @@ function settings() {
   };
   const left = wasLeftOut() ? `<button id="left" class="row" type="button"><span><b>This one is not in step</b><small id="whyLeft"></small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
   const several = sharing || at || vault.locks().length > 1;
+  const stale = oldGroups();
   const phones = left || several ? `<h2>Your phones and computers</h2>${left}
     ${several ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}${copies}` : "";
   show(`<h1>Settings</h1>${left ? phones : ""}${who}${together}${tailscale}${down}${wifi}${left ? "" : phones}
@@ -3563,11 +3706,15 @@ function settings() {
     <h2>Language</h2>
     <button id="language" class="row" type="button"><span><b translate="no">${tongue.name}</b></span><span class="chevron" aria-hidden="true"></span></button>
     <h2>Backup</h2>
+    ${stale.length ? `<button id="stale" class="row" type="button"><span><b>Your old backup code</b><small id="whoTakes"></small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}
     ${Number(storage.getItem(KEPT_AT)) ? `<p class="note">If you lose this phone, scan the code on any of your devices with a new one and enter your backup code.</p>` : ""}
     <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. ${at ? "One is enough: your devices tell the new phone what has changed since." : "Save a new one after adding devices."}</p>
     <button id="download" class="quiet">Save backup file</button>
+    ${left ? "" : `<button id="newCode" class="quiet">Make a new backup code</button>`}
     <div class="actions"><button id="done">Done</button></div>`, {
     download: saveBackupFile,
+    ...(stale.length ? { stale: () => tellNewCode(() => settings()) } : {}),
+    ...(left ? {} : { newCode: () => newBackupCode() }),
     language: () => languages(),
     done: () => devices(),
     ...(left ? { left: () => catchUp() } : {}),
@@ -3595,6 +3742,7 @@ function settings() {
     }).catch(() => {});
   }
   if (left) $("whyLeft").textContent = whyLeftOut(wasLeftOut());
+  if (stale.length) whole($("whoTakes"), `Still works with ${inWords(stale.flat().map(({ name }) => name))}`);
   if (at) $("inStep").textContent = `As of ${new Date(at).toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}`;
   if (wifi) { whole($("wifiName"), known.network); forgotten(false); }
   offerSignIn($("finding"), () => settings());
@@ -3651,6 +3799,7 @@ async function inTheApp() {
       try { Object.assign(setup, { at: 0, troubled: false, onItsWifi: false }); await setup.learn(code); } catch { throw new Error("That is not a Home Secure code."); }
       if (!setup.routes.length) throw new Error("That device is set up over Bluetooth, which this app cannot use yet.");
       if (vault.data.devices.some((d) => sameDevice(d.pairing, code))) throw new Error("That device is in your list already.");
+      if (!canSetUp(code)) throw new Error(HAS_AN_OWNER);
       add(code);
     }),
   };

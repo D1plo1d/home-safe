@@ -677,6 +677,14 @@ impl<A: Address> Device<A> {
         alloc::format!("{}#{}", self.shared.app_address, code.as_str())
     }
 
+    /// The same without what it takes to set the device up, so that it can be shown to anybody,
+    /// also once the device has an owner: it says only how to know this device. With it and their
+    /// backup code somebody comes back who has lost all their phones.
+    pub fn link_back(&self) -> String {
+        let code = self.secrets.pairing_code().without_secret().to_text();
+        alloc::format!("{}#{}", self.shared.app_address, code.as_str())
+    }
+
     /// What the device calls itself while it waits to be set up: its Wi-Fi
     /// network's name and its Bluetooth name.
     pub fn local_name(&self) -> [u8; nearby::LOCAL_NAME_LEN] {
@@ -1818,6 +1826,13 @@ impl<A: Address> Device<A> {
                 }
                 self.carry_access(now);
             }
+            #[cfg(all(recovery, not(feature = "no-fleet")))]
+            if let Some((peer, message)) = received.recovery {
+                let me = self.shared.fingerprint;
+                if self.shared.recoveries.hear(&me, peer, &message) {
+                    self.shared.actions.push_back(Action::PersistRecovery);
+                }
+            }
             #[cfg(vaults)]
             if let Some((peer, message)) = received.vaults {
                 let (ms, wall) = (now.as_micros() / 1000, self.shared.wall_millis);
@@ -2243,6 +2258,34 @@ impl<A: Address> Device<A> {
     }
 
     /// Sees to people's logs, like files.
+    /// Passes on what brings people back, within the cell.
+    #[cfg(all(recovery, not(feature = "no-fleet")))]
+    fn carry_recovery(&mut self, now: Instant) {
+        let Some(fleet) = &self.shared.fleet else {
+            return;
+        };
+        if self.cluster.has_to_send() {
+            return;
+        }
+        let mut up = self.cluster.understood(now);
+        up.retain(|(who, _)| fleet.in_cell(who));
+        let up: Vec<Fingerprint> = up.iter().map(|(who, _)| *who).collect();
+        let recoveries = &mut self.shared.recoveries;
+        recoveries.tick(now.as_micros() / 1000, &up);
+        while let Some((to, message)) = recoveries.poll() {
+            self.cluster.send(&to, &message);
+        }
+    }
+
+    fn recovery_due(&self) -> Option<Instant> {
+        #[cfg(all(recovery, not(feature = "no-fleet")))]
+        if self.shared.fleet.is_some() {
+            let due = self.shared.recoveries.next_due();
+            return Some(Instant::from_micros(due.saturating_mul(1000)));
+        }
+        None
+    }
+
     #[cfg(vaults)]
     fn carry_vaults(&mut self, now: Instant) {
         const LOGS: u32 = 1 << 31;
@@ -2405,9 +2448,13 @@ impl<A: Address> Device<A> {
         }
         self.shared.told_setup = Some((new, showing));
         let link = new.then(|| self.setup_link());
+        let way_back = self.link_back();
         if let Some(machine) = &mut self.shared.machine {
-            let link = link.as_deref();
-            machine.setup(&Setup { link, showing });
+            machine.setup(&Setup {
+                link: link.as_deref(),
+                way_back: &way_back,
+                showing,
+            });
         }
     }
 
@@ -2580,6 +2627,8 @@ impl<A: Address> Device<A> {
         self.carry_files(now);
         #[cfg(vaults)]
         self.carry_vaults(now);
+        #[cfg(all(recovery, not(feature = "no-fleet")))]
+        self.carry_recovery(now);
         #[cfg(feature = "records")]
         self.carry_records(now);
         #[cfg(feature = "tailscale")]
@@ -2728,6 +2777,7 @@ impl<A: Address> Device<A> {
             .chain(self.tailnet_due())
             .chain(self.files_due())
             .chain(self.vaults_due())
+            .chain(self.recovery_due())
             .chain(self.access_due())
             .chain(self.records_due())
             .chain(self.introduction_due())

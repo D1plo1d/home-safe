@@ -968,4 +968,35 @@ This phone cannot find it	Dieses Telefon kann es nicht finden
 Check that the device has power and that this phone is on the same Wi-Fi network.	Prüfen, ob das Gerät Strom hat und dieses Telefon im selben WLAN ist.
 If it uses a VPN, Tailscale included, switch that off for a moment.	Wenn es ein VPN verwendet, auch Tailscale, es kurz ausschalten.
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Oder das Gerät aus- und einschalten, warten, bis sein Licht grün flackert, und die Kamera lesen lassen, wo es ist.
-Your old code still works with a device until you have opened it here.	Dein alter Code gilt bei einem Gerät weiter, bis du es hier geöffnet hast.
+That device has an owner already.	Dieses Gerät hat schon einen Besitzer.
+Reset it first, then scan the code that it shows.	Es zuerst zurücksetzen, dann den Code scannen, den es zeigt.
+Another of your phones or computers made a new backup code.	Ein anderes deiner Telefone oder Computer hat einen neuen Sicherungscode gemacht.
+New backup code	Neuer Sicherungscode
+Could not reach any of your devices.	Keines deiner Geräte war zu erreichen.
+That is not your new backup code.	Das ist nicht dein neuer Sicherungscode.
+This one is back in step.	Dieses ist wieder im Gleichschritt.
+Telling your devices	Deine Geräte erfahren es
+Until they have heard of your new backup code, they take the old one.	Bis sie von deinem neuen Sicherungscode gehört haben, nehmen sie den alten.
+Telling…	Erfährt es gerade…
+Takes only the new one	Nimmt nur noch den neuen
+Could not be reached.	War nicht zu erreichen.
+Still takes the old one	Nimmt noch den alten
+Your old code still works on some	Dein alter Code gilt bei einigen noch
+Your old code is off	Dein alter Code gilt nicht mehr
+Open it here when you can.	Es hier öffnen, sobald du kannst.
+Open one of them here when you can.	Eines davon hier öffnen, sobald du kannst.
+It tells the others.	Es sagt es den anderen.
+Open them here when you can.	Sie hier öffnen, sobald du kannst.
+Of those that work together, one is enough.	Von denen, die zusammenarbeiten, genügt eines.
+Devices that are switched off hear of it from the others once they are on again.	Ausgeschaltete Geräte erfahren es von den anderen, sobald sie wieder an sind.
+Make a new backup code?	Einen neuen Sicherungscode machen?
+Do this if somebody may have seen the old one.	Das ist sinnvoll, wenn jemand den alten gesehen haben könnte.
+Your devices then stop taking it.	Deine Geräte nehmen ihn dann nicht mehr.
+Make a new one	Einen neuen machen
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	Deine anderen Telefone und Computer erfahren nicht mehr, was sich ändert, bis du den neuen Code auf ihnen eingibst.
+Your old backup code still works with {1}.	Dein alter Sicherungscode gilt noch bei {1}.
+Open it here once.	Es hier einmal öffnen.
+Open one of them here once.	Eines davon hier einmal öffnen.
+Your old backup code	Dein alter Sicherungscode
+Make a new backup code	Einen neuen Sicherungscode machen
+Still works with {1}	Gilt noch bei {1}

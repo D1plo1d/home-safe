@@ -74,6 +74,8 @@ pub enum PeerMessageSay<'a> {
     Vault(&'a [u8]),
     /// Who may do what, and what devices have each other do.
     Access(&'a [u8]),
+    /// What brings people back who have lost all their phones. Within a cell.
+    Recovery(&'a [u8]),
 }
 
 impl PeerMessageSay<'_> {
@@ -98,6 +100,7 @@ impl PeerMessageSay<'_> {
     pub const FAR: u32 = 19;
     pub const VAULT: u32 = 20;
     pub const ACCESS: u32 = 21;
+    pub const RECOVERY: u32 = 22;
 }
 
 /// Everything but a hello, which is `01 ‖ lowest[1] ‖ highest[1]` and then a Hello.
@@ -111,7 +114,7 @@ pub struct PeerMessage<'a> {
 
 impl<'a> Message<'a> for PeerMessage<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true), bytes(19, true), bytes(20, true), bytes(21, true)];
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true), bytes(4, true), bytes(5, true), bytes(6, true), bytes(7, true), bytes(8, true), bytes(9, true), bytes(10, true), bytes(11, true), bytes(12, true), bytes(13, true), bytes(14, true), bytes(15, true), bytes(16, true), bytes(17, true), bytes(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -137,6 +140,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
                 19 => Some(PeerMessageSay::Far(found[0].bytes)),
                 20 => Some(PeerMessageSay::Vault(found[0].bytes)),
                 21 => Some(PeerMessageSay::Access(found[0].bytes)),
+                22 => Some(PeerMessageSay::Recovery(found[0].bytes)),
                 _ => None,
             },
         })
@@ -166,6 +170,7 @@ impl<'a> Message<'a> for PeerMessage<'a> {
             Some(PeerMessageSay::Far(v)) => { put_bytes(out, 19, v); }
             Some(PeerMessageSay::Vault(v)) => { put_bytes(out, 20, v); }
             Some(PeerMessageSay::Access(v)) => { put_bytes(out, 21, v); }
+            Some(PeerMessageSay::Recovery(v)) => { put_bytes(out, 22, v); }
         }
     }
 }
@@ -2664,6 +2669,131 @@ impl<'a> Message<'a> for VaultPart<'a> {
         some_bytes(out, 1, self.entry);
         some_u64(out, 2, u64::from(self.part));
         some_u64(out, 3, u64::from(self.length));
+        some_bytes(out, 4, self.content);
+    }
+}
+
+/// What `Recovery::say` is one of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RecoverySay<'a> {
+    Have(RecoveryHave<'a>),
+    Ask(RecoveryWhich<'a>),
+    Part(RecoveryPart<'a>),
+}
+
+impl RecoverySay<'_> {
+    pub const HAVE: u32 = 1;
+    pub const ASK: u32 = 2;
+    pub const PART: u32 = 3;
+}
+
+/// docs/protocols/recovery.md, "From device to device".
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Recovery<'a> {
+    /// `None`: nothing, or something that is not known.
+    pub say: Option<RecoverySay<'a>>,
+}
+
+impl<'a> Message<'a> for Recovery<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, true), bytes(2, true), bytes(3, true)];
+        let mut found = [Slot::default(); 1];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            say: match which {
+                1 => Some(RecoverySay::Have(RecoveryHave::decode(found[0].bytes)?)),
+                2 => Some(RecoverySay::Ask(RecoveryWhich::decode(found[0].bytes)?)),
+                3 => Some(RecoverySay::Part(RecoveryPart::decode(found[0].bytes)?)),
+                _ => None,
+            },
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        match self.say {
+            None => {}
+            Some(RecoverySay::Have(v)) => { let at = begin(out, 1); v.encode(out); end(out, at); }
+            Some(RecoverySay::Ask(v)) => { let at = begin(out, 2); v.encode(out); end(out, at); }
+            Some(RecoverySay::Part(v)) => { let at = begin(out, 3); v.encode(out); end(out, at); }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RecoveryHave<'a> {
+    /// For each person who has left something: the first 8 bytes of their fingerprint, the
+    /// number of their backup code (4) and the time (8).
+    pub all: &'a [u8],
+    /// "Tell me the same."
+    pub answer: bool,
+}
+
+impl<'a> Message<'a> for RecoveryHave<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            all: found[0].bytes,
+            answer: found[1].number != 0,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.all);
+        some_u64(out, 2, u64::from(self.answer));
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RecoveryWhich<'a> {
+    /// As in `all`.
+    pub which: &'a [u8],
+    pub piece: u32,
+}
+
+impl<'a> Message<'a> for RecoveryWhich<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false)];
+        let mut found = [Slot::default(); 2];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            which: found[0].bytes,
+            piece: found[1].number as u32,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.which);
+        some_u64(out, 2, u64::from(self.piece));
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RecoveryPart<'a> {
+    pub which: &'a [u8],
+    pub piece: u32,
+    pub pieces: u32,
+    pub content: &'a [u8],
+}
+
+impl<'a> Message<'a> for RecoveryPart<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), number(2, false), number(3, false), bytes(4, false)];
+        let mut found = [Slot::default(); 4];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            which: found[0].bytes,
+            piece: found[1].number as u32,
+            pieces: found[2].number as u32,
+            content: found[3].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.which);
+        some_u64(out, 2, u64::from(self.piece));
+        some_u64(out, 3, u64::from(self.pieces));
         some_bytes(out, 4, self.content);
     }
 }

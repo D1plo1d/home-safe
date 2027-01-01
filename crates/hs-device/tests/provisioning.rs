@@ -701,6 +701,20 @@ fn a_machine_can_show_the_qr_code_until_the_device_has_an_owner() {
         }
         fn setup(&mut self, setup: &Setup<'_>) {
             assert!(!format!("{setup:?}").contains('#'), "no secret in a log");
+            // What can be shown at any time says which device it is, and no more.
+            let (_, back) = setup.way_back.split_once('#').unwrap();
+            let back = PairingCode::from_text(back).unwrap();
+            assert_eq!(back.pairing_secret, [0; 32]);
+            let mut frame = [0; hs_provision::MAX_REQUEST_FRAME_LEN];
+            let request = &self::request(owner());
+            hs_provision::seal_request(&back, request, &mut entropy, &mut frame).unwrap_err();
+            if let Some(link) = setup.link {
+                let code = PairingCode::from_text(link.split_once('#').unwrap().1).unwrap();
+                assert_eq!(
+                    (code.identity, &code.transport.0),
+                    (back.identity, &back.transport.0)
+                );
+            }
             let link = setup.link.map(str::to_owned);
             self.0.lock().unwrap().push((link, setup.showing));
         }

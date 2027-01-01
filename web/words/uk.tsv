@@ -968,4 +968,35 @@ This phone cannot find it	Цей телефон не може його знай�
 Check that the device has power and that this phone is on the same Wi-Fi network.	Перевірте, чи є в пристрою живлення і чи цей телефон у тій самій мережі Wi-Fi.
 If it uses a VPN, Tailscale included, switch that off for a moment.	Якщо він користується VPN, зокрема Tailscale, вимкніть його на мить.
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Або вимкніть і ввімкніть пристрій, зачекайте, доки його світло замерехтить зеленим, і дайте камері прочитати, де він.
-Your old code still works with a device until you have opened it here.	Ваш старий код діє з пристроєм, доки ви не відкриєте його тут.
+That device has an owner already.	Цей пристрій уже має власника.
+Reset it first, then scan the code that it shows.	Спершу скиньте його, а тоді відскануйте код, який він покаже.
+Another of your phones or computers made a new backup code.	Інший із ваших телефонів чи комп’ютерів створив новий резервний код.
+New backup code	Новий резервний код
+Could not reach any of your devices.	Не вдається з’єднатися з жодним із ваших пристроїв.
+That is not your new backup code.	Це не ваш новий резервний код.
+This one is back in step.	Цей знову узгоджений.
+Telling your devices	Повідомляю ваші пристрої
+Until they have heard of your new backup code, they take the old one.	Доки вони не дізнаються про ваш новий резервний код, вони приймають старий.
+Telling…	Повідомляю…
+Takes only the new one	Приймає лише новий
+Could not be reached.	Не вдалося з’єднатися.
+Still takes the old one	Досі приймає старий
+Your old code still works on some	Ваш старий код ще десь діє
+Your old code is off	Ваш старий код більше не діє
+Open it here when you can.	Відкрийте його тут, коли зможете.
+Open one of them here when you can.	Відкрийте тут один із них, коли зможете.
+It tells the others.	Він повідомить решту.
+Open them here when you can.	Відкрийте їх тут, коли зможете.
+Of those that work together, one is enough.	З тих, що працюють разом, досить одного.
+Devices that are switched off hear of it from the others once they are on again.	Вимкнені пристрої дізнаються про це від решти, коли їх знову ввімкнуть.
+Make a new backup code?	Створити новий резервний код?
+Do this if somebody may have seen the old one.	Зробіть це, якщо хтось міг побачити старий.
+Your devices then stop taking it.	Тоді ваші пристрої перестануть його приймати.
+Make a new one	Створити новий
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	Ваші інші телефони й комп’ютери не знатимуть про зміни, доки ви не введете на них новий код.
+Your old backup code still works with {1}.	Ваш старий резервний код досі діє для: {1}.
+Open it here once.	Відкрийте його тут один раз.
+Open one of them here once.	Відкрийте тут один раз один із них.
+Your old backup code	Ваш старий резервний код
+Make a new backup code	Створити новий резервний код
+Still works with {1}	Досі діє для: {1}
