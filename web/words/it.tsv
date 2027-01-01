@@ -968,4 +968,35 @@ This phone cannot find it	Questo telefono non lo trova
 Check that the device has power and that this phone is on the same Wi-Fi network.	Controlla che il dispositivo sia alimentato e che questo telefono sia sulla stessa rete Wi-Fi.
 If it uses a VPN, Tailscale included, switch that off for a moment.	Se usa una VPN, Tailscale compresa, disattivala per un momento.
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Oppure spegni e riaccendi il dispositivo, aspetta che la sua luce tremoli in verde e lascia che la fotocamera legga dove si trova.
-Your old code still works with a device until you have opened it here.	Il tuo vecchio codice funziona ancora con un dispositivo finché non lo apri qui.
+That device has an owner already.	Quel dispositivo ha già un proprietario.
+Reset it first, then scan the code that it shows.	Prima ripristinalo, poi scansiona il codice che mostra.
+Another of your phones or computers made a new backup code.	Un altro dei tuoi telefoni o computer ha creato un nuovo codice di riserva.
+New backup code	Nuovo codice di riserva
+Could not reach any of your devices.	Nessuno dei tuoi dispositivi è raggiungibile.
+That is not your new backup code.	Quello non è il tuo nuovo codice di riserva.
+This one is back in step.	Questo è di nuovo allineato.
+Telling your devices	Avviso i tuoi dispositivi
+Until they have heard of your new backup code, they take the old one.	Finché non sanno del tuo nuovo codice di riserva, accettano quello vecchio.
+Telling…	Avviso…
+Takes only the new one	Accetta solo quello nuovo
+Could not be reached.	Non raggiungibile.
+Still takes the old one	Accetta ancora quello vecchio
+Your old code still works on some	Il tuo vecchio codice vale ancora su alcuni
+Your old code is off	Il tuo vecchio codice non vale più
+Open it here when you can.	Aprilo qui quando puoi.
+Open one of them here when you can.	Aprine uno qui quando puoi.
+It tells the others.	Avvisa gli altri.
+Open them here when you can.	Aprili qui quando puoi.
+Of those that work together, one is enough.	Di quelli che lavorano insieme ne basta uno.
+Devices that are switched off hear of it from the others once they are on again.	I dispositivi spenti lo sapranno dagli altri quando saranno di nuovo accesi.
+Make a new backup code?	Creare un nuovo codice di riserva?
+Do this if somebody may have seen the old one.	Fallo se qualcuno può aver visto quello vecchio.
+Your devices then stop taking it.	I tuoi dispositivi smettono allora di accettarlo.
+Make a new one	Creane uno nuovo
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	Gli altri tuoi telefoni e computer non sanno più cosa cambia, finché non vi inserisci il nuovo codice.
+Your old backup code still works with {1}.	Il tuo vecchio codice di riserva vale ancora con {1}.
+Open it here once.	Aprilo qui una volta.
+Open one of them here once.	Aprine uno qui una volta.
+Your old backup code	Il tuo vecchio codice di riserva
+Make a new backup code	Crea un nuovo codice di riserva
+Still works with {1}	Vale ancora con {1}

@@ -968,4 +968,35 @@ This phone cannot find it	Tento telefon ho nemůže najít
 Check that the device has power and that this phone is on the same Wi-Fi network.	Zkontrolujte, že je zařízení napájené a že je tento telefon ve stejné síti Wi-Fi.
 If it uses a VPN, Tailscale included, switch that off for a moment.	Pokud používá VPN, i Tailscale, na chvíli ji vypněte.
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Nebo zařízení vypněte a zapněte, počkejte, až jeho světlo začne zeleně blikat, a nechte fotoaparát přečíst, kde je.
-Your old code still works with a device until you have opened it here.	Váš starý kód u zařízení funguje, dokud ho tady neotevřete.
+That device has an owner already.	Toto zařízení už má majitele.
+Reset it first, then scan the code that it shows.	Nejprve ho resetujte a pak naskenujte kód, který ukáže.
+Another of your phones or computers made a new backup code.	Jiný z vašich telefonů nebo počítačů vytvořil nový záložní kód.
+New backup code	Nový záložní kód
+Could not reach any of your devices.	Žádné z vašich zařízení není dostupné.
+That is not your new backup code.	To není váš nový záložní kód.
+This one is back in step.	Tento je zase sladěný.
+Telling your devices	Dávám vědět vašim zařízením
+Until they have heard of your new backup code, they take the old one.	Dokud se o vašem novém záložním kódu nedozví, přijímají ten starý.
+Telling…	Dávám vědět…
+Takes only the new one	Přijímá jen nový
+Could not be reached.	Nebylo dostupné.
+Still takes the old one	Stále přijímá starý
+Your old code still works on some	Váš starý kód někde stále platí
+Your old code is off	Váš starý kód už neplatí
+Open it here when you can.	Otevřete ho tady, až budete moci.
+Open one of them here when you can.	Otevřete tady jedno z nich, až budete moci.
+It tells the others.	Řekne to ostatním.
+Open them here when you can.	Otevřete je tady, až budete moci.
+Of those that work together, one is enough.	Z těch, která pracují společně, stačí jedno.
+Devices that are switched off hear of it from the others once they are on again.	Vypnutá zařízení se to dozví od ostatních, až budou zase zapnutá.
+Make a new backup code?	Vytvořit nový záložní kód?
+Do this if somebody may have seen the old one.	Udělejte to, pokud ten starý mohl někdo vidět.
+Your devices then stop taking it.	Vaše zařízení ho pak přestanou přijímat.
+Make a new one	Vytvořit nový
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	Vaše ostatní telefony a počítače se nedozví, co se mění, dokud na nich nezadáte nový kód.
+Your old backup code still works with {1}.	Váš starý záložní kód stále platí pro: {1}.
+Open it here once.	Otevřete ho tady jednou.
+Open one of them here once.	Otevřete tady jednou jedno z nich.
+Your old backup code	Váš starý záložní kód
+Make a new backup code	Vytvořit nový záložní kód
+Still works with {1}	Stále platí pro: {1}

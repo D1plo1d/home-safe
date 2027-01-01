@@ -203,6 +203,7 @@ device ignores what it does not know.
 | `records` | what the cell agrees on ([records](records.md)) |
 | `vault` | logs of people's vaults, kept for them ([vault](vault.md)) |
 | `access` | who may do what, and what devices have each other do ([access](access.md)) |
+| `recovery` | what brings somebody back who has lost all their phones ([recovery](recovery.md#from-device-to-device)); within a cell |
 | `introduce`, `introduced` | "call this request out for a new device", and what became of it ([provisioning](provisioning.md#through-a-device-near-it)); within a cell |
 
 ```text

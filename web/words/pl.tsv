@@ -968,4 +968,35 @@ This phone cannot find it	Ten telefon nie może go znaleźć
 Check that the device has power and that this phone is on the same Wi-Fi network.	Sprawdź, czy urządzenie ma zasilanie i czy ten telefon jest w tej samej sieci Wi-Fi.
 If it uses a VPN, Tailscale included, switch that off for a moment.	Jeśli używa VPN, także Tailscale, wyłącz go na chwilę.
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Albo wyłącz i włącz urządzenie, poczekaj, aż jego światło zacznie migotać na zielono, i pozwól aparatowi odczytać, gdzie jest.
-Your old code still works with a device until you have opened it here.	Stary kod działa z urządzeniem, dopóki nie otworzysz go tutaj.
+That device has an owner already.	To urządzenie ma już właściciela.
+Reset it first, then scan the code that it shows.	Najpierw je zresetuj, a potem zeskanuj kod, który pokaże.
+Another of your phones or computers made a new backup code.	Inny z twoich telefonów lub komputerów utworzył nowy kod zapasowy.
+New backup code	Nowy kod zapasowy
+Could not reach any of your devices.	Nie można połączyć się z żadnym z twoich urządzeń.
+That is not your new backup code.	To nie jest twój nowy kod zapasowy.
+This one is back in step.	Ten znów jest zgodny.
+Telling your devices	Powiadamiam twoje urządzenia
+Until they have heard of your new backup code, they take the old one.	Dopóki nie dowiedzą się o nowym kodzie zapasowym, przyjmują stary.
+Telling…	Powiadamiam…
+Takes only the new one	Przyjmuje tylko nowy
+Could not be reached.	Nie można się połączyć.
+Still takes the old one	Nadal przyjmuje stary
+Your old code still works on some	Twój stary kod gdzieś jeszcze działa
+Your old code is off	Twój stary kod już nie działa
+Open it here when you can.	Otwórz je tutaj, gdy będziesz móc.
+Open one of them here when you can.	Otwórz tutaj jedno z nich, gdy będziesz móc.
+It tells the others.	Powie o tym pozostałym.
+Open them here when you can.	Otwórz je wszystkie tutaj, gdy będziesz móc.
+Of those that work together, one is enough.	Z tych, które działają razem, wystarczy jedno.
+Devices that are switched off hear of it from the others once they are on again.	Wyłączone urządzenia dowiedzą się tego od pozostałych, gdy znów będą włączone.
+Make a new backup code?	Utworzyć nowy kod zapasowy?
+Do this if somebody may have seen the old one.	Zrób to, jeśli ktoś mógł zobaczyć stary.
+Your devices then stop taking it.	Twoje urządzenia przestaną go wtedy przyjmować.
+Make a new one	Utwórz nowy
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	Twoje pozostałe telefony i komputery nie dowiedzą się o zmianach, dopóki nie podasz na nich nowego kodu.
+Your old backup code still works with {1}.	Twój stary kod zapasowy nadal działa z: {1}.
+Open it here once.	Otwórz je tutaj raz.
+Open one of them here once.	Otwórz tutaj raz jedno z nich.
+Your old backup code	Twój stary kod zapasowy
+Make a new backup code	Utwórz nowy kod zapasowy
+Still works with {1}	Nadal działa z: {1}

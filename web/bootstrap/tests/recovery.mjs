@@ -1,6 +1,7 @@
 // Somebody who has lost all their phones comes back with the QR code on a device and their backup
 // code, in a real Chrome: no account, no server, no backup file. First with one device that has no SD
-// card, then with two of which one has. (www/recovery.js, docs/protocols/recovery.md)
+// card, then with two of which one has. Then a new backup code, which two groups of devices hear of.
+// (www/recovery.js, docs/protocols/recovery.md)
 //
 //   node web/bootstrap/tests/recovery.mjs <dist dir> <device-sim binary> [pictures dir]
 
@@ -45,6 +46,7 @@ async function startDevice(state, env = {}) {
 }
 let attic = await startDevice("attic");
 const cellar = await startDevice("cellar", { HS_CARD: card });
+let shed = await startDevice("shed");
 
 // The static site.
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
@@ -84,6 +86,8 @@ let failed = false;
 const phones = [];
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const picture = async (page, name) => { if (!pictures) return; await pause(700); await page.screenshot({ path: join(pictures, `${name}.png`), fullPage: true }); };
+// The code that a device with an owner can show: without the 64 bytes that set it up.
+const owned = (device) => ({ ...device, sim: { ...device.sim, pairing: Buffer.from(device.sim.pairing, "base64url").fill(0, 1, 65).toString("base64url") } });
 const link = ({ sim, room }) => `${origin}/?room=${encodeURIComponent(room)}&at=127.0.0.1:${sim.udp_port}#${sim.pairing}`;
 
 async function phone() {
@@ -130,13 +134,15 @@ const fromApp = (page, message) => page.frames().find((f) => f !== page.mainFram
 const settings = async (page) => { await home(page); await page.click("#settings"); return page.textContent("#panel"); };
 
 // What a device has of this, as it keeps it in its flash.
+// Who may ask each device for what it has, in the order of the bytes after the version, whose and the key.
+const waysAt = (state) => left(state).slice(2 + 2 * (32 + 32 + 2)).slice(0, 64);
 const left = (state) => /^recovery (.*)$/m.exec(readFileSync(join(kept, state), "utf8"))[1];
 
 // A new phone, with the code on `device` scanned: as far as the passkey.
 async function comesBack(device, code) {
   const page = await phone();
   await page.goto(link(device));
-  await page.click("#restore");
+  await page.click("#restore, #code");
   await page.fill("#code", code);
   await page.click("#go");
   await page.waitForSelector("#passkey", { timeout: 30000 });
@@ -156,7 +162,7 @@ try {
   await name(a, "attic");
   check(left("attic").length === 2, "nothing is left there yet");
   await visit(a, "attic");
-  check(await a.evaluate(() => window.homeSecure.counters.recovery) === true, "the phone has left something with the device");
+  check(await a.evaluate(() => window.homeSecure.counters.recovery) === "there", "the phone has left something with the device");
   const first = left("attic");
   check(first.length > 2000, `and the device keeps it (${first.length / 2} bytes)`);
   await visit(a, "attic");
@@ -213,15 +219,14 @@ try {
   const second = left("attic");
   check(second !== first, "what is left says that the device is in a fleet now");
 
-  // That phone is lost too. The third knows one device from the code, and the rest from the log.
+  // That phone is lost too. The third knows both from what either of them has, and the rest from the log.
   const c = await comesBack(attic, code);
   await c.click("#passkey");
   await c.waitForSelector("#device0");
-  check(await names(c) === "attic", "one device at first");
+  check(await names(c) === "attic,cellar", `both devices at once (${await names(c)})`);
   check(await visit(c, "attic") === "shared", "the third phone shares the vault");
   check(left("attic") !== second, "the vault has a new key since, and that is left there");
   await home(c);
-  check(await names(c) === "attic,cellar", `it has learned of the other device (${await names(c)})`);
   check((await c.textContent("#status")).includes("If you have lost a phone, remove it in Settings"), `and says that there are other phones (${await c.textContent("#status")})`);
   await picture(c, "others");
   await settings(c);
@@ -234,13 +239,14 @@ try {
   step("where a device has a card, everything else comes back as well");
 
   // 4. Once more, from the other device, after the vault got a new key.
-  const d = await comesBack(cellar, code);
+  // This time by the code that it can show though it has an owner.
+  const d = await comesBack(owned(cellar), code);
   await d.click("#passkey");
   await d.waitForSelector("#device0");
-  check(await names(d) === "cellar", `that one (${await names(d)})`);
+  check(await names(d) === "attic,cellar", `both (${await names(d)})`);
   check(await visit(d, "cellar") === "shared", "it is in the vault's log as it is now");
   await home(d);
-  check(await names(d) === "attic,cellar", `and has both (${await names(d)})`);
+  check(await names(d) === "attic,cellar", `and has each once (${await names(d)})`);
   // The one before is still in, and hears of this one.
   check(await visit(c, "attic") === "shared", "the third phone goes along");
   step("any of the devices will do, also after the vault got a new key");
@@ -259,6 +265,94 @@ try {
   await e.waitForSelector("#backupFile");
   step("a device that cannot be found: what to do, and a backup file as the other way");
 
+  // 6. That code sets nothing up.
+  await d.goto(link(owned(shed)));
+  await d.click("#unlock");
+  await d.getByText("That device has an owner already").waitFor({ timeout: 10000 });
+  await d.goto(link(shed));
+  await d.click("#unlock");
+  await name(d, "shed");
+  await visit(d, "shed");
+  check(left("shed").length > 2000, "it has its own");
+  step("the code of a device with an owner sets nothing up");
+
+  // 7. A new backup code, while a device of its own cannot be reached.
+  check(await visit(c, "attic") === "shared", "the other phone is in step");
+  shed.child.kill();
+  const old = waysAt("attic");
+  check(waysAt("cellar") === old && waysAt("shed") === old, "all take the one code");
+  await settings(d);
+  await d.click("#newCode");
+  await picture(d, "new-code");
+  await d.click("#yes");
+  await d.waitForSelector("#backupCode");
+  const newer = await d.textContent("#backupCode");
+  await d.check("#savedCode");
+  await d.click("#saved");
+  await d.getByText("Takes only the new one").waitFor({ timeout: 60000 });
+  await picture(d, "telling");
+  await d.waitForSelector("#again", { timeout: 120000 });
+  await picture(d, "told");
+  check((await d.$$eval("#groups b", (all) => all.map((b) => b.textContent).join("|"))) === "attic and cellar|shed", "by group");
+  check((await d.$$eval("#groups small", (all) => all.map((b) => b.textContent).join("|"))) === "Takes only the new one|Could not be reached. Still takes the old one", "how each is");
+  for (let i = 0; i < 20 && (waysAt("attic") === old || waysAt("cellar") === old); i += 1) await pause(1000);
+  check(waysAt("attic") !== old && waysAt("cellar") === waysAt("attic"), "one of the two was told, and both know");
+  check(waysAt("shed") === old, "the one that is off does not");
+  await d.click("#done");
+  await d.waitForSelector("#stale");
+  check((await d.textContent("#stale")).includes("shed"), "Settings says which");
+  await picture(d, "settings-after");
+  await home(d);
+  check((await d.textContent("#status")).includes("Your old backup code still works with shed"), `and so does the list (${await d.textContent("#status")})`);
+  await picture(d, "list-after");
+  step("a new backup code reaches a whole group by one device, and the app says where the old one still works");
+
+  // The old one is of no use where that is so.
+  const f = await phone();
+  await f.goto(link(owned(cellar)));
+  await f.fill("#code", code);
+  await f.click("#go");
+  await f.getByText("does not know that backup code").waitFor({ timeout: 30000 });
+  await f.fill("#code", newer);
+  await f.click("#go");
+  await f.waitForSelector("#passkey", { timeout: 30000 });
+  step("with the old code nobody gets in there any more, and with the new one they do");
+
+  // 8. The last one is back.
+  shed = await startDevice("shed");
+  await settings(d);
+  await d.click("#stale");
+  await d.getByText("Takes only the new one").waitFor({ timeout: 60000 });
+  check(waysAt("shed") !== old, "it has heard");
+  await d.click("#done");
+  check(!await d.$("#stale"), "nothing left to say");
+  await home(d);
+  check(!(await d.textContent("#status")).includes("old backup code"), "on the list neither");
+  step("once the last device has heard, nothing more is said");
+
+  // 9. The other phone, which has the vault from before.
+  await visit(c, "cellar");
+  check(waysAt("cellar") !== old, "it does not bring the old code back");
+  await home(c);
+  check((await c.textContent("#status")).includes("Another of your phones or computers made a new backup code"), `it says why it is not in step (${await c.textContent("#status")})`);
+  await settings(c);
+  await c.click("#left");
+  await picture(c, "catch-up");
+  await c.fill("#code", code);
+  await c.click("#catchUp");
+  await c.getByText("That is not your new backup code").waitFor({ timeout: 30000 });
+  await c.fill("#code", newer);
+  await c.click("#catchUp");
+  await c.getByText("This one is back in step").waitFor({ timeout: 60000 });
+  check(await names(c) === "attic,cellar", `with each once (${await names(c)})`);
+  check(await visit(c, "cellar") === "shared", "and shares the vault");
+  check(await visit(d, "attic") === "shared", "as does the one that made the new code");
+  check(await visit(c, "attic") === "shared", "still");
+  await home(c);
+  check(!(await c.textContent("#status")).includes("made a new backup code"), "nothing to say any more");
+  check((await names(c)).split(",").sort().join() === "attic,cellar,shed", `and it has what was added since (${await names(c)})`);
+  step("the person's other phone comes along with the new code");
+
   console.log(`\nAll ${steps.length} steps passed.`);
 } catch (error) {
   failed = true;
@@ -269,6 +363,6 @@ try {
 } finally {
   await browser.close();
   site.close();
-  for (const { child } of [attic, cellar]) child.kill();
+  for (const { child } of [attic, cellar, shed]) child.kill();
 }
 process.exit(failed ? 1 : 0);

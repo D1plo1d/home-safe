@@ -1606,17 +1606,30 @@ pub struct Recovery<'a> {
     pub mark: &'a [u8],
     /// Sealed to the backup code; at most 4,000 bytes.
     pub sealed: &'a [u8],
+    /// Which of their backup codes this is for, counting from 1, and when it was left. What is
+    /// for an older one, or from before, does not take the place of what is there: NOT_NEWER.
+    pub code: u32,
+    pub at: u64,
+    /// By which this device knows what has come from them by way of another: 32 bytes.
+    pub key: &'a [u8],
+    /// For each device of the cell, at most 16: the first 8 bytes of its fingerprint, and the
+    /// first 16 of the HMAC of all this with its `key`.
+    pub tags: &'a [u8],
 }
 
 impl<'a> Message<'a> for Recovery<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), bytes(3, false)];
-        let mut found = [Slot::default(); 3];
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), bytes(3, false), number(4, false), number(5, false), bytes(6, false), bytes(7, false)];
+        let mut found = [Slot::default(); 7];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
             way: found[0].bytes,
             mark: found[1].bytes,
             sealed: found[2].bytes,
+            code: found[3].number as u32,
+            at: found[4].number,
+            key: found[5].bytes,
+            tags: found[6].bytes,
         })
     }
 
@@ -1624,6 +1637,10 @@ impl<'a> Message<'a> for Recovery<'a> {
         some_bytes(out, 1, self.way);
         some_bytes(out, 2, self.mark);
         some_bytes(out, 3, self.sealed);
+        some_u64(out, 4, u64::from(self.code));
+        some_u64(out, 5, self.at);
+        some_bytes(out, 6, self.key);
+        some_bytes(out, 7, self.tags);
     }
 }
 

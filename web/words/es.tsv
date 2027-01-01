@@ -968,4 +968,35 @@ This phone cannot find it	Este teléfono no lo encuentra
 Check that the device has power and that this phone is on the same Wi-Fi network.	Comprueba que el dispositivo tiene corriente y que este teléfono está en la misma red wifi.
 If it uses a VPN, Tailscale included, switch that off for a moment.	Si usa una VPN, incluida Tailscale, desactívala un momento.
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	O apaga y enciende el dispositivo, espera a que su luz parpadee en verde y deja que la cámara lea dónde está.
-Your old code still works with a device until you have opened it here.	Tu código antiguo sigue funcionando con un dispositivo hasta que lo abras aquí.
+That device has an owner already.	Ese dispositivo ya tiene dueño.
+Reset it first, then scan the code that it shows.	Primero hay que restablecerlo y luego escanear el código que muestra.
+Another of your phones or computers made a new backup code.	Otro de tus teléfonos u ordenadores ha creado un nuevo código de respaldo.
+New backup code	Nuevo código de respaldo
+Could not reach any of your devices.	No se pudo acceder a ninguno de tus dispositivos.
+That is not your new backup code.	Ese no es tu nuevo código de respaldo.
+This one is back in step.	Este vuelve a estar al día.
+Telling your devices	Avisando a tus dispositivos
+Until they have heard of your new backup code, they take the old one.	Hasta que sepan de tu nuevo código de respaldo, aceptan el antiguo.
+Telling…	Avisando…
+Takes only the new one	Solo acepta el nuevo
+Could not be reached.	No se pudo acceder.
+Still takes the old one	Todavía acepta el antiguo
+Your old code still works on some	Tu código antiguo aún sirve en algunos
+Your old code is off	Tu código antiguo ya no sirve
+Open it here when you can.	Ábrelo aquí cuando puedas.
+Open one of them here when you can.	Abre uno de ellos aquí cuando puedas.
+It tells the others.	Avisa a los demás.
+Open them here when you can.	Ábrelos aquí cuando puedas.
+Of those that work together, one is enough.	De los que trabajan juntos, basta con uno.
+Devices that are switched off hear of it from the others once they are on again.	Los dispositivos apagados lo sabrán por los demás cuando vuelvan a estar encendidos.
+Make a new backup code?	¿Crear un nuevo código de respaldo?
+Do this if somebody may have seen the old one.	Hazlo si alguien puede haber visto el antiguo.
+Your devices then stop taking it.	Tus dispositivos dejan entonces de aceptarlo.
+Make a new one	Crear uno nuevo
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	Tus otros teléfonos y ordenadores dejan de saber lo que cambia hasta que introduzcas en ellos el nuevo código.
+Your old backup code still works with {1}.	Tu antiguo código de respaldo todavía sirve con {1}.
+Open it here once.	Ábrelo aquí una vez.
+Open one of them here once.	Abre uno de ellos aquí una vez.
+Your old backup code	Tu antiguo código de respaldo
+Make a new backup code	Crear un nuevo código de respaldo
+Still works with {1}	Todavía sirve con {1}

@@ -138,6 +138,10 @@ pub struct Setup<'a> {
     /// put back to how it was new. So it is not to be kept, nor shown once this is
     /// `None`.
     pub link: Option<&'a str>,
+    /// The link to draw when somebody asks for the device's code who has lost their phones:
+    /// with that and their backup code they come back. There is no secret in it, so it can be
+    /// shown to anybody at any time, and the device cannot be set up with it.
+    pub way_back: &'a str,
     /// What the status light says, for those who would rather read it.
     pub showing: Showing,
 }

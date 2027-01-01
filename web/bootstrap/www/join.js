@@ -321,14 +321,13 @@ function lockOut(page, session, list) {
   page.say("");
   page.show(`<h1>Lock out all the others?</h1>
     <p>Your account's list gets a new lock that only this ${thisOne()}'s passkey opens, and you get a new backup code. The others stop getting what changes. Let the ones you still have back in by scanning.</p>
-    <p>Your old code still works with a device until you have opened it here.</p>
     <p>This cannot take back what they already hold. If one was stolen <b>unlocked</b>, reset your devices as well and set them up again.</p>
     <div class="actions"><button id="yes">Lock out ${list.length - 1 === 1 ? "the other one" : `the other ${list.length - 1}`}</button><button id="back" class="quiet">Back</button></div>`, {
     yes: async () => {
       if (await page.sync() !== "shared") throw new Error("Could not reach your account. Try again in a moment.");
       const backupCode = await page.vault.lockOthersOut();
       page.replace();
-      page.backup(backupCode, () => others(page, session, "Only this one is left."));
+      page.backup(backupCode, () => page.tell(() => others(page, session, "Only this one is left.")));
     },
     back: () => others(page, session),
   });

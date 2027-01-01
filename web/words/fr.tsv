@@ -968,4 +968,35 @@ This phone cannot find it	Ce téléphone ne le trouve pas
 Check that the device has power and that this phone is on the same Wi-Fi network.	Vérifier que l'appareil est alimenté et que ce téléphone est sur le même réseau Wi-Fi.
 If it uses a VPN, Tailscale included, switch that off for a moment.	S'il utilise un VPN, Tailscale compris, le couper un moment.
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Ou éteindre et rallumer l'appareil, attendre que son voyant vacille en vert, et laisser la caméra lire où il se trouve.
-Your old code still works with a device until you have opened it here.	Votre ancien code fonctionne encore avec un appareil tant que vous ne l'avez pas ouvert ici.
+That device has an owner already.	Cet appareil a déjà un propriétaire.
+Reset it first, then scan the code that it shows.	Réinitialisez-le d'abord, puis scannez le code qu'il affiche.
+Another of your phones or computers made a new backup code.	Un autre de vos téléphones ou ordinateurs a créé un nouveau code de secours.
+New backup code	Nouveau code de secours
+Could not reach any of your devices.	Aucun de vos appareils n'est joignable.
+That is not your new backup code.	Ce n'est pas votre nouveau code de secours.
+This one is back in step.	Celui-ci est de nouveau synchronisé.
+Telling your devices	Vos appareils sont prévenus
+Until they have heard of your new backup code, they take the old one.	Tant qu'ils ne connaissent pas votre nouveau code de secours, ils acceptent l'ancien.
+Telling…	En cours…
+Takes only the new one	N'accepte que le nouveau
+Could not be reached.	Injoignable.
+Still takes the old one	Accepte encore l'ancien
+Your old code still works on some	Votre ancien code marche encore sur certains
+Your old code is off	Votre ancien code ne marche plus
+Open it here when you can.	Ouvrez-le ici dès que possible.
+Open one of them here when you can.	Ouvrez l'un d'eux ici dès que possible.
+It tells the others.	Il prévient les autres.
+Open them here when you can.	Ouvrez-les ici dès que possible.
+Of those that work together, one is enough.	Parmi ceux qui fonctionnent ensemble, un seul suffit.
+Devices that are switched off hear of it from the others once they are on again.	Les appareils éteints l'apprennent des autres une fois rallumés.
+Make a new backup code?	Créer un nouveau code de secours ?
+Do this if somebody may have seen the old one.	Faites-le si quelqu'un a pu voir l'ancien.
+Your devices then stop taking it.	Vos appareils ne l'acceptent alors plus.
+Make a new one	En créer un nouveau
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	Vos autres téléphones et ordinateurs n'apprennent plus ce qui change tant que vous n'y avez pas saisi le nouveau code.
+Your old backup code still works with {1}.	Votre ancien code de secours marche encore avec {1}.
+Open it here once.	Ouvrez-le ici une fois.
+Open one of them here once.	Ouvrez l'un d'eux ici une fois.
+Your old backup code	Votre ancien code de secours
+Make a new backup code	Créer un nouveau code de secours
+Still works with {1}	Marche encore avec {1}

@@ -560,6 +560,15 @@ message Recovery {
   bytes mark = 2;
   // Sealed to the backup code; at most 4,000 bytes.
   bytes sealed = 3;
+  // Which of their backup codes this is for, counting from 1, and when it was left. What is
+  // for an older one, or from before, does not take the place of what is there: NOT_NEWER.
+  uint32 code = 4;
+  uint64 at = 5;
+  // By which this device knows what has come from them by way of another: 32 bytes.
+  bytes key = 6;
+  // For each device of the cell, at most 16: the first 8 bytes of its fingerprint, and the
+  // first 16 of the HMAC of all this with its `key`.
+  bytes tags = 7;
 }
 
 message VaultLog {

@@ -250,6 +250,8 @@ try {
   await phone.page.waitForSelector("#backupCode");
   await phone.page.check("#savedCode");
   await phone.page.click("#saved");
+  await phone.page.getByText("Your old code is off").waitFor({ timeout: 60000 });
+  await phone.page.click("#done");
   await phone.page.waitForSelector("#who");
   check((await list()).length === 1, "only the phone is left");
   check(await share(phone.page) === "shared", "and the account has its list");

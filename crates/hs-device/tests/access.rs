@@ -920,7 +920,7 @@ fn what_a_device_may_not_change_the_others_do_not_take_from_it() {
 /// The identity that follows from somebody's backup code.
 const WAY: Fingerprint = Fingerprint([77; 32]);
 
-/// What she leaves, with a mark that goes with the first byte of it.
+/// What she leaves, with a mark and a time that go with the first byte of it.
 fn leave<'a>(way: &'a Fingerprint, sealed: &'a [u8]) -> Ask<'a> {
     static MARKS: [[u8; 16]; 10] = {
         let mut all = [[0; 16]; 10];
@@ -935,6 +935,10 @@ fn leave<'a>(way: &'a Fingerprint, sealed: &'a [u8]) -> Ask<'a> {
         way: &way.0,
         mark: &MARKS[usize::from(sealed.first().copied().unwrap_or(0))],
         sealed,
+        code: 1,
+        at: UNIX + u64::from(sealed.first().copied().unwrap_or(0)),
+        key: &[9; 32],
+        tags: &[],
     })
 }
 
@@ -984,8 +988,17 @@ fn whoever_has_the_backup_code_gets_what_was_left_and_nothing_else() {
         Status::OK
     );
     assert!(!rig.devices[0].lets_in(&WAY) && rig.devices[0].lets_in(&other));
-    assert_eq!(status(&rig.ask(0, &ANN, leave(&other, &[]))), Status::OK);
-    assert!(!rig.devices[0].lets_in(&other));
+    // Nor does a phone that has not heard of it bring it back, whatever its clock says.
+    for (code, at) in [(0, UNIX * 2), (1, UNIX + 1), (1, UNIX + 2)] {
+        let Ask::SetRecovery(old) = leave(&WAY, &[1; 1700]) else {
+            unreachable!()
+        };
+        let old = Ask::SetRecovery(Recovery { code, at, ..old });
+        assert_eq!(status(&rig.ask(0, &ANN, old)), Status::NOT_NEWER);
+    }
+    let told = rig.ask(0, &ANN, leave(&other, &[]));
+    assert_eq!(status(&told), Status::BAD_REQUEST);
+    assert!(!rig.devices[0].lets_in(&WAY) && rig.devices[0].lets_in(&other));
 }
 
 #[test]
@@ -1042,6 +1055,8 @@ fn it_counts_as_long_as_they_may_use_the_device() {
         way: &[1; 31],
         mark: &[0; 16],
         sealed: &[1],
+        key: &[9; 32],
+        ..Recovery::default()
     };
     assert_eq!(
         status(&rig.ask(0, &ANN, Ask::SetRecovery(odd))),
@@ -1056,4 +1071,93 @@ fn it_counts_as_long_as_they_may_use_the_device() {
     assert!(!rig.devices[0].lets_in(&WAY));
     let told = rig.devices[0].request_from(Some(&WAY), &ask(Ask::Recovery));
     assert_eq!(status(&told), Status::MAY_NOT);
+}
+
+/// The key that she and a device share.
+fn shared_key(device: &Fingerprint) -> [u8; 32] {
+    hs_crypto::kdf::sha256(&[b"hers", &device.0])
+}
+
+/// She opens device `i` and leaves something there, with tags for the devices `tagged`.
+fn leaves(rig: &mut Rig, i: usize, way: u8, code: u32, at: u64, tagged: &[usize]) -> Status {
+    let id = |i: usize| rig.devices[i].pairing_code().identity;
+    let (way, mark, sealed) = ([100 + way; 32], [way; 16], [way; 2600]);
+    let mut says = [&way[..], &mark].concat();
+    says.extend_from_slice(&code.to_be_bytes());
+    says.extend_from_slice(&at.to_be_bytes());
+    let mut tags = Vec::new();
+    for device in tagged.iter().map(|i| id(*i)) {
+        let label = b"home-secure/recovery/passed-on/v1";
+        let parts: [&[u8]; 4] = [label, &ANN.identity, &says, &sealed];
+        let tag = hs_crypto::kdf::hmac_sha256(&shared_key(&device), &parts);
+        tags.extend_from_slice(&device.0[..8]);
+        tags.extend_from_slice(&tag[..16]);
+    }
+    let what = Ask::SetRecovery(Recovery {
+        way: &way,
+        mark: &mark,
+        sealed: &sealed,
+        code,
+        at,
+        key: &shared_key(&id(i)),
+        tags: &tags,
+    });
+    status(&rig.ask(i, &ANN, what))
+}
+
+/// Which backup code each of the devices takes.
+fn taken(rig: &Rig) -> Vec<u8> {
+    let way = |device: &Device<SocketAddr>| {
+        let mut ways = (1..=9).filter(|way| device.lets_in(&Fingerprint([100 + *way; 32])));
+        let way = ways.next().unwrap_or(0);
+        assert_eq!(ways.next(), None);
+        way
+    };
+    rig.devices.iter().map(way).collect()
+}
+
+#[test]
+fn a_new_backup_code_reaches_the_whole_cell_by_one_device() {
+    for loses_one_in in [0, 5] {
+        let mut rig = Rig::new(&[1, 1, 1, 1, 2]);
+        rig.loses_one_in = loses_one_in;
+        rig.run(20);
+        // All but the fourth have been opened once.
+        for i in [0, 1, 2, 4] {
+            assert_eq!(leaves(&mut rig, i, 1, 1, UNIX + i as u64, &[]), Status::OK);
+        }
+        rig.run(10);
+        assert_eq!(taken(&rig), [1, 1, 1, 0, 1]);
+        rig.on[2] = false;
+        let all = [0, 1, 2, 3];
+        assert_eq!(leaves(&mut rig, 0, 2, 2, UNIX + 50, &all), Status::OK);
+        rig.run(20);
+        assert_eq!(taken(&rig), [2, 2, 1, 0, 1], "not one that is off");
+        // It hears of it from the second, also if the first is gone by then.
+        rig.on[0] = false;
+        rig.on[2] = true;
+        rig.run(180);
+        assert_eq!(taken(&rig), [2, 2, 2, 0, 1]);
+        let way = Fingerprint([102; 32]);
+        let given = rig.devices[2].request_from(Some(&way), &ask(Ask::Recovery));
+        assert_eq!(told!(Recovery, &given).sealed, [2; 2600], "all of it");
+    }
+}
+
+#[test]
+fn a_device_that_lies_changes_no_backup_code() {
+    let mut rig = Rig::new(&[1, 1, 1]);
+    rig.run(20);
+    for i in 0..3 {
+        assert_eq!(leaves(&mut rig, i, 1, 1, UNIX, &[]), Status::OK);
+    }
+    // The last one says that it has something newer, which is not from her: with no tag for the
+    // others, and with one that is for itself.
+    assert_eq!(leaves(&mut rig, 2, 3, 9, UNIX, &[2]), Status::OK);
+    rig.run(60);
+    assert_eq!(taken(&rig), [1, 1, 3]);
+    // That does not keep the others from hearing of what is hers.
+    assert_eq!(leaves(&mut rig, 0, 2, 2, UNIX, &[0, 1, 2]), Status::OK);
+    rig.run(30);
+    assert_eq!(taken(&rig), [2, 2, 3]);
 }

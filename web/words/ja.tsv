@@ -968,4 +968,35 @@ This phone cannot find it	この電話では見つかりません
 Check that the device has power and that this phone is on the same Wi-Fi network.	機器に電源が入っていて、この電話が同じ Wi-Fi ネットワークにつながっているか確かめてください。
 If it uses a VPN, Tailscale included, switch that off for a moment.	VPN (Tailscale を含む) を使っている場合は、少しの間オフにしてください。
 Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	または、機器の電源を入れ直し、ライトが緑にちらつくのを待って、カメラで場所を読み取ってください。
-Your old code still works with a device until you have opened it here.	古いコードは、その機器をここで開くまで使えます。
+That device has an owner already.	その機器にはすでに持ち主がいます。
+Reset it first, then scan the code that it shows.	先にリセットしてから、表示されるコードを読み取ってください。
+Another of your phones or computers made a new backup code.	ほかの電話かコンピューターが新しいバックアップコードを作りました。
+New backup code	新しいバックアップコード
+Could not reach any of your devices.	どの機器にも接続できませんでした。
+That is not your new backup code.	それは新しいバックアップコードではありません。
+This one is back in step.	これはまた同期しています。
+Telling your devices	機器に知らせています
+Until they have heard of your new backup code, they take the old one.	新しいバックアップコードを知るまで、機器は古いコードを受け付けます。
+Telling…	知らせています…
+Takes only the new one	新しいコードだけを受け付けます
+Could not be reached.	接続できませんでした。
+Still takes the old one	まだ古いコードを受け付けます
+Your old code still works on some	古いコードがまだ使える機器があります
+Your old code is off	古いコードはもう使えません
+Open it here when you can.	できるときにここで開いてください。
+Open one of them here when you can.	できるときに、そのうちの 1 つをここで開いてください。
+It tells the others.	ほかの機器にはそれが知らせます。
+Open them here when you can.	できるときにそれぞれをここで開いてください。
+Of those that work together, one is enough.	一緒に働く機器は、そのうち 1 つで足ります。
+Devices that are switched off hear of it from the others once they are on again.	電源が切れている機器には、次に電源が入ったときにほかの機器が知らせます。
+Make a new backup code?	新しいバックアップコードを作りますか？
+Do this if somebody may have seen the old one.	古いコードを誰かに見られたかもしれないときに作ってください。
+Your devices then stop taking it.	そのあと機器は古いコードを受け付けなくなります。
+Make a new one	新しく作る
+Your other phones and computers no longer hear what changes, until you enter the new code on them.	ほかの電話とコンピューターには、新しいコードを入力するまで変更が届かなくなります。
+Your old backup code still works with {1}.	古いバックアップコードはまだ {1} で使えます。
+Open it here once.	ここで一度開いてください。
+Open one of them here once.	そのうちの 1 つをここで一度開いてください。
+Your old backup code	古いバックアップコード
+Make a new backup code	新しいバックアップコードを作る
+Still works with {1}	まだ {1} で使えます

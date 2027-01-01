@@ -109,6 +109,10 @@ one way of being written. Bits without a meaning are ignored. The ways are
 advice and are not authenticated: changing them can only make the app try a
 way that does not work.
 
+A device that has an owner can show its code with zeros for the provisioning key and the pairing secret. That
+says which device it is, for [coming back](recovery.md#a-code-with-no-secret-in-it), and sets nothing up: an X25519 key of zeros
+is refused.
+
 The keys are derived on the device from its root secret:
 
 ```text

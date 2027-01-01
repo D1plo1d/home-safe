@@ -1371,6 +1371,12 @@ impl<A: Address> Cluster<A> {
                         received.access = Some((peer, message.to_vec()));
                     }
                 }
+                #[cfg(recovery)]
+                Some(Say::Recovery(message)) => {
+                    if cell {
+                        received.recovery = Some((peer, message.to_vec()));
+                    }
+                }
                 #[cfg(vaults)]
                 Some(Say::Vault(message)) => {
                     received.vaults = Some((peer, message.to_vec()));
@@ -2711,6 +2717,9 @@ pub(crate) struct Received {
     pub(crate) files: Option<(Fingerprint, Vec<u8>)>,
     /// Something about who may do what.
     pub(crate) access: Option<(Fingerprint, Vec<u8>)>,
+    /// What people have left with it for when they have lost all their phones.
+    #[cfg(recovery)]
+    pub(crate) recovery: Option<(Fingerprint, Vec<u8>)>,
     /// What it has of a vault's log, or wants, or gives.
     #[cfg(vaults)]
     pub(crate) vaults: Option<(Fingerprint, Vec<u8>)>,

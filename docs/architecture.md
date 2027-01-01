@@ -496,7 +496,9 @@ encrypted record in the browser's storage: the vault.
 - **Somebody who has lost all their phones** scans the code on any of their devices and enters
   their backup code (the owner, 2026-12-31; [recovery.md](protocols/recovery.md)). Each
   phone leaves with every device that it opens what that takes: the identity and the
-  vault's key, sealed to the backup code. So the code together with a device is enough
+  vault's key, sealed to the backup code. The devices of a cell pass it on to each other, so
+  after a new backup code one of them has to be opened, and the page says which cells have
+  yet to hear of it (the owner, 2027-01-01). So the code together with a device is enough
   to be that person, which it was not before: the page says to keep them apart.
 - **A second browser joins** by being let in from one that has the vault,
   with a QR code between the two ([join.md](protocols/join.md)), or by
