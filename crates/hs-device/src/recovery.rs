@@ -14,6 +14,7 @@
 use alloc::vec::Vec;
 
 use hs_crypto::identity::Fingerprint;
+#[cfg(not(feature = "no-fleet"))]
 use hs_crypto::{ct_eq, kdf::hmac_sha256};
 use hs_proto::app::{AnswerResult, Recovery, RequestAsk, Status};
 #[cfg(not(feature = "no-fleet"))]
@@ -102,6 +103,7 @@ impl Left {
 }
 
 /// The HMAC that a person's phone puts to what it leaves, for one device.
+#[cfg(not(feature = "no-fleet"))]
 fn tag_of(key: &[u8; 32], user: &Fingerprint, says: &[u8], sealed: &[u8]) -> [u8; 16] {
     const LABEL: &[u8] = b"home-secure/recovery/passed-on/v1";
     let tag = hmac_sha256(key, &[LABEL, &user.0, says, sealed]);
