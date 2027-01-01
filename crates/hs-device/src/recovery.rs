@@ -154,7 +154,8 @@ impl Recoveries {
         }
         Some(Self {
             all,
-            ..Self::default()
+            #[cfg(not(feature = "no-fleet"))]
+            passing: Passing::default(),
         })
     }
 
