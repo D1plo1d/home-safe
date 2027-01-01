@@ -233,6 +233,9 @@ merge copies themselves; the server cannot read them. See
 It is also where a new browser and one that has the vault meet while the one
 lets the other in (`/joins`): [join.md](join.md).
 
+**None of a person's ways back depends on it**: with the code on a device and their backup code they get
+everything from their devices ([recovery](recovery.md)).
+
 ## Not done
 
 - Roots signed by the project, so that a device takes them only from the

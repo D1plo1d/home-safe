@@ -13,7 +13,8 @@
 //! | 13–20 | updates over the air: releases held and fetched, the policy, boots of a new image (16 kB a copy) | 2 |
 //! | 21–84 | data of the device's own ([`Storage::own_data`]) | 2 |
 //! | 85–148 | who may do what ([`hs_device::Device::access_bytes`], 128 kB a copy) | 2 |
-//! | 149–255 | kept for held shards and programs | |
+//! | 149–162 | what brings back people who have lost all their phones ([`hs_device::Device::recovery_bytes`], 28 kB a copy) | 2 |
+//! | 163–255 | kept for held shards and programs | |
 //! | 256– | what a product built on this firmware keeps ([`Storage::save_product`]); only the 8 MB table has them, and what a product's own table gives. What a machine keeps is in 48–143 of these, 192 kB a copy, if there are as many | 2 |
 //!
 //! Each kind is written to its copies in turn, each with a counter and a
@@ -50,6 +51,7 @@ const FLEET_MAGIC: [u8; 4] = *b"HSF1";
 const REVOCATIONS_MAGIC: [u8; 4] = *b"HSV1";
 const UPDATES_MAGIC: [u8; 4] = *b"HSU1";
 const ACCESS_MAGIC: [u8; 4] = *b"HSA1";
+const RECOVERY_MAGIC: [u8; 4] = *b"HSB1";
 const PRODUCT_MAGIC: [u8; 4] = *b"HSP1";
 /// What a product keeps if that is longer than two bytes can say: how long it is comes first.
 const PRODUCT_LONG_MAGIC: [u8; 4] = *b"HSPA";
@@ -96,6 +98,7 @@ struct Layout {
     revocations: Option<[Slot; 2]>,
     updates: Option<[Slot; 2]>,
     access: Option<[Slot; 2]>,
+    recovery: Option<[Slot; 2]>,
 }
 
 /// In the `hs` partition.
@@ -106,6 +109,7 @@ const OWN: Layout = Layout {
     revocations: Some([slot(9, 2), slot(11, 2)]),
     updates: Some([slot(13, 4), slot(17, 4)]),
     access: Some([slot(85, 32), slot(117, 32)]),
+    recovery: Some([slot(149, 7), slot(156, 7)]),
 };
 
 /// In the default table's `nvs`, which has six sectors.
@@ -116,6 +120,7 @@ const FALLBACK: Layout = Layout {
     revocations: None,
     updates: None,
     access: None,
+    recovery: None,
 };
 
 /// A record read back from flash.
@@ -140,6 +145,8 @@ pub struct Saved {
     pub updates: Option<Vec<u8>>,
     /// Who may do what.
     pub access: Option<Vec<u8>>,
+    /// What brings people back who have lost all their phones.
+    pub recovery: Option<Vec<u8>>,
     /// The time of day when the state was last saved.
     pub last_known_time: Option<u64>,
 }
@@ -156,6 +163,7 @@ pub struct Storage {
     newest_revocations: Option<(u32, Slot)>,
     newest_updates: Option<(u32, Slot)>,
     newest_access: Option<(u32, Slot)>,
+    newest_recovery: Option<(u32, Slot)>,
 }
 
 /// CRC-32 (the common reflected one), a bit at a time: it runs rarely.
@@ -193,6 +201,7 @@ impl Storage {
             newest_revocations: None,
             newest_updates: None,
             newest_access: None,
+            newest_recovery: None,
         }
     }
 
@@ -295,9 +304,13 @@ impl Storage {
         let access = layout
             .access
             .and_then(|slots| self.newest_record(ACCESS_MAGIC, slots));
+        let recovery = layout
+            .recovery
+            .and_then(|slots| self.newest_record(RECOVERY_MAGIC, slots));
         let place = |record: &Option<Record>| record.as_ref().map(|r| (r.counter, r.slot));
         self.newest_updates = place(&updates);
         self.newest_access = place(&access);
+        self.newest_recovery = place(&recovery);
         self.newest = place(&state);
         self.newest_store = place(&store);
         self.newest_fleet = place(&fleet);
@@ -313,6 +326,7 @@ impl Storage {
             revocations: revocations.map(|record| record.contents),
             updates: updates.map(|record| record.contents),
             access: access.map(|record| record.contents),
+            recovery: recovery.map(|record| record.contents),
         }
     }
 
@@ -509,6 +523,16 @@ impl Storage {
         access.resize(access.len().next_multiple_of(unit(ACCESS_MAGIC)), 0);
         self.newest_access =
             self.write_record(ACCESS_MAGIC, slots, self.newest_access, &access, None);
+    }
+
+    /// Stores what brings people back who have lost all their phones, where there is room
+    /// for it.
+    pub fn save_recovery(&mut self, recovery: &[u8]) {
+        let Some(slots) = self.layout().recovery else {
+            return;
+        };
+        self.newest_recovery =
+            self.write_record(RECOVERY_MAGIC, slots, self.newest_recovery, recovery, None);
     }
 
     /// Writes `bytes` at `offset` of the app slot not running, erasing

@@ -947,3 +947,25 @@ To scan the QR code on a device, and to read its light.	Um den QR-Code auf einem
 Face ID opens your devices.	Face ID öffnet deine Geräte.
 To connect to your devices at home.	Um dich mit deinen Geräten zu Hause zu verbinden.
 (Translated by a machine, and not checked.)	(Maschinell übersetzt und nicht geprüft.)
+Keep the code away from your devices too: with both, somebody could use them as you.	Den Code auch von deinen Geräten fernhalten: Mit beidem könnte jemand sie an deiner Stelle benutzen.
+{1} can still open your devices.	{1} kann deine Geräte noch öffnen.
+If you have lost a phone, remove it in Settings.	Wenn du ein Telefon verloren hast, es in den Einstellungen entfernen.
+If you lose this phone, scan the code on any of your devices with a new one and enter your backup code.	Wenn du dieses Telefon verlierst, mit einem neuen den Code auf einem deiner Geräte scannen und deinen Sicherungscode eingeben.
+Use a backup file	Eine Sicherungsdatei verwenden
+Get your devices back	Deine Geräte zurückbekommen
+Scan the code on any of your devices, and have your backup code ready.	Den Code auf einem deiner Geräte scannen und deinen Sicherungscode bereithalten.
+Scan the code on any of your devices with this phone's camera, and have your backup code ready.	Den Code auf einem deiner Geräte mit der Kamera dieses Telefons scannen und deinen Sicherungscode bereithalten.
+This page then opens again and goes on.	Diese Seite öffnet sich dann wieder und macht weiter.
+The device you scanned keeps your keys for you, sealed.	Das gescannte Gerät bewahrt deine Schlüssel für dich auf, versiegelt.
+Only this code opens them.	Nur dieser Code öffnet sie.
+Asking the device…	Das Gerät wird gefragt…
+Your device	Dein Gerät
+This device does not know that backup code.	Dieses Gerät kennt diesen Sicherungscode nicht.
+Check the code, or try another of your devices.	Den Code prüfen oder ein anderes deiner Geräte versuchen.
+What this device gave could not be opened.	Was dieses Gerät gegeben hat, ließ sich nicht öffnen.
+Try another of your devices.	Ein anderes deiner Geräte versuchen.
+This phone cannot find it	Dieses Telefon kann es nicht finden
+Check that the device has power and that this phone is on the same Wi-Fi network.	Prüfen, ob das Gerät Strom hat und dieses Telefon im selben WLAN ist.
+If it uses a VPN, Tailscale included, switch that off for a moment.	Wenn es ein VPN verwendet, auch Tailscale, es kurz ausschalten.
+Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Oder das Gerät aus- und einschalten, warten, bis sein Licht grün flackert, und die Kamera lesen lassen, wo es ist.
+Your old code still works with a device until you have opened it here.	Dein alter Code gilt bei einem Gerät weiter, bis du es hier geöffnet hast.

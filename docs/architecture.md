@@ -493,6 +493,11 @@ encrypted record in the browser's storage: the vault.
   its cluster has and it lacks, and leaves those that the cluster lacks. Three devices
   with an SD card keep them, and can neither read nor add any. On by itself
   where there is a card, and not there where there is none.
+- **Somebody who has lost all their phones** scans the code on any of their devices and enters
+  their backup code (the owner, 2026-12-31; [recovery.md](protocols/recovery.md)). Each
+  phone leaves with every device that it opens what that takes: the identity and the
+  vault's key, sealed to the backup code. So the code together with a device is enough
+  to be that person, which it was not before: the page says to keep them apart.
 - **A second browser joins** by being let in from one that has the vault,
   with a QR code between the two ([join.md](protocols/join.md)), or by
   signing in to the same account and entering the backup code. It takes

@@ -199,6 +199,8 @@ extension AppModel: EngineDelegate {
 
     func shows(device: String) { screen = .device(device) }
 
+    func scans() { isScanning = true }
+
     func speaks(_ code: String?) {
         words = Words(code ?? "")
         offered = code == nil ? Words.offered() : nil

@@ -293,6 +293,8 @@ struct Stored {
     revocations: Option<Vec<u8>>,
     /// Who may do what.
     access: Option<Vec<u8>>,
+    /// What brings back people who have lost all their phones.
+    recovery: Option<Vec<u8>>,
     programs: Vec<(ProgramChannel, Vec<u8>)>,
     /// Data of the device's own.
     own: Option<Vec<u8>>,
@@ -350,6 +352,7 @@ impl Stored {
                 ["fleet", hex] => stored.fleet = from_hex(hex),
                 ["revocations", hex] => stored.revocations = from_hex(hex),
                 ["access", hex] => stored.access = from_hex(hex),
+                ["recovery", hex] => stored.recovery = from_hex(hex),
                 ["own", hex] => stored.own = from_hex(hex),
                 ["program", channel, hex] => {
                     let channel = match channel {
@@ -456,6 +459,10 @@ impl Sim {
                 Action::PersistAccess => {
                     self.save();
                     say!("device-sim: who may do what saved")
+                }
+                Action::PersistRecovery => {
+                    self.save();
+                    say!("device-sim: what brings somebody back saved")
                 }
                 Action::SaveData => {
                     let now = self.now();
@@ -598,6 +605,7 @@ impl Sim {
         if !access.is_empty() {
             text += &format!("access {}\n", to_hex(&access));
         }
+        text += &format!("recovery {}\n", to_hex(&self.device.recovery_bytes()));
         for (name, channel) in [
             ("stable", ProgramChannel::Stable),
             ("beta", ProgramChannel::Beta),
@@ -971,6 +979,9 @@ pub fn run(product: Product) -> ! {
     }
     if let Some(access) = &stored.access {
         device.restore_access(access);
+    }
+    if let Some(recovery) = &stored.recovery {
+        device.restore_recovery(recovery);
     }
     for (channel, wasm) in &stored.programs {
         device.restore_program(*channel, wasm);

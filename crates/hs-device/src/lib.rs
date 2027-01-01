@@ -55,6 +55,8 @@ mod pictures;
 mod provision;
 #[cfg(feature = "records")]
 mod records;
+#[cfg(recovery)]
+mod recovery;
 pub mod sntp;
 mod state;
 #[cfg(feature = "tailscale")]
@@ -194,6 +196,8 @@ pub enum Action {
     PersistFleet,
     /// Store [`Device::access_bytes`]: who may do what has changed.
     PersistAccess,
+    /// Store [`Device::recovery_bytes`]: what brings somebody back has changed.
+    PersistRecovery,
     /// Store [`Device::revocations_bytes`]: a newer list has arrived.
     PersistRevocations,
     /// Store [`Device::store_bytes`]: the shared store has changed.
@@ -325,6 +329,9 @@ pub(crate) struct Shared {
     /// Who may do what here.
     pub(crate) desk: access::Desk,
     deeds: deeds::Deeds,
+    /// What people have left here for when they have lost all their phones.
+    #[cfg(recovery)]
+    pub(crate) recoveries: recovery::Recoveries,
     /// Updates over the air.
     pub(crate) updates: update::Updates,
     /// Its part in the data the fleet's devices keep: its own, and what it
@@ -611,6 +618,8 @@ impl<A: Address> Device<A> {
                 new_roster: false,
                 desk: access::Desk::default(),
                 deeds: deeds::Deeds::default(),
+                #[cfg(recovery)]
+                recoveries: recovery::Recoveries::default(),
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -891,6 +900,27 @@ impl<A: Address> Device<A> {
     pub fn restore_access(&mut self, bytes: &[u8]) -> bool {
         let people = self.shared.desk.people();
         people.is_some_and(|people| people.borrow_mut().restore(bytes))
+    }
+
+    /// What people have left for when they have lost all their phones, to keep in flash when
+    /// [`Action::PersistRecovery`] asks: some 2 kB for each of them. Nothing where there is no room
+    /// for that (`build.rs`).
+    pub fn recovery_bytes(&self) -> Vec<u8> {
+        #[cfg(recovery)]
+        return self.shared.recoveries.to_bytes();
+        #[cfg(not(recovery))]
+        Vec::new()
+    }
+
+    /// Puts back what [`Device::recovery_bytes`] gave. Returns whether it was that.
+    pub fn restore_recovery(&mut self, bytes: &[u8]) -> bool {
+        #[cfg(recovery)]
+        if let Some(recoveries) = recovery::Recoveries::from_bytes(bytes) {
+            self.shared.recoveries = recoveries;
+            return true;
+        }
+        let _ = bytes;
+        false
     }
 
     /// The fleet this device belongs to and its cell in it, if any.

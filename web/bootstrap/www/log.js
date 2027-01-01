@@ -351,7 +351,11 @@ async function turn(page) {
   page.left = null;
   tellOfThoseBack(vault, now);
   const had = accepted(vault), have = new Set(had.map(({ id }) => id)), old = settled(vault);
-  const counts = now.counts.filter((id) => !old[id]);
+  // Somebody who has come back by a device (recovery.js) has a key with turns in it that they have yet to
+  // hear of. Those stay, or what they brought would be gone.
+  const heard = new Set(vault.data.facts.map(({ commit }) => commit));
+  const unheardOf = had.filter(({ id, about }) => !now.counts.includes(id) && !heard.has(about.commit)).map(({ id }) => id);
+  const counts = [...unheardOf, ...now.counts.filter((id) => !old[id])];
   const me = vault.me()?.phone;
   if (counts.length === had.length && counts.every((id) => have.has(id))) {
     // A vault from before there was anything to check a new key with: the backup code brings it.

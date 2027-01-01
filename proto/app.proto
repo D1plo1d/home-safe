@@ -158,6 +158,15 @@ message Request {
     bytes use_code = 111;
     // The passes here that whoever asks has given, and for admins all others: Answer.passes.
     Nothing passes = 112;
+
+    // What brings somebody back who has lost all their phones and has their backup code
+    // (docs/protocols/recovery.md). To one of the people: the mark of what they have left
+    // here. To whoever opens the session with what follows from the backup code: all of
+    // it, and they can ask nothing else. Answer.recovery.
+    Nothing recovery = 116;
+    // Leaves that here, in place of what the same person has left before; nothing in it
+    // takes that away. TOO_MANY: others have taken all the room.
+    Recovery set_recovery = 117;
   }
 }
 
@@ -209,6 +218,7 @@ message Answer {
     Letter letter = 109 [lazy = true];
     // For each `id[16] ‖ how often it has been used[4]`.
     bytes passes = 112;
+    Recovery recovery = 116;
   }
 }
 
@@ -539,6 +549,17 @@ message VaultEntry {
   bytes log = 1;
   // 16 bytes.
   bytes entry = 2;
+}
+
+// What somebody's phone leaves with a device, for when they have none any more.
+message Recovery {
+  // The fingerprint of the identity key that follows from their backup code: who may
+  // have it.
+  bytes way = 1;
+  // 16 bytes that are others when there is something new to leave. They say nothing.
+  bytes mark = 2;
+  // Sealed to the backup code; at most 4,000 bytes.
+  bytes sealed = 3;
 }
 
 message VaultLog {

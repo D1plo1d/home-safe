@@ -272,7 +272,8 @@ was done says that it was asked for; `standing` says when it is so.
 ## The vault's log
 
 `vault_log`, `vault_entry` and `vault_add` are how a person's browsers leave changes to
-their vault for each other: [the vault's log](vault.md#requests).
+their vault for each other: [the vault's log](vault.md#requests). `recovery` and `set_recovery` are for
+when they have lost all of them: [coming back](recovery.md#requests).
 
 ## Without the network
 

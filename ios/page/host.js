@@ -34,5 +34,7 @@
     save: (name, bytes) => ask("share", { name, data: bytes.toBase64() }),
     print: (bytes, width, height) => ask("print", { data: bytes.toBase64(), width, height }),
     copy: (text) => ask("copy", { text }),
+    // What is scanned starts the page anew, with that, as long as there is no list.
+    scan: () => ask("scan"),
   });
 }

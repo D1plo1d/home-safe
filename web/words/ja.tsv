@@ -947,3 +947,25 @@ To scan the QR code on a device, and to read its light.	機器の QR コード�
 Face ID opens your devices.	Face ID で機器を開きます。
 To connect to your devices at home.	家の機器に接続するためです。
 (Translated by a machine, and not checked.)	（機械翻訳、未確認）
+Keep the code away from your devices too: with both, somebody could use them as you.	コードは機器からも離れた場所に保管してください。両方があれば、誰かがあなたとして機器を使えてしまいます。
+{1} can still open your devices.	{1} はまだ機器を開けます。
+If you have lost a phone, remove it in Settings.	電話をなくした場合は、設定で外してください。
+If you lose this phone, scan the code on any of your devices with a new one and enter your backup code.	この電話をなくしたときは、新しい電話でいずれかの機器のコードを読み取り、バックアップコードを入力してください。
+Use a backup file	バックアップファイルを使う
+Get your devices back	機器を取り戻す
+Scan the code on any of your devices, and have your backup code ready.	いずれかの機器のコードを読み取ってください。バックアップコードも用意してください。
+Scan the code on any of your devices with this phone's camera, and have your backup code ready.	この電話のカメラで、いずれかの機器のコードを読み取ってください。バックアップコードも用意してください。
+This page then opens again and goes on.	その後、このページがもう一度開いて続きます。
+The device you scanned keeps your keys for you, sealed.	読み取った機器が、あなたの鍵を封をして預かっています。
+Only this code opens them.	開けるのはこのコードだけです。
+Asking the device…	機器に問い合わせています…
+Your device	あなたの機器
+This device does not know that backup code.	この機器はそのバックアップコードを知りません。
+Check the code, or try another of your devices.	コードを確かめるか、別の機器で試してください。
+What this device gave could not be opened.	この機器から受け取ったものを開けませんでした。
+Try another of your devices.	別の機器で試してください。
+This phone cannot find it	この電話では見つかりません
+Check that the device has power and that this phone is on the same Wi-Fi network.	機器に電源が入っていて、この電話が同じ Wi-Fi ネットワークにつながっているか確かめてください。
+If it uses a VPN, Tailscale included, switch that off for a moment.	VPN (Tailscale を含む) を使っている場合は、少しの間オフにしてください。
+Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	または、機器の電源を入れ直し、ライトが緑にちらつくのを待って、カメラで場所を読み取ってください。
+Your old code still works with a device until you have opened it here.	古いコードは、その機器をここで開くまで使えます。
