@@ -265,6 +265,7 @@ try {
   await passkeys(replacement, phone);
   await phone.goto(`${origin}/`);
   await phone.click("#restore");
+  await phone.click("#file");
   const asFile = (contents) => ({ name: "home-secure-backup.json", mimeType: "application/json", buffer: Buffer.from(contents) });
   await phone.setInputFiles("#backupFile", asFile(backupFile));
   // A wrong code opens nothing and stores nothing.
@@ -293,6 +294,7 @@ try {
   const third = await (await browser.newContext()).newPage();
   await third.goto(`${origin}/`);
   await third.click("#restore");
+  await third.click("#file");
   await third.setInputFiles("#backupFile", asFile(again));
   await third.fill("#code", backupCode);
   await third.click("#recover");

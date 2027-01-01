@@ -947,3 +947,25 @@ To scan the QR code on a device, and to read its light.	Щоб відскану�
 Face ID opens your devices.	Face ID відкриває ваші пристрої.
 To connect to your devices at home.	Щоб з'єднатися з вашими пристроями вдома.
 (Translated by a machine, and not checked.)	(Перекладено машиною, не перевірено.)
+Keep the code away from your devices too: with both, somebody could use them as you.	Тримайте код також подалі від своїх пристроїв: маючи і те, і друге, хтось міг би користуватися ними замість вас.
+{1} can still open your devices.	{1} досі може відкривати ваші пристрої.
+If you have lost a phone, remove it in Settings.	Якщо ви загубили телефон, вилучіть його в налаштуваннях.
+If you lose this phone, scan the code on any of your devices with a new one and enter your backup code.	Якщо ви загубите цей телефон, відскануйте новим код на будь-якому зі своїх пристроїв і введіть свій резервний код.
+Use a backup file	Використати резервний файл
+Get your devices back	Поверніть свої пристрої
+Scan the code on any of your devices, and have your backup code ready.	Відскануйте код на будь-якому зі своїх пристроїв і підготуйте свій резервний код.
+Scan the code on any of your devices with this phone's camera, and have your backup code ready.	Відскануйте камерою цього телефона код на будь-якому зі своїх пристроїв і підготуйте свій резервний код.
+This page then opens again and goes on.	Тоді ця сторінка відкриється знову й продовжить.
+The device you scanned keeps your keys for you, sealed.	Відсканований пристрій зберігає для вас ваші ключі, запечатані.
+Only this code opens them.	Їх відкриває лише цей код.
+Asking the device…	Запитую пристрій…
+Your device	Ваш пристрій
+This device does not know that backup code.	Цей пристрій не знає такого резервного коду.
+Check the code, or try another of your devices.	Перевірте код або спробуйте інший зі своїх пристроїв.
+What this device gave could not be opened.	Не вдалося відкрити те, що дав цей пристрій.
+Try another of your devices.	Спробуйте інший зі своїх пристроїв.
+This phone cannot find it	Цей телефон не може його знайти
+Check that the device has power and that this phone is on the same Wi-Fi network.	Перевірте, чи є в пристрою живлення і чи цей телефон у тій самій мережі Wi-Fi.
+If it uses a VPN, Tailscale included, switch that off for a moment.	Якщо він користується VPN, зокрема Tailscale, вимкніть його на мить.
+Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Або вимкніть і ввімкніть пристрій, зачекайте, доки його світло замерехтить зеленим, і дайте камері прочитати, де він.
+Your old code still works with a device until you have opened it here.	Ваш старий код діє з пристроєм, доки ви не відкриєте його тут.

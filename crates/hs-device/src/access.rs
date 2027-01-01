@@ -154,6 +154,9 @@ pub(crate) enum Caller {
     Known(Who),
     /// Somebody new, who may only read and leave a letter.
     New(Fingerprint),
+    /// Somebody with their backup code and no phone, who may only have what brings them back.
+    #[cfg(recovery)]
+    Returning(Fingerprint),
 }
 
 fn mark(bytes: &[u8]) -> u32 {
@@ -603,13 +606,24 @@ impl Shared {
         if self.desk.is_new(who) {
             return Some(Caller::New(*who));
         }
+        let known = self.known(who).map(Caller::Known);
+        #[cfg(recovery)]
+        let known = known.or_else(|| {
+            // Only while they may use the device themselves.
+            self.known(self.recoveries.whose(who)?)?;
+            Some(Caller::Returning(*who))
+        });
+        known
+    }
+
+    /// Who this is of those who may use the device.
+    pub(crate) fn known(&self, who: &Fingerprint) -> Option<Who> {
         let people = self.desk.people();
         let people = people.as_ref().map(|people| people.borrow());
-        let known = match people.filter(|people| people.is_ruled()) {
-            Some(people) => people.admits(&who.0, self.unix_ms())?,
-            None => (self.state.users.first() == Some(who)).then_some(Who::Owner)?,
-        };
-        Some(Caller::Known(known))
+        match people.filter(|people| people.is_ruled()) {
+            Some(people) => people.admits(&who.0, self.unix_ms()),
+            None => (self.state.users.first() == Some(who)).then_some(Who::Owner),
+        }
     }
 
     /// Whether somebody who is connected may what `what` asks the machine about.
@@ -675,6 +689,8 @@ fn need(ask: &RequestAsk<'_>) -> Need {
         | Ask::VaultEntry(_)
         | Ask::VaultAdd(_)
         | Ask::WhichPaper(_)
+        | Ask::Recovery
+        | Ask::SetRecovery(_)
         | Ask::Passes
         | Ask::Switch(How::REPORT) => Need::Person,
         Ask::Switch(_) => Need::May(SWITCH),

@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::rc::Rc;
 
-use asking::{Ask, Status, ask, join, status, told};
+use asking::{Ask, Recovery, Status, ask, join, status, told};
 use hs_access::make::{self, Somebody, Told};
 use hs_crypto::identity::Fingerprint;
 use hs_device::proto::access::{Deed, For, Pass, Place, Rule, Sort};
@@ -913,4 +913,147 @@ fn what_a_device_may_not_change_the_others_do_not_take_from_it() {
         let told = rig.ask(i, &ANN, Ask::Get(b"door/code"));
         assert_eq!(told!(Value, &told), b"1234", "device {i}");
     }
+}
+
+// ---- Coming back with the backup code ----
+
+/// The identity that follows from somebody's backup code.
+const WAY: Fingerprint = Fingerprint([77; 32]);
+
+/// What she leaves, with a mark that goes with the first byte of it.
+fn leave<'a>(way: &'a Fingerprint, sealed: &'a [u8]) -> Ask<'a> {
+    static MARKS: [[u8; 16]; 10] = {
+        let mut all = [[0; 16]; 10];
+        let mut n = 0;
+        while n < 10 {
+            all[n] = [n as u8; 16];
+            n += 1;
+        }
+        all
+    };
+    Ask::SetRecovery(Recovery {
+        way: &way.0,
+        mark: &MARKS[usize::from(sealed.first().copied().unwrap_or(0))],
+        sealed,
+    })
+}
+
+#[test]
+fn whoever_has_the_backup_code_gets_what_was_left_and_nothing_else() {
+    let mut rig = Rig::new(&[1]);
+    assert!(!rig.devices[0].lets_in(&WAY));
+    let none = rig.ask(0, &ANN, Ask::Recovery);
+    assert_eq!(told!(Recovery, &none), Recovery::default());
+
+    assert_eq!(
+        status(&rig.ask(0, &ANN, leave(&WAY, &[1; 1700]))),
+        Status::OK
+    );
+    rig.run(1);
+    assert!(rig.devices[0].lets_in(&WAY));
+    // She is told whether it is what she would leave now, and not given it.
+    let hers = rig.ask(0, &ANN, Ask::Recovery);
+    let hers = told!(Recovery, &hers);
+    assert_eq!(
+        (hers.way, hers.mark, hers.sealed),
+        (&WAY.0[..], &[1; 16][..], &[][..])
+    );
+
+    let device = &mut rig.devices[0];
+    let given = device.request_from(Some(&WAY), &ask(Ask::Recovery));
+    assert_eq!(told!(Recovery, &given).sealed, [1; 1700]);
+    for what in [
+        Ask::Info,
+        Ask::App,
+        Ask::Addresses,
+        Ask::Allowed,
+        Ask::Switch(How::ON),
+        Ask::VaultLog(&[0; 32]),
+        Ask::LeaveFleet,
+        leave(&WAY, &[9; 10]),
+    ] {
+        let told = device.request_from(Some(&WAY), &ask(what));
+        assert_eq!(status(&told), Status::MAY_NOT, "{what:?}");
+    }
+    assert_ne!(device.request_from(Some(&WAY), &[app::OP_MACHINE, 1])[0], 0);
+
+    // A new backup code: the old one is good for nothing.
+    let other = Fingerprint([78; 32]);
+    assert_eq!(
+        status(&rig.ask(0, &ANN, leave(&other, &[2; 900]))),
+        Status::OK
+    );
+    assert!(!rig.devices[0].lets_in(&WAY) && rig.devices[0].lets_in(&other));
+    assert_eq!(status(&rig.ask(0, &ANN, leave(&other, &[]))), Status::OK);
+    assert!(!rig.devices[0].lets_in(&other));
+}
+
+#[test]
+fn it_outlasts_a_restart() {
+    let mut rig = Rig::new(&[1]);
+    rig.run(1);
+    assert_eq!(
+        status(&rig.ask(0, &ANN, leave(&WAY, &[3; 4000]))),
+        Status::OK
+    );
+    let mut asked = std::iter::from_fn(|| rig.devices[0].poll_action());
+    assert!(asked.any(|a| a == Action::PersistRecovery));
+    let bytes = rig.devices[0].recovery_bytes();
+    let mut again = device(
+        0,
+        Instant::from_micros(rig.now),
+        UNIX + 100,
+        &Kiln::default(),
+    );
+    assert!(again.restore_recovery(&bytes));
+    let given = again.request_from(Some(&WAY), &ask(Ask::Recovery));
+    assert_eq!(told!(Recovery, &given).sealed, [3; 4000]);
+    // Nothing else is taken for it.
+    for cut in 0..bytes.len() {
+        assert_eq!(
+            again.restore_recovery(&bytes[..cut]),
+            cut == 1,
+            "cut at {cut}"
+        );
+    }
+}
+
+#[test]
+fn it_counts_as_long_as_they_may_use_the_device() {
+    let mut rig = Rig::new(&[1]);
+    let both: &[_] = &[(ANN, 0, &[][..]), (BOB, MEMBER, &[])];
+    assert_eq!(rig.paper(0, &ANN, &say(1, both, &[])), Status::OK);
+    assert_eq!(status(&rig.ask(0, &BOB, leave(&WAY, &[4; 99]))), Status::OK);
+    assert!(rig.devices[0].lets_in(&WAY));
+    // Nobody takes another's place, or that of somebody who is let in.
+    for way in [WAY, Fingerprint(BOB.identity), Fingerprint(ANN.identity)] {
+        let told = rig.ask(0, &ANN, leave(&way, &[5; 99]));
+        assert_eq!(status(&told), Status::NOT_ALLOWED);
+    }
+    // Somebody who is not let in leaves nothing.
+    let told = rig.ask(0, &CAT, leave(&Fingerprint([80; 32]), &[5; 99]));
+    assert_eq!(status(&told), Status::MAY_NOT);
+    // And nobody leaves too much, or nonsense.
+    assert_eq!(
+        status(&rig.ask(0, &ANN, leave(&Fingerprint([80; 32]), &[5; 4001]))),
+        Status::TOO_LARGE
+    );
+    let odd = Recovery {
+        way: &[1; 31],
+        mark: &[0; 16],
+        sealed: &[1],
+    };
+    assert_eq!(
+        status(&rig.ask(0, &ANN, Ask::SetRecovery(odd))),
+        Status::BAD_REQUEST
+    );
+
+    // Bob is sent away, and with him whoever has his code.
+    assert_eq!(
+        rig.paper(0, &ANN, &say(2, &[(ANN, 0, &[])], &[])),
+        Status::OK
+    );
+    assert!(!rig.devices[0].lets_in(&WAY));
+    let told = rig.devices[0].request_from(Some(&WAY), &ask(Ask::Recovery));
+    assert_eq!(status(&told), Status::MAY_NOT);
 }

@@ -167,6 +167,7 @@ try {
   b = await phone();
   await b.page.goto(origin);
   await b.page.click("#restore");
+  await b.page.click("#file");
   await b.page.setInputFiles("#backupFile", { name: "home-secure-backup.json", mimeType: "application/json", buffer: Buffer.from(backup) });
   await b.page.fill("#code", code);
   await b.page.click("#recover");
@@ -237,6 +238,7 @@ try {
   c = await phone();
   await c.page.goto(origin);
   await c.page.click("#restore");
+  await c.page.click("#file");
   await c.page.setInputFiles("#backupFile", { name: "home-secure-backup.json", mimeType: "application/json", buffer: Buffer.from(backup) });
   await c.page.fill("#code", code);
   await c.page.click("#recover");

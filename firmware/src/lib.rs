@@ -586,6 +586,9 @@ where
     if let Some(access) = &saved.access {
         device.restore_access(access);
     }
+    if let Some(recovery) = &saved.recovery {
+        device.restore_recovery(recovery);
+    }
     // Updates over the air: what this firmware is, where updates stood, and
     // whether this boot is a new image on trial.
     device.set_firmware(Firmware {
@@ -811,8 +814,12 @@ where
             Either4::Second(Ok((n, _))) => {
                 let network = device.state().network.as_ref();
                 let name = network.map_or(first_name, |network| network.hostname.as_str());
+                // Also to the name it had before it got one, which follows from its QR code:
+                // for somebody who has that and does not know what it is called.
+                let asked = &question[..n];
                 if let Some(ipv4) = address
-                    && let Some(reply) = mdns::answer(&question[..n], name, ipv4)
+                    && let Some(reply) = mdns::answer(asked, name, ipv4)
+                        .or_else(|| mdns::answer(asked, first_name, ipv4))
                 {
                     let _ = with_timeout(FULL, names.send_to(&reply, group)).await;
                 }
@@ -962,6 +969,7 @@ where
                 Action::PersistFleet => storage.save_fleet(&device.fleet_bytes()),
                 Action::PersistRevocations => storage.save_revocations(&device.revocations_bytes()),
                 Action::PersistAccess => storage.save_access(device.access_bytes()),
+                Action::PersistRecovery => storage.save_recovery(&device.recovery_bytes()),
                 Action::PersistUpdates => storage.save_updates(&device.updates_bytes()),
                 #[cfg(feature = "data")]
                 Action::SaveData => {

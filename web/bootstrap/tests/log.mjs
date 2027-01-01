@@ -164,7 +164,13 @@ class Phone {
   meet(cluster, stops = Infinity) {
     let left = stops;
     const page = this.page(async (request) => { left -= 1; if (left < 0) throw new Error("out of reach"); return cluster.answer(request); });
-    return exchange(page).then((how) => { this.left = page.left; return how; });
+    return exchange(page).then((how) => {
+      this.left = page.left;
+      // And leaves with the device what brings its person back.
+      const { turned, fleet } = structuredClone(this.data);
+      if (how === "shared") this.kept = { data: { changes: [], browsers: {}, facts: [], turned, fleet }, header: { locks: [], backup: this.header.backup }, key: this.key };
+      return how;
+    });
   }
   // Goes by an account server, which keeps one copy (boot.js, `sync`).
   async sync(account) {
@@ -262,8 +268,9 @@ for (let round = 0; round < runs; round += 1) {
     else if (what === 9 && !phone.data.fleet) phone.data.fleet = { made: Phone.now + phones.indexOf(phone), seed: "s" };
     else if (what === 10 && phones.length < 5) {
       // Let in by scanning, or restored from a file with the backup code.
-      const file = turns && dice(2);
-      const made = await Phone.make(`p${names}`, phone, file ? null : phone);
+      // Or come back with the code and what a device had (recovery.js), which is less than a file.
+      const file = turns && dice(3);
+      const made = await Phone.make(`p${names}`, file === 2 && phone.kept || phone, file ? null : phone);
       names += 1;
       if (file) made.restored();
       phones.push(made);

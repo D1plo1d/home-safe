@@ -947,3 +947,25 @@ To scan the QR code on a device, and to read its light.	K naskenování QR kódu
 Face ID opens your devices.	Face ID otevírá vaše zařízení.
 To connect to your devices at home.	Pro připojení k vašim zařízením doma.
 (Translated by a machine, and not checked.)	(Přeloženo strojově, nezkontrolováno.)
+Keep the code away from your devices too: with both, somebody could use them as you.	Kód uchovávejte i mimo svá zařízení: s obojím by je někdo mohl používat jako vy.
+{1} can still open your devices.	{1} stále může otevírat vaše zařízení.
+If you have lost a phone, remove it in Settings.	Pokud jste ztratili telefon, odeberte ho v Nastavení.
+If you lose this phone, scan the code on any of your devices with a new one and enter your backup code.	Pokud tento telefon ztratíte, naskenujte novým kód na kterémkoli ze svých zařízení a zadejte svůj záložní kód.
+Use a backup file	Použít záložní soubor
+Get your devices back	Získejte svá zařízení zpět
+Scan the code on any of your devices, and have your backup code ready.	Naskenujte kód na kterémkoli ze svých zařízení a připravte si záložní kód.
+Scan the code on any of your devices with this phone's camera, and have your backup code ready.	Naskenujte fotoaparátem tohoto telefonu kód na kterémkoli ze svých zařízení a připravte si záložní kód.
+This page then opens again and goes on.	Tato stránka se pak znovu otevře a pokračuje.
+The device you scanned keeps your keys for you, sealed.	Zařízení, které jste naskenovali, pro vás uchovává vaše klíče, zapečetěné.
+Only this code opens them.	Otevře je jen tento kód.
+Asking the device…	Ptám se zařízení…
+Your device	Vaše zařízení
+This device does not know that backup code.	Toto zařízení ten záložní kód nezná.
+Check the code, or try another of your devices.	Zkontrolujte kód, nebo zkuste jiné ze svých zařízení.
+What this device gave could not be opened.	To, co toto zařízení předalo, se nepodařilo otevřít.
+Try another of your devices.	Zkuste jiné ze svých zařízení.
+This phone cannot find it	Tento telefon ho nemůže najít
+Check that the device has power and that this phone is on the same Wi-Fi network.	Zkontrolujte, že je zařízení napájené a že je tento telefon ve stejné síti Wi-Fi.
+If it uses a VPN, Tailscale included, switch that off for a moment.	Pokud používá VPN, i Tailscale, na chvíli ji vypněte.
+Or switch the device off and on, wait until its light flickers green, and let the camera read where it is.	Nebo zařízení vypněte a zapněte, počkejte, až jeho světlo začne zeleně blikat, a nechte fotoaparát přečíst, kde je.
+Your old code still works with a device until you have opened it here.	Váš starý kód u zařízení funguje, dokud ho tady neotevřete.

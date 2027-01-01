@@ -277,10 +277,14 @@ const vault = {
     const seeds = async () => {
       const raw = await crypto.subtle.importKey("raw", bytes(), "HKDF", false, ["deriveBits"]);
       const of = async (what, bits) => new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: utf8.encode(`${VAULT}/backup/${what}`) }, raw, bits));
-      return { sign: await of("sign", 256), kem: await of("kem", 512) };
+      return { sign: await of("sign", 256), kem: await of("kem", 512), way: await of("way", 512) };
     };
+    // Who somebody is to a device that has only this code to show (recovery.js).
+    const way = async () => base64.encode(call(OP.identity, (await seeds()).way));
     return {
       seeds,
+      // What is kept of it in a vault from before there was that.
+      more: async (backup) => (backup.signer && !backup.way ? { ...backup, way: await way() } : backup),
       open: async (backup) => {
         // Sealed by a phone that did not have the code (`turn`), or with it.
         if (!backup.sealed) return this.open(await this.keyFromSecret(bytes(), base64.decode(backup.salt), backupAad), backup, backupAad);
@@ -292,7 +296,7 @@ const vault = {
       backup: async (vaultKey) => {
         const [{ codeKeys }, sign] = await Promise.all([import("./phones.js"), loadModule("hs_fleet.wasm")]).catch(() => [{}]);
         const salt = random(32);
-        return { ...(codeKeys ? codeKeys(await seeds(), sign) : {}), salt: base64.encode(salt), ...(await this.seal(await this.keyFromSecret(bytes(), salt, backupAad), vaultKey, backupAad)) };
+        return { ...(codeKeys ? { ...codeKeys(await seeds(), sign), way: await way() } : {}), salt: base64.encode(salt), ...(await this.seal(await this.keyFromSecret(bytes(), salt, backupAad), vaultKey, backupAad)) };
       },
       // What it says of phones: that they are in.
       vouch: async (phones) => {
@@ -317,7 +321,7 @@ const vault = {
     for (const { credential } of this.locks().filter((lock) => !stays(lock))) this.gone.push(this.data.browsers?.[credential]?.name || "Another one");
     const locks = this.locks().filter(stays).map(({ wrapped: old, ...lock }) => (lock.credential === this.mine ? { ...lock, wrapped } : lock));
     await this.saving?.catch(() => {});
-    await this.hold(vaultKey, { locks, backup: { signer: backup.signer, kem: backup.kem, sealed } });
+    await this.hold(vaultKey, { locks, backup: { signer: backup.signer, kem: backup.kem, ...(backup.way ? { way: backup.way } : {}), sealed } });
     this.data.browsers = Object.fromEntries(locks.map(({ credential }) => [credential, this.data.browsers?.[credential]]).filter(([, name]) => name));
     Object.assign(this.data, { turned, former });
     storage.removeItem(LEFT);
@@ -509,7 +513,7 @@ const vault = {
     let seed = await this.mayDecide();
     const by = code ? CODE : this.me().phone;
     if (code) {
-      if (!this.header.backup.signer) this.header.backup = await code.backup(await this.raw());
+      this.header.backup = this.header.backup.signer ? await code.more(this.header.backup) : await code.backup(await this.raw());
       // What there is of phones is as this person has just seen it.
       this.learn(await code.vouch(this.locks().map(({ phone }) => phone).filter((phone) => !phones.includes(phone) && (phone === this.me().phone || keep.includes(phone)))));
       seed = (await code.seeds()).sign;
@@ -529,7 +533,7 @@ const vault = {
     backupCode.parse(typed);
     let raw;
     try { raw = await code.open(this.header.backup); } catch { throw new Error("That is not your backup code"); }
-    if (!this.header.backup.signer) this.header.backup = await code.backup(raw);
+    this.header.backup = this.header.backup.signer ? await code.more(this.header.backup) : await code.backup(raw);
     raw.fill(0);
     const { out, turns } = await this.standing(), me = this.me().phone;
     // One that is out is out for good: it comes back as another. Not if whoever put it out is out itself.
@@ -564,7 +568,7 @@ const vault = {
     // The code vouches for this phone. In a vault from before phones had keys, for all that are in it:
     // there is nothing else yet that says who is.
     const first = !record.backup.signer;
-    const backup = first ? await code.backup(vaultKey) : record.backup;
+    const backup = first ? await code.backup(vaultKey) : await code.more(record.backup);
     const others = first ? (record.locks || []).map(({ phone }) => phone) : [];
     if (backup.signer) lock.facts.push(...await code.vouch([lock.about.phone, ...others]));
     return this.joinWith({ ...record, backup }, vaultKey, lock);
@@ -1131,6 +1135,8 @@ function redraw() {
 // cluster has an SD card, and asks nobody anything. `at` is when it last came out even, and stays on
 // this browser.
 const SHARED_AT = "home-secure/shared-at";
+// And when a device last had what brings this person back (recovery.js).
+const KEPT_AT = "home-secure/kept-at";
 const locally = {
   timer: null,
   connection: null,
@@ -1157,12 +1163,24 @@ const locally = {
       this.again = false;
       this.state = await alone(() => this.once(connection)).catch((error) => { counters.why = String(error?.message || error); return "lost"; });
       if (this.state === "shared") storage.setItem(SHARED_AT, String(Date.now()));
+      // Not in the middle of it: what others have not heard of yet would be of no use to somebody new.
+      if (["shared", "none", "full"].includes(this.state)) await this.leave(connection).catch(() => {});
       counters.locally = (counters.locally || 0) + 1;
     })().finally(() => {
       this.running = null;
       this.soon(this.again ? 1500 : SYNC_EVERY_MS);
     });
     return this.running;
+  },
+  // What brings this person back, should they lose all their phones. After the log, as that may have
+  // given the vault another key.
+  async leave(connection) {
+    const device = connection?.device;
+    if (!device || !vault.key || wasLeftOut() || !vault.data.devices.includes(device)) return;
+    const { leave } = await import("./recovery.js");
+    const there = await leave({ vault, sign: await loadModule("hs_fleet.wasm"), status: Status, ask: (request) => connection.ask(request) }, device);
+    if (there) storage.setItem(KEPT_AT, String(Date.now()));
+    counters.recovery = there;
   },
   async once(connection) {
     if (!connection || !vault.key) return "lost";
@@ -1626,8 +1644,8 @@ async function connect(device, onEvent, transport, module = call, identity = nul
     // The device is there and will not talk to this phone: it has an
     // owner, and this is not one of the people it knows.
     try { transport.close(); } catch {}
-    throw new Error(device.shared ? `${device.name} did not let you in. Ask ${device.shared} whether you may still use it.`
-      : `${device.name} is on the network, but did not let this phone in. It may already belong to someone else.`);
+    throw Object.assign(new Error(device.shared ? `${device.name} did not let you in. Ask ${device.shared} whether you may still use it.`
+      : `${device.name} is on the network, but did not let this phone in. It may already belong to someone else.`), { refused: true });
   }
 
   // Events from the device arrive as datagrams.
@@ -1662,6 +1680,7 @@ async function connect(device, onEvent, transport, module = call, identity = nul
   let older = null;
   const connection = {
     closed: transport.closed,
+    device,
     // What is to be done with pieces of pictures, and room for as many as come at once.
     onPiece: null,
     makeRoom: () => { try { transport.datagrams.incomingHighWaterMark = 2000; } catch { /* It has what it has. */ } },
@@ -2096,13 +2115,14 @@ function lock(pairing, joining = null, message = "", meeting = null) {
   const after = () => (meeting ? people((it, page) => it.arrive(page, meeting)).catch((error) => devices(String(error.message || error), true)) : joining ? letIn(joining) : pairing && !vault.data.devices.some((d) => sameDevice(d.pairing, pairing)) ? add(pairing, adding ? 3 : 0) : devices());
   const record = vault.record();
   if (!record) {
+    if (pairing && storage.getItem("home-secure/returning")) return returning(pairing, after, () => lock(pairing));
     if (joining && !joining.byTheNew) return joinByScanning(joining);
     if (joining) return lock("", null, "That code is for a phone that already has your devices. Scan it with that one.");
     return chooseLock("Keep your keys on this phone", `Your devices and your identity stay in this ${HOST ? "app" : "browser"}, encrypted.`,
       (lock) => vault.create(lock), after, pairing ? 1 : 0,
       `${LOOKUP ? `<button id="fromAccount" class="quiet">Use the devices from your account</button>` : ""}
       <button id="restore" class="quiet">Restore from a backup</button>`,
-      { restore: () => recover(after, true), ...(LOOKUP ? { fromAccount: () => fromAccount(after, () => lock(pairing)) } : {}) });
+      { restore: () => returning(pairing, after, () => lock(pairing), true), ...(LOOKUP ? { fromAccount: () => fromAccount(after, () => lock(pairing)) } : {}) });
   }
   // A vault from before passphrases were dropped opens with its backup
   // code, and gets a passkey then.
@@ -2232,7 +2252,7 @@ function backup(code, after, step = 0) {
     <output id="backupCode" class="code"></output>
     <div class="pair"><button id="copy">Copy code</button><button id="download">Save backup file</button></div>
     <p class="note">The backup file holds your devices and identity, still encrypted. With the file and the code
-      you can set up a new phone, so keep them in different places.</p>
+      you can set up a new phone, so keep them in different places. Keep the code away from your devices too: with both, somebody could use them as you.</p>
     <label class="check"><input type="checkbox" id="savedCode"> I have saved the backup code</label>
     <div class="actions"><button id="saved">Continue</button></div>`, {
     copy: async () => { await copyText(code); say("Copied."); },
@@ -2252,6 +2272,35 @@ function backup(code, after, step = 0) {
   const join = Object.assign(document.createElement("span"), { className: "gone", textContent: "-" });
   $("backupCode").replaceChildren(line(groups.slice(0, half)), join, document.createElement("br"), line(groups.slice(half)));
 }
+
+// Somebody who has none of their phones any more: with their backup code and one of their devices
+// (recovery.js), or a backup file. Not `chosen`: they were told to scan a device's code, and have.
+async function returning(pairing, after, back, chosen = false) {
+  const it = await import("./recovery.js");
+  if (!chosen && !it.isScanned(storage)) return back();
+  it.comeBack({
+    $, show, say, stage, storage, vault, vaultAad, back,
+    scan: HOST?.scan,
+    sign: () => loadModule("hs_fleet.wasm"),
+    check: (typed) => backupCode.parse(typed),
+    file: () => recover(after, true),
+    // At the name that follows from its code: nobody here knows yet what it is called.
+    places: () => { const { host, port } = setup.placeOnACable(); return [{ host, port }]; },
+    reachAs: async (device, seed, run) => {
+      const there = await connect(device, () => {}, undefined, await loadModule(), seed);
+      try { return await run((request) => there.ask(request)); } finally { there.close(); }
+    },
+    readTheLight: (how) => readTheLight(0, how),
+    found: async (record, code) => {
+      vault.imported = record;
+      await vault.unlockWithBackupCode(code);
+      storage.setItem(CAME_BACK, "1");
+      comingBack(vault.record(), code, after, [], true);
+    },
+  }, pairing);
+}
+// Until this phone has heard from a device which others there are.
+const CAME_BACK = "home-secure/came-back";
 
 // Getting back in with the backup code: into the vault stored here, or into one from a backup
 // file. This one gets a passkey, and the code stays as it is. The vault gets a new key when this phone
@@ -3398,6 +3447,13 @@ const visit = (device) => open(device).catch((error) => {
 // can be had back at once ("Undo"); it is not reset, and scanning its code
 // adds it back later. Every change is saved as it is made.
 function devices(message = "", isError = false, lost = false) {
+  // Somebody came back without a phone: the others may be the ones that are gone. Said until they
+  // have been to the settings.
+  const others = vault.browsers().filter(({ here }) => !here);
+  if (storage.getItem(CAME_BACK) && others.length) {
+    vault.news = [];
+    message ||= `${others.map(({ name }) => name).join(" and ")} can still open your devices. If you have lost a phone, remove it in Settings.`;
+  }
   if (vault.news.length) message ||= `${vault.news.splice(0).join(" and ")} can now open your devices. If that was not you, see Settings.`;
   if (vault.again.length) message ||= `${vault.again.splice(0).join(" and ")} can open your devices again: whoever removed it was removed too. If it should stay out, see Settings.`;
   if (vault.gone.length) message ||= `${vault.gone.splice(0).join(" and ")} was removed from your phones and computers.`;
@@ -3467,6 +3523,7 @@ function devices(message = "", isError = false, lost = false) {
 // backup file. Reached from the gear on the list.
 function settings() {
   say("");
+  if (vault.locks().length > 1) storage.removeItem(CAME_BACK);
   const list = vault.data.devices;
   const away = list.filter(onTailnet).length;
   const count = (n) => (n === list.length ? (n === 1 ? "your device" : `all ${n} devices`) : `${n} of ${list.length} devices`);
@@ -3506,6 +3563,7 @@ function settings() {
     <h2>Language</h2>
     <button id="language" class="row" type="button"><span><b translate="no">${tongue.name}</b></span><span class="chevron" aria-hidden="true"></span></button>
     <h2>Backup</h2>
+    ${Number(storage.getItem(KEPT_AT)) ? `<p class="note">If you lose this phone, scan the code on any of your devices with a new one and enter your backup code.</p>` : ""}
     <p class="note">A file that holds your devices and identity, encrypted. With it and your backup code you can set up a new phone. ${at ? "One is enough: your devices tell the new phone what has changed since." : "Save a new one after adding devices."}</p>
     <button id="download" class="quiet">Save backup file</button>
     <div class="actions"><button id="done">Done</button></div>`, {

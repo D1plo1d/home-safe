@@ -9,6 +9,8 @@ import WebKit
     func home(_ state: HomeState)
     func showsPage(must: Bool)
     func shows(device: String)
+    /// The page wants a code that is on a device.
+    func scans()
     func restarted()
     /// A language was chosen in the page: `Words.key`.
     func speaks(_ code: String?)
@@ -139,6 +141,8 @@ import WebKit
             delegate?.showsPage(must: body["must"] as? Bool ?? false)
         case "device":
             delegate?.shows(device: text("name"))
+        case "scan":
+            delegate?.scans()
         case "copy":
             // Not to the person's other devices, and not for long.
             UIPasteboard.general.setItems([["public.utf8-plain-text": text("text")]],

@@ -275,7 +275,8 @@ others have said there, nor follow them.
 
 ## A second phone without a server
 
-It needs the vault's key once. Without the account server ([join](join.md)) that is a
+It needs the vault's key once. Without the account server ([join](join.md)) it gets that from any of the
+person's devices, with the QR code on it and the backup code ([recovery](recovery.md)), or from a
 backup file and the backup code. The page adds a passkey of the new phone's own, and asks
 nothing else; somebody who lost the other phone says so there. However old the file is, one
 device in it that can still be reached is enough to learn the rest.

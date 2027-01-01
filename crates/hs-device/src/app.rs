@@ -690,6 +690,10 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
     };
     let who = match caller {
         Some(Caller::New(new)) => return Reply::Bytes(access::from_new(shared, &new, ask)),
+        #[cfg(recovery)]
+        Some(Caller::Returning(way)) => {
+            return Reply::Bytes(crate::recovery::from_returning(shared, &way, ask));
+        }
         Some(Caller::Known(who)) => Some(who),
         None => None,
     };
@@ -731,6 +735,8 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
     let reply = reply.or_else(|| own(shared, user, ask));
     #[cfg(vaults)]
     let reply = reply.or_else(|| vaults(shared, user, ask));
+    #[cfg(recovery)]
+    let reply = reply.or_else(|| crate::recovery::request(shared, user?, ask));
     #[cfg(feature = "programs")]
     let reply = reply.or_else(|| programs(shared, ask));
     #[cfg(feature = "tailscale")]

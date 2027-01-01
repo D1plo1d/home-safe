@@ -240,6 +240,14 @@ pub enum RequestAsk<'a> {
     UseCode(&'a [u8]),
     /// The passes here that whoever asks has given, and for admins all others: Answer.passes.
     Passes,
+    /// What brings somebody back who has lost all their phones and has their backup code
+    /// (docs/protocols/recovery.md). To one of the people: the mark of what they have left
+    /// here. To whoever opens the session with what follows from the backup code: all of
+    /// it, and they can ask nothing else. Answer.recovery.
+    Recovery,
+    /// Leaves that here, in place of what the same person has left before; nothing in it
+    /// takes that away. TOO_MANY: others have taken all the room.
+    SetRecovery(Recovery<'a>),
 }
 
 impl RequestAsk<'_> {
@@ -302,6 +310,8 @@ impl RequestAsk<'_> {
     pub const WHICH_LETTER: u32 = 109;
     pub const USE_CODE: u32 = 111;
     pub const PASSES: u32 = 112;
+    pub const RECOVERY: u32 = 116;
+    pub const SET_RECOVERY: u32 = 117;
 }
 
 /// One request, on a stream of its own.
@@ -313,7 +323,7 @@ pub struct Request<'a> {
 
 impl<'a> Message<'a> for Request<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true), bytes(104, true), bytes(105, true), bytes(106, true), bytes(107, true), bytes(108, true), bytes(109, true), bytes(111, true), bytes(112, true)];
+        const FIELDS: &[u16] = &[bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), bytes(21, true), bytes(22, true), bytes(23, true), bytes(24, true), bytes(25, true), number(26, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(34, true), bytes(35, true), bytes(36, true), bytes(37, true), bytes(38, true), bytes(39, true), bytes(40, true), bytes(41, true), bytes(48, true), bytes(49, true), bytes(50, true), bytes(51, true), bytes(52, true), bytes(53, true), bytes(54, true), bytes(55, true), bytes(56, true), bytes(64, true), bytes(65, true), bytes(66, true), bytes(67, true), bytes(72, true), bytes(73, true), bytes(74, true), bytes(75, true), bytes(80, true), bytes(81, true), bytes(82, true), bytes(88, true), number(89, true), bytes(90, true), bytes(91, true), number(92, true), number(96, true), bytes(100, true), bytes(101, true), bytes(102, true), bytes(104, true), bytes(105, true), bytes(106, true), bytes(107, true), bytes(108, true), bytes(109, true), bytes(111, true), bytes(112, true), bytes(116, true), bytes(117, true)];
         let mut found = [Slot::default(); 1];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -377,6 +387,8 @@ impl<'a> Message<'a> for Request<'a> {
                 109 => Some(RequestAsk::WhichLetter(found[0].bytes)),
                 111 => Some(RequestAsk::UseCode(found[0].bytes)),
                 112 => Some(RequestAsk::Passes),
+                116 => Some(RequestAsk::Recovery),
+                117 => Some(RequestAsk::SetRecovery(Recovery::decode(found[0].bytes)?)),
                 _ => None,
             },
         })
@@ -444,6 +456,8 @@ impl<'a> Message<'a> for Request<'a> {
             Some(RequestAsk::WhichLetter(v)) => { put_bytes(out, 109, v); }
             Some(RequestAsk::UseCode(v)) => { put_bytes(out, 111, v); }
             Some(RequestAsk::Passes) => put_length(out, 112, 0),
+            Some(RequestAsk::Recovery) => put_length(out, 116, 0),
+            Some(RequestAsk::SetRecovery(v)) => { let at = begin(out, 117); v.encode(out); end(out, at); }
         }
     }
 }
@@ -492,6 +506,7 @@ pub enum AnswerResult<'a> {
     Letter(&'a [u8]),
     /// For each `id[16] ‖ how often it has been used[4]`.
     Passes(&'a [u8]),
+    Recovery(Recovery<'a>),
 }
 
 impl AnswerResult<'_> {
@@ -526,6 +541,7 @@ impl AnswerResult<'_> {
     pub const PAPER: u32 = 106;
     pub const LETTER: u32 = 109;
     pub const PASSES: u32 = 112;
+    pub const RECOVERY: u32 = 116;
 }
 
 /// The answer to a request. An empty one says that it was done.
@@ -540,7 +556,7 @@ pub struct Answer<'a> {
 
 impl<'a> Message<'a> for Answer<'a> {
     fn decode(message: &'a [u8]) -> Option<Self> {
-        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true), bytes(104, true), bytes(106, true), bytes(109, true), bytes(112, true)];
+        const FIELDS: &[u16] = &[number(1, false), bytes(16, true), bytes(17, true), number(18, true), bytes(19, true), bytes(20, true), number(22, true), bytes(24, true), bytes(27, true), bytes(32, true), bytes(33, true), bytes(38, true), bytes(39, true), bytes(48, true), bytes(51, true), bytes(52, true), number(53, true), bytes(65, true), bytes(66, true), bytes(72, true), bytes(75, true), bytes(80, true), bytes(88, true), bytes(90, true), bytes(91, true), bytes(96, true), bytes(100, true), bytes(101, true), bytes(104, true), bytes(106, true), bytes(109, true), bytes(112, true), bytes(116, true)];
         let mut found = [Slot::default(); 2];
         let which = find(message, FIELDS, &mut found)?;
         Some(Self {
@@ -577,6 +593,7 @@ impl<'a> Message<'a> for Answer<'a> {
                 106 => Some(AnswerResult::Paper(found[1].bytes)),
                 109 => Some(AnswerResult::Letter(found[1].bytes)),
                 112 => Some(AnswerResult::Passes(found[1].bytes)),
+                116 => Some(AnswerResult::Recovery(Recovery::decode(found[1].bytes)?)),
                 _ => None,
             },
         })
@@ -617,6 +634,7 @@ impl<'a> Message<'a> for Answer<'a> {
             Some(AnswerResult::Paper(v)) => { put_bytes(out, 106, v); }
             Some(AnswerResult::Letter(v)) => { put_bytes(out, 109, v); }
             Some(AnswerResult::Passes(v)) => { put_bytes(out, 112, v); }
+            Some(AnswerResult::Recovery(v)) => { let at = begin(out, 116); v.encode(out); end(out, at); }
         }
     }
 }
@@ -1575,6 +1593,37 @@ impl<'a> Message<'a> for VaultEntry<'a> {
     fn encode(&self, out: &mut Vec<u8>) {
         some_bytes(out, 1, self.log);
         some_bytes(out, 2, self.entry);
+    }
+}
+
+/// What somebody's phone leaves with a device, for when they have none any more.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Recovery<'a> {
+    /// The fingerprint of the identity key that follows from their backup code: who may
+    /// have it.
+    pub way: &'a [u8],
+    /// 16 bytes that are others when there is something new to leave. They say nothing.
+    pub mark: &'a [u8],
+    /// Sealed to the backup code; at most 4,000 bytes.
+    pub sealed: &'a [u8],
+}
+
+impl<'a> Message<'a> for Recovery<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[bytes(1, false), bytes(2, false), bytes(3, false)];
+        let mut found = [Slot::default(); 3];
+        let which = find(message, FIELDS, &mut found)?;
+        Some(Self {
+            way: found[0].bytes,
+            mark: found[1].bytes,
+            sealed: found[2].bytes,
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        some_bytes(out, 1, self.way);
+        some_bytes(out, 2, self.mark);
+        some_bytes(out, 3, self.sealed);
     }
 }
 
