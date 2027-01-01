@@ -157,6 +157,8 @@ pub(crate) enum Caller {
     /// Somebody with their backup code and no phone, who may only have what brings them back.
     #[cfg(recovery)]
     Returning(Fingerprint),
+    /// One of the two that meet here, and is not let in yet.
+    Meeting(Fingerprint),
 }
 
 fn mark(bytes: &[u8]) -> u32 {
@@ -613,7 +615,10 @@ impl Shared {
             self.known(self.recoveries.whose(who)?)?;
             Some(Caller::Returning(*who))
         });
-        known
+        known.or_else(|| {
+            self.known(self.meetings.whose(who, self.now_ms)?)?;
+            Some(Caller::Meeting(*who))
+        })
     }
 
     /// Who this is of those who may use the device.
@@ -691,6 +696,8 @@ fn need(ask: &RequestAsk<'_>) -> Need {
         | Ask::WhichPaper(_)
         | Ask::Recovery
         | Ask::SetRecovery(_)
+        | Ask::Meet(_)
+        | Ask::Letters(_)
         | Ask::Passes
         | Ask::Switch(How::REPORT) => Need::Person,
         Ask::Switch(_) => Need::May(SWITCH),

@@ -85,7 +85,6 @@ If another of your phones or computers shares its devices through your account, 
 Back	Назад
 Your account has no devices yet.	У вашому обліковому записі ще немає пристроїв.
 Set this phone up, then sign in to share them.	Налаштуйте цей телефон, а потім увійдіть, щоб ними ділитися.
-This page has no account server, so it cannot be let in by scanning.	Ця сторінка не має сервера облікових записів, тож сюди не можна впустити скануванням.
 This one already has your devices.	Тут уже є ваші пристрої.
 That code is for a new phone.	Цей код для нового телефону.
 Sign in first	Спершу увійдіть
@@ -551,7 +550,6 @@ Finish there with a passkey.	Завершіть там ключем доступ
 Not let in.	Не впущено.
 Point the new phone's camera here	Наведіть сюди камеру нового телефону
 Its browser opens, and both screens show a number.	Відкриється його браузер, і обидва екрани покажуть число.
-For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	Для комп’ютера відкрийте на ньому <1/>, виберіть «Узяти пристрої з вашого облікового запису» і відскануйте показаний код цим: {1}.
 Does <1/> show this number?	Чи показує <1/> це число?
 If it does, it is yours: it will open all your devices, as this {1} does.	Якщо показує, він ваш: він відкриватиме всі ваші пристрої, як цей: {1}.
 It does.	Так.
@@ -1000,3 +998,31 @@ Open one of them here once.	Відкрийте тут один раз один �
 Your old backup code	Ваш старий резервний код
 Make a new backup code	Створити новий резервний код
 Still works with {1}	Досі діє для: {1}
+I already use another phone	Я вже користуюся іншим телефоном
+The device could not pass that on.	Пристрій не зміг цього передати.
+What came back was not from the other one.	Те, що повернулося, було не від іншого.
+Somebody else is letting a phone in right now.	Зараз хтось інший впускає телефон.
+Try again in a few minutes.	Спробуйте ще раз за кілька хвилин.
+The new one is let in through one of them, so do this at home, on the same Wi-Fi.	Новий впускають через один із них, тому зробіть це вдома, у тій самій мережі Wi-Fi.
+Telling the other one…	Повідомляю інший…
+Asking your other one…	Запитую ваш інший…
+This one could not reach the device that the two meet at.	Цей не зміг з’єднатися з пристроєм, біля якого вони зустрічаються.
+Is it on the same Wi-Fi as the other one?	Чи він у тій самій мережі Wi-Fi, що й інший?
+Show the code to this camera	Покажіть код цій камері
+On the one you already use, open Settings, “Phones and computers”, “Add”.	На тому, яким уже користуєтеся, відкрийте Налаштування, «Телефони й комп’ютери», «Додати телефон чи комп’ютер».
+Then hold up the code that it shows.	Тоді піднесіть код, який він покаже.
+No camera here?	Тут немає камери?
+Choose “Send a link instead” on the other one, and open the link on this one.	На іншому виберіть «Натомість надіслати посилання» і відкрийте посилання на цьому.
+Allow the camera, so that it can read the code.	Дозвольте камеру, щоб вона могла прочитати код.
+There is no camera to read the code with.	Немає камери, якою можна прочитати код.
+Finding one of your devices…	Шукаю один із ваших пристроїв…
+The new one is let in through it.	Новий впускають через нього.
+Both have to be on the same Wi-Fi as <1/>.	Обидва мають бути в тій самій мережі Wi-Fi, що й <1/>.
+For a computer, open <1/> there, choose “I already use another phone”, and hold this code up to its camera.	Для комп’ютера відкрийте на ньому <1/>, виберіть «Я вже користуюся іншим телефоном» і піднесіть цей код до його камери.
+Send a link instead	Натомість надіслати посилання
+Link copied.	Посилання скопійовано.
+Open it on the new one within ten minutes.	Відкрийте його на новому протягом десяти хвилин.
+Now finish on the new one	Тепер завершіть на новому
+It asks for a passkey there.	Там він попросить ключ доступу.
+Then it opens all your devices.	Тоді він відкриває всі ваші пристрої.
+Once you have a device, you can let another phone or computer in through it.	Щойно у вас буде пристрій, ви зможете впустити через нього ще один телефон чи комп’ютер.

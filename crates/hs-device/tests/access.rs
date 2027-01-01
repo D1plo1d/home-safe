@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::rc::Rc;
 
-use asking::{Ask, Recovery, Status, ask, join, status, told};
+use asking::{Ask, Letters, Recovery, Status, ask, join, status, told};
 use hs_access::make::{self, Somebody, Told};
 use hs_crypto::identity::Fingerprint;
 use hs_device::proto::access::{Deed, For, Pass, Place, Rule, Sort};
@@ -1170,4 +1170,128 @@ fn a_device_that_lies_changes_no_backup_code() {
     assert_eq!(leaves(&mut rig, 0, 2, 2, UNIX, &[0, 1, 2]), Status::OK);
     rig.run(30);
     assert_eq!(taken(&rig), [2, 2, 3]);
+}
+
+// ---- Letting another phone in ----
+
+/// Who the QR code between two phones says that the new one is.
+const GUEST: Fingerprint = Fingerprint([88; 32]);
+
+fn letter(number: u32, letter: &[u8], read: u32) -> Ask<'_> {
+    Ask::Letters(Letters {
+        letter,
+        number,
+        read,
+        stay: false,
+    })
+}
+
+/// The new one leaves a letter, or none, and reads the next.
+fn guest(rig: &mut Rig, number: u32, text: &[u8], read: u32) -> Vec<u8> {
+    rig.devices[0].request_from(Some(&GUEST), &ask(letter(number, text, read)))
+}
+
+#[test]
+fn two_phones_leave_each_other_letters() {
+    let mut rig = Rig::new(&[1]);
+    let hers = |rig: &mut Rig, number, text: &[u8], read| {
+        let told = rig.ask(0, &ANN, letter(number, text, read));
+        assert_eq!(status(&told), Status::OK);
+        let told = told!(Letters, &told);
+        (told.number, told.letter.to_vec(), told.read)
+    };
+    assert!(!rig.devices[0].lets_in(&GUEST));
+    let nowhere = rig.ask(0, &ANN, letter(0, b"", 0));
+    assert_eq!(status(&nowhere), Status::NOT_FOUND);
+    for _ in 0..2 {
+        assert_eq!(status(&rig.ask(0, &ANN, Ask::Meet(&GUEST.0))), Status::OK);
+    }
+    assert!(rig.devices[0].lets_in(&GUEST));
+    // Nothing else is theirs.
+    for what in [
+        Ask::Info,
+        Ask::App,
+        Ask::Recovery,
+        Ask::Allowed,
+        Ask::Get(b"door/code"),
+        Ask::Meet(&[1; 32]),
+    ] {
+        let told = rig.devices[0].request_from(Some(&GUEST), &ask(what));
+        assert_eq!(status(&told), Status::MAY_NOT, "{what:?}");
+    }
+
+    let told = guest(&mut rig, 1, b"let me in", 0);
+    assert_eq!(
+        told!(Letters, &told),
+        Letters {
+            stay: false,
+            ..Letters::default()
+        }
+    );
+    // Once more, as if the answer was lost. But nobody else can leave another one instead.
+    assert_eq!(status(&guest(&mut rig, 1, b"let me in", 0)), Status::OK);
+    assert_eq!(status(&guest(&mut rig, 1, b"no, me", 0)), Status::TAKEN);
+    assert_eq!(
+        status(&guest(&mut rig, 3, b"and me", 0)),
+        Status::BAD_REQUEST
+    );
+    assert_eq!(hers(&mut rig, 0, b"", 0), (1, b"let me in".to_vec(), 0));
+    // It is there until she says that she has it.
+    assert_eq!(hers(&mut rig, 0, b"", 0), (1, b"let me in".to_vec(), 0));
+    assert_eq!(hers(&mut rig, 1, b"who are you?", 1), (0, Vec::new(), 0));
+    assert_eq!(status(&guest(&mut rig, 1, b"no, me", 0)), Status::TAKEN);
+    let told = guest(&mut rig, 0, b"", 0);
+    let told = told!(Letters, &told);
+    assert_eq!(
+        (told.number, told.letter, told.read),
+        (1, &b"who are you?"[..], 1)
+    );
+    assert_eq!(hers(&mut rig, 0, b"", 1).2, 0);
+    guest(&mut rig, 0, b"", 1);
+    assert_eq!(hers(&mut rig, 0, b"", 1).2, 1);
+
+    // More than there is room for waits until the other one has read some.
+    let long = |number: u32| vec![number as u8; 3500];
+    let mut number = 2;
+    while status(&rig.ask(0, &ANN, letter(number, &long(number), 1))) == Status::OK {
+        number += 1;
+        assert!(number < 20);
+    }
+    let told = rig.ask(0, &ANN, letter(number, &long(number), 1));
+    assert_eq!(status(&told), Status::NOT_YET);
+    for read in 2..number {
+        let told = guest(&mut rig, 0, b"", read - 1);
+        let told = told!(Letters, &told);
+        assert_eq!((told.number, told.letter), (read, &long(read)[..]));
+    }
+    guest(&mut rig, 0, b"", number - 1);
+    assert_eq!(hers(&mut rig, number, &long(number), 1).2, number - 1);
+    let told = rig.ask(0, &ANN, letter(number + 1, &[1; 3501], 1));
+    assert_eq!(status(&told), Status::TOO_LARGE);
+
+    // Another code takes the place of this one.
+    assert_eq!(status(&rig.ask(0, &ANN, Ask::Meet(&[89; 32]))), Status::OK);
+    assert!(!rig.devices[0].lets_in(&GUEST));
+    assert_eq!(status(&rig.ask(0, &ANN, Ask::Meet(b""))), Status::OK);
+    assert!(!rig.devices[0].lets_in(&Fingerprint([89; 32])));
+    // Nobody who is known already, or what makes no sense.
+    let told = rig.ask(0, &ANN, Ask::Meet(&ANN.identity));
+    assert_eq!(status(&told), Status::NOT_ALLOWED);
+    assert_eq!(
+        status(&rig.ask(0, &ANN, Ask::Meet(&[1; 31]))),
+        Status::BAD_REQUEST
+    );
+}
+
+#[test]
+fn a_place_to_meet_is_gone_after_ten_minutes() {
+    let mut rig = Rig::new(&[1]);
+    assert_eq!(status(&rig.ask(0, &ANN, Ask::Meet(&GUEST.0))), Status::OK);
+    guest(&mut rig, 1, b"let me in", 0);
+    rig.run(590);
+    assert!(rig.devices[0].lets_in(&GUEST));
+    rig.run(20);
+    assert!(!rig.devices[0].lets_in(&GUEST));
+    let told = rig.ask(0, &ANN, letter(0, b"", 0));
+    assert_eq!(status(&told), Status::NOT_FOUND);
 }

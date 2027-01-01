@@ -48,6 +48,7 @@ mod light;
 mod lookup;
 mod machine;
 pub mod mdns;
+mod meeting;
 pub mod near;
 mod own;
 #[cfg(feature = "pictures")]
@@ -332,6 +333,7 @@ pub(crate) struct Shared {
     /// What people have left here for when they have lost all their phones.
     #[cfg(recovery)]
     pub(crate) recoveries: recovery::Recoveries,
+    pub(crate) meetings: meeting::Meetings,
     /// Updates over the air.
     pub(crate) updates: update::Updates,
     /// Its part in the data the fleet's devices keep: its own, and what it
@@ -620,6 +622,7 @@ impl<A: Address> Device<A> {
                 deeds: deeds::Deeds::default(),
                 #[cfg(recovery)]
                 recoveries: recovery::Recoveries::default(),
+                meetings: meeting::Meetings::new(max_connections > 1),
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -2778,6 +2781,7 @@ impl<A: Address> Device<A> {
             .chain(self.files_due())
             .chain(self.vaults_due())
             .chain(self.recovery_due())
+            .chain(self.shared.meetings.next_due())
             .chain(self.access_due())
             .chain(self.records_due())
             .chain(self.introduction_due())
@@ -2810,6 +2814,7 @@ impl<A: Address> Device<A> {
     pub fn handle_timeout(&mut self, now: Instant) {
         self.shared.wall_millis = self.wall_millis(now);
         self.shared.now_ms = now.as_micros() / 1000;
+        self.shared.meetings.tend(self.shared.now_ms);
         // Its own Wi-Fi is about to go, and with it the connections there.
         if self.lingering.is_some_and(|until| until <= now) {
             self.lingering = None;

@@ -202,13 +202,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       check(said.ask === "let me in" && said.kind === "code" && after >= 250 && after < 5000, `whoever waits hears at once (${after} ms)`);
       check((await as(erin, `${at(1)}/ask`, "PUT", "let me in instead")).status === 409, "what was said cannot be changed");
       check((await as(erin, `${at(1)}/answer`, "PUT", "y".repeat(540_000))).status === 413, "nor can it be very long");
-      // An invitation: whoever holds the id may ask, and no more.
-      check((await as(erin, at(2), "POST", '{"kind":"invite"}')).status === 201, "an invitation");
-      check((await as(null, `${at(2)}/ask`, "PUT", "hello")).status === 204, "a guest may ask");
-      check((await as(null, `${at(2)}/nonce`, "PUT", "n")).status === 403 && (await as(null, `${at(2)}/answer`, "PUT", "yes")).status === 403, "but not answer");
-      check((await as(erin, `${at(2)}/answer`, "PUT", "yes")).status === 204, "the host answers");
-      check((await as(null, `${at(2)}?have=1`).then((r) => r.json())).answer === "yes", "and the guest hears it");
-      check((await as(erin, at(2), "DELETE")).status === 204 && (await as(null, at(2))).status === 404, "and it is gone when done");
+      check((await as(erin, at(1), "DELETE")).status === 204 && (await as(erin, at(1))).status === 404, "and it is gone when done");
     }
     step("two browsers can meet to let one in: each part said once, by whom it is for");
   } catch (error) {

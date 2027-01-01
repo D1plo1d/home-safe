@@ -501,7 +501,8 @@ encrypted record in the browser's storage: the vault.
   yet to hear of it (the owner, 2027-01-01). So the code together with a device is enough
   to be that person, which it was not before: the page says to keep them apart.
 - **A second browser joins** by being let in from one that has the vault,
-  with a QR code between the two ([join.md](protocols/join.md)), or by
+  with a QR code between the two, through one of the person's devices and no server
+  (the owner, 2027-01-01; [join.md](protocols/join.md)), or by
   signing in to the same account and entering the backup code. It takes
   the vault as it is (same key, identity and backup code) and adds a
   passkey of its own to the vault's locks, so each browser unlocks with

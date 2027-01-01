@@ -85,7 +85,6 @@ If another of your phones or computers shares its devices through your account, 
 Back	Zurück
 Your account has no devices yet.	Dein Konto hat noch keine Geräte.
 Set this phone up, then sign in to share them.	Dieses Telefon einrichten und dann anmelden, um sie zu teilen.
-This page has no account server, so it cannot be let in by scanning.	Diese Seite hat keinen Kontoserver, also kann das hier nicht durch Scannen hereingelassen werden.
 This one already has your devices.	Hier sind deine Geräte schon.
 That code is for a new phone.	Dieser Code ist für ein neues Telefon.
 Sign in first	Zuerst anmelden
@@ -551,7 +550,6 @@ Finish there with a passkey.	Dort mit einem Passkey abschließen.
 Not let in.	Nicht hereingelassen.
 Point the new phone's camera here	Die Kamera des neuen Telefons hierher richten
 Its browser opens, and both screens show a number.	Sein Browser öffnet sich, und beide Bildschirme zeigen eine Zahl.
-For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	Für einen Computer dort <1/> öffnen, „Die Geräte aus deinem Konto verwenden“ wählen und den gezeigten Code hiermit scannen: {1}.
 Does <1/> show this number?	Zeigt <1/> diese Zahl?
 If it does, it is yours: it will open all your devices, as this {1} does.	Wenn ja, ist es deines: Es wird alle deine Geräte öffnen, wie das hier: {1}.
 It does.	Ja.
@@ -1000,3 +998,31 @@ Open one of them here once.	Eines davon hier einmal öffnen.
 Your old backup code	Dein alter Sicherungscode
 Make a new backup code	Einen neuen Sicherungscode machen
 Still works with {1}	Gilt noch bei {1}
+I already use another phone	Ich nutze schon ein anderes Telefon
+The device could not pass that on.	Das Gerät konnte das nicht weitergeben.
+What came back was not from the other one.	Was zurückkam, war nicht vom anderen.
+Somebody else is letting a phone in right now.	Gerade lässt jemand anderes ein Telefon herein.
+Try again in a few minutes.	In ein paar Minuten noch einmal versuchen.
+The new one is let in through one of them, so do this at home, on the same Wi-Fi.	Das neue wird über eines davon hereingelassen, also zu Hause machen, im selben WLAN.
+Telling the other one…	Das andere erfährt es…
+Asking your other one…	Dein anderes wird gefragt…
+This one could not reach the device that the two meet at.	Dieses konnte das Gerät nicht erreichen, an dem sich die beiden treffen.
+Is it on the same Wi-Fi as the other one?	Ist es im selben WLAN wie das andere?
+Show the code to this camera	Dieser Kamera den Code zeigen
+On the one you already use, open Settings, “Phones and computers”, “Add”.	Auf dem, das du schon nutzt, die Einstellungen öffnen, dann „Telefone und Computer“, dann „Telefon oder Computer hinzufügen“.
+Then hold up the code that it shows.	Dann den gezeigten Code davorhalten.
+No camera here?	Keine Kamera hier?
+Choose “Send a link instead” on the other one, and open the link on this one.	Auf dem anderen „Stattdessen einen Link senden“ wählen und den Link auf diesem öffnen.
+Allow the camera, so that it can read the code.	Die Kamera erlauben, damit sie den Code lesen kann.
+There is no camera to read the code with.	Es gibt keine Kamera, die den Code lesen könnte.
+Finding one of your devices…	Eines deiner Geräte wird gesucht…
+The new one is let in through it.	Das neue wird darüber hereingelassen.
+Both have to be on the same Wi-Fi as <1/>.	Beide müssen im selben WLAN sein wie <1/>.
+For a computer, open <1/> there, choose “I already use another phone”, and hold this code up to its camera.	Für einen Computer dort <1/> öffnen, „Ich nutze schon ein anderes Telefon“ wählen und diesen Code vor seine Kamera halten.
+Send a link instead	Stattdessen einen Link senden
+Link copied.	Link kopiert.
+Open it on the new one within ten minutes.	Ihn innerhalb von zehn Minuten auf dem neuen öffnen.
+Now finish on the new one	Jetzt auf dem neuen abschließen
+It asks for a passkey there.	Dort wird nach einem Passkey gefragt.
+Then it opens all your devices.	Danach öffnet es alle deine Geräte.
+Once you have a device, you can let another phone or computer in through it.	Sobald du ein Gerät hast, kannst du darüber ein weiteres Telefon oder einen Computer hereinlassen.

@@ -931,7 +931,11 @@ pub fn run(product: Product) -> ! {
     let udp_port = socket.local_addr().expect("address").port();
     let http_port = control.local_addr().expect("address").port();
 
-    let mut device = Device::new(&root, stored.state.as_deref(), product.app, random, 4);
+    // `HS_CONNECTIONS=1`: as on a small chip, where phones come by in turns.
+    let connections = std::env::var("HS_CONNECTIONS").ok();
+    let connections = connections.and_then(|n| n.parse().ok()).unwrap_or(4);
+    let state = stored.state.as_deref();
+    let mut device = Device::new(&root, state, product.app, random, connections);
     let mut own = OwnData::new(stored.own.clone());
     device.restore_data(&mut own);
     if let Some((files, room)) = product.depot {

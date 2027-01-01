@@ -5,37 +5,49 @@ reach a Linux computer. So each phone or computer has a passkey of its own, and 
 that is already in lets the next one in (the owner, 2026-12-25). The backup code
 still works too.
 
-The code: `web/join` (the cryptography and the QR code, a WebAssembly module fetched
-only for this), `web/bootstrap/www/join.js` (the screens), and the class `Join` in
-`services/lookup` (where the two meet). The test is `web/bootstrap/tests/join.mjs`.
+The two meet at **one of the person's devices**, which passes sealed letters on between them: no account and no
+server (the owner, 2027-01-01). Where there is an account server, a computer that has signed in there can show a code
+as well.
+
+The code: `web/join` (the cryptography and the drawing of QR codes, a WebAssembly module fetched
+only for this), `web/scan` (reading one off a camera's picture, another), `web/bootstrap/www/join.js` (the screens, and how the letters are sent), `www/scan.js`
+(the camera), `crates/hs-device/src/meeting.rs` (the device), and the class `Join` in
+`services/lookup` (the same at an account). The tests are `web/bootstrap/tests/meet.mjs` and `join.mjs`, and `crates/hs-device/tests/access.rs`.
 **It has not been reviewed by anybody outside, and should be before it protects
-anything real.** It needs the account server, which is not deployed yet.
+anything real. It has never run with a real device or a real camera.**
 
 ## What people see
 
-The phone always does the scanning, with its own camera app.
+One that is in shows a QR code (Settings, "Phones and computers", "Add"). Both have to be able to reach
+the device: at home, or with Tailscale.
 
-- **The new one is a computer.** It opens the app, chooses "Use the devices from your
-  account" and signs in, and shows a QR code. A phone that is in scans it, says
-  "Allow", and the computer makes its passkey.
-- **The new one is a phone.** One that is in shows a QR code (Settings, "Phones and
-  computers", "Add"). The new phone scans it and signs in to nothing. Both show the
-  same four digits; the person says so on the one that is in, and gives its passkey.
+- **The new one is a phone.** It scans the code with its own camera app.
+- **The new one is a computer.** It opens the app, chooses "I already use another phone", and the code is held up
+  to its camera. A computer with no camera gets the same as a link ("Send a link instead").
+
+Both then show the same four digits. The person says so on the one that is in, and gives its passkey. The new one makes its
+own, and tells the other one that it has.
+
+With an account server the other way round works too: the new one signs in, shows a code, and a phone that is in scans it and says "Allow".
 
 The others hear of it: the next time each has fetched the account's copy, its list
 says who can now open the devices.
 
 ## The code
 
-A link to the app with `#join.` and 81 bytes in base64url. What follows `#` is not
+A link to the app with `#join.` and bytes in base64url: 81, and for kind 2 where the two meet. What follows `#` is not
 sent to where the page comes from, and the page takes it out of the address at once.
 
 | Bytes | |
 |---|---|
-| 1 | kind: 1, the new one shows it; 2, the one that is in shows it |
-| 16 | id of the meeting place, random |
+| 1 | kind: 1, the new one shows it, and they meet at the account; 2, the one that is in shows it, and they meet at a device |
+| 16 | random; for kind 1 the id of the meeting place |
 | 32 | secret, random; it goes nowhere but into the code |
 | 32 | kind 1: SHA-256("home-secure join key" ‖ the new one's public key ‖ its id in the vault). Kind 2: SHA-256("home-secure join nonce" ‖ nonce) |
+| 96 | kind 2: which device, the last 96 bytes of its [pairing code](provisioning.md#pairing-code). So the new one knows it for the right one, and cannot set it up |
+| up to 3 times | kind 2: where it is, the likeliest first: port (2, big-endian) ‖ 0 ‖ IPv4 address (4), or port ‖ length (1) ‖ name |
+
+"The code" below is the first 81 bytes.
 
 ## What is said
 
@@ -61,9 +73,9 @@ other of the person's browsers.
 
 | Somebody who… | is stopped by |
 |---|---|
-| runs the account server | the secret in the code: without it they can neither ask, nor answer, nor change either |
+| is the device where they meet, or runs the account server | the secret in the code: without it they can neither ask, nor answer, nor change either |
 | records everything, and has a quantum computer later | ML-KEM, and the secret |
-| saw the QR code (a screen share, a photo) and can read the server | the key pair: the answer opens only for the new one |
+| saw the QR code (a screen share, a photo, the link on its way) and can reach the device | the key pair: the answer opens only for the new one |
 | does that and asks first with a key of their own, kind 1 | the code is bound to the new one's key |
 | does that, kind 2 | the four digits: they depend on a nonce that is not said until the ask can no longer be changed, so they cannot be worked towards; one chance in 10,000. The new one also finds that its code has been used |
 | gets the person to scan a code of theirs | kind 1 works only within one account: they would have to be signed in to the person's own. And the screen says what is about to happen |
@@ -74,7 +86,26 @@ What is left: a person who sends somebody a picture of their own kind 2 code and
 confirms the digits has let them in. A thief who is signed in to the person's account
 and gets them to scan a code and allow it, too.
 
-## The meeting place
+## The meeting place at a device
+
+The one that is in asks its person's devices in turn until one can be reached, and has it open a place
+(`meet`), for somebody with an identity that follows from the code: the one with the seed
+HKDF-SHA-256(the code; no salt; `home-secure/join/v1/guest`, 64 bytes). It lasts ten minutes, and a person has one at a time. Whoever opens a [session](session.md)
+with that identity can leave and read letters there (`letters`), and do nothing else: everything else is `MAY_NOT`.
+
+Each of the two counts its letters from 1. A letter has at most 3,500 bytes, and is there until the other one
+has said that it has read it. Leaving the same one again does nothing, in case the answer was lost; another one with the same
+number is `TAKEN`, which is how the second person with a code learns that it has been used. Once 8 kB wait on a small chip (24 kB on others) the next is `NOT_YET`.
+
+What is said (`ask`, `nonce`, `answer`, and `joined`: the new one's lock, for the list) is JSON with that name, compressed (raw
+deflate) and sealed: iv[12] ‖ AES-256-GCM under HKDF-SHA-256(the code; `home-secure/join/v1/letters`), with `from-the-new-one` or `to-the-new-one` as associated
+data. It is cut into pieces of 3,400 bytes, each behind a byte that is 1 for the last. This seal keeps what the two call themselves from the
+device; what matters is sealed as above, within it.
+
+**A small chip has one connection**, so unless the device says that both can stay (`stay`) each comes by for a moment and
+leaves again, and waits 1.2 s. In Chrome with a simulated device both show the number about two seconds after the code was opened.
+
+## The meeting place at an account
 
 `/joins/<id, 32 hex digits>` on the account server, a Durable Object rather than KV,
 which can take a minute to show in one place what was written in another. Everything
@@ -82,13 +113,12 @@ in it is gone after ten minutes, or when either side is done.
 
 | | |
 |---|---|
-| `POST` `{"kind": "code"}` or `{"kind": "invite"}` | makes it; needs a session |
-| `PUT …/ask`, `…/nonce`, `…/answer` | leaves a part, once: 409 the second time |
+| `POST` `{"kind": "code"}` | makes it; needs a session |
+| `PUT …/ask`, `…/answer` | leaves a part, once: 409 the second time |
 | `GET ?have=n` | the parts, as soon as there are more than `n`, or after 20 s |
 | `DELETE` | done |
 
-Only the account that made it may do any of that, except that anyone who has the id of
-an `invite` may ask, listen and end it. The server learns that an account let somebody
+Only the account that made it may do any of that. The server learns that an account let somebody
 in, when, and what the new browser calls itself ("Chrome on Linux").
 
 ## Who can open the vault, and locking the others out

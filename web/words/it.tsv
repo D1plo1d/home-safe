@@ -85,7 +85,6 @@ If another of your phones or computers shares its devices through your account, 
 Back	Indietro
 Your account has no devices yet.	Il tuo account non ha ancora dispositivi.
 Set this phone up, then sign in to share them.	Configura questo telefono, poi accedi per condividerli.
-This page has no account server, so it cannot be let in by scanning.	Questa pagina non ha un server per gli account, quindi questo non può entrare con una scansione.
 This one already has your devices.	Questo ha già i tuoi dispositivi.
 That code is for a new phone.	Quel codice è per un telefono nuovo.
 Sign in first	Prima accedi
@@ -551,7 +550,6 @@ Finish there with a passkey.	Finisci lì con una passkey.
 Not let in.	Non fatto entrare.
 Point the new phone's camera here	Punta qui la fotocamera del nuovo telefono
 Its browser opens, and both screens show a number.	Si apre il suo browser, ed entrambi gli schermi mostrano un numero.
-For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	Per un computer, apri lì <1/>, scegli «Usa i dispositivi del tuo account», e scansiona il codice che mostra con questo: {1}.
 Does <1/> show this number?	<1/> mostra questo numero?
 If it does, it is yours: it will open all your devices, as this {1} does.	Se lo mostra, è tuo: aprirà tutti i tuoi dispositivi, come questo: {1}.
 It does.	Sì.
@@ -1000,3 +998,31 @@ Open one of them here once.	Aprine uno qui una volta.
 Your old backup code	Il tuo vecchio codice di riserva
 Make a new backup code	Crea un nuovo codice di riserva
 Still works with {1}	Vale ancora con {1}
+I already use another phone	Uso già un altro telefono
+The device could not pass that on.	Il dispositivo non ha potuto trasmetterlo.
+What came back was not from the other one.	Ciò che è tornato non veniva dall'altro.
+Somebody else is letting a phone in right now.	Qualcun altro sta facendo entrare un telefono proprio ora.
+Try again in a few minutes.	Riprova tra qualche minuto.
+The new one is let in through one of them, so do this at home, on the same Wi-Fi.	Quello nuovo entra attraverso uno di loro, quindi fallo a casa, sulla stessa rete Wi-Fi.
+Telling the other one…	Avviso l'altro…
+Asking your other one…	Chiedo all'altro…
+This one could not reach the device that the two meet at.	Questo non ha potuto raggiungere il dispositivo in cui i due si incontrano.
+Is it on the same Wi-Fi as the other one?	È sulla stessa rete Wi-Fi dell'altro?
+Show the code to this camera	Mostra il codice a questa fotocamera
+On the one you already use, open Settings, “Phones and computers”, “Add”.	Su quello che usi già, apri Impostazioni, «Telefoni e computer», «Aggiungi un telefono o computer».
+Then hold up the code that it shows.	Poi avvicina il codice che mostra.
+No camera here?	Qui non c'è una fotocamera?
+Choose “Send a link instead” on the other one, and open the link on this one.	Scegli «Invia invece un link» sull'altro, e apri il link su questo.
+Allow the camera, so that it can read the code.	Consenti la fotocamera, così che possa leggere il codice.
+There is no camera to read the code with.	Non c'è una fotocamera con cui leggere il codice.
+Finding one of your devices…	Cerco uno dei tuoi dispositivi…
+The new one is let in through it.	Quello nuovo entra attraverso di esso.
+Both have to be on the same Wi-Fi as <1/>.	Entrambi devono essere sulla stessa rete Wi-Fi di <1/>.
+For a computer, open <1/> there, choose “I already use another phone”, and hold this code up to its camera.	Per un computer, apri lì <1/>, scegli «Uso già un altro telefono», e avvicina questo codice alla sua fotocamera.
+Send a link instead	Invia invece un link
+Link copied.	Link copiato.
+Open it on the new one within ten minutes.	Aprilo su quello nuovo entro dieci minuti.
+Now finish on the new one	Ora finisci su quello nuovo
+It asks for a passkey there.	Lì chiede una passkey.
+Then it opens all your devices.	Poi apre tutti i tuoi dispositivi.
+Once you have a device, you can let another phone or computer in through it.	Quando avrai un dispositivo, potrai far entrare un altro telefono o computer attraverso di esso.

@@ -5,8 +5,8 @@
 use hs_card::FleetKey;
 use hs_device::proto::app::{Address, AddressHost, Addresses, Request, Start};
 pub use hs_device::proto::app::{
-    Answer, AnswerResult, Audience as For, Change, Install, Item, ItemsAfter, JoinFleet, Lookup,
-    Post, Read, Recovery, RequestAsk as Ask, Status, UpdatePiece, Write as Writing,
+    Answer, AnswerResult, Audience as For, Change, Install, Item, ItemsAfter, JoinFleet, Letters,
+    Lookup, Post, Read, Recovery, RequestAsk as Ask, Status, UpdatePiece, Write as Writing,
 };
 use hs_device::proto::{Message, Repeated};
 

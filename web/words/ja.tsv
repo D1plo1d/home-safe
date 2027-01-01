@@ -85,7 +85,6 @@ If another of your phones or computers shares its devices through your account, 
 Back	戻る
 Your account has no devices yet.	アカウントにはまだ機器がありません。
 Set this phone up, then sign in to share them.	この電話を設定してから、サインインして共有してください。
-This page has no account server, so it cannot be let in by scanning.	このページにはアカウントサーバーがないため、読み取りで入れることはできません。
 This one already has your devices.	ここにはすでに機器が登録されています。
 That code is for a new phone.	そのコードは新しい電話用です。
 Sign in first	先にサインインしてください
@@ -551,7 +550,6 @@ Finish there with a passkey.	そちらでパスキーを作って完了してく
 Not let in.	入れませんでした。
 Point the new phone's camera here	新しい電話のカメラをここに向けてください
 Its browser opens, and both screens show a number.	ブラウザが開き、両方の画面に番号が出ます。
-For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	コンピューターの場合は、そこで <1/> を開き、「アカウントの機器を使う」を選び、表示されたコードをこれで読み取ってください: {1}。
 Does <1/> show this number?	<1/> にこの番号が出ていますか?
 If it does, it is yours: it will open all your devices, as this {1} does.	出ていれば、あなたのものです。これと同じく、すべての機器を開けるようになります: {1}。
 It does.	はい。
@@ -1000,3 +998,31 @@ Open one of them here once.	そのうちの 1 つをここで一度開いてく�
 Your old backup code	古いバックアップコード
 Make a new backup code	新しいバックアップコードを作る
 Still works with {1}	まだ {1} で使えます
+I already use another phone	すでに別の電話を使っています
+The device could not pass that on.	機器はそれを渡せませんでした。
+What came back was not from the other one.	戻ってきたものは相手からのものではありませんでした。
+Somebody else is letting a phone in right now.	今、ほかの人が電話を追加しています。
+Try again in a few minutes.	数分後にもう一度試してください。
+The new one is let in through one of them, so do this at home, on the same Wi-Fi.	新しいものは機器の 1 つを通して追加されるので、家で、同じ Wi-Fi で行ってください。
+Telling the other one…	相手に知らせています…
+Asking your other one…	もう一方に問い合わせています…
+This one could not reach the device that the two meet at.	これは、両方がつながる機器に接続できませんでした。
+Is it on the same Wi-Fi as the other one?	相手と同じ Wi-Fi につながっていますか？
+Show the code to this camera	このカメラにコードを見せてください
+On the one you already use, open Settings, “Phones and computers”, “Add”.	すでに使っているもので、設定、「電話とコンピューター」、「電話かコンピューターを追加」を開いてください。
+Then hold up the code that it shows.	そして、表示されたコードをかざしてください。
+No camera here?	カメラがありませんか？
+Choose “Send a link instead” on the other one, and open the link on this one.	相手で「代わりにリンクを送る」を選び、そのリンクをこれで開いてください。
+Allow the camera, so that it can read the code.	コードを読み取れるように、カメラを許可してください。
+There is no camera to read the code with.	コードを読み取るカメラがありません。
+Finding one of your devices…	機器を探しています…
+The new one is let in through it.	新しいものはその機器を通して追加されます。
+Both have to be on the same Wi-Fi as <1/>.	両方とも <1/> と同じ Wi-Fi につながっている必要があります。
+For a computer, open <1/> there, choose “I already use another phone”, and hold this code up to its camera.	コンピューターの場合は、そこで <1/> を開き、「すでに別の電話を使っています」を選び、このコードをカメラにかざしてください。
+Send a link instead	代わりにリンクを送る
+Link copied.	リンクをコピーしました。
+Open it on the new one within ten minutes.	10 分以内に新しいもので開いてください。
+Now finish on the new one	次は新しいもので完了してください
+It asks for a passkey there.	そこでパスキーを求められます。
+Then it opens all your devices.	そのあと、すべての機器を開けます。
+Once you have a device, you can let another phone or computer in through it.	機器があれば、それを通して別の電話やコンピューターを追加できます。

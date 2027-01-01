@@ -85,7 +85,6 @@ If another of your phones or computers shares its devices through your account, 
 Back	Zpět
 Your account has no devices yet.	Váš účet zatím nemá žádná zařízení.
 Set this phone up, then sign in to share them.	Nastavte tento telefon a pak se přihlaste, abyste je sdíleli.
-This page has no account server, so it cannot be let in by scanning.	Tato stránka nemá server účtů, takže sem nelze vpustit skenováním.
 This one already has your devices.	Tady už vaše zařízení jsou.
 That code is for a new phone.	Ten kód je pro nový telefon.
 Sign in first	Nejdřív se přihlaste
@@ -551,7 +550,6 @@ Finish there with a passkey.	Dokončete to tam přístupovým klíčem.
 Not let in.	Nevpuštěno.
 Point the new phone's camera here	Namiřte sem fotoaparát nového telefonu
 Its browser opens, and both screens show a number.	Otevře se jeho prohlížeč a obě obrazovky ukážou číslo.
-For a computer, open <1/> there, choose “Use the devices from your account”, and scan the code it shows with this {1}.	U počítače na něm otevřete <1/>, zvolte „Použít zařízení z vašeho účtu“ a zobrazený kód naskenujte tímto: {1}.
 Does <1/> show this number?	Ukazuje <1/> toto číslo?
 If it does, it is yours: it will open all your devices, as this {1} does.	Pokud ano, je váš: bude otevírat všechna vaše zařízení jako tento: {1}.
 It does.	Ano.
@@ -1000,3 +998,31 @@ Open one of them here once.	Otevřete tady jednou jedno z nich.
 Your old backup code	Váš starý záložní kód
 Make a new backup code	Vytvořit nový záložní kód
 Still works with {1}	Stále platí pro: {1}
+I already use another phone	Už používám jiný telefon
+The device could not pass that on.	Zařízení to nemohlo předat.
+What came back was not from the other one.	To, co přišlo zpět, nebylo od toho druhého.
+Somebody else is letting a phone in right now.	Právě teď pouští telefon dovnitř někdo jiný.
+Try again in a few minutes.	Zkuste to znovu za pár minut.
+The new one is let in through one of them, so do this at home, on the same Wi-Fi.	Nový se pouští dovnitř přes jedno z nich, takže to udělejte doma, na stejné Wi-Fi.
+Telling the other one…	Dávám vědět tomu druhému…
+Asking your other one…	Ptám se toho druhého…
+This one could not reach the device that the two meet at.	Tento se nemohl spojit se zařízením, u kterého se oba setkávají.
+Is it on the same Wi-Fi as the other one?	Je na stejné Wi-Fi jako ten druhý?
+Show the code to this camera	Ukažte kód tomuto fotoaparátu
+On the one you already use, open Settings, “Phones and computers”, “Add”.	Na tom, který už používáte, otevřete Nastavení, „Telefony a počítače“, „Přidat telefon nebo počítač“.
+Then hold up the code that it shows.	Pak sem přidržte kód, který ukáže.
+No camera here?	Není tu fotoaparát?
+Choose “Send a link instead” on the other one, and open the link on this one.	Na druhém zvolte „Raději poslat odkaz“ a otevřete odkaz na tomto.
+Allow the camera, so that it can read the code.	Povolte fotoaparát, aby mohl kód přečíst.
+There is no camera to read the code with.	Není tu fotoaparát, který by kód přečetl.
+Finding one of your devices…	Hledám jedno z vašich zařízení…
+The new one is let in through it.	Nový se pustí dovnitř přes něj.
+Both have to be on the same Wi-Fi as <1/>.	Oba musí být na stejné Wi-Fi jako <1/>.
+For a computer, open <1/> there, choose “I already use another phone”, and hold this code up to its camera.	U počítače na něm otevřete <1/>, zvolte „Už používám jiný telefon“ a přidržte tento kód před jeho kamerou.
+Send a link instead	Raději poslat odkaz
+Link copied.	Odkaz zkopírován.
+Open it on the new one within ten minutes.	Otevřete ho na novém do deseti minut.
+Now finish on the new one	Teď to dokončete na novém
+It asks for a passkey there.	Požádá tam o přístupový klíč.
+Then it opens all your devices.	Pak otevírá všechna vaše zařízení.
+Once you have a device, you can let another phone or computer in through it.	Jakmile budete mít zařízení, můžete přes něj pustit dovnitř další telefon nebo počítač.
