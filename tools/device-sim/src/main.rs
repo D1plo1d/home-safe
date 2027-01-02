@@ -3,7 +3,7 @@
 //!
 //! `HS_APP_PAD` makes its app larger by so many bytes, for tests: a product's
 //! can be a hundred times the size of the switch's. `HS_APP_GROUP` has it say that
-//! it works together with others of that kind. `HS_CAMERA`, such as `1280x720x30`, gives it
+//! it works together with others of that kind, and `HS_APP_TOGETHER` from the start. `HS_CAMERA`, such as `1280x720x30`, gives it
 //! a camera with pictures so wide and high, and so many a second: a square that goes about
 //! on something like cloth. They are JPEGs, or a film with `1280x720x30xh264`.
 //! `HS_CARD` is a file that is its SD card, for the logs of people's vaults; one is made if
@@ -59,6 +59,11 @@ fn main() {
         let mut app = product.app.to_vec();
         let says = format!("<meta name=\"home-secure-group\" content=\"{kind}\">");
         app.extend_from_slice(says.as_bytes());
+        if std::env::var("HS_APP_TOGETHER").is_ok() {
+            app.extend_from_slice(
+                b"<meta name=\"home-secure-together\" content=\"from-the-start\">",
+            );
+        }
         product.app = app.leak();
     }
     if let Ok(camera) = std::env::var("HS_CAMERA") {

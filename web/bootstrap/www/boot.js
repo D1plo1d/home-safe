@@ -1527,6 +1527,8 @@ function foundAt(device, address) {
   return true;
 }
 
+// What is seen to after connecting, and when it is done.
+const settled = new WeakMap();
 // The connections of this page to this person's devices, and when it last reached each.
 const openTo = new Map(), reachedLast = new Map();
 
@@ -1819,7 +1821,7 @@ async function connect(device, onEvent, transport, module = call, identity = nul
   transport.closed.catch(() => {}).finally(() => { if (openTo.get(device) === connection) openTo.delete(device); });
   // Where the device says it can be found, for next time. Nothing waits
   // for the answer.
-  connection.ask({ addresses: {} }).then(async ({ addresses: told }) => {
+  settled.set(connection, connection.ask({ addresses: {} }).then(async ({ addresses: told }) => {
     const moved = rememberAddresses(device, told ? reportedAddresses(told) : []);
     const wifi = await connection.ask({ ownWifi: {} }).then((answer) => ownWifi.learn(device, answer.ownWifi), () => false);
     const linked = await linkLookup(device, connection).catch(() => false);
@@ -1836,7 +1838,7 @@ async function connect(device, onEvent, transport, module = call, identity = nul
     if (vault.data.devices.includes(device)) await people((it, page) => it.keepUp({ ...page, opened: isOpened }, device, connection)).catch(() => {});
     const [{ host, port }] = device.addresses;
     Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length, linked: Boolean(device.lookup?.claimed) });
-  }).catch(() => {});
+  }).catch(() => {}));
   return connection;
 }
 
@@ -1922,6 +1924,18 @@ async function deviceApp(connection) {
 
 // What an app's device can work together with: others whose app says the same.
 const kindOf = (html) => /<meta name="home-secure-group" content="([\w-]{1,40})">/.exec(html)?.[1] || "";
+// Whether they do from the start, and not only once somebody has said so.
+const fromTheStart = (html) => /<meta name="home-secure-together" content="from-the-start">/.test(html);
+// What groups.js needs to know.
+const groupPage = (device, connection, kind) => ({
+  device, connection, kind, $, show, say, concat, random, base64, hex, utf8, lost: connection.closed,
+  vault, sign: () => loadModule("hs_fleet.wasm"),
+  // Another device, for a moment, beside the one that is open.
+  reach: async (other, use) => {
+    const there = await connect(other, () => {}, undefined, await loadModule());
+    try { return await use(there, kindOf((await deviceApp(there)).html)); } finally { there.close(); }
+  },
+});
 
 // Shows, in place of the app, which devices work together (groups.js), or which camera
 // looks at what this one does: `camera` is that screen's question then.
@@ -1931,15 +1945,7 @@ async function share(device, connection, html, frame, camera = null) {
   frame.hidden = true;
   $("shell").hidden = false;
   try {
-    const page = {
-      device, connection, kind: kindOf(html), $, show, say, concat, random, base64, hex, utf8, lost: connection.closed,
-      vault, sign: () => loadModule("hs_fleet.wasm"),
-      // Another device, for a moment, beside the one that is open.
-      reach: async (other, use) => {
-        const there = await connect(other, () => {}, undefined, await loadModule());
-        try { return await use(there, kindOf((await deviceApp(there)).html)); } finally { there.close(); }
-      },
-    };
+    const page = groupPage(device, connection, kindOf(html));
     return camera ? await groups.camera(page, camera) : await groups.choose(page);
   } finally {
     say("");
@@ -2072,6 +2078,11 @@ async function open(device, transport, connected = async () => {}, title = devic
   // Left by the person, in the app, which has a way back above the device's screen.
   opened = { leave: () => { close(""); connection.close(); } };
   if (!guest) locally.with(connection);
+  // Once it is in its fleet (people.js).
+  if (!guest && fromTheStart(html)) {
+    settled.get(connection)?.then(() => import("./groups.js")).then(({ together }) => together(groupPage(device, connection, kind)))
+      .then((joined) => { if (joined) counters.together = (counters.together || 0) + 1; }).catch(() => {});
+  }
   connection.closed.catch(() => {}).finally(() => close(`Lost the connection to ${device.name}.`));
 }
 

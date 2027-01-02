@@ -62,8 +62,11 @@ would leave none, as nobody could change anything any more.
 | `device.switch` | use its switch, if it is no more than that |
 | `device.data`, `device.programs` | what devices share, and programs, where a product does not see to it |
 
-What a role does not name is refused, also what an update brings. A person has roles, each
-everywhere or in certain places (a group of devices, or one). There are no exceptions for
+What a role does not name is refused, also what an update brings. **A role holds everywhere, or on
+certain devices** (`Role.some`), as its admin says (the owner, 2027-01-02): so members may use one printer and
+not the other, and where devices share work, each takes only that of people who may use it. A device that does not
+know `some` allows less, and a place that is none is nowhere. A person has roles, each
+everywhere or in certain places too (a group of devices, or one). There are no exceptions for
 single people: somebody who needs something else gets another role. **Admins may everything**,
 and what changes the device or says who may do what is for them alone; that is no permission,
 as whoever had it could give themselves the rest.

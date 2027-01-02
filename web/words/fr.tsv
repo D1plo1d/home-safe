@@ -762,6 +762,10 @@ None of your devices could not be reached, so nothing was changed.	Aucun de vos 
 None of your devices could be reached, so nothing was changed.	Aucun de vos appareils n'est joignable, rien n'a donc été changé.
 None of your devices	Aucun de vos appareils
 Where	Où
+{1} of {2} things, on some devices	{1} choses sur {2}, sur certains appareils
+Choose at least one device	Choisir au moins un appareil
+Devices that you add later count too.	Les appareils ajoutés plus tard comptent aussi.
+Devices that you add later do not count until you switch them on here.	Les appareils ajoutés plus tard ne comptent pas tant que vous ne les activez pas ici.
 Choose at least one device, or remove them	Choisir au moins un appareil, ou retirer la personne
 {1} can no longer use your devices.	{1} ne peut plus utiliser vos appareils.
 Uses your devices, as far as you say	Utilise vos appareils, dans la mesure que vous fixez

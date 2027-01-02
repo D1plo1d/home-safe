@@ -319,7 +319,7 @@ export async function people(page, message = "") {
   }
   if ($("roles")) {
     const things = known(page, about), undecided = things.filter(([what]) => !says.known.some((grant) => grant.what === what)).length;
-    for (const one of roles) row("roles", many(one), undecided ? `${undecided} new ${undecided === 1 ? "thing" : "things"} to decide` : `${one.may.length} of ${things.length} things`, () => role(page, about, one));
+    for (const one of roles) row("roles", many(one), undecided ? `${undecided} new ${undecided === 1 ? "thing" : "things"} to decide` : one.some?.length ? `${new Set(allowed(one).map(({ what }) => what)).size} of ${things.length} things, on some devices` : `${one.may.length} of ${things.length} things`, () => role(page, about, one));
   }
 }
 const many = ({ id, name, to }) => (id === MEMBER ? "Members" : to === For.AGENTS && name === "Agent" ? "Agents" : name);
@@ -490,12 +490,19 @@ export function switches(box, all, may, decided = null) {
   return () => all.filter((_, i) => rows[i].querySelector("input").checked).map(([what]) => what);
 }
 
+// All that a role allows, wherever that is.
+export const allowed = ({ may, some }) => [...may, ...(some || []).flatMap((one) => one.may)];
+
 // `role`: null for a new one.
 export function role(page, about, role, to = For.PEOPLE, back = () => people(page)) {
   const { $, show, say } = page;
   const all = known(page, about), says = about.access(), agents = (role?.to ?? to) === For.AGENTS;
-  const may = new Set((role?.may || []).map(({ what }) => what)), decided = new Set(says.known.map(({ what }) => what));
+  const had = role ? allowed(role) : [], may = new Set(had.map(({ what }) => what)), decided = new Set(says.known.map(({ what }) => what));
   const used = role && (role.id === MEMBER || says.person.some((person) => person.given.some((one) => one.role === role.id)) || about.passes().some((pass) => pass.role === role.id));
+  // On which devices it holds: all of them, also those that come later, or some.
+  const idOf = (device) => page.signer(OP.who, utf8.encode(device.pairing)).slice(0, 8);
+  const devices = page.vault.data.devices.filter((d) => d.fleet === about.fleet && !d.helps);
+  const places = (role?.some || []).flatMap(({ place }) => place), held = new Set(places.map(({ device }) => page.hex(device)));
   let on = () => [];
   say("");
   show(`<h1 class="whole" id="title"></h1>
@@ -504,14 +511,22 @@ export function role(page, about, role, to = For.PEOPLE, back = () => people(pag
       <div class="choices"><label class="choice"><input type="radio" name="to" value="${For.PEOPLE}" ${agents ? "" : "checked"}><span><b>For people</b></span></label>
       <label class="choice"><input type="radio" name="to" value="${For.AGENTS}" ${agents ? "checked" : ""}><span><b>For agents</b><small>Software that works for you</small></span></label></div>`}
     ${all.length ? `<ul class="switches" id="may"></ul>` : `<p class="note">Open your devices here once, and what there is to choose from appears.</p>`}
+    ${devices.length > 1 ? `<h2>Where</h2><ul class="switches" id="places"></ul><p class="note" id="later"></p>` : ""}
     <div class="actions"><button id="save">Save</button>${role && !used ? `<button id="remove" class="quiet">Remove this role</button>` : ""}<button id="back" class="quiet">Back</button></div>`, {
     back,
     save: async () => {
       const name = role?.name || $("name").value.trim();
       if (!name) throw new Error("Type a name");
       // Of devices that this browser has not seen.
-      const kept = (role?.may || []).filter(({ what }) => !all.some((one) => one[0] === what));
-      const now = { id: role?.id || Math.max(99, ...says.role.map(({ id }) => id)) + 1, name, to: role?.to ?? Number(document.querySelector("[name=to]:checked").value), may: [...kept, ...on().map((what) => ({ what }))] };
+      const kept = had.filter(({ what }) => !all.some((one) => one[0] === what));
+      const may = [...kept, ...on().map((what) => ({ what }))];
+      // Those that this browser does not know stay as they are.
+      const chosen = devices.length > 1 ? devices.filter((_, i) => $(`place-${i}`).checked) : null;
+      const unknown = places.filter(({ device }) => !devices.some((d) => same(idOf(d), device)));
+      if (chosen && !chosen.length && !unknown.length) throw new Error("Choose at least one device");
+      const everywhere = chosen ? chosen.length === devices.length : !places.length;
+      const some = everywhere ? [] : [{ place: chosen ? [...unknown, ...chosen.map((d) => ({ device: idOf(d), cell: d.cell }))] : places, may }];
+      const now = { id: role?.id || Math.max(99, ...says.role.map(({ id }) => id)) + 1, name, to: role?.to ?? Number(document.querySelector("[name=to]:checked").value), may: everywhere ? may : [], some };
       const told = await apply(page, about, async () => about.write({
         role: [...says.role.filter(({ id }) => id !== now.id), now],
         known: [...says.known.filter(({ what }) => !all.some((one) => one[0] === what)), ...all.map(([what]) => ({ what }))],
@@ -527,6 +542,17 @@ export function role(page, about, role, to = For.PEOPLE, back = () => people(pag
   });
   $("title").textContent = role ? `What ${role.id === MEMBER ? "members" : role.to === For.AGENTS && role.name === "Agent" ? "agents" : `“${role.name}”`} can do` : "New role";
   if ($("may")) on = switches($("may"), all, may, role ? decided : null);
+  if (!$("places")) return;
+  const stand = () => { $("later").textContent = devices.every((_, i) => $(`place-${i}`).checked) ? "Devices that you add later count too." : "Devices that you add later do not count until you switch them on here."; };
+  devices.forEach((device, i) => {
+    const row = document.createElement("li");
+    row.innerHTML = `<label><span><b></b></span><input type="checkbox" role="switch" class="switch" id="place-${i}"></label>`;
+    row.querySelector("b").textContent = device.name;
+    row.querySelector("input").checked = !places.length || held.has(page.hex(idOf(device)));
+    row.querySelector("input").addEventListener("change", stand);
+    $("places").append(row);
+  });
+  stand();
 }
 
 // ---- Somebody new ----

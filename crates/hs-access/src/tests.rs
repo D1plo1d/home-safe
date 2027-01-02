@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use hs_card::FleetKey;
 use hs_proto::access::{
     Access, Admins, Deed, DeviceRole, For, Given, Grant, Key, Kind, Pass, Person, Place, Role,
-    Rule, Sort,
+    Rule, Somewhere, Sort,
 };
 use hs_proto::{Message, Repeated};
 
@@ -81,6 +81,8 @@ struct Told<'a> {
     people: &'a [u8],
     /// What a member may.
     may: &'a [&'a str],
+    /// What a member may in some places only.
+    some: &'a [Somewhere<'a>],
     /// Where one is a member; nowhere in particular: everywhere.
     at: &'a [Place<'a>],
     by: u8,
@@ -92,6 +94,7 @@ impl Default for Told<'_> {
             serial: 1,
             people: &[ANN, BOB, CAT],
             may: &[LOOK, ADD, SHARE],
+            some: &[],
             at: &[],
             by: ANN,
         }
@@ -129,9 +132,14 @@ fn access(told: &Told<'_>) -> Vec<u8> {
         name,
         to,
         may: Repeated::Of(may),
+        some: Repeated::default(),
+    };
+    let member = Role {
+        some: Repeated::Of(told.some),
+        ..role(MEMBER, "Member", For::PEOPLE, &may)
     };
     let roles = [
-        role(MEMBER, "Member", For::PEOPLE, &may),
+        member,
         role(HELPER, "Helper", For::AGENTS, &helper),
         role(CHIMER, "Chimer", For::DEVICES, &chimer),
     ];
@@ -253,6 +261,51 @@ fn a_member_may_what_the_role_says_and_where() {
     };
     here.take(&access(&told)).unwrap();
     assert!(!may(&here, bob, ADD));
+}
+
+#[test]
+fn a_role_can_hold_for_some_devices_only() {
+    let mut here = device(HERE);
+    let mut there = device(THERE);
+    let add = [Grant {
+        what: ADD,
+        under: &[],
+    }];
+    let place = [only(&THERE.device)];
+    let some = [
+        Somewhere {
+            place: Repeated::Of(&place),
+            may: Repeated::Of(&add),
+        },
+        // Nowhere, and not everywhere.
+        Somewhere {
+            place: Repeated::default(),
+            may: Repeated::Of(&add),
+        },
+    ];
+    let told = Told {
+        may: &[LOOK, SHARE],
+        some: &some,
+        ..Told::default()
+    };
+    for one in [&mut here, &mut there] {
+        one.take(&access(&told)).unwrap();
+    }
+    let bob = Who::Person(identity(BOB));
+    assert!(may(&here, bob, LOOK) && !may(&here, bob, ADD));
+    assert!(may(&there, bob, LOOK) && may(&there, bob, ADD));
+    // A pass is a part of that, and goes back to who gave it.
+    let holder = [7; 32];
+    let all = [LOOK, ADD].map(|what| Grant { what, under: &[] });
+    let by = identity(BOB);
+    let paper = give(pass(&[1; 16], &by, &holder, &all), BOB);
+    for (one, adds) in [(&mut here, false), (&mut there, true)] {
+        one.take(&paper).unwrap();
+        let pass = Who::Pass([1; 16]);
+        assert!(may(one, pass, LOOK) && may(one, pass, ADD) == adds);
+        assert_eq!(one.asker(pass, Some(5)).unwrap().person(), Some(by));
+        assert_eq!(one.asker(bob, Some(5)).unwrap().person(), Some(by));
+    }
 }
 
 #[test]

@@ -832,6 +832,7 @@ fn a_device_sees_and_changes_what_its_role_says() {
             name: "",
             to: For::DEVICES,
             may: Repeated::Of(may),
+            some: Repeated::default(),
         };
         let given = [hs_device::proto::access::Given {
             role: 7,

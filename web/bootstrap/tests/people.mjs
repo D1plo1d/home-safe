@@ -73,6 +73,26 @@ try {
   check((await sam.ask({ switch: 1 })).status === Status.MAY_NOT, "the switch is not a member's any more");
   step("what members can do is changed for all of them, on every device");
 
+  // What members can do holds for one device only.
+  const members = async (...names) => {
+    await ann.people();
+    await ann.page.locator("#roles .row", { hasText: "Members" }).click();
+    await ann.page.waitForSelector("#places");
+    for (const name of names) await ann.page.getByRole("switch", { name }).click();
+    await ann.picture("role-places");
+    await ann.page.click("#save");
+    await ann.said("Saved.", 60000);
+    await pause(3000);
+  };
+  const switches = async (name) => { await sam.open(name); await sam.app().waitFor({ timeout: 30000 }); return (await sam.ask({ switch: 1 })).output === true; };
+  await members("Switch it on and off", "attic");
+  await ann.said("things, on some devices");
+  check(!(await switches("attic")) && await switches("porch"), "the switch of one device, and not of the other");
+  await members("attic");
+  check(await switches("attic"), "everywhere again");
+  await members("Switch it on and off");
+  step("a role can hold for some devices only");
+
   // Sam only on one device, then an admin, then gone.
   const toSam = async () => { await ann.people(); await ann.page.locator("#who .row", { hasText: "Sam" }).click(); await ann.page.getByRole("heading", { name: "Sam" }).waitFor(); };
   await toSam();

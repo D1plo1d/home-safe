@@ -1,6 +1,7 @@
 //! Somebody who asks for something, and what they may do.
 
-use hs_proto::access::{Deed, For, Given, Grant, Pass, Place, Sort};
+use hs_proto::Repeated;
+use hs_proto::access::{Deed, For, Given, Grant, Pass, Place, Role, Somewhere, Sort};
 
 use crate::people::{Here, People, SHARE};
 use crate::{Hash, MAX_DEPTH, PassId};
@@ -163,6 +164,23 @@ impl<'a> Asker<'a> {
         None
     }
 
+    /// The identity of the person whose word it goes back to; the person's own, if it is one.
+    pub fn person(&self) -> Option<Hash> {
+        let people = self.people()?;
+        let mut above = match self.who {
+            Who::Owner => return None,
+            Who::Person(identity) => return Some(identity),
+            Who::Pass(_) => self.pass()?,
+        };
+        for _ in 0..=MAX_DEPTH {
+            match above.by.try_into() {
+                Ok(id) => above = people.pass(&id)?,
+                Err(_) => return above.by.try_into().ok(),
+            }
+        }
+        None
+    }
+
     /// The one thing that a pass is about, as its product calls it.
     pub fn thing(&self) -> Option<&'a [u8]> {
         let thing = self.pass()?.thing;
@@ -232,8 +250,8 @@ impl<'a> Asker<'a> {
             }
             Who::Pass(_) => self.pass().is_some_and(|pass| {
                 let granted = pass.may.iter().any(|grant| grants(&grant, what, key))
-                    || people.role(pass.role).is_some_and(|r| {
-                        r.to == For::AGENTS && r.may.iter().any(|g| grants(&g, what, key))
+                    || people.role(pass.role).is_some_and(|role| {
+                        role.to == For::AGENTS && allows(&role, people.here(), what, key)
                     });
                 // Never more than the one it is a part of, as that is now.
                 granted
@@ -255,6 +273,13 @@ fn grants(grant: &Grant<'_>, what: &str, key: &[u8]) -> bool {
     grant.what == what && key.starts_with(grant.under)
 }
 
+/// Whether a role allows something at a place: everywhere, or there.
+fn allows(role: &Role<'_>, here: Here, what: &str, key: &[u8]) -> bool {
+    let may = |all: &Repeated<'_, Grant<'_>>| all.iter().any(|grant| grants(&grant, what, key));
+    let there = |some: &Somewhere<'_>| some.place.iter().any(|place| is_at(&place, here));
+    may(&role.may) || role.some.iter().any(|some| there(&some) && may(&some.may))
+}
+
 /// Whether one of these roles allows something at a place.
 pub(crate) fn given<'a>(
     people: &People,
@@ -266,8 +291,8 @@ pub(crate) fn given<'a>(
 ) -> bool {
     given.any(|given| {
         covers(given.place.iter().map(|place| is_at(&place, here)))
-            && people.role(given.role).is_some_and(|role| {
-                role.to == to && role.may.iter().any(|grant| grants(&grant, what, key))
-            })
+            && people
+                .role(given.role)
+                .is_some_and(|role| role.to == to && allows(&role, here, what, key))
     })
 }

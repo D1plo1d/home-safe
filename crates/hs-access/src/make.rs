@@ -98,6 +98,7 @@ pub fn access(told: &Told<'_>, by: &Somebody) -> Vec<u8> {
             name: "",
             to: *to,
             may: Repeated::Of(may),
+            some: Repeated::default(),
         })
         .collect();
     let does: Vec<[Given<'_>; 1]> = told

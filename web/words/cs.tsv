@@ -762,6 +762,10 @@ None of your devices could not be reached, so nothing was changed.	Žádné z va
 None of your devices could be reached, so nothing was changed.	Žádné z vašich zařízení nebylo v dosahu, takže se nic nezměnilo.
 None of your devices	Žádné z vašich zařízení
 Where	Kde
+{1} of {2} things, on some devices	{1} z {2} věcí, na některých zařízeních
+Choose at least one device	Vyberte aspoň jedno zařízení
+Devices that you add later count too.	Zařízení přidaná později se počítají také.
+Devices that you add later do not count until you switch them on here.	Zařízení přidaná později se nepočítají, dokud je tu nezapnete.
 Choose at least one device, or remove them	Zvolte aspoň jedno zařízení, nebo ho odeberte
 {1} can no longer use your devices.	{1} už nemůže používat vaše zařízení.
 Uses your devices, as far as you say	Používá vaše zařízení, nakolik řeknete

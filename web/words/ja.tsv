@@ -762,6 +762,10 @@ None of your devices could not be reached, so nothing was changed.	どの機器�
 None of your devices could be reached, so nothing was changed.	どの機器にも接続できなかったため、何も変更していません。
 None of your devices	どの機器も
 Where	場所
+{1} of {2} things, on some devices	{2} 個のうち {1} 個、一部の機器のみ
+Choose at least one device	機器を 1 台以上選んでください
+Devices that you add later count too.	後から追加する機器も含まれます。
+Devices that you add later do not count until you switch them on here.	後から追加する機器は、ここでオンにするまで含まれません。
 Choose at least one device, or remove them	少なくとも 1 台の機器を選ぶか、その人を外してください
 {1} can no longer use your devices.	{1} は機器を使えなくなりました。
 Uses your devices, as far as you say	あなたの決めた範囲で機器を使います

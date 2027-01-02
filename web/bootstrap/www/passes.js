@@ -5,7 +5,7 @@
 // A link carries a secret, from which its holder's identity follows, and where the devices
 // are that it is for. Nobody signs in: whoever has it, has it.
 
-import { apply, askName, begin, derive, fromUrl, invite, known, learn, list, papers, people, same, spread, switches, toUrl, undoable } from "./people.js";
+import { allowed, apply, askName, begin, derive, fromUrl, invite, known, learn, list, papers, people, same, spread, switches, toUrl, undoable } from "./people.js";
 import { picker } from "./fleets.js";
 import { For, Sort } from "./access-messages.js";
 import { Status } from "./messages.js";
@@ -164,7 +164,7 @@ function agent(page, about) {
     label.innerHTML = `<input type="radio" name="role"><span><b></b><small></small></span>`;
     Object.assign(label.querySelector("input"), { value: one.id, checked: !i });
     label.querySelector("b").textContent = one.name;
-    label.querySelector("small").textContent = list(one.may.map(({ what }) => (all.find((is) => is[0] === what)?.[1] || what).toLowerCase())) || "Nothing yet";
+    label.querySelector("small").textContent = list(allowed(one).map(({ what }) => (all.find((is) => is[0] === what)?.[1] || what).toLowerCase())) || "Nothing yet";
     $("roles").append(label);
   });
   if (!roles.length) on = switches($("may"), all.filter(([what]) => what !== "device.share"), new Set(all.filter(([what]) => /\.look$/.test(what)).map(([what]) => what)));
