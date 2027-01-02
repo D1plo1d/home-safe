@@ -14,9 +14,15 @@ set -eu
 cd "$(dirname "$0")/../.."
 if [ "${HS_BUILD_STD:-}" = 1 ]; then
   RUSTC_BOOTSTRAP=1 cargo build --release --locked -Zbuild-std=core,alloc \
-    --target wasm32-unknown-unknown -p hs-bootstrap -p hs-fleet -p hs-join -p hs-scan
+    --target wasm32-unknown-unknown -p hs-bootstrap -p hs-fleet -p hs-join
+  # This one needs all of it, as the library that reads the codes does.
+  RUSTC_BOOTSTRAP=1 cargo build --release --locked -Zbuild-std=std,panic_abort \
+    --target wasm32-unknown-unknown -p hs-scan
 else
-  cargo build --release --locked --target wasm32-unknown-unknown -p hs-bootstrap -p hs-fleet -p hs-join -p hs-scan
+  cargo build --release --locked --target wasm32-unknown-unknown -p hs-bootstrap -p hs-fleet -p hs-join
+  # On its own: its library brings the standard library, which the others do without, and crates built
+  # together share what they ask of a dependency.
+  cargo build --release --locked --target wasm32-unknown-unknown -p hs-scan
 fi
 rm -rf web/bootstrap/dist
 mkdir -p web/bootstrap/dist
