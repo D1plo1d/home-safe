@@ -297,6 +297,8 @@ fn a_role_can_hold_for_some_devices_only() {
     // Each knows that of the other, too.
     let adds = |one: &People, at| one.asker_at(bob, at, None).unwrap().may(ADD);
     assert!(adds(&here, THERE) && !adds(&there, HERE));
+    let asker = here.asker(bob, None).unwrap();
+    assert!(asker.is_limited() && asker.at(THERE).unwrap().may(ADD));
     // A pass is a part of that, and goes back to who gave it.
     let holder = [7; 32];
     let all = [LOOK, ADD].map(|what| Grant { what, under: &[] });

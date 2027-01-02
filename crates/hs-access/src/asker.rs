@@ -193,6 +193,39 @@ impl<'a> Asker<'a> {
         None
     }
 
+    /// The same one about another device of the fleet, at the same moment.
+    pub fn at(&self, at: Here) -> Option<Self> {
+        match self.people {
+            Some(people) => Self::new(people, self.who, self.unix_ms, at),
+            None => Some(*self),
+        }
+    }
+
+    /// Whether what they may is not the same everywhere, by what is said of them. Of a pass this
+    /// does not count whether the person is limited that it goes back to.
+    pub fn is_limited(&self) -> bool {
+        let Some(people) = self.people() else {
+            return false;
+        };
+        let some = |role| {
+            let role = people.role(role);
+            role.is_some_and(|role| role.some.iter().next().is_some())
+        };
+        match self.who {
+            Who::Owner => false,
+            Who::Person(identity) => people.person(&identity).is_some_and(|person| {
+                let mut given = person.given.iter();
+                given.any(|given| given.place.iter().next().is_some() || some(given.role))
+            }),
+            Who::Pass(_) => self.pass().is_some_and(|pass| {
+                let above = || self.above(&pass).filter(|above| !above.is_person());
+                pass.place.iter().next().is_some()
+                    || some(pass.role)
+                    || above().is_some_and(|above| above.is_limited())
+            }),
+        }
+    }
+
     /// The one thing that a pass is about, as its product calls it.
     pub fn thing(&self) -> Option<&'a [u8]> {
         let thing = self.pass()?.thing;
