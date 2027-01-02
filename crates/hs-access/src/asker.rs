@@ -238,9 +238,9 @@ impl<'a> Asker<'a> {
         if self.is_admin() {
             return true;
         }
-        if self.people().is_none() {
+        let Some(people) = self.people() else {
             return false;
-        }
+        };
         match self.who {
             Who::Owner => true,
             Who::Person(identity) => {
