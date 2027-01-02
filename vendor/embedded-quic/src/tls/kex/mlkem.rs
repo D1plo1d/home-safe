@@ -110,7 +110,7 @@ standalone_mlkem!(
 
 // X25519MLKEM768's ML-KEM part. The X25519 scalar in hybrid.rs is expanded
 // from the same domain under its own label, so keep the two in sync.
-#[cfg(feature = "x25519mlkem768")]
+#[cfg(all(feature = "x25519mlkem768", not(feature = "small-kem")))]
 standalone_mlkem!(
     hybrid_x25519_kem,
     ml_kem_768,
@@ -138,3 +138,52 @@ standalone_mlkem!(
     MLKEM1024_EK_LEN,
     MLKEM1024_CT_LEN
 );
+
+/// The same as `hybrid_x25519_kem` above with little memory: no key is kept or expanded.
+#[cfg(all(feature = "x25519mlkem768", feature = "small-kem"))]
+pub(super) mod hybrid_x25519_kem {
+    use super::*;
+
+    const DOMAIN: &[u8] = b"mquic X25519MLKEM768 ephemeral key v1";
+
+    fn key_seed(seed: &[u8; 32]) -> Zeroizing<[u8; 64]> {
+        let prk = Zeroizing::new(hkdf_extract(DOMAIN, seed));
+        let mut key_seed = Zeroizing::new([0u8; 64]);
+        hkdf_expand_label(&*prk, b"mlkem keygen", &[], &mut *key_seed);
+        key_seed
+    }
+
+    /// Write our encapsulation key into `out`.
+    pub(in crate::tls::kex) fn offer(seed: &[u8; 32], out: &mut [u8; MLKEM768_EK_LEN]) {
+        hs_kem::public(&key_seed(seed), out);
+    }
+
+    #[inline(never)]
+    pub(in crate::tls::kex) fn client_agree(
+        seed: &[u8; 32],
+        reply: &[u8; MLKEM768_CT_LEN],
+        shared: &mut SharedSecret,
+    ) {
+        let seed = key_seed(seed);
+        let mut public = [0; MLKEM768_EK_LEN];
+        hs_kem::public(&seed, &mut public);
+        let mut k = Zeroizing::new(hs_kem::decapsulate(&seed, &public, reply));
+        shared.push(&mut *k);
+    }
+
+    /// Encapsulate to the client's key, writing the ciphertext into `out`.
+    pub(in crate::tls::kex) fn server_agree(
+        seed: &[u8; 32],
+        offer: &[u8; MLKEM768_EK_LEN],
+        shared: &mut SharedSecret,
+        out: &mut [u8; MLKEM768_CT_LEN],
+    ) -> Result<(), TransportError> {
+        let prk = Zeroizing::new(hkdf_extract(DOMAIN, seed));
+        let mut randomness = Zeroizing::new([0u8; 32]);
+        hkdf_expand_label(&*prk, b"mlkem encaps", &[], &mut *randomness);
+        let k = hs_kem::encapsulate(offer, &randomness, out)
+            .map_err(|_| illegal("tls: invalid ML-KEM encapsulation key"))?;
+        shared.push(&mut *Zeroizing::new(k));
+        Ok(())
+    }
+}

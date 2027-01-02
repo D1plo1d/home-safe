@@ -15,9 +15,12 @@
 //! burst, so they are referred to by a 32-byte [`Fingerprint`] and fetched in
 //! full over the network, then checked against it.
 
-use ml_kem::kem::{Decapsulate, KeyExport};
-use ml_kem::ml_kem_768::{Ciphertext, DecapsulationKey, EncapsulationKey};
 use zeroize::Zeroizing;
+
+#[cfg(feature = "small")]
+use small::{DecapsulationKey, EncapsulationKey};
+#[cfg(not(feature = "small"))]
+use usual::{DecapsulationKey, EncapsulationKey};
 
 use crate::kdf::{SymmetricKey, sha256};
 use crate::{Entropy, Error};
@@ -54,7 +57,7 @@ impl IdentitySecret {
     /// The seed *is* the identity: store it, not the expanded key.
     pub fn from_seed(seed: [u8; SEED_LEN]) -> Self {
         let seed = Zeroizing::new(seed);
-        Self(DecapsulationKey::from_seed((*seed).into()))
+        Self(DecapsulationKey::new(&seed))
     }
 
     /// Generates a fresh identity.
@@ -64,7 +67,7 @@ impl IdentitySecret {
 
     /// The matching public identity.
     pub fn public(&self) -> IdentityPublic {
-        IdentityPublic(self.0.encapsulation_key().clone())
+        IdentityPublic(self.0.public())
     }
 
     /// Recovers the shared key from a ciphertext addressed to this identity.
@@ -73,8 +76,7 @@ impl IdentitySecret {
     /// yields an unrelated key (implicit rejection), so the caller's next
     /// AEAD or key-confirmation step is what detects it.
     pub fn decapsulate(&self, ciphertext: &[u8; CIPHERTEXT_LEN]) -> SymmetricKey {
-        let shared = self.0.decapsulate(&Ciphertext::from(*ciphertext));
-        SymmetricKey::from_bytes(shared.into())
+        SymmetricKey::from_bytes(self.0.recover(ciphertext))
     }
 }
 
@@ -91,9 +93,7 @@ pub struct IdentityPublic(EncapsulationKey);
 impl IdentityPublic {
     /// Parses and validates an encoded public key.
     pub fn from_bytes(bytes: &[u8; PUBLIC_LEN]) -> Result<Self, Error> {
-        EncapsulationKey::new(&(*bytes).into())
-            .map(Self)
-            .map_err(|_| Error::Rejected)
+        EncapsulationKey::read(bytes).map(Self)
     }
 
     /// Parses a public key and checks it against a trusted fingerprint.
@@ -114,7 +114,7 @@ impl IdentityPublic {
 
     /// The canonical FIPS 203 encoding.
     pub fn to_bytes(&self) -> [u8; PUBLIC_LEN] {
-        self.0.to_bytes().into()
+        self.0.bytes()
     }
 
     /// The 32-byte commitment to this key.
@@ -126,8 +126,110 @@ impl IdentityPublic {
     /// recover, plus the ciphertext to send them.
     pub fn encapsulate(&self, entropy: &mut impl Entropy) -> ([u8; CIPHERTEXT_LEN], SymmetricKey) {
         let randomness = Zeroizing::new(entropy.array::<32>());
-        let (ct, shared) = self.0.encapsulate_deterministic(&(*randomness).into());
-        (ct.into(), SymmetricKey::from_bytes(shared.into()))
+        let (ciphertext, shared) = self.0.agree(&randomness);
+        (ciphertext, SymmetricKey::from_bytes(shared))
+    }
+}
+
+/// ML-KEM-768 by RustCrypto.
+#[cfg(not(feature = "small"))]
+mod usual {
+    use super::{CIPHERTEXT_LEN, Error, PUBLIC_LEN, SEED_LEN};
+    use ml_kem::kem::{Decapsulate, KeyExport};
+    use ml_kem::ml_kem_768 as kem;
+
+    pub struct DecapsulationKey(kem::DecapsulationKey);
+
+    impl DecapsulationKey {
+        pub fn new(seed: &[u8; SEED_LEN]) -> Self {
+            Self(kem::DecapsulationKey::from_seed((*seed).into()))
+        }
+
+        pub fn public(&self) -> EncapsulationKey {
+            EncapsulationKey(self.0.encapsulation_key().clone())
+        }
+
+        pub fn recover(&self, ciphertext: &[u8; CIPHERTEXT_LEN]) -> [u8; 32] {
+            let ciphertext = kem::Ciphertext::from(*ciphertext);
+            self.0.decapsulate(&ciphertext).into()
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct EncapsulationKey(kem::EncapsulationKey);
+
+    impl EncapsulationKey {
+        pub fn read(bytes: &[u8; PUBLIC_LEN]) -> Result<Self, Error> {
+            let key = kem::EncapsulationKey::new(&(*bytes).into());
+            key.map(Self).map_err(|_| Error::Rejected)
+        }
+
+        pub fn bytes(&self) -> [u8; PUBLIC_LEN] {
+            self.0.to_bytes().into()
+        }
+
+        pub fn agree(&self, random: &[u8; 32]) -> ([u8; CIPHERTEXT_LEN], [u8; 32]) {
+            let (ciphertext, shared) = self.0.encapsulate_deterministic(&(*random).into());
+            (ciphertext.into(), shared.into())
+        }
+    }
+}
+
+/// The same with little memory.
+#[cfg(feature = "small")]
+mod small {
+    use super::{CIPHERTEXT_LEN, Error, PUBLIC_LEN, SEED_LEN};
+    use zeroize::{Zeroize, Zeroizing};
+
+    pub struct DecapsulationKey {
+        seed: Zeroizing<[u8; SEED_LEN]>,
+        public: [u8; PUBLIC_LEN],
+    }
+
+    impl DecapsulationKey {
+        pub fn new(seed: &[u8; SEED_LEN]) -> Self {
+            let mut new = Self {
+                seed: Zeroizing::new(*seed),
+                public: [0; PUBLIC_LEN],
+            };
+            hs_kem::public(seed, &mut new.public);
+            new
+        }
+
+        pub fn public(&self) -> EncapsulationKey {
+            EncapsulationKey(self.public)
+        }
+
+        pub fn recover(&self, ciphertext: &[u8; CIPHERTEXT_LEN]) -> [u8; 32] {
+            hs_kem::decapsulate(&self.seed, &self.public, ciphertext)
+        }
+    }
+
+    impl Drop for DecapsulationKey {
+        fn drop(&mut self) {
+            self.seed.zeroize();
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct EncapsulationKey([u8; PUBLIC_LEN]);
+
+    impl EncapsulationKey {
+        pub fn read(bytes: &[u8; PUBLIC_LEN]) -> Result<Self, Error> {
+            hs_kem::check(bytes).map_err(|_| Error::Rejected)?;
+            Ok(Self(*bytes))
+        }
+
+        pub fn bytes(&self) -> [u8; PUBLIC_LEN] {
+            self.0
+        }
+
+        pub fn agree(&self, random: &[u8; 32]) -> ([u8; CIPHERTEXT_LEN], [u8; 32]) {
+            let mut ciphertext = [0; CIPHERTEXT_LEN];
+            let shared = hs_kem::encapsulate(&self.0, random, &mut ciphertext);
+            // It was looked at when it was read.
+            (ciphertext, shared.unwrap_or_default())
+        }
     }
 }
 

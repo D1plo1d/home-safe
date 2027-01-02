@@ -1162,6 +1162,7 @@ dependencies = [
  "heapless",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "hs-kem",
  "ml-kem",
  "once_cell",
  "p256",
@@ -1741,6 +1742,7 @@ version = "0.0.0"
 dependencies = [
  "chacha20poly1305 0.11.0",
  "hkdf 0.13.0",
+ "hs-kem",
  "ml-kem",
  "sha2 0.11.3",
  "subtle",
@@ -1806,6 +1808,16 @@ dependencies = [
  "dlmalloc",
  "hs-crypto",
  "qrcodegen-no-heap",
+]
+
+[[package]]
+name = "hs-kem"
+version = "0.0.0"
+dependencies = [
+ "keccak",
+ "ml-kem",
+ "subtle",
+ "zeroize",
 ]
 
 [[package]]
