@@ -49,6 +49,8 @@ pub struct Asker<'a> {
     people: Option<&'a People>,
     who: Who,
     unix_ms: Option<u64>,
+    /// The device that it is about: this one, or another.
+    at: Here,
 }
 
 impl core::fmt::Debug for Asker<'_> {
@@ -80,13 +82,23 @@ impl<'a> Asker<'a> {
         people: None,
         who: Who::Owner,
         unix_ms: None,
+        at: Here {
+            device: [0; 8],
+            cell: 0,
+        },
     };
 
-    pub(crate) fn new(people: &'a People, who: Who, unix_ms: Option<u64>) -> Option<Self> {
+    pub(crate) fn new(
+        people: &'a People,
+        who: Who,
+        unix_ms: Option<u64>,
+        at: Here,
+    ) -> Option<Self> {
         let asker = Self {
             people: Some(people),
             who,
             unix_ms,
+            at,
         };
         let there = match who {
             Who::Owner => !people.is_ruled(),
@@ -205,7 +217,7 @@ impl<'a> Asker<'a> {
             32 => Who::Person(pass.by.try_into().ok()?),
             _ => Who::Pass(pass.by.try_into().ok()?),
         };
-        Asker::new(self.people()?, who, self.unix_ms)
+        Asker::new(self.people()?, who, self.unix_ms, self.at)
     }
 
     /// Whether a pass counts now and here, and all that it hangs on.
@@ -215,7 +227,7 @@ impl<'a> Asker<'a> {
         };
         // A device that does not know the time cannot tell that one is over.
         let in_time = pass.until == 0 || self.unix_ms.is_some_and(|now| now < pass.until);
-        let here = covers(pass.place.iter().map(|place| is_at(&place, people.here())));
+        let here = covers(pass.place.iter().map(|place| is_at(&place, self.at)));
         in_time && here && self.above(pass).is_some_and(|above| above.may(SHARE))
     }
 
@@ -237,21 +249,13 @@ impl<'a> Asker<'a> {
             Who::Person(identity) => {
                 let person = people.person(&identity);
                 person.is_some_and(|p| {
-                    self.gets_in()
-                        && given(
-                            people,
-                            For::PEOPLE,
-                            p.given.iter(),
-                            people.here(),
-                            what,
-                            key,
-                        )
+                    self.gets_in() && given(people, For::PEOPLE, p.given.iter(), self.at, what, key)
                 })
             }
             Who::Pass(_) => self.pass().is_some_and(|pass| {
                 let granted = pass.may.iter().any(|grant| grants(&grant, what, key))
                     || people.role(pass.role).is_some_and(|role| {
-                        role.to == For::AGENTS && allows(&role, people.here(), what, key)
+                        role.to == For::AGENTS && allows(&role, self.at, what, key)
                     });
                 // Never more than the one it is a part of, as that is now.
                 granted
