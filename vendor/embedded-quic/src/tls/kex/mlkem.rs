@@ -4,11 +4,13 @@ use super::*;
 
 /// Where a generated key is kept: on the heap if there is one.
 #[cfg(feature = "alloc")]
+#[cfg_attr(feature = "small-kem", allow(dead_code))]
 type Kept<T> = alloc::boxed::Box<T>;
 #[cfg(not(feature = "alloc"))]
 type Kept<T> = T;
 
 #[cfg(feature = "alloc")]
+#[cfg_attr(feature = "small-kem", allow(dead_code))]
 fn keep<T>(key: T) -> Kept<T> {
     alloc::boxed::Box::new(key)
 }
@@ -22,6 +24,7 @@ fn keep<T>(key: T) -> Kept<T> {
 // Independent HKDF domains prevent reuse of keygen/encapsulation randomness
 // between parameter sets, roles and the hybrid group. The caller must supply
 // a fresh, cryptographically secure seed for each handshake.
+#[cfg_attr(feature = "small-kem", allow(unused_macros))]
 macro_rules! standalone_mlkem {
     ($module:ident, $kem:ident, $domain:literal, $ek_len:expr, $ct_len:expr) => {
         pub(super) mod $module {
