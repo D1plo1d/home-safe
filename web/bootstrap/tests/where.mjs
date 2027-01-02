@@ -176,10 +176,9 @@ try {
   const began = Date.now();
   await pick("bo");
   await isOpen(60);
-  // The page has been at the other one too, to ask.
-  await page.waitForFunction((at) => window.homeSecure.counters.reachedAt === at, `127.0.0.3:${port}`, { timeout: 20000 });
+  await page.waitForFunction(() => window.homeSecure.counters.reachedAt);
   now = await counters();
-  check(now.askedOthers === 1, `the other one said where (${now.reachedAt}, ${now.tried})`);
+  check(now.askedOthers === 1 && now.reachedAt === `127.0.0.3:${port}`, `the other one said where (${now.reachedAt}, ${now.tried})`);
   step(`a device that is nowhere this phone knows of is found through the other (${((Date.now() - began) / 1000).toFixed(1)} s)`);
 
   devices[1].child.kill();

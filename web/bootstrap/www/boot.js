@@ -1547,7 +1547,8 @@ async function askOthers(device) {
       // Only where it is likeliest to be.
       const transport = dial(other, inOrder(other)[0]);
       await transport.ready;
-      const there = await connect(other, () => {}, transport, await loadModule());
+      // To ask this and leave: with its identity named, nothing else is seen to.
+      const there = await connect(other, () => {}, transport, await loadModule(), vault.identity());
       try { return await run(there); } finally { there.close(); }
     },
   };
