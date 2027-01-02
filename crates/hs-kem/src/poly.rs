@@ -195,15 +195,27 @@ impl Poly {
     /// Ten bits for each number.
     pub fn compress_10(&self, out: &mut [u8; 320]) {
         for (four, out) in self.0.as_chunks::<4>().0.iter().zip(out.as_chunks_mut().0) {
-            let all = four.iter().rev().fold(0, |all, a| all << 10 | u64::from(compress_10(*a)));
+            let all = four
+                .iter()
+                .rev()
+                .fold(0, |all, a| all << 10 | u64::from(compress_10(*a)));
             let bytes: [u8; 8] = all.to_le_bytes();
             *out = [bytes[0], bytes[1], bytes[2], bytes[3], bytes[4]];
         }
     }
 
     pub fn decompress_10(&mut self, from: &[u8; 320]) {
-        for (four, from) in self.0.as_chunks_mut::<4>().0.iter_mut().zip(from.as_chunks::<5>().0) {
-            let all = from.iter().rev().fold(0u64, |all, byte| all << 8 | u64::from(*byte));
+        for (four, from) in self
+            .0
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(from.as_chunks::<5>().0)
+        {
+            let all = from
+                .iter()
+                .rev()
+                .fold(0u64, |all, byte| all << 8 | u64::from(*byte));
             for (i, a) in four.iter_mut().enumerate() {
                 let bits = (all >> (10 * i)) as u32 & 0x3ff;
                 *a = ((bits * u32::from(Q) + 512) >> 10) as u16;
@@ -235,7 +247,10 @@ impl Poly {
     /// Which numbers are nearer to half of `Q` than to nothing, as the bits of a message.
     pub fn message(&self, out: &mut [u8; 32]) {
         for (eight, out) in self.0.as_chunks::<8>().0.iter().zip(out) {
-            *out = eight.iter().rev().fold(0, |all, a| all << 1 | compress_1(*a));
+            *out = eight
+                .iter()
+                .rev()
+                .fold(0, |all, a| all << 1 | compress_1(*a));
         }
     }
 }
@@ -244,15 +259,15 @@ impl Poly {
 // others on many chips. A test goes through all numbers.
 
 fn compress_10(a: u16) -> u16 {
-    (((u64::from(a) << 10) + 1664) * 1_290_168 >> 32) as u16 & 0x3ff
+    ((((u64::from(a) << 10) + 1664) * 1_290_168) >> 32) as u16 & 0x3ff
 }
 
 fn compress_4(a: u16) -> u8 {
-    (((u64::from(a) << 4) + 1664) * 1_290_168 >> 32) as u8 & 15
+    ((((u64::from(a) << 4) + 1664) * 1_290_168) >> 32) as u8 & 15
 }
 
 fn compress_1(a: u16) -> u8 {
-    (((u64::from(a) << 1) + 1664) * 1_290_168 >> 32) as u8 & 1
+    ((((u64::from(a) << 1) + 1664) * 1_290_168) >> 32) as u8 & 1
 }
 
 #[cfg(test)]

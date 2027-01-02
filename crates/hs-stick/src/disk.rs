@@ -107,6 +107,8 @@ impl<L: Link> BlockDevice for Disk<L> {
     }
 
     fn num_blocks(&self) -> Result<BlockCount, Lost> {
-        Ok(BlockCount(self.stick.borrow().blocks().saturating_add(self.shift)))
+        Ok(BlockCount(
+            self.stick.borrow().blocks().saturating_add(self.shift),
+        ))
     }
 }

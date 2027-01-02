@@ -6,7 +6,9 @@ use ml_kem::ml_kem_768::{Ciphertext, DecapsulationKey, EncapsulationKey};
 
 fn bytes<const N: usize>(seed: &mut u64) -> [u8; N] {
     core::array::from_fn(|_| {
-        *seed = seed.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+        *seed = seed
+            .wrapping_mul(0x5851_f42d_4c95_7f2d)
+            .wrapping_add(0x1405_7b7e_f767_814f);
         (*seed >> 56) as u8
     })
 }
@@ -22,7 +24,9 @@ fn it_agrees_with_the_usual_one() {
         assert_eq!(ours[..], theirs.encapsulation_key().to_bytes()[..]);
 
         let random: [u8; 32] = bytes(&mut seed);
-        let (said, shared) = theirs.encapsulation_key().encapsulate_deterministic(&random.into());
+        let (said, shared) = theirs
+            .encapsulation_key()
+            .encapsulate_deterministic(&random.into());
         let mut ciphertext = [0; CIPHERTEXT_LEN];
         let mine = encapsulate(&ours, &random, &mut ciphertext).unwrap();
         assert_eq!((&ciphertext[..], &mine[..]), (&said[..], &shared[..]));
@@ -36,7 +40,10 @@ fn it_agrees_with_the_usual_one() {
         }
         let refused = decapsulate(&key, &ours, &other);
         assert_ne!(refused, mine);
-        assert_eq!(refused[..], theirs.decapsulate(&Ciphertext::from(other))[..]);
+        assert_eq!(
+            refused[..],
+            theirs.decapsulate(&Ciphertext::from(other))[..]
+        );
     }
 }
 

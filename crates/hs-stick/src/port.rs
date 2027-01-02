@@ -2,7 +2,9 @@
 
 use embassy_usb_driver::host::pipe::{Bulk, Control, In, InOut, Out};
 use embassy_usb_driver::host::{HostError, PipeError, UsbHostAllocator, UsbPipe};
-use embassy_usb_driver::{Direction, EndpointAddress, EndpointInfo, EndpointInterval, EndpointType};
+use embassy_usb_driver::{
+    Direction, EndpointAddress, EndpointInfo, EndpointInterval, EndpointType,
+};
 
 use crate::stick::{Fault, Link, Way};
 
@@ -113,7 +115,10 @@ pub async fn greet<'d, A: UsbHostAllocator<'d>, P: AsyncFn(u32)>(
     let mut again = 0;
     loop {
         let mut pipe = allocator.alloc_pipe::<Control, InOut>(0, &first(8), None)?;
-        match pipe.control_in(&setup(0x80, 6, 0x100, 0, 8), &mut head).await {
+        match pipe
+            .control_in(&setup(0x80, 6, 0x100, 0, 8), &mut head)
+            .await
+        {
             Ok(8) => break,
             Err(PipeError::Disconnected) => return Err(Fault::Gone),
             // Some take their time after they were plugged in.

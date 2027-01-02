@@ -58,6 +58,11 @@ jobs:
       # The smaller connections of chips with little RAM.
       - name: Test the device with compact connections
         run: cargo test --locked -p hs-device --features compact
+      # The key exchange of chips with less RAM still.
+      - name: Test the device with the small ML-KEM
+        run: |
+          cargo test --locked -p hs-crypto --features small
+          cargo test --locked --release -p hs-device --features small-kem --test cluster
       - run: cargo doc --workspace --no-deps --locked
 
   usb-cable:

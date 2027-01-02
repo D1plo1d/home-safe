@@ -37,6 +37,23 @@ how much a device keeps is not the card but memory: each thing kept takes
 about 300 bytes of it, wherever it is, so the C5 is set to keep 48 and the
 S31 128 until their heap is in external RAM.
 
+## A USB stick
+
+On a board with a USB port and no holder for a card, a USB stick does the same, with the same files on it
+(`crates/hs-stick`, over any port that `embassy-usb-driver` knows). What is different:
+
+- It has to have blocks of 512 bytes, as sticks up to 2 TB have, and FAT16 or FAT32. It may begin with the file
+  system, without a partition table, as some are sold.
+- A stick may say that something is written while it only holds it in its memory. So after every write it is told
+  to write that down (`SYNCHRONIZE CACHE`), and the next goes out after that. That is what makes the order of writes, which
+  the log and the files need after a power cut, hold on a stick too. One that does not know that command is taken at its word.
+- What goes wrong is tried four times. After that, or once it was pulled out, the stick counts as lost until the
+  device starts again, as a card does.
+- It goes straight into the port, without a hub.
+
+**Never tried with a real stick.** To look at first: how long one takes to be ready after it is plugged in, and how
+long it may be busy with itself in the middle of a write, which for cheap ones can be most of a second.
+
 ## Anyone can take it out
 
 So everything in it but lengths and counts is sealed with

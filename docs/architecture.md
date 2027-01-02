@@ -96,6 +96,8 @@ Consequences that shape the design:
 | `crates/hs-proof` | Branches as sparse Merkle trees, cut into shards; updates, proofs and signed checkpoints | Built; devices write them, hold copies for others and read them back (`hs-device`) |
 | `crates/hs-access` | Who may do what: people, roles and passes, from papers that admins and people sign ([protocol](protocols/access.md)) | Built, tested with whole simulated devices and in Chrome; never on a chip |
 | `crates/hs-mldsa` | ML-DSA-44 within a small chip's stack and heap | Built; used for cards, releases and checkpoints |
+| `crates/hs-kem` | ML-KEM-768 in 5 kB of stack and with no key kept but its seed, for chips that have no room for RustCrypto's (feature `small-kem` of `hs-device`, off everywhere else) | Built, compared with RustCrypto's, **reviewed by nobody else** |
+| `crates/hs-stick` | A USB stick where others have an SD card: mass storage as blocks for `hs-shelf` | Built, tested on pretend sticks, never on a real one |
 | `crates/hs-shelf` | A sealed store for an SD card: records in a log, in one file beside whatever else is on it | Built, tested on pretend cards, never on a real one |
 | `crates/hs-film`, `web/film` | A camera's film: the last moments of it for those who watch, recordings, and in the browser drawing them and making MP4s | Built, tested in Chrome with a pretend camera |
 | `crates/hs-camera`, `web/camera-app` | A camera as a product: it records to a card without end, the oldest making way for the newest ([guide](camera.md)) | Built, tested in Chrome with a simulated camera and card |

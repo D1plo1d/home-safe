@@ -75,8 +75,12 @@ impl Inside {
     }
 
     fn goes_wrong(&mut self) -> bool {
-        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        self.trouble.is_some_and(|of| (self.seed >> 8).is_multiple_of(of))
+        self.seed = self
+            .seed
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        self.trouble
+            .is_some_and(|of| (self.seed >> 8).is_multiple_of(of))
     }
 
     fn settle(&mut self) {
@@ -333,13 +337,19 @@ fn somebody_elses_file_can_be_read() {
         let mut back = Vec::new();
         file.flush().unwrap();
         drop(file);
-        dir.open_file("APP.GZ").unwrap().read_to_end(&mut back).unwrap();
+        dir.open_file("APP.GZ")
+            .unwrap()
+            .read_to_end(&mut back)
+            .unwrap();
         assert_eq!(back.len(), 5000);
     }
     let stick = Pretend(Rc::new(RefCell::new(Inside::new(image.into_inner()))));
     let mut files = open(&stick);
     let mut out = [0; 2000];
-    assert_eq!(files.read_beside("PRINTSPL", "APP.GZ", 4000, &mut out), Ok(1000));
+    assert_eq!(
+        files.read_beside("PRINTSPL", "APP.GZ", 4000, &mut out),
+        Ok(1000)
+    );
     assert_eq!(out[..1000], content(5000, 2)[4000..]);
 }
 
@@ -354,8 +364,11 @@ fn what_goes_wrong_is_done_again() {
         let all = content(40_000, seed as usize);
         // Four times in a row may still happen: then it is as if it were gone, and never wrong.
         let Ok(disk) = disk(&stick) else { continue };
-        let Ok(volume) = Volume::open(disk) else { continue };
-        let Ok(mut files) = Files::open(volume, MACHINE, SymmetricKey::from_bytes([9; 32]), entropy)
+        let Ok(volume) = Volume::open(disk) else {
+            continue;
+        };
+        let Ok(mut files) =
+            Files::open(volume, MACHINE, SymmetricKey::from_bytes([9; 32]), entropy)
         else {
             continue;
         };
@@ -403,7 +416,10 @@ fn what_cannot_be_used_is_said() {
 
     let stick = new(&|it| it.worn = Some(50));
     let mut one = block_on(Stick::start(stick)).unwrap();
-    assert_eq!(block_on(one.read(49, &mut [0; 2 * BLOCK])), Err(Fault::Worn));
+    assert_eq!(
+        block_on(one.read(49, &mut [0; 2 * BLOCK])),
+        Err(Fault::Worn)
+    );
     assert_eq!(block_on(one.read(51, &mut [0; 2 * BLOCK])), Ok(()));
 }
 
