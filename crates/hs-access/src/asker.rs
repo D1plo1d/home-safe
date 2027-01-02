@@ -222,9 +222,6 @@ impl<'a> Asker<'a> {
 
     /// Whether a pass counts now and here, and all that it hangs on.
     fn stands(&self, pass: &Pass<'a>) -> bool {
-        let Some(people) = self.people() else {
-            return false;
-        };
         // A device that does not know the time cannot tell that one is over.
         let in_time = pass.until == 0 || self.unix_ms.is_some_and(|now| now < pass.until);
         let here = covers(pass.place.iter().map(|place| is_at(&place, self.at)));
@@ -241,9 +238,9 @@ impl<'a> Asker<'a> {
         if self.is_admin() {
             return true;
         }
-        let Some(people) = self.people() else {
+        if self.people().is_none() {
             return false;
-        };
+        }
         match self.who {
             Who::Owner => true,
             Who::Person(identity) => {
