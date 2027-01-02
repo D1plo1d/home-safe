@@ -19,6 +19,11 @@ case "${1:-}" in
   esp32) feature=esp32; target=xtensa-esp32-none-elf ;;
   *) echo "usage: build.sh c5|s31|p4|esp32" >&2; exit 2 ;;
 esac
+# 4 MB of flash and an SD card is the tightest build there is. SHA-2 written as loops takes some 40 kB less, and
+# there is little of it: what is long is encrypted, not hashed, and SHA-384 is for the lookup server's certificate only.
+case "${HS_FEATURES:-}" in
+  *flash-4mb*sd-card*|*sd-card*flash-4mb*) RUSTFLAGS="${RUSTFLAGS:-} --cfg sha2_backend_soft=\"compact\""; export RUSTFLAGS ;;
+esac
 if [ "$feature" = esp32 ]; then
   # No Rust toolchain ships a standard library built for this chip.
   # And it has no RAM for Bluetooth, which is on by default.
@@ -30,7 +35,7 @@ elif [ "${HS_BUILD_STD:-}" = 1 ]; then
   # switch on the few library features they use that were not yet stable.
   # shellcheck disable=SC2086 # several words
   RUSTC_BOOTSTRAP=1 \
-  RUSTFLAGS="-Zcrate-attr=feature(unsafe_cell_access) -Zcrate-attr=feature(bool_to_result) -Zcrate-attr=feature(drop_guard)" \
+  RUSTFLAGS="${RUSTFLAGS:-} -Zcrate-attr=feature(unsafe_cell_access) -Zcrate-attr=feature(bool_to_result) -Zcrate-attr=feature(drop_guard)" \
     cargo build --release --ignore-rust-version -Zbuild-std=core,alloc ${HS_FEATURES:-} --features "$feature" --target "$target"
 else
   # shellcheck disable=SC2086

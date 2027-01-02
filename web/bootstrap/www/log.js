@@ -16,7 +16,7 @@
 //
 // Fetched when a device says that its cluster keeps logs, which takes an SD card.
 
-import { compact, merge, union } from "./changes.js";
+import { compact, fleetsOf, merge, union } from "./changes.js";
 import { base64, CODE, idOfTurn, isPartOf, look, makeTurn, openWith, sealTo, witnesses, xor } from "./phones.js";
 
 const LOG = "home-secure/log/v1";
@@ -98,7 +98,7 @@ export function known(entries) {
 
 // ------------------------------------------------------- what is in them
 //
-// { changes, locks, facts, browsers, fleet, wifi, lookup }, any of which may be missing. It is
+// { changes, locks, facts, browsers, fleet, fleets, wifi, lookup }, any of which may be missing. It is
 // what the vault holds but for the person's identity, which never changes, and devices'
 // identity keys: long, and had again from each device when it is next reached. The last entries
 // of a log have among their facts also the parts of a new key, each sealed for one phone.
@@ -112,7 +112,7 @@ const logged = (change) => !(change.k === "set" && change.f === "key");
 export const holds = (vault) => ({
   // A phone's own seeds, sealed, are of use to nobody else.
   changes: vault.data.changes.filter(logged), locks: vault.locks().map(({ keys, ...lock }) => lock), browsers: vault.data.browsers || {},
-  facts: vault.data.facts || [], fleet: vault.data.fleet, wifi: vault.data.wifi, lookup: vault.data.lookup,
+  facts: vault.data.facts || [], fleet: vault.data.fleet, fleets: vault.data.fleets, wifi: vault.data.wifi, lookup: vault.data.lookup,
 });
 
 export function together(docs) {
@@ -125,7 +125,7 @@ export function together(docs) {
     for (const lock of doc.locks || []) if (!locks.has(lock.credential) || says(lock) > says(locks.get(lock.credential))) locks.set(lock.credential, lock);
     Object.assign(out.browsers, doc.browsers);
     // The same rules as `absorb` has in boot.js.
-    if (doc.fleet && !(out.fleet?.made <= doc.fleet.made)) out.fleet = doc.fleet;
+    Object.assign(out, fleetsOf(out, doc));
     if (doc.wifi && !((out.wifi?.at || 0) >= doc.wifi.at)) out.wifi = doc.wifi;
     out.lookup ||= doc.lookup;
   }
@@ -156,10 +156,13 @@ export function missing(ours, theirs) {
   const said = new Set(theirs.facts.map((fact) => JSON.stringify(fact)));
   const facts = ours.facts.filter((fact) => !said.has(JSON.stringify(fact)));
   const out = { changes, locks, facts, browsers };
-  if (ours.fleet && !(theirs.fleet?.made <= ours.fleet.made)) out.fleet = ours.fleet;
+  const both = fleetsOf(theirs, ours), known = new Set((theirs.fleets || []).map((one) => JSON.stringify(one)));
+  if (JSON.stringify(both.fleet) !== JSON.stringify(theirs.fleet)) out.fleet = both.fleet;
+  const fleets = (both.fleets || []).filter((one) => !known.has(JSON.stringify(one)));
+  if (fleets.length) out.fleets = fleets;
   if (ours.wifi && ours.wifi.at > (theirs.wifi?.at || 0)) out.wifi = ours.wifi;
   if (ours.lookup && !theirs.lookup) out.lookup = ours.lookup;
-  const nothing = !changes.length && !locks.length && !facts.length && !Object.keys(browsers).length && !out.fleet && !out.wifi && !out.lookup;
+  const nothing = !changes.length && !locks.length && !facts.length && !Object.keys(browsers).length && !out.fleet && !out.fleets && !out.wifi && !out.lookup;
   return nothing ? null : out;
 }
 
@@ -181,6 +184,7 @@ export function cut(doc) {
     ...(doc.locks || []).map((lock) => ({ locks: [lock] })),
     ...(doc.facts || []).map((fact) => ({ facts: [fact] })),
     ...Object.entries(doc.browsers || {}).map(([credential, about]) => ({ browsers: { [credential]: about } })),
+    ...(doc.fleets || []).map((one) => ({ fleets: [one] })),
     ...["fleet", "wifi", "lookup"].filter((f) => doc[f]).map((f) => ({ [f]: doc[f] })),
   ];
   // Those of one device next to each other: they share its code.
@@ -189,6 +193,7 @@ export function cut(doc) {
   let now = null;
   const both = (a, b) => ({
     ...a, ...b, changes: [...(a.changes || []), ...(b.changes || [])], locks: [...(a.locks || []), ...(b.locks || [])], facts: [...(a.facts || []), ...(b.facts || [])], browsers: { ...a.browsers, ...b.browsers },
+    ...(a.fleets || b.fleets ? { fleets: [...(a.fleets || []), ...(b.fleets || [])] } : {}),
   });
   for (const bit of bits) {
     const more = now ? both(now, bit) : bit;

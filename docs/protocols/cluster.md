@@ -68,12 +68,33 @@ another, or the browser, does.
 
 ### In the browser
 
-`web/bootstrap/www/groups.js`, with `web/fleet` to sign. The fleet key's seed is
-made when it is first needed and kept in the vault (`fleet`), and the vault notes
+**A new device joins the person's usual fleet by itself**, right after it is set up, in
+a cell of its own: the devices know each other, go by the same [papers](access.md) and
+can [say where the others are](app.md#where-the-others-are), and share no work. One that
+was set up before that joins when it is next opened. There is nothing to switch on.
+
+**A person can have several fleets** (`web/bootstrap/www/fleets.js`), which the app calls
+*groups*. Setup says which one a device goes into, with "Use another" beside it for a
+different one or a new one, once there is a device already. Settings, "Groups", names them, says which
+one is for new devices, and moves a device. People, roles and rules are of one fleet each.
+
+- The vault holds the seed of each fleet's key and what it is called: `fleet`, the one that was
+  begun first, and `fleets`. The first seed follows from the person's identity (HKDF-SHA-256,
+  `home-secure/fleet/v1`), so that two phones that are out of touch begin the same one; the
+  others are random. Copies of a vault merge in any order, and no key is ever lost
+  (`fleetsOf` in `changes.js`).
+- A device that goes to another fleet is first taken out of its cell's roster, which one of
+  the others has to hear. On joining a fleet with another key, or on `leave_fleet`, the device
+  cuts all its links and forgets the peers it knew and all the shared data it held, before it
+  reads another packet: otherwise it would take what one fleet shares along to the next.
+- A chip that can be in no fleet (the classic ESP32) is used by itself, as before.
+
+`web/bootstrap/www/groups.js`, with `web/fleet` to sign, has devices work together. The vault notes
 for each device whose card it has (`fleet`) and its cell (`cell`). To have two
-devices work together, the page connects to the second beside the first, asks both
+devices of a fleet work together, the page connects to the second beside the first, asks both
 for their signing key and addresses, and gives each a card, the other to start
-from, and the roster. A cell is made for the group. An app asks for that screen
+from, and the roster. Devices that are linked already may pass the roster on before the
+page does, and then it signs a newer one. An app asks for that screen
 ([app protocol](app.md#working-together)).
 
 ## No standing connections

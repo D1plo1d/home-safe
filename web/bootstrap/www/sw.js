@@ -5,7 +5,7 @@
 // not the lookup server, not devices.
 
 const CACHE = "home-secure-app";
-const FILES = ["./", "index.html", "boot.js", "roots.js", "changes.js", "rows.js", "tailscale.js", "blink.js", "nearby.js", "groups.js", "lend.js", "watch.js", "join.js", "names.js", "tongue.js", "units.js", "words.js", "log.js", "phones.js", "recovery.js", "scan.js", "where.js", "proto.js", "messages.js", "older.js", "people.js", "passes.js", "access-messages.js", "hs_bootstrap.wasm", "hs_fleet.wasm", "hs_join.wasm", "hs_scan.wasm"];
+const FILES = ["./", "index.html", "boot.js", "roots.js", "changes.js", "rows.js", "tailscale.js", "blink.js", "nearby.js", "groups.js", "lend.js", "watch.js", "join.js", "names.js", "tongue.js", "units.js", "words.js", "log.js", "phones.js", "recovery.js", "scan.js", "where.js", "fleets.js", "proto.js", "messages.js", "older.js", "people.js", "passes.js", "access-messages.js", "hs_bootstrap.wasm", "hs_fleet.wasm", "hs_join.wasm", "hs_scan.wasm"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));

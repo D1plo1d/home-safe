@@ -467,9 +467,28 @@ Helps other devices now.	Teď pomáhá jiným zařízením.
 Choosing it takes it from them	Když ji zvolíte, přijdou o ni
 Telling {1}…	Oznamuje se: {1}…
 None	Žádná
+Groups	Skupiny
+Groups of devices	Skupiny zařízení
+My devices	Moje zařízení
+Another group	Jiná skupina
+Type a name for the group	Zadejte název skupiny
+There is a group with that name already	Skupina s tímto názvem už existuje
+Group	Skupina
+Name for the new group	Název nové skupiny
+New group	Nová skupina
+Devices in a group know each other.	Zařízení ve skupině o sobě navzájem vědí.
+You decide for each group who else may use them.	U každé skupiny rozhodujete, kdo další je smí používat.
+A new group	Nová skupina
+Make it	Vytvořit
+New devices go here	Nová zařízení patří sem
+A device that changes its group stops working together with others, and forgets what it kept for them.	Zařízení, které změní skupinu, přestane s ostatními pracovat společně a zapomene, co pro ně uchovávalo.
+Remove group	Odebrat skupinu
+In {1}	Ve skupině {1}
+All in one group	Všechna v jedné skupině
+Sorted into {1} groups	Rozděleno do skupin: {1}
+{1} devices in it	Zařízení ve skupině: {1}
 Work together	Pracovat společně
 Devices that work together share what there is to do.	Zařízení, která pracují společně, se dělí o to, co je třeba udělat.
-Whoever may use one of them can then use them all.	Kdo smí používat jedno z nich, může pak používat všechna.
 Advanced	Pokročilé
 Which one goes on if they lose touch?	Které pokračuje, když se ztratí z dosahu?
 You will rarely need this.	Budete to potřebovat jen zřídka.

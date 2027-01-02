@@ -1463,6 +1463,10 @@ pub fn run(product: Product) -> ! {
                 sim.outbound.insert(to);
             }
             let from = sim.via.get(&to).copied().unwrap_or(sim.address);
+            // What devices say to each other belongs to no connection: it goes from where
+            // this one is now, whoever spoke first.
+            let has = sim.sockets.iter().any(|(local, _)| *local == from);
+            let from = if !has && packet[0] == 0 { sim.address } else { from };
             if let Some((_, socket)) = sim.sockets.iter().find(|(local, _)| *local == from) {
                 sent += 1;
                 // `HS_LOSS`: one in so many packets is lost on the way.

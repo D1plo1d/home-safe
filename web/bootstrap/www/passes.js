@@ -6,6 +6,7 @@
 // are that it is for. Nobody signs in: whoever has it, has it.
 
 import { apply, askName, begin, derive, fromUrl, invite, known, learn, list, papers, people, same, spread, switches, toUrl, undoable } from "./people.js";
+import { picker } from "./fleets.js";
 import { For, Sort } from "./access-messages.js";
 import { Status } from "./messages.js";
 
@@ -14,7 +15,7 @@ const utf8 = new TextEncoder(), text = new TextDecoder();
 
 const idOf = (page, device) => page.signer(4, utf8.encode(device.pairing)).slice(0, 8);
 const holderOf = async (page, secret) => page.identityOf(await derive(secret, "home-secure/pass/identity/v1", 64));
-const mine = (page, about) => page.vault.data.devices.filter((d) => (about ? d.fleet === about.fleet || (about.isOwn && !d.fleet) : true));
+const mine = (page, about) => page.vault.data.devices.filter((d) => (about ? d.fleet === about.fleet || (about.isUsual && !d.fleet && !d.shared) : true));
 
 // ------------------------------------------------------------------ links
 
@@ -318,6 +319,7 @@ export async function rules(page, message = "") {
     done: page.back,
     add: () => rule(page, about),
   });
+  await picker(page, document.querySelector("#panel p"), () => rules(page));
   for (const one of all) {
     const [first, second] = inWords(one), item = document.createElement("li");
     item.innerHTML = `<label><span><b></b><small></small></span><input type="checkbox" role="switch" class="switch"></label><button type="button" class="link">Remove</button>`;
@@ -408,6 +410,7 @@ export async function sharing(page) {
       return spread(page, about, told, "Saved.");
     }),
   });
+  await picker(page, document.querySelector("#panel p"), () => sharing(page));
   devices.forEach((device, i) => {
     const label = Object.assign(document.createElement("label"), { htmlFor: `share-${i}`, textContent: device.name });
     const select = Object.assign(document.createElement("select"), { id: `share-${i}` });

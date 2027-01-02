@@ -10,7 +10,7 @@
 import { ROOTS } from "./roots.js";
 import { decode, encode } from "./proto.js";
 import { Answer, Request, Status, TailscaleState } from "./messages.js";
-import { capture, compact, merge, stamper, union, view } from "./changes.js";
+import { capture, compact, fleetsOf, merge, stamper, union, view } from "./changes.js";
 import { rows } from "./rows.js";
 import { browserName } from "./names.js";
 import { TONGUES, tongues } from "./tongue.js";
@@ -613,7 +613,7 @@ const vault = {
   // on screen or connected keeps its objects.
   absorb(theirs, theirHeader) {
     const before = JSON.stringify(compact(this.data.changes));
-    const other = () => JSON.stringify([this.data.fleet, this.data.lookup]);
+    const other = () => JSON.stringify([this.data.fleet, this.data.fleets, this.data.lookup]);
     const otherBefore = other();
     const changes = merge(this.data.changes, theirs.changes || []);
     changes.forEach((change) => this.clock.seen(change.t));
@@ -635,8 +635,7 @@ const vault = {
     // other phones hearing of it.
     for (const { credential } of added) this.news.push(names[credential]?.name || "Another browser");
     if (!this.data.lookup && theirs.lookup) this.data.lookup = theirs.lookup;
-    // Two browsers that each made a fleet key: the older one stays.
-    if (theirs.fleet && !(this.data.fleet?.made <= theirs.fleet.made)) this.data.fleet = theirs.fleet;
+    Object.assign(this.data, fleetsOf(this.data, theirs));
     // The Wi-Fi for new devices: whichever was set, or forgotten, last.
     const wifi = (theirs.wifi?.at || 0) > (this.data.wifi?.at || 0);
     if (wifi) this.data.wifi = theirs.wifi;
@@ -1137,6 +1136,7 @@ const sync = {
       || vault.locks().some((l) => !theirLocks.has(l.credential))
       || Object.keys(vault.data.browsers || {}).some((credential) => !theirs.browsers?.[credential])
       || (vault.data.wifi?.at || 0) > (theirs.wifi?.at || 0)
+      || JSON.stringify(fleetsOf(theirs, vault.data)) !== JSON.stringify({ ...(theirs.fleet ? { fleet: theirs.fleet } : {}), ...(theirs.fleets ? { fleets: theirs.fleets } : {}) })
       || union(theirs.facts, vault.data.facts).length > (theirs.facts || []).length
       || Boolean(vault.back && !vault.back.told);
   },
@@ -1676,7 +1676,7 @@ const at = (doing, error) => new Error(`${doing} failed (${error?.message || err
 // `transport` is a session that is already open, when finding the device
 // was how its setup was confirmed. It was found at the first place looked.
 // `identity`: as somebody else than this person, once, to be let in (people.js).
-async function connect(device, onEvent, transport, module = call, identity = null) {
+async function connect(device, onEvent, transport, module = call, identity = null, isOpened = module === call) {
   const own = !identity;
   identity ||= vault.identity();
   const call = module;
@@ -1833,7 +1833,7 @@ async function connect(device, onEvent, transport, module = call, identity = nul
     }
     if ((moved || wifi || linked || found) && vault.data.devices.includes(device)) await vault.save();
     // What it has to say about who may do what, and the other way round.
-    if (vault.data.devices.includes(device)) await people((it, page) => it.keepUp(page, device, connection)).catch(() => {});
+    if (vault.data.devices.includes(device)) await people((it, page) => it.keepUp({ ...page, opened: isOpened }, device, connection)).catch(() => {});
     const [{ host, port }] = device.addresses;
     Object.assign(counters, { reachedAt: `${host}:${port}`, addresses: device.addresses.length, linked: Boolean(device.lookup?.claimed) });
   }).catch(() => {});
@@ -2812,7 +2812,15 @@ function add(pairing, step = 0, details = {}, focus = "") {
   };
   // Being found is not being let in. The device is only this phone's once
   // the handshake has gone through, and only then is it kept.
-  const finish = (device, transport) => open(device, transport, async (connection) => {
+  const finish = async (device, transport) => {
+    // Into the group that was chosen for it, if it is not the usual one (people.js sees to it).
+    if (details.group) {
+      device.into = await people((_, page) => import("./fleets.js").then(({ settle }) => settle(page, details.group)));
+      details.group = { id: device.into, name: "" };
+    }
+    return open(device, transport, async (connection) => kept(device, connection));
+  };
+  const kept = async (device, connection) => {
     air("done");
     vault.data.devices.push(device);
     // It has joined, so they are right: the next device need not ask.
@@ -2822,7 +2830,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
     await new Promise((resolve) => setTimeout(resolve, 900));
     // Then how it is to be reached: at home, or from anywhere too.
     await afterSetup(device, connection);
-  });
+  };
   const again = {
     // The same details, sent again.
     play: () => { add(pairing, step, details); $("send").click(); },
@@ -2977,6 +2985,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
         <button id="useKnown" class="link" type="button" hidden></button></div>
       <label for="name">Name for the device</label>
       <input id="name" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="greenhouse-1">
+      <div id="intoGroup"></div>
       <div id="finding"></div>
     </div>
     <div id="air" hidden><h1 id="airTitle"></h1>
@@ -3003,6 +3012,7 @@ function add(pairing, step = 0, details = {}, focus = "") {
       name = $("name").value.trim().toLowerCase();
       details = { ...(route === "cable" ? { network: ON_A_CABLE, password: "" } : another ? { network: $("network").value, password: $("password").value } : { network: known.network, password: known.password }), name };
       checkDetails(details);
+      details.group = await group();
       try {
         if (route === "neighbour") return await byNeighbours();
         if (route === "bluetooth") return await byBluetooth();
@@ -3043,6 +3053,12 @@ function add(pairing, step = 0, details = {}, focus = "") {
     $("useKnown").textContent = `Use ${known.network}`;
   }
   askWifi(another);
+  // The first device has no group to choose.
+  let group = async () => details.group || null;
+  if (vault.data.fleet) {
+    const box = $("intoGroup");
+    people((_, page) => import("./fleets.js").then(({ offer }) => offer(page, box, details.group))).then((chosen) => { group = chosen; }, () => {});
+  }
   offerSignIn($("finding"));
   if (focus) putRight(focus);
 
@@ -3762,6 +3778,8 @@ function settings() {
     <button id="down" class="row" type="button"><span><b>Backup Wi-Fi</b><small>${backed ? `On for ${count(backed)}` : "Off"}</small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
   const who = list.length ? `<h2>People</h2>
     <button id="people" class="row" type="button"><span><b>Who can use your devices</b><small id="howMany"></small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
+  const sorted = list.some((device) => !device.shared) ? `<h2>Groups</h2>
+    <button id="groups" class="row" type="button"><span><b>Groups of devices</b><small id="howGrouped"></small></span><span class="chevron" aria-hidden="true"></span></button>` : "";
   // For whoever decides about them, and where there is something to say.
   const decides = list.some((device) => device.happens);
   const together = decides ? `<h2>Together</h2>
@@ -3786,7 +3804,7 @@ function settings() {
   const stale = oldGroups();
   const phones = left || several ? `<h2>Your phones and computers</h2>${left}
     ${several ? `<button id="others" class="row" type="button"><span><b>Phones and computers</b><small>${vault.locks().length === 1 ? "Only this one" : vault.locks().length}</small></span><span class="chevron" aria-hidden="true"></span></button>` : ""}${copies}` : "";
-  show(`<h1>Settings</h1>${left ? phones : ""}${who}${together}${tailscale}${down}${wifi}${left ? "" : phones}
+  show(`<h1>Settings</h1>${left ? phones : ""}${who}${sorted}${together}${tailscale}${down}${wifi}${left ? "" : phones}
     ${at && !LOOKUP ? "" : `<h2>Your account</h2>
     <div id="finding"><p class="note">No account server here: this list stays in this ${HOST ? "app" : "browser"}.</p></div>`}
     <h2>Language</h2>
@@ -3807,6 +3825,7 @@ function settings() {
     ...(tailscale ? { away: () => awayFromHome() } : {}),
     ...(down ? { down: () => backupWifi() } : {}),
     ...(who ? { people: () => people((it, page) => it.people(page)) } : {}),
+    ...(sorted ? { groups: () => people((_, page) => import("./fleets.js").then(({ groups }) => groups(page))) } : {}),
     ...(together ? { rules: () => passes((it, page) => it.rules(page)) } : {}),
     ...(together && list.length > 1 ? { sharing: () => passes((it, page) => it.sharing(page)) } : {}),
     ...(several ? { others: async () => {
@@ -3827,6 +3846,7 @@ function settings() {
       if ($("howMany") && count > 1) $("howMany").textContent = count === 2 ? "You and one other person" : `You and ${count - 1} others`;
     }).catch(() => {});
   }
+  if (sorted) people(async (_, page) => { const number = await (await import("./fleets.js")).count(page); if ($("howGrouped")) $("howGrouped").textContent = number < 2 ? "All in one group" : `Sorted into ${number} groups`; }).catch(() => {});
   if (left) $("whyLeft").textContent = whyLeftOut(wasLeftOut());
   if (stale.length) whole($("whoTakes"), `Still works with ${inWords(stale.flat().map(({ name }) => name))}`);
   if (at) $("inStep").textContent = `As of ${new Date(at).toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit" })}`;

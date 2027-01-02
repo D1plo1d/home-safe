@@ -94,11 +94,11 @@ export async function leave({ vault, sign, ask, status, me }, device) {
   if (!kem || !way) return "no";
   // `turned`: which new keys of the vault its key has in it, without which nobody can go along with the
   // next one (log.js).
-  const { fleet, turned } = vault.data;
+  const { fleet, turned } = vault.data, fleets = vault.data.fleets?.length ? vault.data.fleets.slice(0, 8) : undefined;
   const group = groupOf(vault, device).slice(0, 16);
   const details = (d) => Object.fromEntries(["name", "kind", "fleet", "cell", "helps"].filter((f) => d[f] !== undefined).map((f) => [f, d[f]]));
   const sorted = group.map((d) => ({ id: base64.encode(inner(d.pairing)), ...details(d) })).sort((a, b) => (a.id < b.id ? -1 : 1));
-  const mark = await markOf(vault, [way, fleet?.made, sorted, Object.keys(turned?.settled || {}).length]);
+  const mark = await markOf(vault, [way, fleet?.made, sorted, Object.keys(turned?.settled || {}).length, ...(fleets ? [fleets] : [])]);
   const there = await ask({ recovery: {} });
   // It is from before this, or has no room for it.
   if (there.status !== status.OK || !there.recovery) return "no";
@@ -110,7 +110,7 @@ export async function leave({ vault, sign, ask, status, me }, device) {
     return "old";
   }
   const key = await vault.raw();
-  const says = { identity: vault.data.identity, key: base64.encode(key), fleet, turned, round, devices: group.map((d) => ({ id: base64.encode(inner(d.pairing)), ...details(d), addresses: (d.addresses || []).slice(0, 2) })) };
+  const says = { identity: vault.data.identity, key: base64.encode(key), fleet, fleets, turned, round, devices: group.map((d) => ({ id: base64.encode(inner(d.pairing)), ...details(d), addresses: (d.addresses || []).slice(0, 2) })) };
   key.fill(0);
   let sealed = null;
   // As many of the devices as there is room for.
@@ -126,14 +126,14 @@ export async function leave({ vault, sign, ask, status, me }, device) {
 // ------------------------------------------------------------- coming back
 
 // What the new phone begins with, as if it came from a backup file.
-export async function asFile({ identity, key, fleet, turned, round, devices }, code, device, vaultAad) {
+export async function asFile({ identity, key, fleet, fleets, turned, round, devices }, code, device, vaultAad) {
   const raw = base64.decode(key), iv = crypto.getRandomValues(new Uint8Array(12));
   // As old as can be: whatever the log says of the device counts for more.
   const scanned = base64.encode(inner(device.pairing));
   const list = devices.map(({ id, ...d }) => (id === scanned ? { ...d, ...device, name: d.name } : { pairing: codeOf(id), ...d }));
   if (!devices.some(({ id }) => id === scanned)) list.push(device);
   const changes = capture([], list, stamper("0", [], () => 1));
-  const plain = utf8.encode(JSON.stringify({ identity, fleet, turned, changes }));
+  const plain = utf8.encode(JSON.stringify({ identity, fleet, fleets, turned, changes }));
   const data = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: vaultAad }, await aes(raw, ["encrypt"]), plain));
   return { locks: [], backup: { ...await code.backup(raw), round }, iv: base64.encode(iv), data: base64.encode(data) };
 }

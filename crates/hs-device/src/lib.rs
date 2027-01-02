@@ -381,6 +381,8 @@ pub(crate) struct Shared {
     pub(crate) records: records::Records,
     /// The owner gave this device a roster: it is to be passed on.
     pub(crate) new_roster: bool,
+    /// The fleet it was in is not its own any more, and the links with its devices are to go.
+    pub(crate) left: bool,
     #[cfg(feature = "programs")]
     programs: hs_programs::Programs,
     /// The Tailscale node, while Tailscale is on.
@@ -399,7 +401,26 @@ pub(crate) struct Shared {
     tailnet_test_roots: Vec<u8>,
 }
 
+fn no_stores(me: &Fingerprint) -> [hs_cluster::store::Store; cluster::SCOPES] {
+    core::array::from_fn(|_| {
+        hs_cluster::store::Store::new(hs_cluster::Replica(
+            me.0[..8].try_into().expect("eight bytes"),
+        ))
+    })
+}
+
 impl Shared {
+    /// Out of its fleet: what the devices there share stays with them, and this one has nothing
+    /// more to do with them. Otherwise it would take that along to those of its next fleet.
+    fn leave_others(&mut self) {
+        self.stores = no_stores(&self.fingerprint);
+        self.outgoing.clear();
+        self.state.peers.clear();
+        self.left = true;
+        self.actions.push_back(Action::PersistStore);
+        self.actions.push_back(Action::Persist);
+    }
+
     /// Whether this device may use its radio to reach the others of its cell.
     pub(crate) fn uses_radio(&self) -> bool {
         cfg!(feature = "nearby") && self.radio && !self.state.radio_off && self.fleet.is_some()
@@ -586,11 +607,7 @@ impl<A: Address> Device<A> {
                 calling: None,
                 hosting: hosting::Hosting::default(),
                 backup_key: *secrets.backup_key(),
-                stores: core::array::from_fn(|_| {
-                    hs_cluster::store::Store::new(hs_cluster::Replica(
-                        fingerprint.0[..8].try_into().expect("eight bytes"),
-                    ))
-                }),
+                stores: no_stores(&fingerprint),
                 outgoing: Vec::new(),
                 tidied: 0,
                 fleet: None,
@@ -620,6 +637,7 @@ impl<A: Address> Device<A> {
                 #[cfg(feature = "records")]
                 records: records::Records::new(fingerprint),
                 new_roster: false,
+                left: false,
                 desk: access::Desk::default(),
                 deeds: deeds::Deeds::default(),
                 #[cfg(recovery)]
@@ -1230,6 +1248,13 @@ impl<A: Address> Device<A> {
         self.carry_updates(now);
     }
 
+    /// Cuts the links of a fleet that it has left, before anything more is heard or said there.
+    fn leave_others(&mut self) {
+        if core::mem::take(&mut self.shared.left) {
+            self.cluster.leave_others();
+        }
+    }
+
     /// Looks up where devices are that somebody asks for.
     fn carry_whereabouts(&mut self, now: Instant) {
         let shared = &mut self.shared;
@@ -1758,6 +1783,7 @@ impl<A: Address> Device<A> {
             let me = self.shared.fingerprint;
             self.shared.wall_millis = self.wall_millis(now);
             self.shared.now_ms = now.as_micros() / 1000;
+            self.leave_others();
             let received = self.cluster.receive(
                 now,
                 &me,
@@ -2647,6 +2673,7 @@ impl<A: Address> Device<A> {
 
     /// The next UDP packet to send, and to whom.
     pub fn poll_udp(&mut self, now: Instant, out: &mut [u8]) -> Option<(usize, A)> {
+        self.leave_others();
         self.carry_access(now);
         self.carry_deeds(now);
         self.tend_machine(now);
@@ -2837,6 +2864,7 @@ impl<A: Address> Device<A> {
 
     /// Runs whatever timers are due.
     pub fn handle_timeout(&mut self, now: Instant) {
+        self.leave_others();
         self.shared.wall_millis = self.wall_millis(now);
         self.shared.now_ms = now.as_micros() / 1000;
         self.shared.meetings.tend(self.shared.now_ms);

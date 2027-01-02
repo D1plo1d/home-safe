@@ -247,6 +247,7 @@ fn cluster(shared: &mut Shared, owner: bool, ask: RequestAsk<'_>) -> Option<Vec<
             if shared.fleet.take().is_some() {
                 shared.actions.push_back(Action::PersistFleet);
                 shared.actions.push_back(Action::PersistRevocations);
+                shared.leave_others();
             }
             status(Status::OK)
         }
@@ -269,20 +270,6 @@ fn cluster(shared: &mut Shared, owner: bool, ask: RequestAsk<'_>) -> Option<Vec<
                     address: first_ipv4(&start.addresses.unwrap_or_default()).ok()?,
                 }),
             };
-            if let Some(start) = start
-                && start.identity != shared.fingerprint
-                && !shared
-                    .state
-                    .peers
-                    .iter()
-                    .any(|p| p.identity == start.identity)
-            {
-                if shared.state.peers.len() >= MAX_PEERS {
-                    shared.state.peers.remove(0);
-                }
-                shared.state.peers.push(start);
-                shared.actions.push_back(Action::Persist);
-            }
             match crate::fleet::Fleet::new(
                 fleet_key,
                 card,
@@ -291,6 +278,28 @@ fn cluster(shared: &mut Shared, owner: bool, ask: RequestAsk<'_>) -> Option<Vec<
                 shared.holding.signer(),
             ) {
                 Some(mut fleet) => {
+                    let id = fleet.public.id();
+                    if shared
+                        .fleet
+                        .as_ref()
+                        .is_some_and(|old| old.public.id() != id)
+                    {
+                        shared.leave_others();
+                    }
+                    if let Some(start) = start
+                        && start.identity != shared.fingerprint
+                        && !shared
+                            .state
+                            .peers
+                            .iter()
+                            .any(|p| p.identity == start.identity)
+                    {
+                        if shared.state.peers.len() >= MAX_PEERS {
+                            shared.state.peers.remove(0);
+                        }
+                        shared.state.peers.push(start);
+                        shared.actions.push_back(Action::Persist);
+                    }
                     // The same fleet keeps its revocations, and its roster
                     // if the cell is the same.
                     if let Some(old) = shared.fleet.take()
