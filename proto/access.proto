@@ -77,7 +77,17 @@ message Role {
   uint32 id = 1;
   string name = 2;
   For to = 3;
+  // Wherever they have the role.
   repeated Grant may = 4;
+  // Only on some devices. A device that does not know this allows less, not more.
+  repeated Somewhere some = 5;
+}
+
+// What a role allows in certain places only.
+message Somewhere {
+  // None: nowhere.
+  repeated Place place = 1;
+  repeated Grant may = 2;
 }
 
 // Whom a role can be given to.

@@ -72,6 +72,8 @@ export async function move(page, device, to) {
     if (device.fleet) await (await grouping(at)).takeOut();
     // Kept until it is there, in case it does not get that far now.
     device.into = to;
+    // It may share its work there again.
+    delete device.apart;
     await (await grouping({ ...at, into: to })).admitAlone();
     // Who may use it from now on.
     await (await papers(page, to)).exchange(there);

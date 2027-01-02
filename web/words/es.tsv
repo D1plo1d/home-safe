@@ -762,6 +762,10 @@ None of your devices could not be reached, so nothing was changed.	No se pudo ac
 None of your devices could be reached, so nothing was changed.	No se pudo acceder a ninguno de tus dispositivos, así que no se cambió nada.
 None of your devices	Ninguno de tus dispositivos
 Where	Dónde
+{1} of {2} things, on some devices	{1} de {2} cosas, en algunos dispositivos
+Choose at least one device	Elige al menos un dispositivo
+Devices that you add later count too.	Los dispositivos que añadas después también cuentan.
+Devices that you add later do not count until you switch them on here.	Los dispositivos que añadas después no cuentan hasta que los actives aquí.
 Choose at least one device, or remove them	Elegir al menos un dispositivo, o quitar a la persona
 {1} can no longer use your devices.	{1} ya no puede usar tus dispositivos.
 Uses your devices, as far as you say	Usa tus dispositivos, hasta donde digas

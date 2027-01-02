@@ -482,7 +482,18 @@ kind of device:
 <meta name="home-secure-group" content="printer">
 ```
 
-It can then ask the page for the screen on which the owner chooses which of their
+If they are to share their work from the start, and not only once somebody has said so, it says that too:
+
+```html
+<meta name="home-secure-together" content="from-the-start">
+```
+
+A device of such a product then joins the others of its kind in its fleet by itself, when it is first opened
+([`together`](../../web/bootstrap/www/groups.js)), into the cell where most of them are. One that somebody has
+taken out stays out, until they put it back or move it to another fleet. It comes to the others one at a time, by one
+that can be reached, and tries again the next time it is opened.
+
+An app can ask the page for the screen on which the owner chooses which of their
 devices work together, with `{ homeSecure: 1, id, share: true }` in place of a
 `request`. The page shows it over the app, offers only devices of the same kind,
 and answers once the person is done. The app learns nothing of what is in the

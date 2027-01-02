@@ -207,7 +207,10 @@ pub struct Role<'a> {
     pub id: u32,
     pub name: &'a str,
     pub to: For,
+    /// Wherever they have the role.
     pub may: Repeated<'a, Grant<'a>>,
+    /// Only on some devices. A device that does not know this allows less, not more.
+    pub some: Repeated<'a, Somewhere<'a>>,
 }
 
 impl<'a> Message<'a> for Role<'a> {
@@ -216,11 +219,13 @@ impl<'a> Message<'a> for Role<'a> {
         let mut found = [Slot::default(); 3];
         let which = find(message, FIELDS, &mut found)?;
         all(message, 4, |v| Grant::decode(v).is_some())?;
+        all(message, 5, |v| Somewhere::decode(v).is_some())?;
         Some(Self {
             id: found[0].number as u32,
             name: hs_proto::text(found[1].bytes)?,
             to: For(found[2].number as u32),
             may: Repeated::In(message, 4),
+            some: Repeated::In(message, 5),
         })
     }
 
@@ -229,6 +234,34 @@ impl<'a> Message<'a> for Role<'a> {
         some_bytes(out, 2, self.name.as_bytes());
         some_u64(out, 3, u64::from(self.to.0));
         self.may.encode(out, 4);
+        self.some.encode(out, 5);
+    }
+}
+
+/// What a role allows in certain places only.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Somewhere<'a> {
+    /// None: nowhere.
+    pub place: Repeated<'a, Place<'a>>,
+    pub may: Repeated<'a, Grant<'a>>,
+}
+
+impl<'a> Message<'a> for Somewhere<'a> {
+    fn decode(message: &'a [u8]) -> Option<Self> {
+        const FIELDS: &[u16] = &[];
+        let mut found = [Slot::default(); 0];
+        let which = find(message, FIELDS, &mut found)?;
+        all(message, 1, |v| Place::decode(v).is_some())?;
+        all(message, 2, |v| Grant::decode(v).is_some())?;
+        Some(Self {
+            place: Repeated::In(message, 1),
+            may: Repeated::In(message, 2),
+        })
+    }
+
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.place.encode(out, 1);
+        self.may.encode(out, 2);
     }
 }
 

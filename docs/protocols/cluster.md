@@ -70,7 +70,8 @@ another, or the browser, does.
 
 **A new device joins the person's usual fleet by itself**, right after it is set up, in
 a cell of its own: the devices know each other, go by the same [papers](access.md) and
-can [say where the others are](app.md#where-the-others-are), and share no work. One that
+can [say where the others are](app.md#where-the-others-are), and share no work, unless their product
+[does so from the start](app.md#working-together). One that
 was set up before that joins when it is next opened. There is nothing to switch on.
 
 **A person can have several fleets** (`web/bootstrap/www/fleets.js`), which the app calls

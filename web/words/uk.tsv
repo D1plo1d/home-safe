@@ -762,6 +762,10 @@ None of your devices could not be reached, so nothing was changed.	Не вдал
 None of your devices could be reached, so nothing was changed.	Не вдалося з’єднатися з жодним із ваших пристроїв, тож нічого не змінено.
 None of your devices	Жоден із ваших пристроїв
 Where	Де
+{1} of {2} things, on some devices	{1} з {2} речей, на деяких пристроях
+Choose at least one device	Виберіть принаймні один пристрій
+Devices that you add later count too.	Пристрої, додані пізніше, теж враховуються.
+Devices that you add later do not count until you switch them on here.	Пристрої, додані пізніше, не враховуються, доки ви не ввімкнете їх тут.
 Choose at least one device, or remove them	Виберіть принаймні один пристрій або приберіть цю людину
 {1} can no longer use your devices.	{1} більше не може користуватися вашими пристроями.
 Uses your devices, as far as you say	Користується вашими пристроями, наскільки ви скажете

@@ -14,7 +14,8 @@
 // the work, so it is not missed when it is off (docs/protocols/cluster.md).
 //
 // In the vault a device has `fleet` (whose card it was given), `cell`, and if it only helps
-// `helps`: what the others of its group call it, the first 8 bytes of its identity in hex.
+// `helps`: what the others of its group call it, the first 8 bytes of its identity in hex. `apart`: somebody has
+// said that it does not work together with others, so it is not put there by itself again.
 
 import { first, own } from "./fleets.js";
 import { StandingState, Status } from "./messages.js";
@@ -131,11 +132,12 @@ export async function grouping(page) {
         if (cell !== device.cell) {
           // It tells the others of its cell, which it finds by itself.
           await admit(other, there, cell, here);
-          delete other.helps;
+          delete other.helps; delete other.apart; delete device.apart;
           return void await enroll(there, other, cell);
         }
         await admit(other, there, cell, here);
         if (helps) other.helps = hex(sign(OP.who, code(other)).slice(0, 8)); else delete other.helps;
+        if (!helps) { delete other.apart; delete device.apart; }
         // It tells the rest of the group.
         await admit(device, connection, device.cell, await whereIs(other, there));
         await enroll(there, other);
@@ -200,7 +202,9 @@ export async function grouping(page) {
     }
   }
   async function leave(other) {
+    const { helps } = other;
     await without(other, device);
+    if (!helps) other.apart = true;
     // The others know now. That it knows too is better, but it may be off: then it hears of it when it is next
     // opened (people.js). It stays in the fleet, by itself.
     await page.reach(other, async (there) => alone(other, there, await whereIs(device, connection))).catch(() => {});
@@ -272,6 +276,37 @@ export async function camera(page, { of, now }) {
       });
     }
   });
+}
+
+// Devices of some products share their work from the start (docs/protocols/app.md, "Working together"). This one is open,
+// and joins those of its kind in its fleet, unless somebody has taken it out of there. Says whether it did.
+const away = new WeakSet();
+export async function together(page) {
+  const { device, connection, kind, vault } = page;
+  const alike = (d) => d !== device && d.kind === kind && d.fleet === device.fleet && d.cell && !d.apart && !d.shared && !d.helps;
+  const withIt = (d) => teamOf(d.cell) === teamOf(device.cell);
+  const others = device.cell && !device.apart && !device.shared && !device.helps ? vault.data.devices.filter(alike) : [];
+  if (!others.length || others.some(withIt)) return false;
+  // To where most of them are, by way of one that was not away a moment ago.
+  const size = (d) => others.filter((one) => teamOf(one.cell) === teamOf(d.cell)).length;
+  const [most] = [...others].sort((a, b) => size(b) - size(a)), team = teamOf(most.cell);
+  const one = others.find((d) => teamOf(d.cell) === team && !away.has(d));
+  if (!one) return false;
+  // A camera that looks at this one is in its cell, and would be left behind. Then the other comes here, if nothing
+  // keeps it where it is; otherwise it is up to a person.
+  const company = (d) => vault.data.devices.some((other) => other !== d && other.fleet === d.fleet && other.cell === d.cell);
+  if (company(device)) {
+    if (company(one)) return false;
+    await (await grouping(page)).join(one).catch((error) => { away.add(one); throw error; });
+  } else {
+    const use = (other, run) => (other === device ? run(connection, kind) : page.reach(other, run));
+    await page.reach(one, async (there, itsKind) => {
+      if (itsKind !== kind) { one.kind = itsKind || "none"; return; }
+      await (await grouping({ ...page, device: one, connection: there, reach: use })).join(device);
+    }).catch((error) => { away.add(one); throw error; });
+  }
+  await vault.save();
+  return withIt(one);
 }
 
 export async function choose(page) {

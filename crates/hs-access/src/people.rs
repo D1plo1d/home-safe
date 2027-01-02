@@ -737,7 +737,13 @@ impl People {
 
     /// Who asks for something, to ask what they may. `None`: nobody that is let in now.
     pub fn asker(&self, who: Who, unix_ms: Option<u64>) -> Option<Asker<'_>> {
-        Asker::new(self, who, unix_ms)
+        Asker::new(self, who, unix_ms, self.here)
+    }
+
+    /// The same about another device of the fleet, going by the papers that are here. A pass that
+    /// is only for others is not known here.
+    pub fn asker_at(&self, who: Who, at: Here, unix_ms: Option<u64>) -> Option<Asker<'_>> {
+        Asker::new(self, who, unix_ms, at)
     }
 
     // ---- Flash ----

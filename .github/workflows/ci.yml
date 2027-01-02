@@ -518,6 +518,10 @@ jobs:
         run: |
           timeout 290 node web/bootstrap/tests/fleets.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Devices of a product that shares its work join each other by themselves
+        run: |
+          timeout 290 node web/bootstrap/tests/together.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \
+            | tee -a "$GITHUB_STEP_SUMMARY"
       - name: A device that has moved is found through another, with no server
         run: |
           timeout 290 node web/bootstrap/tests/where.mjs web/bootstrap/dist tools/device-sim/target/release/device-sim \

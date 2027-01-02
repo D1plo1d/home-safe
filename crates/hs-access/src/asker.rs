@@ -1,6 +1,7 @@
 //! Somebody who asks for something, and what they may do.
 
-use hs_proto::access::{Deed, For, Given, Grant, Pass, Place, Sort};
+use hs_proto::Repeated;
+use hs_proto::access::{Deed, For, Given, Grant, Pass, Place, Role, Somewhere, Sort};
 
 use crate::people::{Here, People, SHARE};
 use crate::{Hash, MAX_DEPTH, PassId};
@@ -48,6 +49,8 @@ pub struct Asker<'a> {
     people: Option<&'a People>,
     who: Who,
     unix_ms: Option<u64>,
+    /// The device that it is about: this one, or another.
+    at: Here,
 }
 
 impl core::fmt::Debug for Asker<'_> {
@@ -79,13 +82,23 @@ impl<'a> Asker<'a> {
         people: None,
         who: Who::Owner,
         unix_ms: None,
+        at: Here {
+            device: [0; 8],
+            cell: 0,
+        },
     };
 
-    pub(crate) fn new(people: &'a People, who: Who, unix_ms: Option<u64>) -> Option<Self> {
+    pub(crate) fn new(
+        people: &'a People,
+        who: Who,
+        unix_ms: Option<u64>,
+        at: Here,
+    ) -> Option<Self> {
         let asker = Self {
             people: Some(people),
             who,
             unix_ms,
+            at,
         };
         let there = match who {
             Who::Owner => !people.is_ruled(),
@@ -163,6 +176,56 @@ impl<'a> Asker<'a> {
         None
     }
 
+    /// The identity of the person whose word it goes back to; the person's own, if it is one.
+    pub fn person(&self) -> Option<Hash> {
+        let people = self.people()?;
+        let mut above = match self.who {
+            Who::Owner => return None,
+            Who::Person(identity) => return Some(identity),
+            Who::Pass(_) => self.pass()?,
+        };
+        for _ in 0..=MAX_DEPTH {
+            match above.by.try_into() {
+                Ok(id) => above = people.pass(&id)?,
+                Err(_) => return above.by.try_into().ok(),
+            }
+        }
+        None
+    }
+
+    /// The same one about another device of the fleet, at the same moment.
+    pub fn at(&self, at: Here) -> Option<Self> {
+        match self.people {
+            Some(people) => Self::new(people, self.who, self.unix_ms, at),
+            None => Some(*self),
+        }
+    }
+
+    /// Whether what they may is not the same everywhere, by what is said of them. Of a pass this
+    /// does not count whether the person is limited that it goes back to.
+    pub fn is_limited(&self) -> bool {
+        let Some(people) = self.people() else {
+            return false;
+        };
+        let some = |role| {
+            let role = people.role(role);
+            role.is_some_and(|role| role.some.iter().next().is_some())
+        };
+        match self.who {
+            Who::Owner => false,
+            Who::Person(identity) => people.person(&identity).is_some_and(|person| {
+                let mut given = person.given.iter();
+                given.any(|given| given.place.iter().next().is_some() || some(given.role))
+            }),
+            Who::Pass(_) => self.pass().is_some_and(|pass| {
+                let above = || self.above(&pass).filter(|above| !above.is_person());
+                pass.place.iter().next().is_some()
+                    || some(pass.role)
+                    || above().is_some_and(|above| above.is_limited())
+            }),
+        }
+    }
+
     /// The one thing that a pass is about, as its product calls it.
     pub fn thing(&self) -> Option<&'a [u8]> {
         let thing = self.pass()?.thing;
@@ -187,17 +250,14 @@ impl<'a> Asker<'a> {
             32 => Who::Person(pass.by.try_into().ok()?),
             _ => Who::Pass(pass.by.try_into().ok()?),
         };
-        Asker::new(self.people()?, who, self.unix_ms)
+        Asker::new(self.people()?, who, self.unix_ms, self.at)
     }
 
     /// Whether a pass counts now and here, and all that it hangs on.
     fn stands(&self, pass: &Pass<'a>) -> bool {
-        let Some(people) = self.people() else {
-            return false;
-        };
         // A device that does not know the time cannot tell that one is over.
         let in_time = pass.until == 0 || self.unix_ms.is_some_and(|now| now < pass.until);
-        let here = covers(pass.place.iter().map(|place| is_at(&place, people.here())));
+        let here = covers(pass.place.iter().map(|place| is_at(&place, self.at)));
         in_time && here && self.above(pass).is_some_and(|above| above.may(SHARE))
     }
 
@@ -219,21 +279,13 @@ impl<'a> Asker<'a> {
             Who::Person(identity) => {
                 let person = people.person(&identity);
                 person.is_some_and(|p| {
-                    self.gets_in()
-                        && given(
-                            people,
-                            For::PEOPLE,
-                            p.given.iter(),
-                            people.here(),
-                            what,
-                            key,
-                        )
+                    self.gets_in() && given(people, For::PEOPLE, p.given.iter(), self.at, what, key)
                 })
             }
             Who::Pass(_) => self.pass().is_some_and(|pass| {
                 let granted = pass.may.iter().any(|grant| grants(&grant, what, key))
-                    || people.role(pass.role).is_some_and(|r| {
-                        r.to == For::AGENTS && r.may.iter().any(|g| grants(&g, what, key))
+                    || people.role(pass.role).is_some_and(|role| {
+                        role.to == For::AGENTS && allows(&role, self.at, what, key)
                     });
                 // Never more than the one it is a part of, as that is now.
                 granted
@@ -255,6 +307,13 @@ fn grants(grant: &Grant<'_>, what: &str, key: &[u8]) -> bool {
     grant.what == what && key.starts_with(grant.under)
 }
 
+/// Whether a role allows something at a place: everywhere, or there.
+fn allows(role: &Role<'_>, here: Here, what: &str, key: &[u8]) -> bool {
+    let may = |all: &Repeated<'_, Grant<'_>>| all.iter().any(|grant| grants(&grant, what, key));
+    let there = |some: &Somewhere<'_>| some.place.iter().any(|place| is_at(&place, here));
+    may(&role.may) || role.some.iter().any(|some| there(&some) && may(&some.may))
+}
+
 /// Whether one of these roles allows something at a place.
 pub(crate) fn given<'a>(
     people: &People,
@@ -266,8 +325,8 @@ pub(crate) fn given<'a>(
 ) -> bool {
     given.any(|given| {
         covers(given.place.iter().map(|place| is_at(&place, here)))
-            && people.role(given.role).is_some_and(|role| {
-                role.to == to && role.may.iter().any(|grant| grants(&grant, what, key))
-            })
+            && people
+                .role(given.role)
+                .is_some_and(|role| role.to == to && allows(&role, here, what, key))
     })
 }
