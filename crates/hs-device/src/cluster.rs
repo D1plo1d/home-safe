@@ -899,6 +899,17 @@ impl<A: Address> Cluster<A> {
         self.waiting.clear();
     }
 
+    /// Nothing more to do with the devices of the fleet that this one was in.
+    pub(crate) fn leave_others(&mut self) {
+        self.forget_fleet();
+        self.dialing = None;
+        for link in self.links.drain(..) {
+            for broadcast in &mut self.broadcast {
+                broadcast.down(link.peer.0);
+            }
+        }
+    }
+
     /// This device is somewhere else now, and is to write that down for the fleet.
     pub(crate) fn moved(&mut self) {
         self.next_register = 0;

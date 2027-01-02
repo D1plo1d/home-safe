@@ -3,7 +3,7 @@
 //
 //   node web/bootstrap/tests/changes.mjs
 
-import { capture, compact, merge, stamper, view } from "../www/changes.js";
+import { capture, compact, merge, stamper, view, fleetsOf } from "../www/changes.js";
 
 let failures = 0;
 const check = (ok, what) => {
@@ -83,6 +83,20 @@ check(a.changes.length < 12, `a hundred edits leave ${a.changes.length} changes`
 const late = browser("c", a.changes, { now: 10 });
 late.edit((list) => { list[0].name = "renamed late"; });
 check(view(merge(a.changes, late.changes))[0].name === "renamed late", "a slow clock does not lose an edit made after seeing the others");
+
+// Fleets: phones that were out of touch, in any order, come to the same, and no key is lost.
+const fleet = (seed, made, more = {}) => ({ seed, made, name: "", at: 0, first: 0, gone: false, ...more });
+const phones = [
+  { fleet: { seed: "a", made: 5 }, fleets: [fleet("c", 7, { name: "Shed", at: 8, first: 9 })] },
+  { fleet: { seed: "b", made: 4 }, fleets: [fleet("c", 7, { name: "Workshop", at: 10 }), fleet("b", 4, { name: "Home", at: 6 })] },
+  { fleet: { seed: "a", made: 3 } },
+  {},
+];
+const orders = phones.flatMap((_, i) => phones.map((_, j) => [...phones.slice(i), ...phones.slice(0, i)].sort((x, y) => (phones.indexOf(x) * (j + 1)) % 5 - (phones.indexOf(y) * (j + 1)) % 5)));
+const ends = new Set(orders.map((order) => JSON.stringify([...order, ...order].reduce(fleetsOf, {}))));
+const end = JSON.parse([...ends][0]);
+check(ends.size === 1, `fleets merge the same in any order (${ends.size})`);
+check(end.fleet.seed === "a" && end.fleets.map(({ seed }) => seed).join() === "b,c" && end.fleets[1].name === "Workshop" && end.fleets[1].first === 9 && end.fleets[0].name === "Home", "the first stays first, and the last word counts");
 
 if (failures) {
   console.log(`${failures} failed`);

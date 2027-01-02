@@ -102,6 +102,7 @@ pins are below. The card has to be formatted as FAT16 or FAT32 (cards over
 (`ROOM` in `board.rs`). Not on the classic ESP32, which cannot be in a
 fleet. It fits a 4 MB C5 too:
 `HS_FEATURES="--no-default-features --features flash-4mb --features data --features sd-card"`.
+`build.sh` then has SHA-2 written as loops, which takes some 50 kB less.
 
 ### Logs of people's vaults
 

@@ -6,12 +6,13 @@
 // only their phones have, and gives it to a device, which tells the others. Every device
 // checks it, so nothing here is trusted by anybody.
 //
-// In the vault: `fleet` (this person's own fleet key) and `papers`, by fleet, what this browser has seen
+// In the vault: this person's own fleets (fleets.js) and `papers`, by fleet, what this browser has seen
 // last. The key that somebody signs with who has not begun the fleet follows from their identity.
 
 import { decode, encode, joined } from "./proto.js";
 import { Status } from "./messages.js";
 import { Access, Admins, For, Kind, Pass, Signed } from "./access-messages.js";
+import { own as ownFleets, picker } from "./fleets.js";
 import { grouping } from "./groups.js";
 
 const OP = { publicKey: 1, who: 4, sign: 8, keyHash: 9, check: 10 };
@@ -32,14 +33,13 @@ export async function derive(secret, info, length = 32) {
 // ------------------------------------------------------------------ papers
 
 // What this browser knows of a fleet, and what it can say in it. `id`: in hex; without one,
-// the person's own.
+// the one that the screen is about (`page.fleet`), or the person's usual one.
 export async function papers(page, id) {
   const { vault, base64, hex } = page;
   const sign = await page.sign();
-  const ownKey = vault.data.fleet && sign(OP.publicKey, base64.decode(vault.data.fleet.seed));
-  const own = ownKey && hex(ownKey.slice(1312));
-  const fleet = id || own;
-  const seed = fleet === own ? base64.decode(vault.data.fleet.seed) : await derive(vault.identity(), "home-secure/papers/v1");
+  const all = await ownFleets(page), fleet = id || page.fleet || all[0]?.id;
+  const begun = all.find((one) => one.id === fleet), ownKey = begun && sign(OP.publicKey, begun.seed);
+  const seed = begun ? begun.seed : await derive(vault.identity(), "home-secure/papers/v1");
   const mine = { identity: page.identityOf(vault.identity()), key: sign(OP.keyHash, seed) };
   // `passes`: what this person has given, and for an admin what others have: the paper, and of
   // this person's the secret in its link. `used`: how often, by what it is known by.
@@ -50,7 +50,7 @@ export async function papers(page, id) {
     const { admins, access: paper, key } = kept();
     const all = [...admins, ...(paper ? [paper] : [])].map(base64.decode).concat(more);
     const length = (n) => new Uint8Array([n >> 16, n >> 8, n]);
-    const out = sign(OP.check, fleet === own ? ownKey.slice(0, 1312) : base64.decode(key), ...all.flatMap((one) => [length(one.length), one]));
+    const out = sign(OP.check, begun ? ownKey.slice(0, 1312) : base64.decode(key), ...all.flatMap((one) => [length(one.length), one]));
     return { good: !more.length || out[all.length - 1] === 1, mark: new DataView(out.buffer, all.length).getUint32(0) };
   }
   // Takes one from a device, if it is.
@@ -67,7 +67,7 @@ export async function papers(page, id) {
   const read = (paper) => { const signed = decode(Signed, paper); return { ...signed, says: decode({ [Kind.ADMINS]: Admins, [Kind.ACCESS]: Access, [Kind.PASS]: Pass }[signed.kind], signed.body) }; };
   const council = () => {
     const all = kept().admins.map((paper) => read(base64.decode(paper)));
-    return all.at(-1)?.says || { version: 0, need: 1, key: own === fleet ? [{ hash: mine.key }] : [] };
+    return all.at(-1)?.says || { version: 0, need: 1, key: begun ? [{ hash: mine.key }] : [] };
   };
   const access = () => { const { access: paper } = kept(); return paper ? read(base64.decode(paper)).says : null; };
   const fleetBytes = Uint8Array.from(fleet.match(/../g), (byte) => parseInt(byte, 16));
@@ -101,7 +101,7 @@ export async function papers(page, id) {
     return JSON.stringify([ours.passes, ours.used]) !== before;
   }
   return {
-    fleet, mine, access, council, isOwn: fleet === own,
+    fleet, mine, access, council, isOwn: Boolean(begun), isUsual: Boolean(begun?.isFirst),
     // What there is, but for what is over. `secret` only with this person's own.
     passes: () => (kept().passes || []).map((one) => ({ ...read(base64.decode(one.paper)).says, secret: one.secret, used: 0 }))
       .filter(({ ended, until }) => !ended && !(until && until < Date.now())).map((one) => ({ ...one, used: kept().used?.[hex(one.id)] || 0 })),
@@ -113,7 +113,7 @@ export async function papers(page, id) {
     },
     isAdmin: (person) => council().key.some(({ hash }) => same(hash, person.key)),
     get admin() { return council().key.some(({ hash }) => same(hash, mine.key)); },
-    key: () => fleet === own ? base64.encode(ownKey.slice(0, 1312)) : kept().key,
+    key: () => begun ? base64.encode(ownKey.slice(0, 1312)) : kept().key,
     // What the admins say from now on: all of it.
     write(says) {
       const last = access();
@@ -172,20 +172,24 @@ export function learn(page, device, allowed) {
   return news;
 }
 
-// A device is open: it and this browser tell each other what is new. One of an admin's that
-// is not in the fleet yet, although there are people, is put in it.
+// Those that have said that they cannot be in a fleet, as the smallest chips do, or not for this person.
+const outside = new WeakSet();
+
+// A device is open: it and this browser tell each other what is new. One of this person's own
+// that is in no fleet yet, or on its way to another, goes into it.
 export async function keepUp(page, device, connection) {
   const { vault } = page;
-  // What there is to choose from, before there is anybody to choose for.
-  if (!device.fleet && !vault.data.papers) {
+  const joins = (!device.fleet || device.into) && !device.helps && !device.shared && !outside.has(device);
+  if (joins && (page.opened || (!device.into && vault.data.fleet && (await papers(page)).access()))) {
+    await admit(page, device, connection).catch(() => { if (!device.into) outside.add(device); });
+  }
+  if (!device.fleet) {
+    // What there is to choose from, before there is anybody to choose for.
     const { allowed } = await connection.ask({ allowed: {} });
     if (allowed && learn(page, device, allowed)) await vault.save();
     return allowed || null;
   }
-  const own = vault.data.fleet && await papers(page);
-  if (!device.fleet && own?.access() && !device.helps) await admit(page, device, connection);
-  if (!device.fleet) return null;
-  const about = own?.fleet === device.fleet ? own : await papers(page, device.fleet);
+  const about = await papers(page, device.fleet);
   const met = await about.exchange(connection);
   if (!met) return null;
   if (learn(page, device, met.allowed)) met.news = true;
@@ -193,9 +197,9 @@ export async function keepUp(page, device, connection) {
   return met.allowed;
 }
 
-// Puts a device in the person's own fleet, in a group of its own.
+// Puts a device into the fleet that was chosen for it, or the usual one. It shares no work with others there.
 export async function admit(page, device, connection) {
-  const { admitAlone } = await grouping({ ...page, device, connection });
+  const { admitAlone } = await grouping({ ...page, device, connection, into: device.into });
   await admitAlone();
   await page.vault.save();
 }
@@ -247,10 +251,10 @@ export function read(link) {
 
 // How many people there are, for the settings.
 export async function count(page) {
-  const { fleet } = page.vault.data;
-  if (!fleet && !page.vault.data.papers) return 1;
-  const id = fleet ? undefined : Object.keys(page.vault.data.papers)[0];
-  return (await papers(page, id)).access()?.person.length || 1;
+  const all = (await ownFleets(page)).map(({ id }) => id), others = Object.keys(page.vault.data.papers || {});
+  const who = new Set();
+  for (const id of all.length ? all : others.slice(0, 1)) for (const { identity } of (await papers(page, id)).access()?.person || []) who.add(page.hex(identity));
+  return who.size || 1;
 }
 
 // ------------------------------------------------------------ the screens
@@ -263,7 +267,8 @@ export async function people(page, message = "") {
   const others = [...new Set(vault.data.devices.map((d) => d.fleet))].filter(Boolean);
   const own = vault.data.fleet && await papers(page);
   const shared = [];
-  for (const id of others) if (id !== own?.fleet) shared.push(await papers(page, id));
+  const mine = new Set((await ownFleets(page)).map(({ id }) => id));
+  for (const id of others) if (!mine.has(id)) shared.push(await papers(page, id));
   const about = own || shared.find((one) => one.admin) || null;
   const mayChange = !about || about.admin;
   const says = about?.access(), all = says?.person || [];
@@ -288,6 +293,7 @@ export async function people(page, message = "") {
     done: page.back,
     ...(roles.length && mayChange ? { newRole: () => role(page, about, null) } : {}),
   });
+  await picker(page, document.querySelector("#panel p"), () => people(page));
   if (theirs.length) $("theirs").textContent = `You also use devices of ${list(theirs.map((one) => nameOf(one.access().person.find((p) => one.isAdmin(p)) || {})))}.`;
   if (all.length > 1) {
     for (const person of all) {
@@ -332,7 +338,7 @@ export function known(page, about) {
 // with, so this is only quicker, but for those that are in no fleet yet.
 export async function spread(page, about, first, after = "") {
   const { vault, say } = page;
-  const all = vault.data.devices.filter((d) => !d.helps && (d.fleet === about.fleet || (about.isOwn && !d.fleet)));
+  const all = vault.data.devices.filter((d) => !d.helps && (d.fleet === about.fleet || (about.isUsual && !d.fleet && !d.shared)));
   const rest = all.filter((d) => d !== first), missed = [];
   for (const [i, device] of rest.entries()) {
     if (i >= 12 && device.fleet) break;
@@ -555,7 +561,8 @@ export async function invite(page) {
 async function meet(page) {
   const { vault, say } = page;
   say("Looking for one of your devices…");
-  const mine = vault.data.devices.filter((d) => !d.helps && !d.shared);
+  const { id } = (await ownFleets(page)).find((one) => one.id === page.fleet || (!page.fleet && one.isFirst)) || {};
+  const mine = vault.data.devices.filter((d) => !d.helps && !d.shared && (d.fleet ? d.fleet === id : !page.fleet || page.fleet === id));
   for (const device of mine) {
     try {
       return await page.reach(device, (there) => meetOn(page, device, there));

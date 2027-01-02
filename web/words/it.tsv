@@ -467,9 +467,28 @@ Helps other devices now.	Ora aiuta altri dispositivi.
 Choosing it takes it from them	Se la scegli, la perdono loro
 Telling {1}…	Avviso a {1}…
 None	Nessuna
+Groups	Gruppi
+Groups of devices	Gruppi di dispositivi
+My devices	I miei dispositivi
+Another group	Altro gruppo
+Type a name for the group	Scrivi un nome per il gruppo
+There is a group with that name already	C'è già un gruppo con questo nome
+Group	Gruppo
+Name for the new group	Nome del nuovo gruppo
+New group	Nuovo gruppo
+Devices in a group know each other.	I dispositivi di un gruppo si conoscono tra loro.
+You decide for each group who else may use them.	Per ogni gruppo decidi chi altro può usarli.
+A new group	Un nuovo gruppo
+Make it	Crea
+New devices go here	I nuovi dispositivi vanno qui
+A device that changes its group stops working together with others, and forgets what it kept for them.	Un dispositivo che cambia gruppo smette di lavorare insieme agli altri e dimentica quello che teneva per loro.
+Remove group	Rimuovi gruppo
+In {1}	In {1}
+All in one group	Tutti in un gruppo
+Sorted into {1} groups	Divisi in {1} gruppi
+{1} devices in it	{1} dispositivi al suo interno
 Work together	Lavorare insieme
 Devices that work together share what there is to do.	I dispositivi che lavorano insieme si dividono quello che c'è da fare.
-Whoever may use one of them can then use them all.	Chi può usare uno di essi può allora usarli tutti.
 Advanced	Avanzate
 Which one goes on if they lose touch?	Quale va avanti se perdono il contatto?
 You will rarely need this.	Ti servirà di rado.

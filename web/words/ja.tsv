@@ -467,9 +467,28 @@ Helps other devices now.	今はほかの機器を手伝っています。
 Choosing it takes it from them	選ぶとそちらでは使えなくなります
 Telling {1}…	{1} に伝えています…
 None	なし
+Groups	グループ
+Groups of devices	機器のグループ
+My devices	自分の機器
+Another group	別のグループ
+Type a name for the group	グループの名前を入力してください
+There is a group with that name already	その名前のグループはすでにあります
+Group	グループ
+Name for the new group	新しいグループの名前
+New group	新しいグループ
+Devices in a group know each other.	同じグループの機器は、お互いを知っています。
+You decide for each group who else may use them.	ほかに誰が使えるかは、グループごとに決めます。
+A new group	新しいグループ
+Make it	作成
+New devices go here	新しい機器はここに入ります
+A device that changes its group stops working together with others, and forgets what it kept for them.	グループを変えた機器は、ほかの機器との連携をやめ、預かっていたものを忘れます。
+Remove group	グループを削除
+In {1}	{1} にあります
+All in one group	すべて 1 つのグループ
+Sorted into {1} groups	{1} 個のグループに分けています
+{1} devices in it	機器 {1} 台
 Work together	連携する
 Devices that work together share what there is to do.	連携する機器は、することを分け合います。
-Whoever may use one of them can then use them all.	どれか 1 つを使える人は、すべてを使えるようになります。
 Advanced	詳細
 Which one goes on if they lose touch?	連絡が途切れたとき、どちらが続けますか?
 You will rarely need this.	必要になることはめったにありません。

@@ -158,6 +158,9 @@ try {
   await page.click("#done");
   await page.waitForSelector("#device1");
   await pause(3000);
+  check(!(await page.evaluate(() => window.homeSecure.counters.dials)), "the page connects to nothing");
+  // The two get to know each other just after they were set up, which is over soon.
+  for (let i = 0; i < 60 && (await connections()).some((n) => n); i += 1) await pause(500);
   check((await connections()).every((n) => n === 0), `nothing is connected to (${await connections()})`);
   await page.click("#device1");
   await page.frameLocator("#app").locator("#switch").waitFor({ timeout: 30000 });

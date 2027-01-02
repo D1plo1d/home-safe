@@ -149,3 +149,20 @@ export function union(ours = [], theirs = []) {
   const more = theirs.filter((fact) => { const one = JSON.stringify(fact); return !there.has(one) && there.add(one); });
   return more.length ? [...ours, ...more] : ours;
 }
+
+// A person's fleets, of two copies of a vault. `fleet`: the one that was begun first, { seed, made }. `fleets`: what
+// there is to say of that and of any others, each { seed, made, name, at, first, gone }, where `at` is when something
+// was last said of it, and `first` when it was last chosen for new devices. No key is ever lost.
+export function fleetsOf(ours, theirs) {
+  const begun = [ours.fleet, theirs.fleet].filter(Boolean).sort((a, b) => a.made - b.made || (a.seed < b.seed ? -1 : 1));
+  const [fleet] = begun, all = new Map();
+  const others = begun.filter(({ seed }) => seed !== fleet.seed).map(({ seed, made }) => ({ seed, made, at: 0 }));
+  for (const { seed, made, name = "", at = 0, first = 0, gone = false } of [...others, ...(ours.fleets || []), ...(theirs.fleets || [])]) {
+    const old = all.get(seed), now = { seed, made, name, at, first, gone };
+    const newer = !old || at > old.at || (at === old.at && JSON.stringify([name, gone]) > JSON.stringify([old.name, old.gone]));
+    all.set(seed, { ...(newer ? now : old), made: Math.min(made, old?.made ?? made), first: Math.max(first, old?.first ?? 0) });
+  }
+  // Of the first there is nothing to say until somebody does.
+  const fleets = [...all.values()].filter(({ seed, at, first }) => seed !== fleet?.seed || at || first).sort((a, b) => (a.seed < b.seed ? -1 : 1));
+  return { ...(fleet ? { fleet } : {}), ...(fleets.length ? { fleets } : {}) };
+}

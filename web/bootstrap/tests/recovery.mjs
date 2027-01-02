@@ -344,7 +344,9 @@ try {
   await c.fill("#code", newer);
   await c.click("#catchUp");
   await c.getByText("This one is back in step").waitFor({ timeout: 60000 });
-  check(await names(c) === "attic,cellar", `with each once (${await names(c)})`);
+  // The third one, which was added since, may have got here already.
+  const listed = (await names(c)).split(",");
+  check(new Set(listed).size === listed.length && ["attic", "cellar"].every((name) => listed.includes(name)), `with each once (${listed})`);
   check(await visit(c, "cellar") === "shared", "and shares the vault");
   check(await visit(d, "attic") === "shared", "as does the one that made the new code");
   check(await visit(c, "attic") === "shared", "still");

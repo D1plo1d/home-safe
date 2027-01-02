@@ -485,6 +485,51 @@ fn any_device_says_where_one_that_has_moved_is() {
     assert_eq!(alone.request(&request), said(Status::NOT_FOUND));
 }
 
+/// A device that goes from one fleet to another has nothing more to do with the devices of the
+/// first, and takes nothing that they share along to those of the next.
+#[test]
+fn a_device_that_changes_fleets_takes_nothing_along() {
+    let mut network = cells(&[1, 1, 1], false);
+    network.run(60);
+    let set = |key: &'static [u8], value: &'static [u8]| ask(Ask::Set(Item { key, value }));
+    let get = |key: &'static [u8]| ask(Ask::Get(key));
+    let has = |network: &mut Network2, at: usize, key| {
+        network.device(at).request(&get(key)) != said(Status::NOT_FOUND)
+    };
+    assert_eq!(
+        network.device(0).request(&set(b"home", b"ours")),
+        said(Status::OK)
+    );
+    network.run(60);
+    assert!((0..3).all(|at| has(&mut network, at, b"home")));
+
+    // The last one goes, and the one before it follows.
+    let next = hs_card::FleetKey::from_seed(&[43; 32]);
+    let card = card_for(&network.devices[2].1, &next, 9);
+    assert_eq!(
+        network.device(2).request(&join(&next, &card, None)),
+        said(Status::OK)
+    );
+    assert!(!has(&mut network, 2, b"home"));
+    let from = start(&network.devices[2].1, network.devices[2].0);
+    let card = card_for(&network.devices[1].1, &next, 10);
+    assert_eq!(
+        network.device(1).request(&join(&next, &card, Some(&from))),
+        said(Status::OK)
+    );
+    network.device(0).request(&set(b"home", b"still ours"));
+    network.device(1).request(&set(b"shed", b"theirs"));
+    network.run(150);
+    assert!(!has(&mut network, 1, b"home") && !has(&mut network, 2, b"home"));
+    assert!(!has(&mut network, 0, b"shed") && has(&mut network, 2, b"shed"));
+    let up = |at: usize| {
+        let (device, now) = (&network.devices[at].1, network.now);
+        device.peers(now).iter().filter(|peer| peer.up).count()
+    };
+    // The last one was told of nobody, and is in touch with whoever came after it.
+    assert_eq!((up(0), up(1)), (0, 1));
+}
+
 #[test]
 fn a_device_left_out_of_a_new_roster_leaves_the_cell() {
     let mut network = pair();

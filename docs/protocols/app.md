@@ -214,9 +214,9 @@ Only a person who is let in may ask, and only about a device whose identity they
 know, which is in its QR code. An answer is somewhere to look and nothing else,
 as above: a device that lies costs one attempt.
 
-**What this does not do:** a device that is in no fleet, as one is that was
-never put in a group or shared with somebody, is known to no other. It is found
-by its name, its light or the lookup server.
+**What this does not do:** a device that is in no fleet is known to no other. That is
+a classic ESP32, or one set up before devices joined by themselves and not opened since. It
+is found by its name, its light or the lookup server.
 
 Tested in Chrome with simulated devices (`web/bootstrap/tests/where.mjs`), and
 with six devices in three cells (`crates/hs-device/tests/cluster.rs`). Never on

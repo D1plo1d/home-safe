@@ -467,9 +467,28 @@ Helps other devices now.	Зараз допомагає іншим пристро
 Choosing it takes it from them	Якщо вибрати її, вони її втратять
 Telling {1}…	Повідомляється: {1}…
 None	Жодна
+Groups	Групи
+Groups of devices	Групи пристроїв
+My devices	Мої пристрої
+Another group	Інша група
+Type a name for the group	Введіть назву групи
+There is a group with that name already	Група з такою назвою вже є
+Group	Група
+Name for the new group	Назва нової групи
+New group	Нова група
+Devices in a group know each other.	Пристрої в групі знають одне про одного.
+You decide for each group who else may use them.	Для кожної групи ви вирішуєте, хто ще може ними користуватися.
+A new group	Нова група
+Make it	Створити
+New devices go here	Нові пристрої потрапляють сюди
+A device that changes its group stops working together with others, and forgets what it kept for them.	Пристрій, що змінює групу, перестає працювати разом з іншими й забуває те, що для них зберігав.
+Remove group	Прибрати групу
+In {1}	У групі {1}
+All in one group	Усі в одній групі
+Sorted into {1} groups	Поділено на групи: {1}
+{1} devices in it	Пристроїв у групі: {1}
 Work together	Працювати разом
 Devices that work together share what there is to do.	Пристрої, що працюють разом, ділять між собою те, що треба зробити.
-Whoever may use one of them can then use them all.	Хто може користуватися одним із них, той зможе користуватися всіма.
 Advanced	Додатково
 Which one goes on if they lose touch?	Який продовжує, якщо вони втратять зв’язок?
 You will rarely need this.	Це рідко знадобиться.

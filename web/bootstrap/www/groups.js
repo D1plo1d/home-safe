@@ -3,8 +3,8 @@
 //
 // Devices trust each other by what their owner signed (docs/protocols/
 // cluster.md): each holds the owner's fleet key, a card that says it belongs to
-// the fleet and in which cell, and the cell's roster. The fleet key is made
-// here, the first time, and kept in the vault. Only `web/fleet` signs with it.
+// the fleet and in which cell, and the cell's roster. Which fleets there are is in
+// fleets.js. Only `web/fleet` signs with their keys.
 //
 // If so many of a group are gone that the rest can agree on nothing
 // (docs/protocols/records.md), it says so here, and the owner can have this one go
@@ -16,6 +16,7 @@
 // In the vault a device has `fleet` (whose card it was given), `cell`, and if it only helps
 // `helps`: what the others of its group call it, the first 8 bytes of its identity in hex.
 
+import { first, own } from "./fleets.js";
 import { StandingState, Status } from "./messages.js";
 
 const OP = { public: 1, card: 2, roster: 3, who: 4, carryOn: 5 };
@@ -29,19 +30,24 @@ const u16 = (n) => new Uint8Array([n >> 8, n & 255]);
 const u32 = (n) => new Uint8Array([n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255]);
 const u64 = (n) => { const out = new Uint8Array(8); new DataView(out.buffer).setBigUint64(0, BigInt(n)); return out; };
 
-export async function grouping(page) {
-  const { device, connection, kind, vault, utf8, base64, hex } = page;
-  const sign = await page.sign();
-  if (!vault.data.fleet) {
-    vault.data.fleet = { seed: base64.encode(page.random(32)), made: Date.now() };
-    await vault.save();
-  }
-  const seed = base64.decode(vault.data.fleet.seed);
-  const about = sign(OP.public, seed), fleetKey = about.slice(0, 1312), fleet = hex(about.slice(1312));
-  const code = (d) => utf8.encode(d.pairing);
+// A device joins one fleet at a time: whoever else wants it in one waits, and sees then where it is.
+const turns = new WeakMap();
+function inTurn(device, run) {
+  const mine = (turns.get(device) || Promise.resolve()).catch(() => {}).then(run);
+  turns.set(device, mine);
+  return mine;
+}
 
+// `page.into`: the fleet that the device is to go to, if it is not the one it is in, or the usual one.
+export async function grouping(page) {
+  const { device, connection, kind, vault, utf8, hex } = page;
+  const sign = await page.sign();
+  const wanted = page.into || device?.fleet;
+  const ours = wanted ? (await own(page)).find(({ id }) => id === wanted) : await first(page);
   // Of somebody who has let this person in. Cards are signed with the key of whoever began the fleet.
-  if (device?.fleet && device.fleet !== fleet) throw new Error(`Only the person who first set up ${device.name}'s group can change which devices are in it.`);
+  if (!ours) throw new Error(`Only the person who first set up ${device.name}'s group can change which devices are in it.`);
+  const { seed, id: fleet } = ours, fleetKey = sign(OP.public, seed).slice(0, 1312);
+  const code = (d) => utf8.encode(d.pairing);
 
   const ask = async (to, whose, request) => {
     const answer = await to.ask(request);
@@ -84,6 +90,7 @@ export async function grouping(page) {
     const card = sign(OP.card, seed, signer?.length ? signer : new Uint8Array(32), u16(cell), u64(Date.now()), code(d));
     await ask(to, d, { joinFleet: { fleetKey, card, start } });
     Object.assign(d, { fleet, cell });
+    delete d.into;
   }
   const whereIs = async (d, to) => {
     const who = sign(OP.who, code(d)), { addresses } = await ask(to, d, { addresses: {} });
@@ -93,6 +100,16 @@ export async function grouping(page) {
   const roster = (cell = device.cell) => sign(OP.roster, seed, u16(cell), u64(Date.now()),
     ...members(cell).flatMap((d) => [u16(code(d).length + (d.helps ? 0x8000 : 0)), code(d)]));
 
+  // Gives a device the roster of a cell. Another one that it is in touch with may have passed it on already, and
+  // then it takes only a newer one.
+  async function enroll(to, d, cell = device.cell) {
+    for (let again = 0; ; again += 1) {
+      const { status } = await to.ask({ roster: roster(cell) });
+      if (status === Status.BAD_CARD && again < 4) { await new Promise((resolve) => setTimeout(resolve, 20)); continue; }
+      return ask({ ask: async () => ({ status }) }, d);
+    }
+  }
+
   // `helps`: the kind of device that is to help this one, and not to be one like it.
   async function join(other, helps = "") {
     if (helps && !inGroup(other) && group().length >= MOST) throw new Error(`${device.name} already works with as many devices as it can.`);
@@ -100,32 +117,37 @@ export async function grouping(page) {
       other.kind = itsKind || "none";
       if (helps && itsKind !== helps) throw new Error(`${other.name} is no ${helps}.`);
       if (!helps && itsKind !== kind) throw new Error(`${other.name} is another kind of device. It cannot share this one's work.`);
-      const here = await whereIs(device, connection);
-      if (device.fleet !== fleet || !device.cell) {
-        await admit(device, connection, newCell());
-        // The other may go to another cell, and then this one is alone in its own.
-        await ask(connection, device, { roster: roster() });
-      }
-      const cell = helps ? device.cell : inTeam(other) ? other.cell : cellFor();
-      if (cell !== device.cell) {
-        // It tells the others of its cell, which it finds by itself.
+      // Either may be on its way into the fleet, by itself (people.js).
+      await inTurn(device, () => inTurn(other, async () => {
+        // Those that it has worked with until now have to hear of it.
+        if (!inTeam(other) && other.cell && other.fleet === fleet && members(other.cell).length > 1) await without(other, null);
+        const here = await whereIs(device, connection);
+        if (device.fleet !== fleet || !device.cell) {
+          await admit(device, connection, newCell());
+          // The other may go to another cell, and then this one is alone in its own.
+          await enroll(connection, device);
+        }
+        const cell = helps ? device.cell : inTeam(other) ? other.cell : cellFor();
+        if (cell !== device.cell) {
+          // It tells the others of its cell, which it finds by itself.
+          await admit(other, there, cell, here);
+          delete other.helps;
+          return void await enroll(there, other, cell);
+        }
         await admit(other, there, cell, here);
-        delete other.helps;
-        return void await ask(there, other, { roster: roster(cell) });
-      }
-      await admit(other, there, cell, here);
-      if (helps) other.helps = hex(sign(OP.who, code(other)).slice(0, 8)); else delete other.helps;
-      // It tells the rest of the group.
-      await admit(device, connection, device.cell, await whereIs(other, there));
-      const signed = roster();
-      await ask(there, other, { roster: signed });
-      await ask(connection, device, { roster: signed });
+        if (helps) other.helps = hex(sign(OP.who, code(other)).slice(0, 8)); else delete other.helps;
+        // It tells the rest of the group.
+        await admit(device, connection, device.cell, await whereIs(other, there));
+        await enroll(there, other);
+        await enroll(connection, device);
+      }));
     });
   }
 
   // Into the fleet, but in a group of its own: it shares nothing, and goes by the same
   // papers as the others (people.js).
-  async function admitAlone() {
+  const admitAlone = () => inTurn(device, async () => {
+    if (device.fleet === fleet && device.cell) return void delete device.into;
     // Any other one that can be found by its number, to hear of the rest from.
     const near = vault.data.devices.find((d) => d !== device && d.fleet === fleet && d.addresses?.some(({ host }) => /^[\d.]+$/.test(host)));
     let start;
@@ -133,8 +155,12 @@ export async function grouping(page) {
       const who = sign(OP.who, code(near)), { host, port } = near.addresses.find((a) => /^[\d.]+$/.test(a.host));
       start = { identity: who.slice(0, 32), transportKey: who.slice(32), addresses: { address: [{ port, ipv4: Uint8Array.from(host.split("."), Number) }] } };
     }
-    await admit(device, connection, newCell(), start);
-    await ask(connection, device, { roster: roster() });
+    await alone(device, connection, start);
+  });
+  async function alone(d, to, start) {
+    const cell = newCell();
+    await admit(d, to, cell, start);
+    await enroll(to, d, cell);
   }
 
   const carryOn = (d, to, count, after) => ask(to, d, {
@@ -150,11 +176,12 @@ export async function grouping(page) {
     }
   }
 
-  async function leave(other) {
-    const { cell } = other;
+  // Those that a device works together with go on without it. `here`: one of them that is connected.
+  async function without(other, here) {
+    const { cell, helps } = other;
     delete other.cell; delete other.fleet; delete other.helps;
-    if (cell === device.cell) {
-      await ask(connection, device, { roster: roster() });
+    if (here && cell === here.cell) {
+      await enroll(connection, device);
       await settle(device, connection);
     } else {
       // Any one of its cell can tell the others.
@@ -162,20 +189,25 @@ export async function grouping(page) {
       for (const one of members(cell)) {
         if (told) break;
         await page.reach(one, async (there) => {
-          await ask(there, one, { roster: roster(cell) });
+          await enroll(there, one, cell);
           await settle(one, there);
         }).then(() => { told = true; }, () => {});
       }
       if (!told) {
-        Object.assign(other, { cell, fleet });
+        Object.assign(other, { cell, fleet, ...(helps ? { helps } : {}) });
         throw new Error(`None of those that ${other.name} agrees with could be reached. Switch one of them on, and try again.`);
       }
     }
-    // The others know now. That it knows too is better, but it may be off.
-    await page.reach(other, (there) => ask(there, other, { leaveFleet: {} })).catch(() => {});
   }
+  async function leave(other) {
+    await without(other, device);
+    // The others know now. That it knows too is better, but it may be off: then it hears of it when it is next
+    // opened (people.js). It stays in the fleet, by itself.
+    await page.reach(other, async (there) => alone(other, there, await whereIs(device, connection))).catch(() => {});
+  }
+  const takeOut = () => without(device, null);
 
-  return { sign, code, ask, carryOn, group, inGroup, inTeam, join, leave, admitAlone };
+  return { sign, code, ask, carryOn, group, inGroup, inTeam, join, leave, takeOut, admitAlone, fleet };
 }
 
 // Has the owner choose the camera that looks at what the open device does: `of`, in words.
@@ -183,8 +215,8 @@ export async function grouping(page) {
 // they went back without choosing.
 export async function camera(page, { of, now }) {
   const { device, vault, $, show, say } = page;
-  const { group, inGroup, join, leave } = await grouping(page);
-  const mayBe = (d) => d !== device && (d.kind === "camera" || !d.kind);
+  const { group, inGroup, join, leave, fleet } = await grouping(page);
+  const mayBe = (d) => d !== device && !d.shared && (!d.fleet || d.fleet === fleet) && (d.kind === "camera" || !d.kind);
   const looks = (d) => Boolean(d.helps) && d.helps === now && inGroup(d);
   return new Promise((done, failed) => {
     page.lost.catch(() => {}).finally(() => failed(new Error("The connection was lost")));
@@ -224,7 +256,7 @@ export async function camera(page, { of, now }) {
       $("cameras").append(label);
     };
     for (const one of cameras) {
-      const elsewhere = one.cell && !inGroup(one);
+      const elsewhere = one.helps && !inGroup(one);
       row(one.name, looks(one) ? "This one, now" : elsewhere ? "Helps other devices now. Choosing it takes it from them" : "", looks(one), async () => {
         say(`Telling ${one.name}…`);
         await join(one, "camera");
@@ -244,7 +276,7 @@ export async function camera(page, { of, now }) {
 
 export async function choose(page) {
   const { device, connection, kind, vault, concat, utf8, base64, hex, $, show, say } = page;
-  const { sign, code, carryOn, inTeam, join, leave } = await grouping(page);
+  const { sign, code, carryOn, inTeam, join, leave, fleet } = await grouping(page);
 
   // How the group stands: whether it can agree on anything, and who is missing for
   // that. `null`: there is nothing to agree on, or older firmware.
@@ -269,10 +301,10 @@ export async function choose(page) {
 
   return new Promise((done, failed) => {
     page.lost.catch(() => {}).finally(() => failed(new Error("The connection was lost")));
-    const others = vault.data.devices.filter((d) => d !== device && (!d.kind || d.kind === kind));
+    const others = vault.data.devices.filter((d) => d !== device && !d.shared && (!d.fleet || d.fleet === fleet) && (!d.kind || d.kind === kind));
     say("");
     show(`<h1>Work together</h1>
-      <p>Devices that work together share what there is to do. Whoever may use one of them can then use them all.</p>
+      <p>Devices that work together share what there is to do.</p>
       <div class="notice" id="standing" role="status" hidden></div>
       <button class="quiet" id="all" hidden></button>
       ${others.length ? `<ul class="switches" id="switches"></ul>` : `<p class="note">There is no other device like this one in your list. Set the next one up first: scan the QR code on it with this phone's camera.</p>`}
