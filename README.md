@@ -154,6 +154,8 @@ cargo run --release -p hs-sim --example song -- piece.wav
 | [`tools/device-sim`](tools/device-sim) | The device core on a host, for browser tests |
 | [`crates/hs-programs`](crates/hs-programs) | On-device WebAssembly programs, replaceable while running, on stable and beta channels |
 | [`crates/hs-cluster`](crates/hs-cluster) | For clusters: data that merges without conflict, leader election, and finding and keeping things across a fleet |
+| [`crates/hs-kem`](crates/hs-kem) | ML-KEM-768 for chips with very little RAM |
+| [`crates/hs-stick`](crates/hs-stick) | A USB stick in place of an SD card ([spec](docs/protocols/card.md#a-usb-stick)) |
 | [`crates/hs-shelf`](crates/hs-shelf) | A sealed store on an SD card, for what a device keeps for others ([spec](docs/protocols/card.md)) |
 | [`crates/hs-film`](crates/hs-film) | What a camera makes, for watching live and as recordings: H.264 or JPEG ([spec](docs/protocols/pictures.md)). [`web/film`](web/film) is the app's half |
 | [`crates/hs-camera`](crates/hs-camera) | A camera of Home Secure's own: live, recorded to a card, and found again ([guide](docs/camera.md)). [`web/camera-app`](web/camera-app) is its app |

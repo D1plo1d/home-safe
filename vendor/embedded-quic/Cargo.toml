@@ -56,6 +56,8 @@ features = [
 ]
 
 [features]
+# Home Secure: the KEM of X25519MLKEM768 by way of `hs-kem` (vendor/README.md).
+small-kem = ["dep:hs-kem"]
 aes-128-gcm = []
 aes-256-gcm = []
 all-algorithms = [
@@ -247,6 +249,10 @@ default-features = false
 version = "0.4"
 optional = true
 default-features = false
+
+[dependencies.hs-kem]
+path = "../../crates/hs-kem"
+optional = true
 
 [dependencies.ml-kem]
 version = "0.3.7"

@@ -1,0 +1,23 @@
+[package]
+name = "hs-stick"
+description = "A USB stick in place of an SD card: USB mass storage (bulk-only, SCSI) as the blocks that hs-shelf keeps files on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+embassy-usb-driver = "0.3"
+embassy-futures = "0.1"
+embedded-sdmmc = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+hs-shelf = { workspace = true, features = ["card"] }
+hs-crypto.workspace = true
+# Another implementation of FAT, to format pretend sticks.
+fatfs = "0.3.6"
+
+[lints]
+workspace = true

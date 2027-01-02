@@ -33,10 +33,12 @@ hs-chain = { path = "crates/hs-chain" }
 hs-access = { path = "crates/hs-access" }
 hs-card = { path = "crates/hs-card" }
 hs-mldsa = { path = "crates/hs-mldsa" }
+hs-kem = { path = "crates/hs-kem" }
 hs-proof = { path = "crates/hs-proof" }
 hs-proto = { path = "crates/hs-proto" }
 hs-release = { path = "crates/hs-release" }
 hs-softap = { path = "crates/hs-softap" }
+hs-stick = { path = "crates/hs-stick" }
 hs-shelf = { path = "crates/hs-shelf" }
 hs-sim = { path = "crates/hs-sim" }
 
