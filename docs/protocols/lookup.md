@@ -4,11 +4,12 @@ How a phone that cannot find a device by its name learns where it is: the
 device tells a small server, and the phone asks it. The server keeps
 records it cannot read and cannot forge. Nothing depends on it: if it is
 slow or gone, a device is found by its name, by the
-[address book](app.md#addresses) or by
+[address book](app.md#addresses), by
+[asking another device](app.md#where-the-others-are) or by
 [its light](provisioning.md#the-light-tells-a-camera-the-address-device-to-browser).
 
 The order a browser goes in is the owner's: the name where names work on
-that phone, then what the server says, then the address book.
+that phone, then what the server says, then the address book, then another device.
 
 The code: `crates/hs-lookup` (the formats, shared by the device and the
 page), `services/lookup` (the server, a Cloudflare Worker with Workers KV),

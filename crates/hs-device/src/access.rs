@@ -698,6 +698,7 @@ fn need(ask: &RequestAsk<'_>) -> Need {
         | Ask::SetRecovery(_)
         | Ask::Meet(_)
         | Ask::Letters(_)
+        | Ask::Where(_)
         | Ask::Passes
         | Ask::Switch(How::REPORT) => Need::Person,
         Ask::Switch(_) => Need::May(SWITCH),

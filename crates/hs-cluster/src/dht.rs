@@ -286,6 +286,13 @@ impl<N: Node<Id = Key>> Dht<N> {
         self.start(now, key, Purpose::Get)
     }
 
+    /// What a lookup that is still under way has found so far: all there is, usually, if
+    /// what it waits for are devices that have gone.
+    pub fn so_far(&self, lookup: u32) -> &[Entry] {
+        let under_way = self.lookups.iter().find(|l| l.id == lookup);
+        under_way.map_or(&[], |lookup| &lookup.entries)
+    }
+
     /// Stores an entry under `key` on the devices nearest it.
     pub fn put(&mut self, now: u64, key: Key, entry: Entry) -> u32 {
         self.start(now, key, Purpose::Put(entry))

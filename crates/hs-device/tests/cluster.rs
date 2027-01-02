@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use asking::{AnswerResult, Ask, Item, Post, Status, ask, join, said, status, told};
 use hs_crypto::identity::Fingerprint;
 use hs_device::{Action, Device, Instant, Network, State};
+use hs_proto::app::Where;
 use hs_provision::{Hostname, Ssid, WifiSecret};
 
 const START: u64 = 5_000_000;
@@ -404,6 +405,84 @@ fn a_peer_that_moves_is_followed_and_remembered() {
             .any(|a| matches!(a, Action::Persist)),
         "the new address is stored"
     );
+}
+
+/// Asks one device where another is, until it knows: the address, and after how many
+/// milliseconds.
+fn find(
+    network: &mut Network2,
+    asked: usize,
+    who: &Fingerprint,
+    cell: u32,
+) -> (Option<[u8; 4]>, u64) {
+    let request = ask(Ask::Where(Where {
+        identity: &who.0,
+        cell,
+    }));
+    for waited in 0..150 {
+        let answer = network.device(asked).request(&request);
+        if answer == said(Status::NOT_FOUND) {
+            return (None, waited * 100);
+        }
+        if answer != said(Status::NOT_YET) {
+            let found = told!(Where, &answer);
+            assert_eq!((found.identity, found.port), (&who.0[..], 443));
+            return (Some(found.ipv4.try_into().unwrap()), waited * 100);
+        }
+        network.run_millis(100);
+    }
+    panic!("no answer within fifteen seconds");
+}
+
+#[test]
+fn any_device_says_where_one_that_has_moved_is() {
+    let mut network = cells(&[2, 3, 1], false);
+    network.run(120);
+    let who: Vec<_> = (0..6)
+        .map(|i| network.devices[i].1.pairing_code().identity)
+        .collect();
+    let cell = [0, 0, 1, 1, 1, 2];
+    for asked in 0..6 {
+        for about in (0..6).filter(|about| *about != asked) {
+            let (found, took) = find(&mut network, asked, &who[about], cell[about]);
+            assert_eq!(found, Some([192, 168, 1, 21 + about as u8]));
+            assert!(took <= 200, "{asked} about {about}: {took} ms");
+        }
+    }
+
+    // One of every cell moves: the one that is alone in its, too.
+    for (about, to) in [(1, 91), (3, 93), (5, 95)] {
+        network.devices[about].0 = addr(to);
+        let now = network.now;
+        let device = network.device(about);
+        device.network_joined(now, [192, 168, 1, to], 443);
+    }
+    // Those that kept the old address notice within a minute that nobody answers there.
+    network.run(60);
+    for asked in 0..6 {
+        for (about, to) in [(1, 91), (3, 93), (5, 95)] {
+            if asked == about {
+                continue;
+            }
+            let (found, took) = find(&mut network, asked, &who[about], cell[about]);
+            assert_eq!(found, Some([192, 168, 1, to]), "{asked} about {about}");
+            assert!(took <= 3_000, "{asked} about {about}: {took} ms");
+        }
+    }
+
+    // Nobody knows of this one, and asking again finds no more.
+    let nobody = Fingerprint([9; 32]);
+    for _ in 0..2 {
+        assert_eq!(find(&mut network, 0, &nobody, 1).0, None);
+    }
+    // A device in no fleet has nobody to ask.
+    let now = network.now;
+    let mut alone = device(77, "alone", addr(77), now);
+    let request = ask(Ask::Where(Where {
+        identity: &who[0].0,
+        cell: 0,
+    }));
+    assert_eq!(alone.request(&request), said(Status::NOT_FOUND));
 }
 
 #[test]

@@ -66,6 +66,7 @@ mod transport;
 mod update;
 #[cfg(vaults)]
 mod vaults;
+mod whereabouts;
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -334,6 +335,7 @@ pub(crate) struct Shared {
     #[cfg(recovery)]
     pub(crate) recoveries: recovery::Recoveries,
     pub(crate) meetings: meeting::Meetings,
+    pub(crate) whereabouts: whereabouts::Whereabouts,
     /// Updates over the air.
     pub(crate) updates: update::Updates,
     /// Its part in the data the fleet's devices keep: its own, and what it
@@ -623,6 +625,7 @@ impl<A: Address> Device<A> {
                 #[cfg(recovery)]
                 recoveries: recovery::Recoveries::default(),
                 meetings: meeting::Meetings::new(max_connections > 1),
+                whereabouts: whereabouts::Whereabouts::default(),
                 #[cfg(feature = "programs")]
                 programs: hs_programs::Programs::new(),
                 #[cfg(feature = "tailscale")]
@@ -1227,9 +1230,28 @@ impl<A: Address> Device<A> {
         self.carry_updates(now);
     }
 
+    /// Looks up where devices are that somebody asks for.
+    fn carry_whereabouts(&mut self, now: Instant) {
+        let shared = &mut self.shared;
+        if let Some(fleet) = &shared.fleet
+            && let Some((cell, tag)) = shared.whereabouts.begin()
+        {
+            let key = cluster::cell_key(fleet.public.id(), cell);
+            self.cluster.dht_get(now, key, tag);
+        }
+        if let Some(tag) = shared.whereabouts.late(now.as_micros() / 1000) {
+            let entries = self.cluster.so_far(tag);
+            shared.whereabouts.found(tag, entries, false);
+        }
+    }
+
     /// Carries what updates want sent, looked up and done.
     fn carry_updates(&mut self, now: Instant) {
         for (tag, entries) in core::mem::take(&mut self.cluster.tagged_found) {
+            if tag & whereabouts::TAG != 0 {
+                self.shared.whereabouts.found(tag, &entries, true);
+                continue;
+            }
             self.shared.updates.found(tag, &entries);
         }
         if let Some(policy) = self.shared.updates.take_arrived_policy()
@@ -1524,7 +1546,9 @@ impl<A: Address> Device<A> {
     /// been let in or [`TELLING_MS`] have passed.
     pub fn network_joined(&mut self, now: Instant, ipv4: [u8; 4], port: u16) {
         self.link = Link::Up;
-        self.shared.reachable = Some((ipv4, port));
+        if self.shared.reachable.replace((ipv4, port)) != Some((ipv4, port)) {
+            self.cluster.moved();
+        }
         self.see_ways(now);
         #[cfg(feature = "tailscale")]
         if let Some(tn) = self.shared.tailnet.as_mut() {
@@ -2626,6 +2650,7 @@ impl<A: Address> Device<A> {
         self.carry_access(now);
         self.carry_deeds(now);
         self.tend_machine(now);
+        self.carry_whereabouts(now);
         #[cfg(feature = "files")]
         self.carry_files(now);
         #[cfg(vaults)]

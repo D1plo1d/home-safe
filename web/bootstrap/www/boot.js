@@ -1517,6 +1517,45 @@ function rememberAddresses(device, told) {
   return JSON.stringify(device.addresses) !== before;
 }
 
+// Another device has heard from it there. Its other numbers on the network are out of date.
+function foundAt(device, address) {
+  const book = addresses(device);
+  if (book.some((known) => sameAddress(known, address))) return false;
+  const stays = ({ host }) => isTailnet(address) || isTailnet({ host }) || !/^[\d.]+$/.test(host);
+  device.addresses = [address, ...book.filter(stays)].slice(0, MAX_ADDRESSES);
+  for (const old of ["ipv4", "port", "via"]) delete device[old];
+  return true;
+}
+
+// The connections of this page to this person's devices, and when it last reached each.
+const openTo = new Map(), reachedLast = new Map();
+
+// Asks another device of the fleet where this one is (where.js). Those that are connected
+// already first, then those that were reached last, then those of the same group.
+async function askOthers(device) {
+  if (!device.fleet || !device.cell || !vault.data?.devices.includes(device)) return null;
+  const others = vault.data.devices.filter((one) => one !== device && one.fleet === device.fleet);
+  if (!others.length) return null;
+  const rank = (one) => [openTo.has(one) ? 1 : 0, reachedLast.get(one) || 0, one.cell === device.cell ? 1 : 0];
+  const order = (a, b) => { const [x, y] = [rank(a), rank(b)], at = x.findIndex((n, i) => n !== y[i]); return at < 0 ? 0 : y[at] - x[at]; };
+  const { find } = await import("./where.js");
+  const page = {
+    sign: await loadModule("hs_fleet.wasm"),
+    others: others.sort(order),
+    async reach(other, run) {
+      if (openTo.has(other)) return run(openTo.get(other));
+      // Only where it is likeliest to be.
+      const transport = dial(other, inOrder(other)[0]);
+      await transport.ready;
+      const there = await connect(other, () => {}, transport, await loadModule());
+      try { return await run(there); } finally { there.close(); }
+    },
+  };
+  const address = await find(page, device, addresses(device));
+  if (address) counters.askedOthers = (counters.askedOthers || 0) + 1;
+  return address;
+}
+
 // Starts a WebTransport session to one address, with the device's
 // certificate pinned by hash.
 function dial(device, { host, port }) {
@@ -1537,7 +1576,10 @@ async function reach(device) {
   let tailnetFailed = false;
   counters.tried = [];
   const [likeliest, ...others] = inOrder(device);
-  for (const address of [likeliest, ...(ownWifi.joined(device) ? [null] : []), ...others]) {
+  const ASK = {};
+  for (let address of [likeliest, ...(ownWifi.joined(device) ? [null] : []), ...others, ASK]) {
+    // It is at none of them: another device may know where it went.
+    if (address === ASK && !(address = await askOthers(device).catch(() => null))) break;
     // A phone that has been on the device's own Wi-Fi joins it again by itself when
     // there is no other.
     if (!address) {
@@ -1771,6 +1813,9 @@ async function connect(device, onEvent, transport, module = call, identity = nul
   };
 
   if (!own) return connection;
+  openTo.set(device, connection);
+  reachedLast.set(device, Date.now());
+  transport.closed.catch(() => {}).finally(() => { if (openTo.get(device) === connection) openTo.delete(device); });
   // Where the device says it can be found, for next time. Nothing waits
   // for the answer.
   connection.ask({ addresses: {} }).then(async ({ addresses: told }) => {
@@ -1778,7 +1823,14 @@ async function connect(device, onEvent, transport, module = call, identity = nul
     const wifi = await connection.ask({ ownWifi: {} }).then((answer) => ownWifi.learn(device, answer.ownWifi), () => false);
     const linked = await linkLookup(device, connection).catch(() => false);
     await giveRoots(connection).catch(() => {});
-    if ((moved || wifi || linked) && vault.data.devices.includes(device)) await vault.save();
+    const others = device.cell ? vault.data.devices.filter((one) => one !== device && one.fleet === device.fleet && one.cell === device.cell) : [];
+    let found = false;
+    if (others.length) {
+      const sign = await loadModule("hs_fleet.wasm");
+      await import("./where.js").then(({ hear }) => hear({ sign, found: (one, address) => { if (foundAt(one, address)) found = true; } }, connection, others)).catch(() => {});
+      if (found) counters.heardOf = (counters.heardOf || 0) + 1;
+    }
+    if ((moved || wifi || linked || found) && vault.data.devices.includes(device)) await vault.save();
     // What it has to say about who may do what, and the other way round.
     if (vault.data.devices.includes(device)) await people((it, page) => it.keepUp(page, device, connection)).catch(() => {});
     const [{ host, port }] = device.addresses;
