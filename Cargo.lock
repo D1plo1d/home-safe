@@ -1966,6 +1966,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hs-stick"
+version = "0.0.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-usb-driver",
+ "embedded-sdmmc",
+ "fatfs",
+ "hs-crypto",
+ "hs-shelf",
+]
+
+[[package]]
 name = "hs-tailnet"
 version = "0.0.0"
 dependencies = [
