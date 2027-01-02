@@ -510,10 +510,10 @@ fewer, each device keeping at most fifteen links in its cell and five in
 the fleet.
 
 A member writes its own description under SHA-256("home-safe/dht/v1" ‖
-"cell/" ‖ fleet id[8] ‖ cell[2]) every twenty minutes, to last forty, and
-looks the key up every fifteen seconds while some member of its roster is
-not known, and hourly after. A device that has just started writes again
-after fifteen seconds, a minute and five minutes: at first it knows few
+"cell/" ‖ fleet id[8] ‖ cell[2]) every twenty minutes, to last forty, and at
+once when its address changes. It looks the key up every fifteen seconds while
+some member of its roster is not known, and hourly after. A device that has
+just started, or moved, writes again after fifteen seconds, a minute and five minutes: at first it knows few
 others, and its description can go to devices nobody looks on. When two
 members link, each keeps where the other is, tells it where the members it
 knows are (`members`), and tells every member again when it learns of more.

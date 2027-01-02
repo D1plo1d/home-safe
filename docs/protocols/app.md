@@ -175,15 +175,52 @@ as that device's *address book*:
 
 So a device whose router gives it a new number is found by its name, says
 what the new number is, and is found by number from then on, by every
-browser the vault reaches. What the book cannot do is find a device whose
-number has changed from a phone that cannot use its name; that needs a way
-to look the device up from outside the network, which is not built.
+browser the vault reaches. Where names do not work, another device says
+where it went (below), or the [lookup server](lookup.md) does.
 
 The list travels inside the session, so only an enrolled user learns it and
 nobody in between can change it. It would do little harm if they could: an
 address is only somewhere to try, and nothing but the device whose QR code
 was scanned can complete the connection there (pinned certificate, then the
 inner handshake).
+
+### Where the others are
+
+Devices of a [fleet](cluster.md) keep track of each other, so any of them can
+say where another one is now. No server is asked.
+
+- **In passing.** After every connection to a device that is in a group, the
+  browser asks it for its `peers`. Where one of them is up at a number that is
+  not in its book, that number goes first in the book, in place of the numbers
+  that were there. Names and addresses on a tailnet stay.
+- **When a device is at none of the addresses in its book**, the browser asks
+  another device of the fleet `where` it is, and tries that address, if it is
+  a new one. It asks those it is connected to already first, then those it
+  reached last, then those of the same group. It tries two at most, at one
+  address each: if neither is there, the phone is not where they are, and every
+  attempt that fails costs time and counts against the page in Chrome.
+
+`where` names a device by its identity, and its cell. A device that is up and
+of the same cell as the one that is asked is known. Any other is looked up where
+the devices of the fleet write down where they are (the
+[DHT](cluster.md#the-dht)): `NOT_YET` says to ask again, which the browser does
+every half second for twelve seconds. After two and a half seconds the device
+goes by what it has found. `NOT_FOUND`: no device knows, or it is in no fleet.
+
+A device writes its new address down when it changes. Devices that kept the old
+one can go on naming it for up to a minute.
+
+Only a person who is let in may ask, and only about a device whose identity they
+know, which is in its QR code. An answer is somewhere to look and nothing else,
+as above: a device that lies costs one attempt.
+
+**What this does not do:** a device that is in no fleet, as one is that was
+never put in a group or shared with somebody, is known to no other. It is found
+by its name, its light or the lookup server.
+
+Tested in Chrome with simulated devices (`web/bootstrap/tests/where.mjs`), and
+with six devices in three cells (`crates/hs-device/tests/cluster.rs`). Never on
+a chip.
 
 ## Programs
 
@@ -221,6 +258,7 @@ within it ([cluster protocol](cluster.md)).
 | Request | Answer | |
 |---|---|---|
 | `peers` | `peers` | each device known: its identity, whether it is up, its IPv4 address and port if known, whether it is reached by radio |
+| `where` | `where` | where another device of the fleet is ([above](#where-the-others-are)) |
 | `leader` | `leader` | the term, and the identity of the leader if one is known; `here` if it is this device |
 | `join_fleet` | | the fleet's public key[1312], a card[2567] and perhaps a device to start from; owner only |
 | `leave_fleet` | | owner only |

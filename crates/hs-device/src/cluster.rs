@@ -899,6 +899,12 @@ impl<A: Address> Cluster<A> {
         self.waiting.clear();
     }
 
+    /// This device is somewhere else now, and is to write that down for the fleet.
+    pub(crate) fn moved(&mut self) {
+        self.next_register = 0;
+        self.registered = 0;
+    }
+
     /// Looks the devices nearest `key` up in the fleet's DHT; they come
     /// back in [`Cluster::nearest`] with `tag`.
     pub(crate) fn dht_find(&mut self, now: Instant, key: dht::Key, tag: u32) {
@@ -943,6 +949,15 @@ impl<A: Address> Cluster<A> {
                 self.tagged.remove(0);
             }
             self.tagged.push((lookup, tag));
+        }
+    }
+
+    /// What has been found so far of what [`Cluster::dht_get`] looks up with `tag`.
+    pub(crate) fn so_far(&self, tag: u32) -> &[dht::Entry] {
+        let lookup = self.tagged.iter().find(|(_, t)| *t == tag);
+        match (&self.dht, lookup) {
+            (Some(table), Some((lookup, _))) => table.so_far(*lookup),
+            _ => &[],
         }
     }
 
@@ -3459,7 +3474,7 @@ pub(crate) fn me_again(shared: &Shared, fleet: &crate::fleet::Fleet) -> Peer {
 }
 
 /// The DHT key a cell's members write where they are under.
-fn cell_key(fleet: hs_card::FleetId, cell: u16) -> dht::Key {
+pub(crate) fn cell_key(fleet: hs_card::FleetId, cell: u16) -> dht::Key {
     let mut name = b"cell/".to_vec();
     name.extend_from_slice(&fleet.0);
     name.extend_from_slice(&cell.to_be_bytes());
@@ -3467,7 +3482,7 @@ fn cell_key(fleet: hs_card::FleetId, cell: u16) -> dht::Key {
 }
 
 /// Where a device is, as it has written itself.
-fn told_by(entry: &dht::Entry) -> Option<Peer> {
+pub(crate) fn told_by(entry: &dht::Entry) -> Option<Peer> {
     let peer = proto::Device::decode(&entry.data).and_then(|device| Peer::told(&device))?;
     (peer.identity.0 == entry.writer).then_some(peer)
 }

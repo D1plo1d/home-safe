@@ -179,6 +179,11 @@ message Request {
     // the letters first, and this one is to be left again. TAKEN: somebody else has left
     // another one with this number.
     Letters letters = 119;
+
+    // Where another device of the fleet is, for somebody who does not reach it: Answer.where.
+    // NOT_YET: the devices of the fleet are being asked; ask again in a moment. NOT_FOUND:
+    // none of them knows.
+    Where where = 120;
   }
 }
 
@@ -232,6 +237,7 @@ message Answer {
     bytes passes = 112;
     Recovery recovery = 116;
     Letters letters = 119;
+    Peer where = 120;
   }
 }
 
@@ -337,6 +343,12 @@ message Peer {
   uint32 port = 4;
   // It is up, and reached by radio, not over the network.
   bool by_radio = 5;
+}
+
+message Where {
+  bytes identity = 1;
+  // The cell it is in: its devices write where they are under that.
+  uint32 cell = 2;
 }
 
 message Peers {

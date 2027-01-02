@@ -741,6 +741,7 @@ pub(crate) fn handle(shared: &mut Shared, user: Option<&Fingerprint>, request: &
     #[cfg(recovery)]
     let reply = reply.or_else(|| crate::recovery::request(shared, user?, ask));
     let reply = reply.or_else(|| crate::meeting::request(shared, user?, ask));
+    let reply = reply.or_else(|| crate::whereabouts::request(shared, ask));
     #[cfg(feature = "programs")]
     let reply = reply.or_else(|| programs(shared, ask));
     #[cfg(feature = "tailscale")]
