@@ -1,18 +1,17 @@
 //! Reads a QR code off a picture from a camera (`docs/protocols/join.md`).
 //!
-//! Not every browser does that by itself. A module of its own, as it is three times as
-//! large as the one that draws them (`web/join`) and only needed where a page looks through
+//! Not every browser does that by itself. A module of its own, as it is
+//! larger than the one that draws them (`web/join`) and only needed where a page looks through
 //! the camera. It is called as `web/bootstrap`'s module is, and imports nothing.
 //!
 //! | Operation | Input | Output |
 //! |---|---|---|
 //! | 1 | width\[2\] ‖ how bright each pixel is, row by row | the text of a QR code in that picture; refused if there is none |
 
-#![cfg_attr(target_arch = "wasm32", no_std)]
-
-extern crate alloc;
-
-use alloc::vec::Vec;
+use rxing::common::{DetectorRXingResult, HybridBinarizer};
+use rxing::qrcode::cpp_port::decoder::Decode;
+use rxing::qrcode::cpp_port::detector::{FindFinderPatterns, GenerateFinderPatternSets, SampleQR};
+use rxing::{Binarizer, Luma8LuminanceSource};
 
 /// Carries out one operation. `None`: there is no code to be read, or the input makes no
 /// sense.
@@ -32,25 +31,24 @@ fn read_qr(input: &[u8]) -> Option<Vec<u8>> {
     if wide < 21 || high < 21 || !pixels.len().is_multiple_of(wide) {
         return None;
     }
-    let mut picture =
-        rqrr::PreparedImage::prepare_from_greyscale(wide, high, |x, y| pixels[y * wide + x]);
-    let found = picture.detect_grids();
-    let text = found.iter().find_map(|grid| grid.decode().ok())?.1;
-    Some(text.into_bytes())
+    let picture = Luma8LuminanceSource::new(pixels.to_vec(), wide as u32, high as u32).ok()?;
+    let picture = HybridBinarizer::new(picture);
+    let picture = picture.get_black_matrix().ok()?;
+    // The steps of rxing's own `QrReader`, but for the text at the end: that takes tables of
+    // old character sets, and a link has none.
+    let mut corners = FindFinderPatterns(picture, false, 0);
+    let codes = GenerateFinderPatternSets(&mut corners);
+    codes.iter().find_map(|corners| {
+        let squares = SampleQR(picture, corners).ok()?;
+        let read = Decode(squares.getBits()).ok()?;
+        let text = read.content().bytes();
+        (read.isValid() && !text.is_empty()).then(|| text.to_vec())
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use alloc::vec::Vec;
-    use core::cell::RefCell;
-
-    #[global_allocator]
-    static ALLOCATOR: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
-
-    #[panic_handler]
-    fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-        core::arch::wasm32::unreachable()
-    }
+    use std::cell::RefCell;
 
     struct SingleThreaded(RefCell<(Vec<u8>, Vec<u8>)>);
 
@@ -76,11 +74,14 @@ mod wasm {
     #[allow(unsafe_code)]
     #[unsafe(no_mangle)]
     pub extern "C" fn hs_call(op: u32) -> i32 {
-        let (input, output) = &mut *GLOBAL.0.borrow_mut();
-        let result = super::call(op, input);
+        // Taken out meanwhile, so that it can be called again if this should trap.
+        let mut input = std::mem::take(&mut GLOBAL.0.borrow_mut().0);
+        let result = super::call(op, &input);
         // There are secrets in it; do not leave them lying in memory.
         input.iter_mut().for_each(|b| *b = 0);
         let ok = result.is_some();
+        let (kept, output) = &mut *GLOBAL.0.borrow_mut();
+        *kept = input;
         *output = result.unwrap_or_default();
         if ok { output.len() as i32 } else { -1 }
     }
@@ -107,7 +108,7 @@ mod tests {
             QrCode::encode_text(text, &mut a, &mut b, QrCodeEcc::Low, least, MAX, None, true);
         let code = code.unwrap();
         let side = code.size();
-        let mut all = alloc::vec![side as u8];
+        let mut all = vec![side as u8];
         all.extend((0..side * side).map(|at| u8::from(code.get_module(at % side, at / side))));
         all
     }
@@ -136,8 +137,51 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_of_anything_else_is_no_trouble() {
+        let link = format!(
+            "https://d1plo1d.github.io/home-safe/#join.{}",
+            "AbC9_-x".repeat(42)
+        );
+        let code = drawn(&link);
+        let mut noise = 7u32;
+        let mut next = || {
+            noise = noise.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            noise >> 16
+        };
+        for round in 0..400 {
+            let mut seen = picture(
+                &code,
+                320,
+                240,
+                2.0 + (round % 9) as f32 * 0.4,
+                round as f32,
+            );
+            // Squares of anything over it, up to nothing of the code.
+            for _ in 0..round % 40 {
+                let (x, y, side, value) = (next() % 280, next() % 200, 1 + next() % 40, next());
+                for at in 0..side * side {
+                    let (x, y) = (x + at % side, y + at / side);
+                    seen[2 + (y * 320 + x) as usize] = (value ^ (at * (value & 1))) as u8;
+                }
+            }
+            if let Some(read) = call(1, &seen) {
+                assert_eq!(
+                    read,
+                    link.as_bytes(),
+                    "what is read is right, or nothing is"
+                );
+            }
+        }
+        for _ in 0..50 {
+            let mut seen = vec![1, 64];
+            seen.extend((0..320 * 240).map(|_| next() as u8));
+            assert!(call(1, &seen).is_none());
+        }
+    }
+
+    #[test]
     fn a_code_is_read_off_a_picture() {
-        let link = alloc::format!(
+        let link = format!(
             "https://d1plo1d.github.io/home-safe/#join.{}",
             "AbC9_-x".repeat(42)
         );
@@ -148,13 +192,13 @@ mod tests {
             let seen = |turned: f32| call(1, &picture(&code, 640, 480, square, turned));
             let read = turns.filter(|turned| seen(*turned).as_deref() == Some(link.as_bytes()));
             let read = read.count();
-            assert!(read >= 34, "{read} of 40 with squares of {square}");
+            assert!(read >= 38, "{read} of 40 with squares of {square}");
         }
         // A picture with none in it, and nonsense.
         assert!(call(1, &picture(&[0], 640, 480, 5.0, 0.0)).is_none());
         for len in [0, 1, 2, 3, 600] {
             for wide in [0, 1, 21, 255] {
-                assert!(call(1, &[&[0, wide][..], &alloc::vec![9; len]].concat()).is_none());
+                assert!(call(1, &[&[0, wide][..], &vec![9; len]].concat()).is_none());
             }
         }
     }

@@ -10,7 +10,7 @@ server (the owner, 2027-01-01). Where there is an account server, a computer tha
 as well.
 
 The code: `web/join` (the cryptography and the drawing of QR codes, a WebAssembly module fetched
-only for this), `web/scan` (reading one off a camera's picture, another), `web/bootstrap/www/join.js` (the screens, and how the letters are sent), `www/scan.js`
+only for this), `web/scan` (reading one off a camera's picture, another, with [rxing](https://github.com/rxing-core/rxing); it imports nothing, so it sees the picture and nothing else), `web/bootstrap/www/join.js` (the screens, and how the letters are sent), `www/scan.js`
 (the camera), `crates/hs-device/src/meeting.rs` (the device), and the class `Join` in
 `services/lookup` (the same at an account). The tests are `web/bootstrap/tests/meet.mjs` and `join.mjs`, and `crates/hs-device/tests/access.rs`.
 **It has not been reviewed by anybody outside, and should be before it protects
